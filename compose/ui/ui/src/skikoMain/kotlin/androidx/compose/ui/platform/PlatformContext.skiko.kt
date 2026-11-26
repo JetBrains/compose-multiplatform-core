@@ -183,6 +183,8 @@ interface PlatformContext {
      */
     val windowInsets: PlatformWindowInsets get() = EmptyPlatformWindowInsets
 
+    val windowPosture: PlatformWindowPosture get() = PlatformWindowPosture()
+
     var isKeepScreenOnEnabled: Boolean
         get() = false
         set(_) {}
@@ -457,7 +459,6 @@ private object NoOpHapticFeedback : HapticFeedback {
 
 @ExperimentalMediaQueryApi
 private object EmptyMediaScope : UiMediaScope {
-    override val windowPosture: UiMediaScope.WindowPosture = UiMediaScope.WindowPosture(emptyList())
     override val windowWidth: Dp
         get() = Dp.Unspecified
     override val windowHeight: Dp

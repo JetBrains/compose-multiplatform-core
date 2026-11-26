@@ -111,7 +111,7 @@ internal class ComposeContainer(
         usesIntrinsicContentSize =
             configuration.preferredSizeReportingStrategy == PreferredSizeReportingStrategy.IntrinsicContentSize,
     )
-    private val windowContext = WindowContext()
+    private val windowContext = WindowContext(view)
     private var layersHolder: ComposeLayersHolder? = null
     private var layoutDirection = getApplicationLayoutDirection()
         set(value) {
@@ -131,7 +131,7 @@ internal class ComposeContainer(
         get() = mediatorComponentsOwner
             ?: error("ArchitectureComponentsOwner is not initialized yet.")
 
-    private val mediaScope = IosUiMediaScope(windowContext.windowInfo)
+    private val mediaScope = IosUiMediaScope(windowContext)
     private var navigationEventInput: IosBackNavigationEventInput? = null
     private var layoutInvalidationHandler: LayoutInvalidationHandler? = null
     private val fontScaleProvider = FontScaleProvider(

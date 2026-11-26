@@ -51,6 +51,7 @@ public interface UiMediaScope {
      * physical state. See [WindowPosture] for possible values.
      */
     public val windowPosture: WindowPosture
+        get() = WindowPosture(emptyList())
 
     /** The current width of the application window. */
     @get:FrequentlyChangingValue public val windowWidth: Dp

@@ -15,10 +15,14 @@
  */
 
 @file:JvmName("WindowAdaptiveInfo_skikoKt")
+@file:OptIn(InternalComposeUiApi::class)
 
 package androidx.compose.material3.adaptive
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.platform.PlatformWindowPosture
+import androidx.compose.ui.platform.calculatePlatformPosture
 import kotlin.jvm.JvmName
 
 @Deprecated(
@@ -28,8 +32,20 @@ import kotlin.jvm.JvmName
 @Composable
 fun currentWindowAdaptiveInfo(): WindowAdaptiveInfo = currentWindowAdaptiveInfo(false)
 
-private val DefaultPosture = Posture()
-
 @Composable
 internal actual fun calculatePosture(): Posture =
-    DefaultPosture // Postures and hinges are relevant to android devices only
+    calculatePlatformPosture().toAdaptivePosture()
+
+private fun PlatformWindowPosture.toAdaptivePosture(): Posture =
+    Posture(
+        isTabletop = isTabletop,
+        hingeList = hingeList.map { hinge ->
+            HingeInfo(
+                bounds = hinge.bounds,
+                isFlat = hinge.isFlat,
+                isVertical = hinge.isVertical,
+                isSeparating = hinge.isSeparating,
+                isOccluding = hinge.isOccluding,
+            )
+        },
+    )

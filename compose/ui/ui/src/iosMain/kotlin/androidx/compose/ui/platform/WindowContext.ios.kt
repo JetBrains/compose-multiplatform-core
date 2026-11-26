@@ -16,28 +16,50 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.toCGPoint
-import androidx.compose.ui.unit.toDpOffset
-import androidx.compose.ui.unit.toDpRect
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.roundToIntSize
 import androidx.compose.ui.unit.size
+import androidx.compose.ui.unit.toCGPoint
+import androidx.compose.ui.unit.toDpOffset
+import androidx.compose.ui.unit.toDpRect
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.SceneActiveStateListener
 import kotlinx.cinterop.useContents
+import platform.UIKit.UIScreen
 import platform.UIKit.UIView
 import platform.UIKit.UIWindow
-import platform.UIKit.UIScreen
 
 /**
  * Tracking a state of window.
+ *
+ * [postureView] is optional because separate layer windows reuse this class for geometry tracking
+ * but do not need their own posture observer.
  */
-internal class WindowContext {
+internal class WindowContext(
+    private val postureView: UIView? = null,
+) {
+    var windowPosture by mutableStateOf(PlatformWindowPosture())
+        internal set
+
+    private val postureObserver = postureView?.let { view ->
+        WindowPostureObserver(
+            view = view,
+            getScene = { window?.windowScene },
+            onUpdate = { hinge ->
+                windowPosture = hinge.toUIKitWindowPostureSnapshot(view)
+                    .toPlatformWindowPosture(screenDensity)
+            },
+        )
+    }
+
     private val _windowInfo = WindowInfoImpl()
     private var _screenDensity = Density(UIScreen.mainScreen.scale.toFloat())
 
@@ -45,7 +67,7 @@ internal class WindowContext {
         _windowInfo.isWindowFocused = it
     }
 
-    val windowInfo: WindowInfo get() = _windowInfo
+    val windowInfo: WindowInfoImpl get() = _windowInfo
     val screenScale: Float get() = _screenDensity.density
     val screenDensity: Density get() = _screenDensity
 
@@ -55,10 +77,16 @@ internal class WindowContext {
      */
     var window: UIWindow? = null
         set(value) {
+            postureObserver?.stop()
             field = value
             value?.let { _screenDensity = Density(it.screen.scale.toFloat()) }
             _windowInfo.isWindowFocused = sceneFocusObserver.isSceneActive
             updateWindowContainerSize()
+            if (value == null) {
+                windowPosture = PlatformWindowPosture()
+            } else {
+                postureObserver?.start()
+            }
         }
 
     private var isAnimating = false

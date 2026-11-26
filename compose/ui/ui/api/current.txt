@@ -326,7 +326,7 @@ package androidx.compose.ui {
     property public abstract androidx.compose.ui.UiMediaScope.PointerPrecision pointerPrecision;
     property public abstract androidx.compose.ui.UiMediaScope.ViewingDistance viewingDistance;
     property @androidx.compose.runtime.annotation.FrequentlyChangingValue public abstract androidx.compose.ui.unit.Dp windowHeight;
-    property public abstract androidx.compose.ui.UiMediaScope.WindowPosture windowPosture;
+    property public androidx.compose.ui.UiMediaScope.WindowPosture windowPosture;
     property @androidx.compose.runtime.annotation.FrequentlyChangingValue public abstract androidx.compose.ui.unit.Dp windowWidth;
   }
 

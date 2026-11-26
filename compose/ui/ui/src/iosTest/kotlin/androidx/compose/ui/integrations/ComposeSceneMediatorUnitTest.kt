@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import platform.UIKit.UIView
 import platform.UIKit.UIWindow
 
 class ComposeSceneMediatorUnitTest {
@@ -108,7 +109,7 @@ class ComposeSceneMediatorUnitTest {
             getTopLeftOffsetInWindow = { IntOffset.Zero },
             endEdgePanGestureBehavior = EndEdgePanGestureBehavior.Disabled,
         ),
-        mediaScope = IosUiMediaScope(windowContext.windowInfo),
+        mediaScope = IosUiMediaScope(windowContext),
         composeSceneFactory = { platformContext ->
             registerSkikoComposeImplementation()
             PlatformLayersComposeScene(

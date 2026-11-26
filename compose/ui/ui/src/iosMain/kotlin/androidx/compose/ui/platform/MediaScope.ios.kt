@@ -49,11 +49,12 @@ import platform.Foundation.addObserver
 import platform.Foundation.removeObserver
 import platform.darwin.NSObject
 import platform.UIKit.UIUserInterfaceStyle
+import platform.UIKit.UIView
 import platform.UIKit.UIViewAnimationOptions
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
 
-internal class IosUiMediaScope(val windowInfo: WindowInfo) : UiMediaScope, KeyboardVisibilitySubscriber {
+internal class IosUiMediaScope(internal val windowContext: WindowContext) : UiMediaScope, KeyboardVisibilitySubscriber {
 
     private var window: UIWindow? = null
     /*
@@ -118,12 +119,13 @@ internal class IosUiMediaScope(val windowInfo: WindowInfo) : UiMediaScope, Keybo
         interfaceOrientationObserver.isObservingEnabled = false
         KeyboardVisibilityListener.removeSubscriber(this)
     }
-    //TODO: Implement windowPosture for iPhone DUO
-    override val windowPosture: UiMediaScope.WindowPosture = UiMediaScope.WindowPosture(emptyList())
+
+    override val windowPosture: UiMediaScope.WindowPosture
+        get() = windowContext.windowPosture.toUiMediaScopePosture()
     override val windowWidth: Dp
-        get() = windowInfo.containerDpSize.width
+        get() = windowContext.windowInfo.containerDpSize.width
     override val windowHeight: Dp
-        get() = windowInfo.containerDpSize.height
+        get() = windowContext.windowInfo.containerDpSize.height
     override val pointerPrecision: UiMediaScope.PointerPrecision
         get() = pointerPrecisionState.value
     override val keyboardKind: UiMediaScope.KeyboardKind

@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.TaskDispatchers
 import androidx.compose.ui.platform.TextInputService
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.PlatformWindowPosture
 import androidx.compose.ui.platform.WindowContext
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.WindowInsetsManager
@@ -989,6 +990,8 @@ internal class ComposeSceneMediator(
         override val windowInfo: WindowInfo get() = windowContext.windowInfo
         @OptIn(ExperimentalMediaQueryApi::class)
         override val mediaScope: UiMediaScope get() = this@ComposeSceneMediator.mediaScope
+        override val windowPosture: PlatformWindowPosture
+            get() = windowContext.windowPosture
         override val taskDispatchers: TaskDispatchers = object : TaskDispatchers {
             override val Default = Dispatchers.Default
             override val IO = Dispatchers.IO

@@ -50,7 +50,6 @@ val LocalPlatformScreenReader = staticCompositionLocalOf<PlatformScreenReader> {
     error("CompositionLocal LocalPlatformScreenReader not present")
 }
 
-// TODO: Remove as part of https://youtrack.jetbrains.com/issue/CMP-9379
 /**
  * The CompositionLocal that provides information about window insets associated with current
  * scene.
@@ -58,6 +57,14 @@ val LocalPlatformScreenReader = staticCompositionLocalOf<PlatformScreenReader> {
 @InternalComposeUiApi
 val LocalPlatformWindowInsets = staticCompositionLocalOf<PlatformWindowInsets> {
     error("CompositionLocal LocalPlatformWindowInsets not present")
+}
+
+/**
+ * The CompositionLocal that provides platform posture associated with the current scene.
+ */
+@InternalComposeUiApi
+val LocalPlatformWindowPosture = staticCompositionLocalOf<PlatformWindowPosture> {
+    error("CompositionLocal LocalPlatformWindowPosture not present")
 }
 
 /**
@@ -104,6 +111,7 @@ internal fun ProvidePlatformCompositionLocals(
         *values,
         LocalPlatformScreenReader provides platformContext.screenReader,
         LocalPlatformWindowInsets provides platformContext.windowInsets,
+        LocalPlatformWindowPosture provides platformContext.windowPosture,
         LocalPlatformPrefetchScheduler provides platformContext.prefetchScheduler,
         androidx.lifecycle.compose.LocalLifecycleOwner provides platformContext.architectureComponentsOwner.lifecycleOwner,
         LocalSavedStateRegistryOwner provides platformContext.architectureComponentsOwner.savedStateRegistryOwner,
