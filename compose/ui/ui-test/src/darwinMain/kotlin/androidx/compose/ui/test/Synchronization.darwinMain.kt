@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSThread
+import platform.Foundation.distantPast
 import platform.Foundation.performBlock
 import platform.Foundation.runMode
 import platform.posix.nanosleep
@@ -34,23 +36,38 @@ import platform.posix.timespec
  */
 internal actual fun <T> runOnUiThread(action: () -> T): T {
     return if (isOnUiThread()) {
-        action()
+        action().also { runMainRunLoopOnce() }
     } else {
         runBlocking {
             suspendCoroutine {
                 NSRunLoop.mainRunLoop.performBlock {
                     it.resumeWith(kotlin.runCatching { action() })
                 }
-                NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.new()!!)
+                runMainRunLoopOnce()
             }
         }
     }
 }
 
 /**
+ * Runs one pass of the main run loop without waiting.
+ *
+ * On the main thread, this runs the work queued there, for example by `Dispatchers.Main`: the test
+ * itself runs on the main thread, so that work runs only when the test runs the loop.
+ *
+ * [NSDate.distantPast] makes the pass a poll. Don't pass the current time: if the wall clock steps
+ * back before the run reads it, that deadline is in the future, and the run waits for a single
+ * wake-up at the deadline. A nested run of the loop can take that wake-up, and the outer run then
+ * never returns.
+ */
+private fun runMainRunLoopOnce() {
+    NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.distantPast)
+}
+
+/**
  * Returns if the call is made on the main thread.
  */
-internal actual fun isOnUiThread(): Boolean = NSRunLoop.currentRunLoop === NSRunLoop.mainRunLoop
+internal actual fun isOnUiThread(): Boolean = NSThread.isMainThread
 
 /**
  * Blocks the calling thread for [timeMillis] milliseconds.
