@@ -53,7 +53,9 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
      * @param color color the text is drawn with, used for a bullet that defines neither a brush of
      *   its own nor [brush]
      * @param brush brush the text is drawn with, if any
-     * @param alpha opacity the text is drawn with, used for a bullet whose own alpha is [Float.NaN]
+     * @param alpha opacity the text is drawn with, used for a bullet whose own alpha is `NaN`.
+     *   `NaN` when [Paragraph.paint] is called without an alpha, as `BasicText` does for a
+     *   [TextStyle] whose alpha is unspecified
      */
     fun paint(
         canvas: Canvas,
@@ -128,7 +130,13 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             if (paint.pathEffect != null) paint.pathEffect = null
         }
 
-        val alpha = if (bullet.alpha.isNaN()) textAlpha else bullet.alpha
+        val alpha = when {
+            !bullet.alpha.isNaN() -> bullet.alpha
+            !textAlpha.isNaN() -> textAlpha
+            // Paragraph.paint takes a NaN alpha to keep the current one, and BasicText passes NaN
+            // when TextStyle.alpha is unspecified (see TextAnnotatedStringNode.draw).
+            else -> 1f
+        }
         val brush = bullet.brush ?: textBrush
         if (brush != null) {
             brush.applyTo(size, paint, alpha)
