@@ -1,12 +1,12 @@
 ---
 name: solve-youtrack-issue
-description: End-to-end YouTrack issue workflow for JetBrains/compose-multiplatform-core. Coordinates the evidence-first debugger and GitHub PR submission skills, from issue-named jb-main branch setup through verification, human-authored commits, and PR creation. Use when the user explicitly asks to solve a YouTrack issue and create the PR.
+description: End-to-end YouTrack issue workflow for JetBrains/compose-multiplatform-core. Coordinates the evidence-first debugger and GitHub PR submission skills, from issue-named jb-main branch setup through verification, human-authored commits, and PR creation, and automatically applies AI Bugathon rules when the issue is tagged for the event.
 argument-hint: "YouTrack issue URL; optional local reproducer path and reviewer overrides"
 ---
 
 # Solve YouTrack Issue
 
-Run a selected YouTrack issue through the repository's evidence-first debugging workflow and, when the user asks for a complete solution, submit the verified result as a GitHub pull request. Use the configured YouTrack CLI for issue state, assignee, and reproducer downloads. Do not use plugins.
+Run a selected YouTrack issue through the repository's evidence-first debugging workflow and, by default, submit the verified result as a GitHub pull request. Use the configured YouTrack CLI for issue state, assignee, tags, and reproducer downloads. Do not use plugins.
 
 This is a coordination skill. Do not duplicate or weaken the specialized instructions in `$evidence-first-bug-debugger` or `$submit-github-pr`; invoke and follow them in order.
 
@@ -15,9 +15,9 @@ This is a coordination skill. Do not duplicate or weaken the specialized instruc
 - **YouTrack issue URL or issue ID:** Required. Use the exact issue ID, such as `CMP-1234`.
 - **YouTrack CLI:** Required before starting. Verify it in the Prerequisites section, then use it to assign the issue to the current user when unassigned, move the issue to `In progress`, download any reproducer attachment, and later move the issue to `Code review` and post the final comment.
 - **Local reproducer project path:** Optional. Pass it to the debugging skill when supplied.
-- **Reviewer overrides:** Optional. `$submit-github-pr` has the team's default reviewers; use an override only when the user explicitly supplies one.
+- **Reviewer overrides:** Optional. For a Bugathon issue, `$ai-bugathon` supplies the event-only default reviewers; use an override only when the user explicitly supplies one.
 - **Scope:** Default to the complete workflow: solve the issue and create the PR. Deliver investigation-only results without a PR only when the user explicitly asks for that.
-- **Event:** Optional. If the user says the work is part of the AI Bugathon, additionally apply `$ai-bugathon`; it layers event rules such as the production-code cap and the required `ios-bugathon` PR label on top of this workflow.
+- **Event detection:** Automatic. Read the issue's tags with the YouTrack CLI. If it carries the `ios-bugathon` tag, apply `$ai-bugathon` automatically; the user does not need to invoke that skill separately. If it is not tagged, do not apply Bugathon rules or Bugathon-only reviewers.
 
 ## Prerequisites
 
@@ -67,6 +67,8 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
 
 1. Validate that a YouTrack issue URL or issue ID is available. If it is missing, ask for it. Do not invent a branch or issue name.
 2. Use the configured YouTrack CLI to:
+   - read the issue's tags and determine whether it carries the `ios-bugathon` tag;
+   - if it is, apply `$ai-bugathon` automatically before continuing;
    - determine the current user, for example:
 
      ```bash
@@ -136,8 +138,8 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
    - human author and committer verification, without requiring CLA confirmation;
    - focused, well-formed commits and push, without the YouTrack issue ID in the commit message;
    - filling `.github/PULL_REQUEST_TEMPLATE.md` concisely, without the YouTrack issue ID in the PR title;
-   - adding an event label when `$ai-bugathon` applies;
-   - requesting the default reviewers;
+   - adding the Bugathon label and event-only reviewer defaults when `$ai-bugathon` applies;
+   - requesting the reviewer list supplied by the event overlay or user override;
    - creating and verifying the pull request.
 8. After the PR is created and verified, use the YouTrack CLI to move the issue to the exact `Code review` state value used by the issue's project and post a comment. For the multi-line summary, write it to a temporary file first:
 
@@ -164,6 +166,6 @@ Use $solve-youtrack-issue.
 Issue: https://youtrack.example.com/issue/CMP-1234
 Reproducer: /Users/your-name/Downloads/customer-reproducer
 
-# Optional; omit to use the default reviewers:
-Reviewers: svastven, ASalavei, mazunin-v-jb
+# Optional reviewer override; Bugathon defaults come from $ai-bugathon:
+Reviewers: <github-user-1>, <github-user-2>
 ```

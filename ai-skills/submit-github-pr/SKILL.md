@@ -1,7 +1,7 @@
 ---
 name: submit-github-pr
-description: Prepare and submit a pull request for a completed YouTrack issue branch in JetBrains/compose-multiplatform-core. Verifies the gh CLI, GitHub access, jb-main target, clean committed state, human Git authorship, reviewers, and PR metadata, then fills the repository PR template. Use only when the user explicitly asks to submit a PR.
-argument-hint: "YouTrack issue URL; reviewer usernames are optional overrides"
+description: Prepare and submit a pull request for a completed YouTrack issue branch in JetBrains/compose-multiplatform-core. Verifies the gh CLI, GitHub access, jb-main target, clean committed state, human Git authorship, supplied reviewers, and PR metadata, then fills the repository PR template. Use only when the user explicitly asks to submit a PR.
+argument-hint: "YouTrack issue URL; reviewer usernames or event-overlay defaults"
 ---
 
 # Submit GitHub PR
@@ -16,15 +16,9 @@ Do not include the YouTrack issue ID in the commit subject, commit body, or PR t
 
 - **YouTrack issue URL or issue ID:** Use the exact uppercase ID, such as `CMP-1234`.
 - **Human author identity:** Required before committing. The Git author and committer must use the same human author name and email. Do not require or ask for CLA confirmation; GitHub’s PR checks will report CLA status.
-- **Reviewer GitHub usernames:** Optional overrides for the default reviewer list below. Do not guess additional usernames or substitute a team name unless the user supplies it.
+- **Reviewer GitHub usernames:** Required unless an event overlay supplies event-specific defaults. Accept an event overlay's reviewer list or an explicit user override; do not invent a generic default list.
 - **Verification evidence:** Use the issue title/description and the final report from the debugging skill. Do not invent test results.
-- **Event:** Optional. If the user says this pull request is part of the AI Bugathon, additionally apply `$ai-bugathon`; it requires the `ios-bugathon` label and enforces the event production-code cap.
-
-Default reviewers, used unless the user explicitly asks for a different list:
-
-- `svastven`
-- `ASalavei`
-- `mazunin-v-jb`
+- **Event:** Optional. If `$solve-youtrack-issue` detects that the issue is tagged for the AI Bugathon, apply `$ai-bugathon`; it supplies the event-only reviewer defaults, requires the `ios-bugathon` label, and enforces the event production-code cap.
 
 The target repository and base branch are fixed for this skill:
 
@@ -245,7 +239,7 @@ Use the issue title and actual verification evidence to write a clear, non-specu
 - Title: `Short fix summary`
 - Base: `jb-main`
 - Head: `CMP-1234`
-- Reviewers: use `svastven`, `ASalavei`, and `mazunin-v-jb` by default. Use the user-supplied list only when they explicitly request different reviewers. Use `--reviewer` once per username. Do not use `--assignee` unless the user explicitly wants a PR assignee rather than a reviewer.
+- Reviewers: use the reviewer list supplied by the event overlay or the user. Use `--reviewer` once per username. Do not use `--assignee` unless the user explicitly wants a PR assignee rather than a reviewer.
 - Do not include the YouTrack issue ID in the PR title.
 
 Read the repository PR template and use it as the exact body structure:
@@ -293,9 +287,8 @@ gh pr create \
   --head CMP-1234 \
   --title "Short fix summary" \
   --body-file /tmp/CMP-1234-pr-description.md \
-  --reviewer svastven \
-  --reviewer ASalavei \
-  --reviewer mazunin-v-jb
+  --reviewer <reviewer-1> \
+  --reviewer <reviewer-2>
 ```
 
 For an AI Bugathon PR, also pass `--label ios-bugathon` as required by `$ai-bugathon`. For a regular PR, omit the event label.
@@ -376,6 +369,6 @@ Follow all other rules in this skill: no plugins, human author/committer identit
 Use $submit-github-pr.
 Issue: https://youtrack.example.com/issue/CMP-1234
 
-# Optional; omit to use the default reviewers:
-Reviewers: svastven, ASalavei, mazunin-v-jb
+# Required for a regular PR; a Bugathon issue gets defaults from $ai-bugathon:
+Reviewers: <github-user-1>, <github-user-2>
 ```
