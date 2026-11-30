@@ -123,6 +123,10 @@ only an explicit ID can select a target of the other type; names require success
 
 Physical iOS devices require Xcode 15+, pairing, Developer Mode, and an unlocked screen. Pass
 `--apple-development-team TEAM_ID` for signing without saving the team in the Xcode project.
+To find the Team ID, run the following and use `organizationalUnitName` (OU):
+```bash
+security find-certificate -c "Apple Development:" -p | openssl x509 -noout -subject -nameopt multiline
+```
 Physical devices send benchmark and environment reports through stdout captured by
 `devicectl --console`. No HTTP collector or local-network access from the device to the Mac is needed.
 The launcher validates and saves these JSON reports in the usual session `reports` directory.
