@@ -157,12 +157,13 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
     [_drawablesCondition lock];
 
     while (true) {
-        drawable = [self findNextDrawableUnsafe];
-        if (drawable != nil) {
+        if (_areDrawableAcquisitionsCancelled) {
+            drawable = nil;
             break;
         }
 
-        if (_areDrawableAcquisitionsCancelled) {
+        drawable = [self findNextDrawableUnsafe];
+        if (drawable != nil) {
             break;
         }
 

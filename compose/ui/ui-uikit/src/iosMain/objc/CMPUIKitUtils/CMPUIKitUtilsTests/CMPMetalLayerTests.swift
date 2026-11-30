@@ -438,6 +438,19 @@ final class CMPMetalLayerTests: XCTestCase {
 
     // MARK: - Drawable Acquisition Cancellation
 
+    func testCancelledAcquisitionReturnsNilWhenDrawableIsAvailable() {
+        layer.drawableSize = CGSize(width: 100, height: 100)
+
+        layer.cancelDrawableAcquisitions()
+        let drawable = layer.nextDrawable()
+        XCTAssertNil(drawable, "Cancellation should suppress acquisition even when a drawable is available")
+
+        layer.resumeDrawableAcquisitions()
+        let resumedDrawable = layer.nextDrawable()
+        XCTAssertNotNil(resumedDrawable, "Resuming should allow a drawable to be acquired")
+        layer.release(resumedDrawable!)
+    }
+
     func testPendingDrawableAcquisitionCanBeCancelled() {
         layer.drawableSize = CGSize(width: 100, height: 100)
 
