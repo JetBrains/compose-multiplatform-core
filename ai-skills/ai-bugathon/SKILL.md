@@ -20,6 +20,8 @@ Apply these rules on top of `$solve-youtrack-issue`, `$evidence-first-bug-debugg
 
 - **PR label:** every Bugathon pull request must carry the `ios-bugathon` label. When `$submit-github-pr` creates the PR, include `--label ios-bugathon` and verify the label in the PR fields afterwards. If the label does not exist in the repository, tell the user and ask whether to create it; never create or change repository labels without explicit approval. Do not submit a Bugathon PR without the label.
 
+- **`commonMain` restriction:** changes in `commonMain` sources are restricted. While working on the solution, avoid changing them. If the task requires a `commonMain` change, tell the user about it before editing and warn that it will most likely be rejected during the AI Bugathon code review process.
+
 - **One issue, one PR:** solve one YouTrack issue per pull request; do not bundle several issues into one PR.
 
 - **Issue list:** pick issues from the tagged Bugathon list at <https://youtrack.jetbrains.com/issues?q=tag:%20ios-bugathon>.
