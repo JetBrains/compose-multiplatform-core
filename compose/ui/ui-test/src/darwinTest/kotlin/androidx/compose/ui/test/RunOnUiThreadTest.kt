@@ -16,20 +16,19 @@
 
 package androidx.compose.ui.test
 
-import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlin.test.assertTrue
 import platform.Foundation.NSRunLoop
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
 class RunOnUiThreadTest {
 
     @Test
     fun runOnUiThreadRunsNestedActionsOutsideTheMainRunLoop() {
-        // Running an action from inside a run of the main run loop nests those runs, and a nested
-        // run can take the only wake-up of the run around it, which then waits forever.
+        // Records the mode of the main run loop in three nested actions. It is null when an action
+        // runs directly, not inside a run of the main run loop.
         val modes = runOnUiThread {
             listOf(NSRunLoop.mainRunLoop.currentMode) +
                 runOnUiThread {
@@ -41,10 +40,12 @@ class RunOnUiThreadTest {
     }
 
     @Test
-    fun waitUntilRunsMainDispatcherWork() = runComposeUiTest {
-        setContent {}
-        // The test runs on the main thread, so this runs only when ui-test runs the main run loop.
-        val job = CoroutineScope(Dispatchers.Main).launch {}
-        waitUntil { job.isCompleted }
+    fun runOnUiThreadRunsWorkQueuedOnTheMainThread() {
+        // Queues a block on the main queue, as `Dispatchers.Main` does, and checks that it has run
+        // when runOnUiThread returns.
+        var hasRun = false
+        dispatch_async(dispatch_get_main_queue()) { hasRun = true }
+        runOnUiThread {}
+        assertTrue(hasRun)
     }
 }

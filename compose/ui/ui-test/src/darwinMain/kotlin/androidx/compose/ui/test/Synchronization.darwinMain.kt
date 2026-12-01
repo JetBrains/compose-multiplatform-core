@@ -36,32 +36,22 @@ import platform.posix.timespec
  */
 internal actual fun <T> runOnUiThread(action: () -> T): T {
     return if (isOnUiThread()) {
-        action().also { runMainRunLoopOnce() }
+        action().also {
+            // The test itself runs on the main thread, so work queued there, for example by
+            // `Dispatchers.Main`, runs only when ui-test runs the main run loop. Run one pass of
+            // the loop that doesn't wait.
+            NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.distantPast)
+        }
     } else {
         runBlocking {
             suspendCoroutine {
                 NSRunLoop.mainRunLoop.performBlock {
                     it.resumeWith(kotlin.runCatching { action() })
                 }
-                runMainRunLoopOnce()
+                NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.new()!!)
             }
         }
     }
-}
-
-/**
- * Runs one pass of the main run loop without waiting.
- *
- * On the main thread, this runs the work queued there, for example by `Dispatchers.Main`: the test
- * itself runs on the main thread, so that work runs only when the test runs the loop.
- *
- * [NSDate.distantPast] makes the pass a poll. Don't pass the current time: if the wall clock steps
- * back before the run reads it, that deadline is in the future, and the run waits for a single
- * wake-up at the deadline. A nested run of the loop can take that wake-up, and the outer run then
- * never returns.
- */
-private fun runMainRunLoopOnce() {
-    NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.distantPast)
 }
 
 /**
