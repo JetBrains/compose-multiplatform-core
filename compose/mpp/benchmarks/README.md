@@ -328,6 +328,23 @@ around paths, especially when they contain spaces or Windows backslashes: Bash (
 otherwise treats backslashes as escape characters and removes them. Alternatively, use forward slashes
 (`/`) in Windows paths. The same directory cannot be supplied more than once, including through symlinks.
 
+Alternatively, select all sessions in a parent directory:
+
+```bash
+./launcher/bin/benchmarks-launcher report \
+  --input-dir './results' \
+  --output './results/comparison.html'
+```
+
+`--input-dir` selects immediate subdirectories containing `session.json` or a `summary.json` within
+four levels (the same summary search depth used by the report generator). Sessions are sorted by
+directory name, which gives chronological order for the launcher's timestamped names. The first
+session is the baseline; the last is used for regression/improvement highlighting. The command prints
+the selected sessions and baseline before generating the report. Unrelated directories and files,
+including previously generated HTML reports, are ignored. A missing input directory or one without
+sessions is an error. `--input-dir` cannot be combined with positional session paths. Its relative
+path is resolved from the current working directory.
+
 `--output` is optional. By default, the report is saved alongside the regular session directories in
 `<project>/out/benchmark-reports` (or `$OUT_DIR/benchmark-reports` when `OUT_DIR` is set) as
 `report-yyyy-MM-dd-HH-mm-ss-SSS.html`, using local time. A relative `OUT_DIR` is resolved from the
