@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.platform.ExperimentalComposeUiHostApi::class)
+
 package androidx.compose.ui.platform.accessibility
 
 import androidx.collection.IntSet
@@ -25,8 +27,8 @@ import androidx.compose.ui.platform.getString
 import androidx.compose.ui.semantics.AccessibilityAction
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsPropertyProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsProperties.HideFromAccessibility
 import androidx.compose.ui.semantics.SemanticsProperties.InvisibleToUser
@@ -34,7 +36,6 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.findClosestParentNode
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.sortByGeometryGroupings
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
@@ -244,7 +245,7 @@ internal fun SemanticsNode.isScreenReaderFocusable(): Boolean {
 }
 
 internal fun SemanticsNode.linkAttributedString(): NSAttributedString? {
-    val (text, annotation) = this.findCorrespondingLinkAnnotations() ?: return null
+    val (text, annotation) = this.findTextLinkAnnotation() ?: return null
 
     return text.subSequence(annotation.start, annotation.end)
         .takeIf { it.isNotBlank() }
@@ -252,39 +253,10 @@ internal fun SemanticsNode.linkAttributedString(): NSAttributedString? {
 }
 
 internal fun SemanticsNode.linkTag(): String? {
-    val (_, annotation) = this.findCorrespondingLinkAnnotations() ?: return null
+    val (_, annotation) = this.findTextLinkAnnotation() ?: return null
 
     return annotation.item.getTag()
 }
-
-private fun SemanticsNode.findCorrespondingLinkAnnotations():
-    Pair<AnnotatedString, AnnotatedString.Range<LinkAnnotation>>? {
-    if (!isLink()) {
-        return null
-    }
-    val parentNode = parent ?: return null
-
-    // See [SemanticsNodeInteraction.performFirstLinkClick] for the logic of finding the
-    // corresponding link annotation to the child node
-    var linkIndex = parentNode.children
-        .asSequence()
-        .filter { it.isLink() }
-        .indexOfFirst { it.id == id }
-        .takeIf { it >= 0 } ?: return null
-    val texts = parentNode.config.getOrNull(SemanticsProperties.Text) ?: return null
-    for (text in texts) {
-        val annotations = text.getLinkAnnotations(0, text.length)
-        if (linkIndex < annotations.count()) {
-            return text to annotations[linkIndex]
-        } else {
-            linkIndex -= annotations.count()
-        }
-    }
-    return null
-}
-
-private fun SemanticsNode.isLink(): Boolean =
-    config.getOrNull(SemanticsProperties.LinkTestMarker) != null
 
 private fun LinkAnnotation.getTag(): String? =
     when (this) {
@@ -328,7 +300,7 @@ internal fun SemanticsNode.canBeAccessibilityElement(): Boolean {
     return replacedChildren.isEmpty()
 }
 
-private val SemanticsConfiguration.isActionableNode: Boolean
+private val SemanticsPropertyProvider.isActionableNode: Boolean
     get() = (contains(SemanticsActions.RequestFocus) ||
         contains(SemanticsActions.OnClick) ||
         contains(SemanticsActions.OnLongClick) ||
@@ -345,7 +317,7 @@ private val SemanticsConfiguration.isActionableNode: Boolean
         contains(SemanticsActions.Dismiss) ||
         contains(SemanticsActions.CustomActions))
 
-private val SemanticsConfiguration.isSpeakingNode: Boolean get() {
+private val SemanticsPropertyProvider.isSpeakingNode: Boolean get() {
     return contains(SemanticsProperties.ContentDescription) ||
         contains(SemanticsProperties.EditableText) ||
         contains(SemanticsProperties.Text) ||

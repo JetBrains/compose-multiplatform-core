@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastJoinToString
@@ -277,8 +276,7 @@ internal fun splitTextAndLinks(texts: List<AnnotatedString>): TextAndLinksSplit 
         if (index > 0) pendingText.append("\n")
 
         var lastEnd = 0
-        text.getLinkAnnotations(0, text.length)
-            .fastFilter { it.start != it.end } // filter out links with empty text
+        text.linkAnnotationsWithNodes()
             .fastForEach { link ->
                 pendingText.append(text.text, lastEnd, link.start)
                 parts.add(pendingText.toString())
