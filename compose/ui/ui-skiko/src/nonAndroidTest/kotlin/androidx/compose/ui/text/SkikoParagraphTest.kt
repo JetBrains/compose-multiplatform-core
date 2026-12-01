@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.platform.FontCache
+import androidx.compose.ui.text.platform.PlaceholderOffsetMapping
 import androidx.compose.ui.text.platform.SkikoParagraphIntrinsics
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -837,6 +838,393 @@ class SkikoParagraphTest {
 
     private fun paintedPixels(text: String, textStyle: TextStyle) =
         paintedPixels(AnnotatedString(text), textStyle)
+
+    // Placeholders (inline content)
+    //
+    // Skia replaces every placeholder with a single character, so each paragraph is compared with
+    // a reference paragraph whose placeholders all have a single-character alternate text. Both
+    // are laid out identically by Skia, so every query must return the same result, with the
+    // offsets shifted.
+
+    @Test
+    fun placeholderInTheMiddle() {
+        val case = case("Icon ", Inline("[icon]"), " followed by a link.")
+        // The line ends at the end of the text (CMP-11200)
+        assertEquals(case.text.length, case.actual.getLineEnd(case.actual.lineCount - 1))
+        assertMatchesReference(case)
+    }
+
+    @Test
+    fun placeholderAtTheStart() =
+        assertMatchesReference(case(Inline("[icon]"), " text after"))
+
+    @Test
+    fun placeholderAtTheEnd() =
+        assertMatchesReference(case("text before ", Inline("[icon]")))
+
+    @Test
+    fun wholeTextIsPlaceholder() {
+        val case = case(Inline("[icon]"))
+        assertEquals(1, case.actual.lineCount)
+        assertEquals(case.text.length, case.actual.getLineEnd(0))
+        assertMatchesReference(case)
+    }
+
+    @Test
+    fun wholeTextIsMultiplePlaceholders() {
+        val case = case(Inline("[one]"), Inline("[two]"))
+        assertEquals(case.text.length, case.actual.getLineEnd(case.actual.lineCount - 1))
+        assertMatchesReference(case)
+    }
+
+    @Test
+    fun multiplePlaceholders() =
+        assertMatchesReference(
+            case("A ", Inline("[one]"), " b ", Inline("[two]"), Inline("[three]"), " c.")
+        )
+
+    @Test
+    fun textWrapsAfterPlaceholder() {
+        val case = case(
+            "Some text ", Inline("[icon]"), " and more text that wraps onto the following lines",
+            width = 120,
+        )
+        assertTrue(case.actual.lineCount > 1, "The text is expected to wrap")
+        assertMatchesReference(case)
+    }
+
+    @Test
+    fun textWrapsAfterPlaceholderWithMaxLines() {
+        val case = case(
+            "Some text ", Inline("[icon]"), " and more text that wraps onto the following lines",
+            width = 120,
+            maxLines = 2,
+        )
+        assertTrue(case.actual.didExceedMaxLines, "The text is expected to exceed maxLines")
+        assertMatchesReference(case)
+    }
+
+    @Test
+    fun placeholdersAfterNewLines() =
+        assertMatchesReference(
+            case("Line 1 ", Inline("[icon]"), "\nLine 2\n", Inline("[icon]"), "\n")
+        )
+
+    @Test
+    fun placeholderInSecondParagraphOfMultiParagraph() {
+        val firstParagraph = "First paragraph."
+        val secondParagraph = "Icon [icon] then text."
+        val text = AnnotatedString.Builder().apply {
+            pushStyle(ParagraphStyle())
+            append(firstParagraph)
+            pop()
+            pushStyle(ParagraphStyle())
+            append(secondParagraph)
+            pop()
+        }.toAnnotatedString()
+        val placeholderStart = text.text.indexOf("[icon]")
+        val placeholderEnd = placeholderStart + "[icon]".length
+        val multiParagraph = MultiParagraph(
+            annotatedString = text,
+            style = TextStyle(fontSize = 14.sp),
+            constraints = Constraints(maxWidth = 1000),
+            density = defaultDensity,
+            fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = LocaleList("en-US"),
+            placeholders = listOf(
+                AnnotatedString.Range(
+                    Placeholder(24.sp, 24.sp, PlaceholderVerticalAlign.Center),
+                    placeholderStart,
+                    placeholderEnd
+                )
+            ),
+        )
+
+        assertEquals(2, multiParagraph.lineCount)
+        assertEquals(text.length, multiParagraph.getLineEnd(1))
+        val placeholderRect = multiParagraph.placeholderRects.single()!!
+        assertEquals(placeholderRect, multiParagraph.getBoundingBox(placeholderStart))
+        // The text after the placeholder is laid out after it
+        val boxAfterPlaceholder = multiParagraph.getBoundingBox(placeholderEnd + 1)
+        assertTrue(
+            boxAfterPlaceholder.left >= placeholderRect.right,
+            "The box after the placeholder $boxAfterPlaceholder is not after it ($placeholderRect)"
+        )
+        assertEquals(
+            placeholderEnd,
+            multiParagraph.getOffsetForPosition(
+                Offset(placeholderRect.right - 1, placeholderRect.center.y)
+            )
+        )
+    }
+
+    /** A placeholder in the text, with the given alternate text. */
+    private class Inline(val alternateText: String)
+
+    /**
+     * A paragraph ([actual]) with placeholders, and the [reference] paragraph to compare it to.
+     */
+    private class Case(
+        val text: String,
+        val actual: Paragraph,
+        val reference: Paragraph,
+        /** The ranges of the placeholders in [text]. */
+        val placeholders: List<TextRange>,
+    ) {
+        /** Returns the offset in [reference] corresponding to the given offset in [actual]. */
+        fun toReference(offset: Int): Int {
+            var shift = 0
+            for (placeholder in placeholders) {
+                if (offset <= placeholder.start) break
+                require(offset >= placeholder.end) { "Offset $offset is inside a placeholder" }
+                shift += placeholder.length - 1
+            }
+            return offset - shift
+        }
+
+        /** Returns the offset in [actual] corresponding to the given offset in [reference]. */
+        fun toActual(referenceOffset: Int): Int {
+            var shift = 0
+            for (placeholder in placeholders) {
+                if (referenceOffset <= placeholder.start - shift) break
+                shift += placeholder.length - 1
+            }
+            return referenceOffset + shift
+        }
+
+        fun isInsidePlaceholder(offset: Int) =
+            placeholders.any { offset > it.start && offset < it.end }
+
+        fun placeholderAt(offset: Int) =
+            placeholders.firstOrNull { offset >= it.start && offset < it.end }
+    }
+
+    private fun case(
+        vararg parts: Any,
+        width: Int = 1000,
+        maxLines: Int = Int.MAX_VALUE,
+    ): Case {
+        fun build(alternateText: (Inline) -> String): Pair<String, List<TextRange>> {
+            val text = StringBuilder()
+            val placeholders = mutableListOf<TextRange>()
+            for (part in parts) {
+                when (part) {
+                    is String -> text.append(part)
+                    is Inline -> {
+                        val start = text.length
+                        text.append(alternateText(part))
+                        placeholders.add(TextRange(start, text.length))
+                    }
+                    else -> error("Unexpected part: $part")
+                }
+            }
+            return text.toString() to placeholders
+        }
+
+        fun paragraph(text: String, placeholders: List<TextRange>) = Paragraph(
+            text = text,
+            style = TextStyle(fontSize = 14.sp),
+            constraints = Constraints(maxWidth = width),
+            density = defaultDensity,
+            fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = LocaleList("en-US"),
+            placeholders = placeholders.map {
+                AnnotatedString.Range(
+                    Placeholder(24.sp, 24.sp, PlaceholderVerticalAlign.Center),
+                    it.start,
+                    it.end
+                )
+            },
+            maxLines = maxLines,
+        )
+
+        val (text, placeholders) = build { it.alternateText }
+        val (referenceText, referencePlaceholders) = build { "#" }
+        return Case(
+            text = text,
+            actual = paragraph(text, placeholders),
+            reference = paragraph(referenceText, referencePlaceholders),
+            placeholders = placeholders,
+        )
+    }
+
+    private fun assertMatchesReference(case: Case) {
+        val actual = case.actual
+        val reference = case.reference
+        val text = case.text
+
+        // The layout itself is the same
+        assertEquals(reference.height, actual.height, "height")
+        assertEquals(reference.lineCount, actual.lineCount, "lineCount")
+        assertEquals(reference.placeholderRects, actual.placeholderRects, "placeholderRects")
+        assertEquals(reference.didExceedMaxLines, actual.didExceedMaxLines, "didExceedMaxLines")
+
+        for (line in 0 until actual.lineCount) {
+            assertEquals(
+                case.toActual(reference.getLineStart(line)),
+                actual.getLineStart(line),
+                "getLineStart($line)"
+            )
+            for (visibleEnd in listOf(false, true)) {
+                assertEquals(
+                    case.toActual(reference.getLineEnd(line, visibleEnd)),
+                    actual.getLineEnd(line, visibleEnd),
+                    "getLineEnd($line, $visibleEnd)"
+                )
+            }
+        }
+
+        for (offset in 0..text.length) {
+            if (case.isInsidePlaceholder(offset)) {
+                // The box of any character of a placeholder's alternate text is the placeholder's
+                val placeholder = case.placeholderAt(offset)!!
+                assertEquals(
+                    actual.getBoundingBox(placeholder.start),
+                    actual.getBoundingBox(offset),
+                    "getBoundingBox($offset) inside placeholder"
+                )
+                continue
+            }
+            val referenceOffset = case.toReference(offset)
+            assertEquals(
+                reference.getLineForOffset(referenceOffset),
+                actual.getLineForOffset(offset),
+                "getLineForOffset($offset)"
+            )
+            assertEquals(
+                reference.getCursorRect(referenceOffset),
+                actual.getCursorRect(offset),
+                "getCursorRect($offset)"
+            )
+            for (usePrimaryDirection in listOf(false, true)) {
+                assertEquals(
+                    reference.getHorizontalPosition(referenceOffset, usePrimaryDirection),
+                    actual.getHorizontalPosition(offset, usePrimaryDirection),
+                    "getHorizontalPosition($offset, $usePrimaryDirection)"
+                )
+            }
+            if (offset < text.length) {
+                assertEquals(
+                    reference.getBoundingBox(referenceOffset),
+                    actual.getBoundingBox(offset),
+                    "getBoundingBox($offset)"
+                )
+            }
+            val referenceWordBoundary = reference.getWordBoundary(referenceOffset)
+            assertEquals(
+                TextRange(
+                    case.toActual(referenceWordBoundary.start),
+                    case.toActual(referenceWordBoundary.end)
+                ),
+                actual.getWordBoundary(offset),
+                "getWordBoundary($offset)"
+            )
+            if (offset < text.length && !case.isInsidePlaceholder(offset + 1)) {
+                // The path of a single character, or of a whole placeholder
+                val end = case.placeholderAt(offset)?.end ?: (offset + 1)
+                assertEquals(
+                    reference.getPathForRange(referenceOffset, case.toReference(end)).getBounds(),
+                    actual.getPathForRange(offset, end).getBounds(),
+                    "getPathForRange($offset, $end)"
+                )
+            }
+        }
+
+        assertEquals(
+            reference.getPathForRange(0, reference.getLineEnd(reference.lineCount - 1)).getBounds(),
+            actual.getPathForRange(0, actual.getLineEnd(actual.lineCount - 1)).getBounds(),
+            "getPathForRange of the whole text"
+        )
+
+        // Hit testing never returns an offset inside a placeholder
+        for (line in 0 until actual.lineCount) {
+            val y = (actual.getLineTop(line) + actual.getLineBottom(line)) / 2
+            var x = actual.getLineLeft(line) - 10
+            while (x <= actual.getLineRight(line) + 10) {
+                val position = Offset(x, y)
+                val offset = actual.getOffsetForPosition(position)
+                assertEquals(
+                    case.toActual(reference.getOffsetForPosition(position)),
+                    offset,
+                    "getOffsetForPosition($position)"
+                )
+                assertTrue(
+                    !case.isInsidePlaceholder(offset),
+                    "getOffsetForPosition($position) = $offset is inside a placeholder"
+                )
+                x += 1f
+            }
+        }
+    }
+
+    /** Creates a mapping for placeholders in the given ranges; the end of each range is exclusive. */
+    private fun placeholderOffsetMapping(vararg ranges: Pair<Int, Int>) = PlaceholderOffsetMapping(
+        ranges.map { (start, end) ->
+            AnnotatedString.Range(
+                Placeholder(1.sp, 1.sp, PlaceholderVerticalAlign.Center),
+                start,
+                end
+            )
+        }
+    )
+
+    @Test
+    fun placeholderOffsetMapping_noPlaceholders() {
+        val mapping = placeholderOffsetMapping()
+        assertTrue(mapping.isIdentity)
+        for (offset in 0..10) {
+            assertEquals(offset, mapping.toSkia(offset))
+            assertEquals(offset, mapping.toSkia(offset, roundUp = true))
+            assertEquals(offset, mapping.toCompose(offset))
+        }
+    }
+
+    @Test
+    fun placeholderOffsetMapping_singlePlaceholder() {
+        // Compose: "ab[ph]cd" (placeholder 2..6); Skia: "ab<U+FFFC>cd"
+        val mapping = placeholderOffsetMapping(2 to 6)
+        assertFalse(mapping.isIdentity)
+
+        assertEquals(listOf(0, 1, 2, 6, 7, 8), (0..5).map { mapping.toCompose(it) })
+
+        assertEquals(listOf(0, 1, 2, 2, 2, 2, 3, 4, 5), (0..8).map { mapping.toSkia(it) })
+        assertEquals(
+            listOf(0, 1, 2, 3, 3, 3, 3, 4, 5),
+            (0..8).map { mapping.toSkia(it, roundUp = true) }
+        )
+    }
+
+    @Test
+    fun placeholderOffsetMapping_multiplePlaceholders() {
+        // Compose: "[ph]a[ph2]" (placeholders 0..4 and 5..10); Skia: "<U+FFFC>a<U+FFFC>"
+        val mapping = placeholderOffsetMapping(5 to 10, 0 to 4)  // Not sorted on purpose
+        assertEquals(listOf(0, 4, 5, 10), (0..3).map { mapping.toCompose(it) })
+        assertEquals(0, mapping.toSkia(0))
+        assertEquals(1, mapping.toSkia(4))
+        assertEquals(2, mapping.toSkia(5))
+        assertEquals(3, mapping.toSkia(10))
+        assertEquals(2, mapping.toSkia(7))
+        assertEquals(3, mapping.toSkia(7, roundUp = true))
+    }
+
+    @Test
+    fun placeholderOffsetMapping_roundTripsAtPlaceholderBoundaries() {
+        val mapping = placeholderOffsetMapping(3 to 9, 12 to 13, 20 to 25)
+        // Every Skia offset maps to a Compose offset that maps back to it
+        for (skiaOffset in 0..20) {
+            val composeOffset = mapping.toCompose(skiaOffset)
+            assertEquals(skiaOffset, mapping.toSkia(composeOffset))
+            assertEquals(skiaOffset, mapping.toSkia(composeOffset, roundUp = true))
+        }
+    }
+
+    @Test
+    fun placeholderOffsetMapping_emptyPlaceholder() {
+        // Compose: "ab|cd" (empty placeholder at 2); Skia: "ab<U+FFFC>cd"
+        val mapping = placeholderOffsetMapping(2 to 2)
+        assertEquals(listOf(0, 1, 2, 2, 3, 4), (0..5).map { mapping.toCompose(it) })
+        assertEquals(listOf(0, 1, 2, 4, 5), (0..4).map { mapping.toSkia(it) })
+    }
 
     private companion object {
         // Ideographs whose glyph shapes differ between the Japanese and Chinese conventions
