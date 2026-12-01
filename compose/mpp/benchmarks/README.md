@@ -316,15 +316,17 @@ running benchmark applications:
 
 ```bash
 ./launcher/bin/benchmarks-launcher report \
-  ./results/2026-06-01-10-00-00-000 \
-  ./results/2026-06-02-10-00-00-000 \
-  --output ./results/comparison.html
+  './results/2026-06-01-10-00-00-000' \
+  './results/2026-06-02-10-00-00-000' \
+  --output './results/comparison.html'
 ```
 
 Pass session directories as positional arguments, in comparison order. The first session is the
 baseline; the last is compared with it for regression/improvement highlighting. Names come from the
-directory names, with full paths shown when names collide. There is no label option. Quote paths
-containing spaces. The same directory cannot be supplied more than once, including through symlinks.
+directory names, with full paths shown when names collide. There is no label option. Use single quotes
+around paths, especially when they contain spaces or Windows backslashes: Bash (including Git Bash)
+otherwise treats backslashes as escape characters and removes them. Alternatively, use forward slashes
+(`/`) in Windows paths. The same directory cannot be supplied more than once, including through symlinks.
 
 `--output` is optional. By default, the report is saved in the **current working directory** as
 `report-yyyy-MM-dd-HH-mm-ss-SSS.html`, using local time. Relative input and output paths are resolved
