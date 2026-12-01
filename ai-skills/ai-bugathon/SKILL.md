@@ -26,7 +26,6 @@ Apply these rules on top of `$solve-youtrack-issue`, `$evidence-first-bug-debugg
 
 - **One issue, one PR:** solve one YouTrack issue per pull request; do not bundle several issues into one PR.
 
-- **Issue list:** pick issues from the tagged Bugathon list at <https://youtrack.jetbrains.com/issues?q=tag:%20ios-bugathon>.
 
 ## Invocation
 

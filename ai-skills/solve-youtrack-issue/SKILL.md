@@ -13,15 +13,20 @@ This is a coordination skill. Do not duplicate or weaken the specialized instruc
 ## Inputs
 
 - **YouTrack issue URL or issue ID:** Required. Use the exact issue ID, such as `CMP-1234`.
-- **YouTrack CLI:** Required before starting. Verify it in the Prerequisites section, then use it to assign the issue to the current user when unassigned, move the issue to `In progress`, download any reproducer attachment, and later move the issue to `Code review` and post the final comment.
+- **YouTrack CLI:** Required before starting. Verify it in the Prerequisites section, then use it to read the issue explicitly selected by the user, assign the issue to the current user only when it is unassigned, move the issue to `In progress`, download any reproducer attachment, and later move the issue to `Code review` and post the final comment.
 - **Local reproducer project path:** Optional. Pass it to the debugging skill when supplied.
 - **Reviewer overrides:** Optional. For a Bugathon issue, `$ai-bugathon` supplies the event-only default reviewers; use an override only when the user explicitly supplies one.
 - **Scope:** Default to the complete workflow: solve the issue and create the PR. Deliver investigation-only results without a PR only when the user explicitly asks for that.
 - **Event detection:** Automatic. Read the issue's tags with the YouTrack CLI. If it carries the `ios-bugathon` tag, apply `$ai-bugathon` automatically; the user does not need to invoke that skill separately. If it is not tagged, do not apply Bugathon rules or Bugathon-only reviewers.
+- **Parallel work:** Use one Git worktree per issue. This workflow expects a clean working tree and one issue branch at a time.
 
 ## Prerequisites
 
 Check the required CLIs before starting any work. Do not install tools, start browser login flows, or handle credentials on the user's behalf.
+
+### Repository checkout
+
+Start from a clean checkout of the latest `origin/jb-main`. If the user wants to work on several issues at the same time, create a separate Git worktree for each issue instead of switching a dirty checkout between issues.
 
 ### YouTrack CLI
 
@@ -61,7 +66,7 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
 3. Only if the user explicitly declines to install or configure the missing tool, continue with the work that does not require it:
    - without the YouTrack CLI, ask the user to paste the issue content and provide the reproducer manually; do not assign the issue, change its state, or post comments;
    - without the GitHub CLI, do not create the PR;
-   - at the end, list the manual steps the user must do themselves: assign the issue to themselves and move it to `In progress` before the work, and after the fix submit the PR themselves — commit the verified work, push the `CMP-1234` branch, and open the PR against `jb-main` following `$submit-github-pr` — then move the issue to `Code review` and post a comment with the fix summary and PR URL. Also tell them they can come back and ask for the PR submission once GitHub CLI is installed.
+   - at the end, list the manual steps the user must do themselves: select an issue, assign it to themselves, move it to `In progress` before the work, and after the fix submit the PR themselves — commit the verified work, push the `CMP-1234` branch, and open the PR against `jb-main` following `$submit-github-pr` — then move the issue to `Code review` and post a comment with the fix summary and PR URL. Also tell them they can come back and ask for the PR submission once GitHub CLI is installed.
 
 ## Workflow
 
@@ -76,7 +81,7 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
      ```
 
    - record the issue's current assignee and State before changing them, so an unresolved stop can restore both;
-   - assign the issue to that user if it is unassigned:
+   - assign the issue to that user only if it is unassigned; if it already has another assignee, ask the user whether to take it over before changing anything;
 
      ```bash
      youtrack issue assign CMP-1234 <login>
