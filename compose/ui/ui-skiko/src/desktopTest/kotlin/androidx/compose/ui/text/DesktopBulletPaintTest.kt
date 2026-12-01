@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -80,6 +81,36 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
         assertThat(redBounds(paint(bullets = emptyList()))).isNull()
     }
 
+    @Test
+    fun bulletWithoutBrush_isPaintedWithTheTextShaderBrush_whenAlphaIsUnspecified() {
+        val bulletWithoutBrush = bullet.copy(brush = null)
+        val image = ImageBitmap(canvasWidth, canvasHeight)
+        paragraph(bullets = listOf(Range(bulletWithoutBrush, 0, TEXT.length))).paint(
+            canvas = Canvas(image),
+            brush = Brush.horizontalGradient(listOf(Color.Red, Color.Red)),
+            alpha = Float.NaN
+        )
+
+        // The text is red too, so look only into the leading margin.
+        val bounds = checkNotNull(redBounds(image, untilX = indentPx.toInt())) {
+            "no bullet was painted"
+        }
+        assertThat(bounds.width).isEqualTo(bulletSizePx)
+    }
+
+    @Test
+    fun bulletWithBrush_isPainted_whenTextIsPaintedWithShaderBrushAndUnspecifiedAlpha() {
+        val image = ImageBitmap(canvasWidth, canvasHeight)
+        paragraph(bullets = listOf(Range(bullet, 0, TEXT.length))).paint(
+            canvas = Canvas(image),
+            brush = Brush.horizontalGradient(listOf(Color.Blue, Color.Blue)),
+            alpha = Float.NaN
+        )
+
+        val bounds = checkNotNull(redBounds(image)) { "no bullet was painted" }
+        assertThat(bounds.width).isEqualTo(bulletSizePx)
+    }
+
     private fun paragraph(bullets: List<Range<Bullet>>): Paragraph {
         val intrinsics = ParagraphIntrinsics(
             text = TEXT,
@@ -105,14 +136,14 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
         return image
     }
 
-    private fun redBounds(image: ImageBitmap): PixelBounds? {
+    private fun redBounds(image: ImageBitmap, untilX: Int = image.width): PixelBounds? {
         val pixels = image.toPixelMap()
         var left = Int.MAX_VALUE
         var top = Int.MAX_VALUE
         var right = Int.MIN_VALUE
         var bottom = Int.MIN_VALUE
         for (y in 0 until image.height) {
-            for (x in 0 until image.width) {
+            for (x in 0 until untilX) {
                 val color = pixels[x, y]
                 // Blending against the transparent canvas keeps the hue but not the exact color.
                 if (color.red > 0.5f && color.green < 0.5f && color.blue < 0.5f) {
