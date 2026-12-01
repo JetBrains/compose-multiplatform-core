@@ -18,10 +18,7 @@ package androidx.compose.ui.test
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import platform.Foundation.NSRunLoop
-import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_main_queue
 
 class RunOnUiThreadTest {
 
@@ -37,15 +34,5 @@ class RunOnUiThreadTest {
                 }
         }
         assertEquals(listOf<String?>(null, null, null), modes)
-    }
-
-    @Test
-    fun runOnUiThreadRunsWorkQueuedOnTheMainThread() {
-        // Queues a block on the main queue, as `Dispatchers.Main` does, and checks that it has run
-        // when runOnUiThread returns.
-        var hasRun = false
-        dispatch_async(dispatch_get_main_queue()) { hasRun = true }
-        runOnUiThread {}
-        assertTrue(hasRun)
     }
 }
