@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.assertAccessibilityTree
+import androidx.compose.ui.test.findNodeWithLabel
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.test.firstNodeOrNull
 import androidx.compose.ui.test.runUIKitInstrumentedTest
@@ -1539,6 +1540,76 @@ class ComponentsAccessibilitySemanticTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun testTextLinksAfterEmptyLink() = runUIKitInstrumentedTest {
+        var clickedLink: String? = null
+        val listener = LinkInteractionListener { link ->
+            clickedLink = when (link) {
+                is LinkAnnotation.Clickable -> link.tag
+                is LinkAnnotation.Url -> link.url
+                else -> null
+            }
+        }
+        setContent {
+            Text(text = buildAnnotatedString {
+                append("Text ")
+                // An empty link; no node is created for it
+                withLink(
+                    link = LinkAnnotation.Clickable(
+                        tag = "empty tag",
+                        linkInteractionListener = listener
+                    )
+                ) { }
+                withLink(
+                    link = LinkAnnotation.Clickable(
+                        tag = "clickable tag",
+                        linkInteractionListener = listener
+                    )
+                ) {
+                    append("clickable")
+                }
+                append(" ")
+                withLink(
+                    link = LinkAnnotation.Url(
+                        url = "https://example.com",
+                        linkInteractionListener = listener
+                    )
+                ) {
+                    append("link")
+                }
+                append(".")
+            })
+        }
+
+        assertAccessibilityTree {
+            node {
+                isAccessibilityElement = true
+                label = "Text clickable link."
+                traits = listOf(UIAccessibilityTraitStaticText)
+            }
+            node {
+                isAccessibilityElement = true
+                label = "clickable"
+                identifier = "clickable tag"
+                traits = listOf(UIAccessibilityTraitButton)
+            }
+            node {
+                isAccessibilityElement = true
+                label = "link"
+                traits = listOf(UIAccessibilityTraitButton)
+            }
+        }
+
+        // Activating each link (found by its label) must click the corresponding link
+        findNodeWithLabel("clickable").element?.accessibilityActivate()
+        waitForIdle()
+        assertEquals("clickable tag", clickedLink)
+
+        findNodeWithLabel("link").element?.accessibilityActivate()
+        waitForIdle()
+        assertEquals("https://example.com", clickedLink)
     }
 
     @Test
