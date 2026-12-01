@@ -228,9 +228,8 @@ internal class FrameChoreographer private constructor(
     private val dispatchedTasks = mutableListOf<() -> Unit>()
 
     /**
-     * Runs [task] non-reentrantly; if a guarded call is already in progress, runs
-     * [dispatchedTask] instead once the outermost guarded call finishes.
-     * Pass `null` as [dispatchedTask] to drop the nested call.
+     * Runs [task] non-reentrantly; if a guarded call is already in progress, runs [task] instead
+     * once the outermost guarded call finishes.
      *
      * Use it for platform callbacks that may be re-entered by the platform itself while Compose
      * is executing a guarded call.
