@@ -76,11 +76,45 @@ After the focused regression test passes, run the narrowest related existing tes
 - Make no major public API changes. Prefer a private or internal implementation fix and keep test-only changes separate from production behavior.
 - If a public API change appears necessary, stop before changing it and ask the user. If they approve a minor API change, keep it as small as possible and call it out explicitly in the final report.
 - Do not leave debug logging, temporary diagnostics, unnecessary comments, broad formatting, or unrelated cleanup in the final diff.
+- Never commit the temporary demo build patch or the demo reproducer screen. Revert both before delivering the final diff.
 - Never commit changes to `compose/ui/ui/src/uikitInstrumentedTest/kotlin/androidx/compose/ui/Configuration.kt`. That file is temporary test-selection configuration for debugging; restore it before delivering or committing the issue work.
+
+## Manual iOS simulator fallback
+
+Use this only when a focused regression test cannot express the issue, or when the report depends on visual layout or direct user interaction.
+
+1. Generate the demo project:
+
+   ```bash
+   compose/mpp/demo/regenerate_xcode_project.sh
+   ```
+
+   This requires `xcodegen` and `JAVA_HOME`.
+
+2. If the release demo build is too slow or fails, apply the temporary local build patch to `compose/mpp/demo/build.gradle.kts`:
+
+   ```diff
+   kotlinBinary.debuggable = true
+   kotlinBinary.optimized = false
+   ```
+
+   Never commit this patch. Revert it before creating the final diff.
+
+3. Add a minimal reproducer screen in `compose/mpp/demo/src/iosMain/kotlin/androidx/compose/mpp/demo/main.ios.kt`. Apply `.safeDrawingPadding()` to the reproducer’s root layout so system insets do not obscure controls.
+
+4. Launch the demo on the iOS simulator, perform the reported steps, and capture screenshots or a short screen recording when visual evidence matters.
+
+5. Record the exact simulator, iOS version, Xcode version, and observed behavior.
+
+6. After reproducing manually, try again to turn the observation into a focused regression test. If that is not possible, report the manual evidence separately from automated verification.
+
+7. Revert the demo reproducer and the temporary build patch before delivering the final result.
+
+Manual reproduction is an observation tool, not the final verification method. Do not use it as a substitute for a focused regression test when such a test is practical.
 
 ## Final Report
 
-State the environment actually used; the tests added, adapted, or selected with a short description of each; the initial result; the causal log evidence; the production fix and why it works; and the verification result. Record whether a public API changed for the PR handoff, but do not add an API statement to the PR when none changed. Explicitly distinguish a confirmed root cause from a hypothesis or an environment-limited finding.
+State the environment actually used; the tests added, adapted, or selected with a short description of each; the initial result; the causal log evidence; the production fix and why it works; and the verification result. If the manual simulator fallback was used, state that explicitly and separate its observations from automated verification. Record whether a public API changed for the PR handoff, but do not add an API statement to the PR when none changed. Explicitly distinguish a confirmed root cause from a hypothesis or an environment-limited finding.
 
 This skill ends at the final report. Do not create a commit, push a branch, or open a PR unless the user explicitly asks for that next step; when they do, use `$submit-github-pr`.
 

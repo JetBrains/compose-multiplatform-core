@@ -359,7 +359,7 @@ When the user asks to address new or existing reviewer comments on a PR:
 6. Remove any unnecessary comments and temporary diagnostics.
 7. Commit with a clear subject that does not contain the YouTrack issue ID.
 8. Push the issue branch.
-9. If useful, add a short PR comment summarizing what was addressed. Do not claim a comment was resolved unless the change actually resolves it.
+9. If you addressed more than 3 reviewer comments, add a short PR comment summarizing what was addressed. If you addressed 3 or fewer comments, individual replies are enough. Do not claim a comment was resolved unless the change actually resolves it.
 
 Follow all other rules in this skill: no plugins, human author/committer identity, no major public API changes, no changes to the temporary iOS instrumented test configuration file, and no unrelated cleanup.
 
