@@ -848,23 +848,92 @@
         }
     }
 
-    byId('kotlin-versions').append(...chartSeries.map(({ key, label }) => el('label', { className: 'kotlin-option' }, [
-        el('input', {
+    const seriesControls = [];
+
+    function seriesCheckbox(keys, label) {
+        const checkbox = el('input', {
             type: 'checkbox',
-            value: key,
-            checked: true,
-            onchange: ({ target: checkbox }) => {
-                if (checkbox.checked) hiddenSeries.delete(key); else hiddenSeries.add(key);
+            attrs: { 'aria-label': label },
+            onchange: () => {
+                for (const key of keys) {
+                    if (checkbox.checked) hiddenSeries.delete(key); else hiddenSeries.add(key);
+                }
+                syncSeriesControls();
                 applySeriesFilter();
             },
-        }),
-        el('span', {
+        });
+        seriesControls.push({ checkbox, keys });
+        return checkbox;
+    }
+
+    function syncSeriesControls() {
+        for (const { checkbox, keys } of seriesControls) {
+            const selected = keys.filter(key => !hiddenSeries.has(key)).length;
+            checkbox.checked = keys.length > 0 && selected === keys.length;
+            checkbox.indeterminate = selected > 0 && selected < keys.length;
+            checkbox.disabled = keys.length === 0;
+        }
+    }
+
+    function seriesSwatch(key) {
+        return el('span', {
             className: 'color-swatch',
             style: `background-color: ${seriesColors.get(key)}`,
             attrs: { 'aria-hidden': 'true' },
-        }),
-        el('span', { textContent: comparison ? label : key }),
-    ])));
+        });
+    }
+
+    if (comparison) {
+        const available = new Set(chartSeries.map(({ key }) => key));
+        const keysFor = (kotlin, compose) => {
+            const key = seriesKey({ kotlin, compose });
+            return available.has(key) ? [key] : [];
+        };
+        const heading = (keys, text, label) => el('label', { className: 'series-heading' }, [
+            seriesCheckbox(keys, label),
+            el('span', { textContent: text }),
+        ]);
+        const table = el('table', { className: 'series-table' }, [
+            el('thead', {}, [el('tr', {}, [
+                el('th', { attrs: { scope: 'col' } }, [
+                    heading([...available], 'Compose / Kotlin', 'Select all series'),
+                ]),
+                ...kotlinVersions.map(kotlin => el('th', { attrs: { scope: 'col' } }, [
+                    heading(composeVersions.flatMap(compose => keysFor(kotlin, compose)), kotlin,
+                        `Select all Compose versions for Kotlin ${kotlin}`),
+                ])),
+            ])]),
+            el('tbody', {}, composeVersions.map(compose => el('tr', {}, [
+                el('th', { attrs: { scope: 'row' } }, [
+                    heading(kotlinVersions.flatMap(kotlin => keysFor(kotlin, compose)), compose,
+                        `Select all Kotlin versions for Compose ${compose}`),
+                ]),
+                ...kotlinVersions.map(kotlin => {
+                    const keys = keysFor(kotlin, compose);
+                    return el('td', {}, keys.length > 0 ? [
+                        el('label', { className: 'series-cell', title: `Kotlin ${kotlin} / Compose ${compose}` }, [
+                            seriesCheckbox(keys, `Kotlin ${kotlin} / Compose ${compose}`),
+                            seriesSwatch(keys[0]),
+                        ]),
+                    ] : [el('span', {
+                        className: 'series-unavailable', textContent: '—',
+                        attrs: { 'aria-label': 'Not available' },
+                    })]);
+                }),
+            ]))),
+        ]);
+        byId('kotlin-versions').append(el('div', {
+            className: 'series-scroll', tabIndex: 0,
+            attrs: { role: 'region', 'aria-label': 'Kotlin and Compose series selection' },
+        }, [table]));
+    } else {
+        byId('kotlin-versions').append(...chartSeries.map(({ key }) => el('label', { className: 'kotlin-option' }, [
+            seriesCheckbox([key], `Kotlin ${key}`),
+            seriesSwatch(key),
+            el('span', { textContent: key }),
+        ])));
+    }
+    syncSeriesControls();
 
     // ---------- Start ----------
 
