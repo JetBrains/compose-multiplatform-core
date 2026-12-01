@@ -23,7 +23,6 @@ import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSThread
-import platform.Foundation.distantPast
 import platform.Foundation.performBlock
 import platform.Foundation.runMode
 import platform.posix.nanosleep
@@ -36,12 +35,7 @@ import platform.posix.timespec
  */
 internal actual fun <T> runOnUiThread(action: () -> T): T {
     return if (isOnUiThread()) {
-        action().also {
-            // The test itself runs on the main thread, so work queued there, for example by
-            // `Dispatchers.Main`, runs only when ui-test runs the main run loop. Run one pass of
-            // the loop that doesn't wait.
-            NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, NSDate.distantPast)
-        }
+        action()
     } else {
         runBlocking {
             suspendCoroutine {
