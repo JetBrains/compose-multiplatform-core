@@ -269,6 +269,7 @@ open class SkikoComposeUiTest @InternalTestApi constructor(
                 timeout = testTimeout,
                 context = combinedRunTestCoroutineContext
             ) {
+                isTestOnUiThread = isOnUiThread()
                 composeRootRegistry.withRegistry {
                     withScene {
                         withRenderLoop {
@@ -490,10 +491,11 @@ open class SkikoComposeUiTest @InternalTestApi constructor(
     protected open fun areAllResourcesIdle() = true
 
     /**
-     * Whether the test itself runs on the UI thread, as on iOS. Then a call on the UI thread
-     * doesn't mean that the caller switched to it, so [setContent] still waits for idleness.
+     * Whether the test body runs on the UI thread, as on iOS. Then a call on the UI thread doesn't
+     * mean that the caller switched to it, so [setContent] still waits for idleness. Set when
+     * [runTest] starts.
      */
-    private val isTestOnUiThread = isOnUiThread()
+    private var isTestOnUiThread = false
 
     override fun setContent(composable: @Composable () -> Unit) {
         if (isOnUiThread() && !isTestOnUiThread) {
