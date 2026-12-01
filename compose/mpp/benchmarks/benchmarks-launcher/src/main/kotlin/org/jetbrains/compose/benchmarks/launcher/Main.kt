@@ -230,9 +230,7 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
     private fun launchSeries(selectedTargets: List<String>, selectedBrowsers: List<String>) {
         val sessionStarted = System.nanoTime()
         val root = findRoot(projectDir)
-        val out = path(System.getenv("OUT_DIR") ?: root.resolve("out").toString()).let {
-            (if (it.isAbsolute) it else root.resolve(it)).toAbsolutePath().normalize()
-        }
+        val out = benchmarksOutputDirectory(root)
         val selectedKotlin = selectVersions(kotlinVersions, catalogVersion(root, "kotlin"))
         val catalogCompose = validateVersion(catalogVersion(root, "compose-multiplatform"))
         require(catalogCompose != "local") { "the catalog must contain a published Compose version" }
@@ -688,7 +686,12 @@ internal fun benchmarkRuns(
 
 private fun absolutePath(value: String): Path = path(value).toAbsolutePath().normalize()
 
-private fun findRoot(explicit: Path?): Path {
+internal fun benchmarksOutputDirectory(root: Path, outDir: String? = System.getenv("OUT_DIR")): Path {
+    val directory = outDir?.let { path(it) } ?: root.resolve("out")
+    return (if (directory.isAbsolute) directory else root.resolve(directory)).toAbsolutePath().normalize()
+}
+
+internal fun findRoot(explicit: Path?): Path {
     fun valid(candidate: Path) = candidate.resolve("settings.gradle.kts").exists() &&
             candidate.resolve("gradlew").exists() && candidate.resolve("benchmarks-app").isDirectory()
     if (explicit != null) {

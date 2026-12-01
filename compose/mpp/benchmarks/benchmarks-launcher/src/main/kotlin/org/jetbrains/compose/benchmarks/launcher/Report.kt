@@ -33,7 +33,10 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import org.jetbrains.compose.benchmarks.report.generateHtmlReport
 
-private fun defaultReportOutput(): Path = Path.of(
+internal fun defaultReportOutput(
+    root: Path = findRoot(null),
+    outDir: String? = System.getenv("OUT_DIR")
+): Path = benchmarksOutputDirectory(root, outDir).resolve("benchmark-reports").resolve(
     "report-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss-SSS"))}.html"
 )
 
@@ -57,13 +60,16 @@ internal class Report : CliktCommand(name = "benchmarks-launcher report") {
         "--output",
         help = "Output HTML file; relative paths are resolved from the working directory",
         metavar = "FILE"
-    ).convert { Path.of(it) }.defaultLazy(defaultForHelp = "./report-<date-time>.html") { defaultReportOutput() }
+    ).convert { Path.of(it) }.defaultLazy(
+        defaultForHelp = "<project>/out/benchmark-reports/report-<date-time>.html (or \$OUT_DIR/benchmark-reports)"
+    ) { defaultReportOutput() }
 
     override fun help(context: Context) = """
         Generate an HTML report from existing benchmark sessions without building or running benchmarks.
         Supply one session to regenerate its report, or multiple sessions to compare their results.
         Sessions are compared in the supplied order; the first session is the baseline.
-        The report is saved to a timestamped HTML file in the working directory unless --output is set.
+        The report is saved alongside session directories in <project>/out/benchmark-reports
+        (or ${'$'}OUT_DIR/benchmark-reports) unless --output is set.
     """.trimIndent()
 
     override fun helpEpilog(context: Context) = """

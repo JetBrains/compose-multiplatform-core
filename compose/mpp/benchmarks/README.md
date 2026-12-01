@@ -328,10 +328,12 @@ around paths, especially when they contain spaces or Windows backslashes: Bash (
 otherwise treats backslashes as escape characters and removes them. Alternatively, use forward slashes
 (`/`) in Windows paths. The same directory cannot be supplied more than once, including through symlinks.
 
-`--output` is optional. By default, the report is saved in the **current working directory** as
-`report-yyyy-MM-dd-HH-mm-ss-SSS.html`, using local time. Relative input and output paths are resolved
-from the current working directory, not the benchmarks project. Missing output parent directories
-are created automatically. An existing output file is overwritten.
+`--output` is optional. By default, the report is saved alongside the regular session directories in
+`<project>/out/benchmark-reports` (or `$OUT_DIR/benchmark-reports` when `OUT_DIR` is set) as
+`report-yyyy-MM-dd-HH-mm-ss-SSS.html`, using local time. A relative `OUT_DIR` is resolved from the
+benchmarks project. Relative session paths and explicit `--output` paths are resolved from the current
+working directory, not the benchmarks project. Missing output parent directories are created
+automatically. An existing output file is overwritten.
 
 ## How to add a new benchmark case
 
