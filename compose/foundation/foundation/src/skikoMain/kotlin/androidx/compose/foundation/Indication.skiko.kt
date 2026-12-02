@@ -30,16 +30,19 @@ import kotlinx.coroutines.flow.flow
 
 internal actual val isPlatformIndicationRequired: Boolean = true
 
-internal actual fun platformIndication(indication: Indication?) =
+internal actual fun platformIndication(indication: Indication): Indication =
     inputModeFilterIndication(indication)
+
+internal actual fun platformIndication(
+    indicationNodeFactory: IndicationNodeFactory
+): IndicationNodeFactory = InputModeFilterIndicationNodeFactory(indicationNodeFactory)
 
 // TODO https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 /**
  * When in Touch mode, skip the Focus interaction - its indication should not be drawn
  */
-internal fun inputModeFilterIndication(indication: Indication?): Indication? {
+internal fun inputModeFilterIndication(indication: Indication): Indication {
     return when (indication) {
-        null -> null
         is IndicationNodeFactory -> InputModeFilterIndicationNodeFactory(indication)
         else -> InputModeFilterIndication(indication)
     }

@@ -1896,20 +1896,11 @@ internal abstract class AbstractClickableNode(
         val indicationFactory =
             if (useLocalIndication) localIndicationNodeFactory else indicationNodeFactory
         indicationFactory?.let { factory ->
-            val platformFactory = platformIndication(factory) as IndicationNodeFactory
+            val platformFactory = platformIndication(factory)
             if (interactionSource == null) {
                 interactionSource = MutableInteractionSource()
             }
             focusableNode.update(interactionSource)
-<<<<<<< HEAD
-=======
-            val platformFactory =
-                if (isPlatformIndicationRequired) {
-                    platformIndication(factory)
-                } else {
-                    factory
-                }
->>>>>>> ef213549cea830adb89cbd15fab10133c49f0ff5
             val node = platformFactory.create(interactionSource!!)
             delegate(node)
             indicationNode = node
@@ -2218,14 +2209,12 @@ private fun IndirectPointerInputChange.changedToUp() = !isConsumed && previousPr
 
 private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPressed && !pressed
 
-<<<<<<< HEAD
 private fun FocusRequesterModifierNode.requestFocusWhenInMouseInputMode() {
     if (isRequestFocusOnClickEnabled()) {
         requestFocus()
     }
 }
 
-=======
 // https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 internal expect val isRequestFocusOnMouseDown: Boolean
 
@@ -2234,4 +2223,3 @@ internal expect val isRequestFocusOnMouseDown: Boolean
 
 internal fun isRequestFocusOnMouseDown() =
     isRequestFocusOnMouseDownOverride ?: isRequestFocusOnMouseDown
->>>>>>> ef213549cea830adb89cbd15fab10133c49f0ff5
