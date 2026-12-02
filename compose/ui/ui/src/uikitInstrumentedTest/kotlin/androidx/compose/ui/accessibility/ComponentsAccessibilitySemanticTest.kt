@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -43,6 +44,9 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextField
 import androidx.compose.material.TopAppBar
 import androidx.compose.material.TriStateCheckbox
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +56,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.interop.runUIKitInstrumentedTestWithInterop
 import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitSecureTextField
+import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitTabButton
 import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitTextView
 import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitToggle
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
@@ -115,6 +121,7 @@ import platform.UIKit.UITraitEnvironmentLayoutDirectionRightToLeft
 import platform.UIKit.UIView
 import platform.UIKit.accessibilityActivate
 import platform.UIKit.accessibilityDecrement
+import platform.UIKit.accessibilityHint
 import platform.UIKit.accessibilityIncrement
 import platform.UIKit.setAccessibilityLabel
 import platform.UIKit.setIsAccessibilityElement
@@ -312,6 +319,66 @@ class ComponentsAccessibilitySemanticTest {
                     traits(UIAccessibilityTraitToggleButton)
                 }
                 value = "0"
+            }
+        }
+    }
+
+    @Test
+    fun testTabRowSemantic() = runUIKitInstrumentedTest(
+        params = listOf("PrimaryTabRow", "SecondaryTabRow")
+    ) { tabRowType ->
+        var selectedTabIndex by mutableStateOf(0)
+        setContent {
+            Column {
+                val tabs = @Composable {
+                    Tab(selected = selectedTabIndex == 0, onClick = { selectedTabIndex = 0 }) {
+                        Text("Left")
+                    }
+                    Tab(selected = selectedTabIndex == 1, onClick = { selectedTabIndex = 1 }) {
+                        Text("Right")
+                    }
+                }
+                when (tabRowType) {
+                    "PrimaryTabRow" -> PrimaryTabRow(
+                        selectedTabIndex = selectedTabIndex,
+                        modifier = Modifier.testTag("TabRow"),
+                        tabs = tabs
+                    )
+                    else -> SecondaryTabRow(
+                        selectedTabIndex = selectedTabIndex,
+                        modifier = Modifier.testTag("TabRow"),
+                        tabs = tabs
+                    )
+                }
+                Text("Content")
+            }
+        }
+
+        // Like the tab buttons of a native UITabBar, the tabs carry the tab button trait next to
+        // the button trait, and are kept together in the container of their tab row.
+        assertAccessibilityTree {
+            node {
+                identifier = "TabRow"
+                isAccessibilityElement = false
+                containerType = UIAccessibilityContainerTypeSemanticGroup
+                node {
+                    isAccessibilityElement = true
+                    label = "Left"
+                    traits(
+                        UIAccessibilityTraitButton,
+                        CMPAccessibilityTraitTabButton,
+                        UIAccessibilityTraitSelected
+                    )
+                }
+                node {
+                    isAccessibilityElement = true
+                    label = "Right"
+                    traits(UIAccessibilityTraitButton, CMPAccessibilityTraitTabButton)
+                }
+            }
+            node {
+                isAccessibilityElement = true
+                label = "Content"
             }
         }
     }
@@ -995,6 +1062,57 @@ class ComponentsAccessibilitySemanticTest {
             isAccessibilityElement = true
             traits(CMPAccessibilityTraitTextView)
         }
+    }
+
+    @Test
+    fun testTextFieldErrorSemantics() = runUIKitInstrumentedTest {
+        setContent {
+            Column {
+                BasicTextField(
+                    value = "test",
+                    onValueChange = {},
+                    modifier = Modifier.semantics {
+                        testTag = "WithError"
+                        contentDescription = "Email address"
+                        error("Email address is required")
+                    }
+                )
+                BasicTextField(
+                    value = "test",
+                    onValueChange = {},
+                    modifier = Modifier.semantics {
+                        testTag = "WithoutError"
+                        contentDescription = "Name"
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .testTag("WithErrorAndOnClickLabel")
+                        .size(40.dp)
+                        .clickable(onClickLabel = "Open the details") { }
+                        .semantics { error("Email address is required") }
+                )
+            }
+        }
+
+        // The error is exposed to VoiceOver on focus, keeping the label, the value and the role.
+        val withError = findNodeWithTag("WithError")
+        assertEquals("Email address", withError.label)
+        assertEquals("test", withError.value)
+        assertTrue(withError.traits.orEmpty().contains(CMPAccessibilityTraitTextView))
+        assertEquals("Email address is required", withError.element?.accessibilityHint)
+
+        val withoutError = findNodeWithTag("WithoutError")
+        assertEquals("Name", withoutError.label)
+        assertEquals("test", withoutError.value)
+        assertNull(withoutError.element?.accessibilityHint)
+
+        // When the element is also clickable, the OnClick label follows the error in the hint.
+        val withErrorAndOnClickLabel = findNodeWithTag("WithErrorAndOnClickLabel")
+        assertEquals(
+            "Email address is required, Open the details",
+            withErrorAndOnClickLabel.element?.accessibilityHint
+        )
     }
 
     @Test
