@@ -361,7 +361,7 @@ internal abstract class TextInputConnection(
     }
 
     override fun beginFloatingCursor(offset: DpOffset) {
-        val start = currentTextFieldValue?.selection?.start ?: return
+        val start = currentTextFieldValue?.selection?.min ?: return
         val cursorRect =
             transformedTextLayoutResult?.getCursorRect(offsetMapping.mapToTransformed(start)) ?: return
         floatingCursorTranslation = cursorRect.center - offset.toOffset(rootView.density)
@@ -398,9 +398,20 @@ internal abstract class TextInputConnection(
 
     override fun endOfDocument(): Int = currentTextFieldValue?.text?.length ?: 0
 
-    override fun getSelectedTextRange(): TextRange? = currentTextFieldValue?.selection
+    override fun getSelectedTextRange(): TextRange? = currentTextFieldValue?.selection?.let {
+        TextRange(it.min, it.max)
+    }
 
     override fun setSelectedTextRange(range: TextRange?) {
+        val selection = currentRequest?.state?.selection
+        if (
+            range != null &&
+                selection != null &&
+                range.min == selection.min &&
+                range.max == selection.max
+        ) {
+            return
+        }
         edit(requireUpdateView = false) {
             if (range != null) {
                 setSelection(range.start, range.end)
@@ -421,12 +432,12 @@ internal abstract class TextInputConnection(
             return null
         }
         val text = currentTextFieldValue?.text ?: return null
-        return text.substring(range.start, range.end)
+        return text.substring(range.min, range.max)
     }
 
     override fun replaceRange(range: TextRange, text: String) {
         edit {
-            setComposingRegion(range.start, range.end)
+            setComposingRegion(range.min, range.max)
             setComposingText(text, 1)
             finishComposingText()
         }
@@ -436,7 +447,10 @@ internal abstract class TextInputConnection(
         val range = currentTextFieldValue?.composition ?: currentTextFieldValue?.selection ?: return
         edit {
             setComposingText(markedText, 1)
-            val newSelection = TextRange(start = range.start + selectedRange.start, end = range.start + selectedRange.end)
+            val newSelection = TextRange(
+                start = range.min + selectedRange.start,
+                end = range.min + selectedRange.end
+            )
             setSelection(newSelection.start, newSelection.end)
         }
     }
@@ -478,7 +492,13 @@ internal abstract class TextInputConnection(
         }
     }
 
-    protected fun isIncorrect(range: TextRange): Boolean = !range.isValidIn(endOfDocument())
+    protected fun mapToTransformedOrdered(range: TextRange): TextRange {
+        val transformedRange = offsetMapping.mapToTransformed(range)
+        return TextRange(transformedRange.min, transformedRange.max)
+    }
+
+    protected fun isIncorrect(range: TextRange): Boolean =
+        range.min < 0 || range.max > endOfDocument()
 
     companion object {
         // Due to unexpected delays between the commands to show/hide the keyboard,
