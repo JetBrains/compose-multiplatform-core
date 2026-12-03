@@ -265,6 +265,16 @@ internal class NativeTextInputView(
      */
     override fun insertText(text: String) {
         input.insertText(text)
+        dismissVisibleEditMenu()
+    }
+
+    private fun dismissVisibleEditMenu() {
+        if (!isEditMenuRequested) return
+
+        for (interaction in interactions) {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
+        isEditMenuRequested = false
     }
 
     /**

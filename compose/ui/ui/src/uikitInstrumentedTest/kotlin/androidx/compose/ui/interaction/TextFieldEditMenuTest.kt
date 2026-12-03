@@ -165,6 +165,42 @@ class TextFieldEditMenuTest {
     }
 
     @Test
+    fun testBasicTextField2TypingAfterLongPressHidesNewContextMenu() = runTextFieldTest(
+        newContextMenuEnabled = true,
+        usingNativeTextInput = true,
+        textFieldType = BasicTextFieldType.V2,
+    ) { _, usingNativeTextInput, textFieldKind ->
+        UIPasteboard.generalPasteboard().string = "Paste text"
+        val state = TestTextFieldState(
+            text = "Text",
+            selection = TextRange(4, 4),
+            textFieldType = textFieldKind
+        )
+        setContent {
+            val focusRequester = remember { FocusRequester() }
+            Column(modifier = Modifier.safeDrawingPadding()) {
+                TestTextField(
+                    state = state,
+                    modifier = textFieldModifier(focusRequester),
+                    keyboardOptions = testKeyboardOptions(usingNativeTextInput),
+                )
+            }
+            LaunchedEffect(focusRequester) {
+                focusRequester.requestFocus()
+            }
+        }
+
+        longPressNodeWithTagAndAwaitContextMenu("TextField")
+        findNodeWithLabel("Paste").assertVisibleInContainer()
+
+        typeWithKeyboard("Hello ")
+
+        waitUntil("Typing should hide the context menu") {
+            findNodeWithLabelOrNull("Paste") == null
+        }
+    }
+
+    @Test
     fun testBasicTextFieldLongPressShowsContextMenu() = runTextFieldTest(
         usingNativeTextInput = false
     ) { _, usingNativeTextInput, textFieldKind ->
