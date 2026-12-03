@@ -22,15 +22,16 @@ import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.uikit.utils.CMPTextLoupeSession
-import kotlin.math.roundToInt
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.getAndUpdate
 import kotlinx.atomicfu.updateAndGet
+import kotlinx.cinterop.CValue
 import kotlinx.cinterop.readValue
 import platform.CoreGraphics.CGPointMake
 import platform.CoreGraphics.CGRectZero
+import platform.CoreGraphics.CGSize
+import platform.CoreGraphics.CGSizeMake
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
 
@@ -60,7 +61,7 @@ internal interface PlatformMagnifierFactory {
 internal interface PlatformMagnifier {
 
     /** Returns the actual size of the magnifier widget, even if not specified at creation. */
-    val size: IntSize
+    val size: CValue<CGSize>
 
     /** Causes the magnifier to re-copy the magnified pixels.*/
     fun updateContent()
@@ -122,10 +123,7 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
         val loupeSessionFactory: (Offset) -> CMPTextLoupeSession
     ) : PlatformMagnifier {
 
-        override val size: IntSize = IntSize(
-            (115 * density).roundToInt(),
-            (80 * density).roundToInt()
-        )
+        override val size: CValue<CGSize> = CGSizeMake(115.0, 80.0)
 
         private val loupeSession = atomic<CMPTextLoupeSession?>(null)
 

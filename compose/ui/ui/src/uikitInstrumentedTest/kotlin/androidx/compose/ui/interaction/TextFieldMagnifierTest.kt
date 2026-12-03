@@ -46,8 +46,10 @@ import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.uikit.LocalTextInputContainer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -217,6 +219,69 @@ class TextFieldMagnifierTest {
         }
 
         assertEquals(defaultX, customX, absoluteTolerance = 2.0)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun testMagnifierDragLimitWithCustomDensity() = runUIKitInstrumentedTest(
+        params = nonNativeParams
+    ) { factory ->
+        val focusRequester = FocusRequester()
+        // The loupe width hard-coded in Compose
+        val loupeWidth = 115.0
+        // Compose clamps the magnifier center to a quarter of its width past the field.
+        val maxLoupeOverhang = loupeWidth / 4
+
+        setContent {
+            Column(Modifier.padding(start = loupeWidth.dp, end = loupeWidth.dp, top = 200.dp)) {
+                CompositionLocalProvider(LocalDensity provides Density(1.4f)) {
+                    factory(focusRequester)
+                }
+            }
+        }
+
+        focusRequester.requestFocus()
+        waitForIdle()
+
+        val field = findNodeWithTag("textField")
+        val fieldRight = checkNotNull(field.frame).right.value.toDouble()
+        val view = viewController.view
+        val onePixelInPoints = 1.0 / checkNotNull(view.window).screen.scale
+
+        val touch = field.touchDown()
+        try {
+            waitUntil { findFirstDescendant { it.isLoupeView } != null }
+
+            fun loupeCenterX(): Double? {
+                val loupe = findFirstDescendant { it.isLoupeView } ?: return null
+                return checkNotNull(loupe.superview)
+                    .convertPoint(loupe.center, toView = view)
+                    .useContents { x }
+            }
+
+            fun dragAndAssert(dragTarget: Double, expectedLoupeX: Double) {
+                fun loupeAtExpectedPosition(): Boolean {
+                    val centerX = loupeCenterX() ?: return false
+                    return abs(centerX - expectedLoupeX) <= onePixelInPoints
+                }
+
+                touch.dragTo(x = dragTarget.dp)
+                waitForIdle()
+                waitUntil("Loupe should move to x=$expectedLoupeX") {
+                    loupeAtExpectedPosition()
+                }
+                // waitUntil is not enough, we need to be sure that it is not dragged further after
+                // it is satisfied
+                delay(0.2.seconds)
+
+                assertTrue(loupeAtExpectedPosition(), "Loupe should stay at x=$expectedLoupeX")
+            }
+
+            dragAndAssert(fieldRight + maxLoupeOverhang - 10.0, fieldRight + maxLoupeOverhang - 10.0)
+            dragAndAssert(fieldRight + maxLoupeOverhang + 10.0, fieldRight + maxLoupeOverhang)
+        } finally {
+            touch.up()
+        }
     }
 
     private val textValue = "TEXT"
