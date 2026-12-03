@@ -24,6 +24,7 @@ import androidx.compose.foundation.internal.checkPrecondition
 import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.layout.LazyLayoutAnimationSpecsNode
 import androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimator
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.foundation.lazy.layout.ObservableScopeInvalidator
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.fastSumBy
@@ -233,7 +235,18 @@ internal fun measureLazyList(
             val measuredItem = measuredItemProvider.getAndMeasure(index)
             currentMainAxisOffset += measuredItem.mainAxisSizeWithSpacings
 
-            if (currentMainAxisOffset <= minOffset && index != itemsCount - 1) {
+            // Keep a zero-sized animated item at the viewport start so it is not reported as
+            // scrollable content before the viewport.
+            val isZeroSizedItemAtViewportStart =
+                currentMainAxisOffset == minOffset &&
+                    measuredItem.hasItemAnimations &&
+                    measuredItem.mainAxisSizeWithSpacings == 0
+
+            if (
+                currentMainAxisOffset <= minOffset &&
+                    !isZeroSizedItemAtViewportStart &&
+                    index != itemsCount - 1
+            ) {
                 // this item is offscreen and will not be visible. advance firstVisibleItemIndex
                 currentFirstItemIndex = index + 1
                 currentFirstItemScrollOffset -= measuredItem.mainAxisSizeWithSpacings
@@ -244,6 +257,25 @@ internal fun measureLazyList(
             }
 
             index++
+        }
+
+        var boundaryItemAfterEnd: LazyListMeasuredItem? = null
+        val hasAnimatedItems = visibleItems.fastAny { it.hasItemAnimations }
+        if (hasAnimatedItems && currentMainAxisOffset == maxMainAxis) {
+            // Measure through zero-sized items at the viewport end so they are not reported as
+            // scrollable content after the viewport.
+            while (index < itemsCount) {
+                val measuredItem = measuredItemProvider.getAndMeasure(index)
+                if (measuredItem.mainAxisSizeWithSpacings == 0) {
+                    maxCrossAxis = maxOf(maxCrossAxis, measuredItem.crossAxisSize)
+                    visibleItems.add(measuredItem)
+                    index++
+                } else {
+                    maxCrossAxis = maxOf(maxCrossAxis, measuredItem.crossAxisSize)
+                    boundaryItemAfterEnd = measuredItem
+                    break
+                }
+            }
         }
 
         val preScrollBackScrollDelta = scrollDelta
@@ -333,13 +365,16 @@ internal fun measureLazyList(
 
         // Compose items after last item
         val extraItemsAfter =
-            createItemsAfterList(
-                visibleItems = visibleItems,
-                measuredItemProvider = measuredItemProvider,
-                itemsCount = itemsCount,
-                beyondBoundsItemCount = beyondBoundsItemCount,
-                pinnedItems = pinnedItems,
-            )
+            listOfNotNull(boundaryItemAfterEnd) +
+                createItemsAfterList(
+                    visibleItems = visibleItems,
+                    measuredItemProvider = measuredItemProvider,
+                    itemsCount = itemsCount,
+                    beyondBoundsItemCount = beyondBoundsItemCount,
+                    pinnedItems = pinnedItems,
+                    firstUnmeasuredIndex = boundaryItemAfterEnd?.index?.plus(1)
+                        ?: visibleItems.last().index + 1,
+                )
 
         // Update maxCrossAxis with extra items
         extraItemsAfter.fastForEach { maxCrossAxis = maxOf(maxCrossAxis, it.crossAxisSize) }
@@ -491,14 +526,15 @@ private fun createItemsAfterList(
     itemsCount: Int,
     beyondBoundsItemCount: Int,
     pinnedItems: IntList,
+    firstUnmeasuredIndex: Int,
 ): List<LazyListMeasuredItem> {
     var list: MutableList<LazyListMeasuredItem>? = null
 
-    var end = visibleItems.last().index
+    var end = firstUnmeasuredIndex - 1
 
     end = minOf(end + beyondBoundsItemCount, itemsCount - 1)
 
-    for (i in visibleItems.last().index + 1..end) {
+    for (i in firstUnmeasuredIndex..end) {
         if (list == null) list = mutableListOf()
         list.add(measuredItemProvider.getAndMeasure(i))
     }
@@ -518,6 +554,9 @@ private fun createItemsAfterList(
 
     return list ?: emptyList()
 }
+
+private val LazyListMeasuredItem.hasItemAnimations: Boolean
+    get() = placeables.fastAny { it.parentData is LazyLayoutAnimationSpecsNode }
 
 private fun createItemsBeforeList(
     currentFirstItemIndex: Int,
