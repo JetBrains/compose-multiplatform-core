@@ -18,6 +18,7 @@
 
 package androidx.compose.ui.interaction
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -291,11 +292,18 @@ class TextFieldTransformationTest {
             usingNativeTextInput: Boolean,
             textFieldType: BasicTextFieldType
         ) -> Unit
-    ) = runTextFieldTest(
-        newContextMenuEnabled = false, // Context menu is not goal of this test
-        usingNativeTextInput = usingNativeTextInput,
-    ) { _, usingNativeTextInput, textFieldType ->
-        testBlock(usingNativeTextInput, textFieldType)
+    ) {
+        debugCMP11212 = true
+        try {
+            runTextFieldTest(
+                newContextMenuEnabled = false, // Context menu is not goal of this test
+                usingNativeTextInput = usingNativeTextInput,
+            ) { _, usingNativeTextInput, textFieldType ->
+                testBlock(usingNativeTextInput, textFieldType)
+            }
+        } finally {
+            debugCMP11212 = false
+        }
     }
 
     private fun UIKitInstrumentedTest.setTransformedTextFieldContent(

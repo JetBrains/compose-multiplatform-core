@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.scene
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalProvider
@@ -181,7 +182,7 @@ internal class ComposeContainer(
         val appearanceTransitionInProgress = isAppearanceTransitionInProgress == true
         val result = viewHasInvalidations || mediatorHasInvalidations || layersHaveInvalidations ||
             focusedViewsHaveTasks || appearanceTransitionInProgress
-        println("BUGDBG:CMP-11212 ComposeContainer result=$result view=$viewHasInvalidations mediator=$mediatorHasInvalidations layers=$layersHaveInvalidations focusedViews=$focusedViewsHaveTasks appearance=$appearanceTransitionInProgress")
+        if (debugCMP11212) println("BUGDBG:CMP-11212 ComposeContainer result=$result view=$viewHasInvalidations mediator=$mediatorHasInvalidations layers=$layersHaveInvalidations focusedViews=$focusedViewsHaveTasks appearance=$appearanceTransitionInProgress")
         return result
     }
 

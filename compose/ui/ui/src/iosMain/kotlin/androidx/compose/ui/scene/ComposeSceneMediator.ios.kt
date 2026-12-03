@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.scene
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalContext
@@ -498,7 +499,7 @@ internal class ComposeSceneMediator(
         val result = sceneHasInvalidations || frameRecomposerHasWork || keyboardManagerHasWork ||
             layoutTransitionAnimating || semanticsOwnerHasInvalidations ||
             textInputServiceHasInvalidations || interopContainerHasUpdates || hasContent
-        println("BUGDBG:CMP-11212 ComposeSceneMediator result=$result scene=$sceneHasInvalidations frameRecomposer=$frameRecomposerHasWork keyboard=$keyboardManagerHasWork layoutTransition=$layoutTransitionAnimating semantics=$semanticsOwnerHasInvalidations textInput=$textInputServiceHasInvalidations interop=$interopContainerHasUpdates content=$hasContent")
+        if (debugCMP11212) println("BUGDBG:CMP-11212 ComposeSceneMediator result=$result scene=$sceneHasInvalidations frameRecomposer=$frameRecomposerHasWork keyboard=$keyboardManagerHasWork layoutTransition=$layoutTransitionAnimating semantics=$semanticsOwnerHasInvalidations textInput=$textInputServiceHasInvalidations interop=$interopContainerHasUpdates content=$hasContent")
         return result
     }
 

@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.input
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -65,7 +66,7 @@ internal abstract class TextInputConnection(
             val hasPendingInputServiceWork = textInputServiceInvalidationsCount > 0
             val textMenuIsTransitioning = isTextMenuTransitioning
             val result = hasPendingInputServiceWork || textMenuIsTransitioning
-            println("BUGDBG:CMP-11212 TextInputConnection result=$result pendingCount=$textInputServiceInvalidationsCount menuTransition=$textMenuIsTransitioning focused=$isFocused")
+            if (debugCMP11212) println("BUGDBG:CMP-11212 TextInputConnection result=$result pendingCount=$textInputServiceInvalidationsCount menuTransition=$textMenuIsTransitioning focused=$isFocused")
             return result
         }
 

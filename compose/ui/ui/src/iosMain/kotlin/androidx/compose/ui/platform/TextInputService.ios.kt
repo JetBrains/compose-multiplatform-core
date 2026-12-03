@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -96,7 +97,7 @@ internal class TextInputService(
             val holdersHaveInvalidations = holders.any { it.connection.hasInvalidations }
             val result = currentConnectionHasInvalidations || selectionConnectionHasInvalidations ||
                 holdersHaveInvalidations
-            println("BUGDBG:CMP-11212 TextInputService result=$result current=$currentConnectionHasInvalidations selection=$selectionConnectionHasInvalidations holders=$holdersHaveInvalidations holdersCount=${holders.size}")
+            if (debugCMP11212) println("BUGDBG:CMP-11212 TextInputService result=$result current=$currentConnectionHasInvalidations selection=$selectionConnectionHasInvalidations holders=$holdersHaveInvalidations holdersCount=${holders.size}")
             return result
         }
 
