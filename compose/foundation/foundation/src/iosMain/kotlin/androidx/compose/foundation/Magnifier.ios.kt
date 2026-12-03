@@ -250,10 +250,11 @@ internal class MagnifierNode(
         val sourceCenterInView = view?.window?.takeIf {
             sourceCenterInWindow.isSpecified
         }?.let { window ->
+            val screenScale = window.screen.scale
             view!!.convertPoint(
                 CGPointMake(
-                    sourceCenterInWindow.x.toDouble() / density.density,
-                    sourceCenterInWindow.y.toDouble() / density.density
+                    sourceCenterInWindow.x / screenScale,
+                    sourceCenterInWindow.y / screenScale
                 ),
                 fromCoordinateSpace = window.coordinateSpace()
             ).useContents {

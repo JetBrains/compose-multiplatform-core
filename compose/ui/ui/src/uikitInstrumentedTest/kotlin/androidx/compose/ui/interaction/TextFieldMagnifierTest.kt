@@ -20,15 +20,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.TextInputContainer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.findNodeWithTag
@@ -38,10 +44,13 @@ import androidx.compose.ui.test.utils.isLoupeView
 import androidx.compose.ui.test.utils.up
 import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.uikit.LocalTextInputContainer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
 
 class TextFieldMagnifierTest {
 
@@ -162,6 +171,52 @@ class TextFieldMagnifierTest {
         }
 
         touch.up()
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun testMagnifierPositionWithCustomDensity() = runUIKitInstrumentedTest(
+        params = nonNativeParams
+    ) { factory ->
+        val focusRequester = FocusRequester()
+        var densityOverride by mutableStateOf<Density?>(null)
+
+        setContent {
+            // Keep the field's horizontal bounds fixed when its local density changes.
+            Column(Modifier.padding(start = 100.dp, end = 100.dp)) {
+                Box(Modifier.height(200.dp))
+                CompositionLocalProvider(
+                    LocalDensity provides (densityOverride ?: LocalDensity.current)
+                ) {
+                    factory(focusRequester)
+                }
+            }
+        }
+
+        focusRequester.requestFocus()
+        val (defaultX, customX) = listOf(null, Density(1.4f)).map { density ->
+            densityOverride = density
+            waitForIdle()
+
+            val touch = findNodeWithTag("textField").touchDown()
+            val centerX = try {
+                waitUntil("Selection loupe should appear after long press") {
+                    findFirstDescendant { it.isLoupeView } != null
+                }
+
+                val loupe = checkNotNull(findFirstDescendant { it.isLoupeView })
+                checkNotNull(loupe.superview)
+                    .convertPoint(loupe.center, toView = viewController.view)
+                    .useContents { x }
+            } finally {
+                touch.up()
+            }
+
+            waitUntil { findFirstDescendant { it.isLoupeView } == null }
+            centerX
+        }
+
+        assertEquals(defaultX, customX, absoluteTolerance = 2.0)
     }
 
     private val textValue = "TEXT"
