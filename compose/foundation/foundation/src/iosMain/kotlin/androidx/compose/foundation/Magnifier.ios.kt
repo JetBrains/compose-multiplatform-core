@@ -224,12 +224,7 @@ internal class MagnifierNode(
     private fun recreateMagnifier() {
         magnifier?.dismiss()
         val view = view ?: return
-        val density = density ?: return
-        magnifier = platformMagnifierFactory.create(
-            view = view,
-            density = density,
-            color = color
-        )
+        magnifier = platformMagnifierFactory.create(view = view, color = color)
         updateSizeIfNecessary()
     }
 
@@ -245,23 +240,22 @@ internal class MagnifierNode(
                 Offset.Unspecified
             }
 
-        val sourceCenterInView = view?.window?.takeIf {
+        val view = view ?: return
+        val sourceCenterInView = view.window?.takeIf {
             sourceCenterInWindow.isSpecified
         }?.let { window ->
             val screenScale = window.screen.scale
-            view!!.convertPoint(
+            val point = view.convertPoint(
                 CGPointMake(
                     sourceCenterInWindow.x / screenScale,
                     sourceCenterInWindow.y / screenScale
                 ),
                 fromCoordinateSpace = window.coordinateSpace()
-            ).useContents {
-                // HACK: Applying additional offset to adjust magnifier location
-                // when platform layers are disabled.
-                val additionalViewOffsetInWindow = view!!.layer.affineTransform().useContents {
-                    Offset(tx.toFloat(), ty.toFloat()) * density.density
-                }
-                Offset(x.toFloat(), y.toFloat()) * density.density + additionalViewOffsetInWindow
+            )
+            // HACK: Applying additional offset to adjust magnifier location
+            // when platform layers are disabled.
+            view.layer.affineTransform().useContents {
+                point.useContents { CGPointMake(x + tx, y + ty) }
             }
         }
 

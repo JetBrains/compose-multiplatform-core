@@ -17,18 +17,15 @@
 package androidx.compose.foundation
 
 import androidx.compose.runtime.Stable
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.uikit.utils.CMPTextLoupeSession
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.getAndUpdate
 import kotlinx.atomicfu.updateAndGet
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.readValue
-import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGPoint
 import platform.CoreGraphics.CGRectZero
 import platform.CoreGraphics.CGSize
 import platform.CoreGraphics.CGSizeMake
@@ -40,7 +37,6 @@ internal interface PlatformMagnifierFactory {
 
     fun create(
         view: UIView,
-        density: Density,
         color: Color
     ): PlatformMagnifier
 
@@ -70,7 +66,7 @@ internal interface PlatformMagnifier {
      * Sets the properties on a Magnifier instance that can be updated without recreating the
      * magnifier.
      */
-    fun update(sourceCenter: Offset)
+    fun update(sourceCenter: CValue<CGPoint>)
 
     fun dismiss()
 }
@@ -80,7 +76,6 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
 
     override fun create(
         view: UIView,
-        density: Density,
         color: Color
     ): PlatformMagnifier {
 
@@ -94,7 +89,6 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
         }
 
         return PlatformMagnifierImpl(
-            density = density.density,
             loupeSessionFactory = {
                 val lastTint = view.tintColor
 
@@ -105,7 +99,7 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
 
                 checkNotNull(
                     CMPTextLoupeSession.beginLoupeSessionAtPoint(
-                        point = CGPointMake(it.x.toDouble(), it.y.toDouble()),
+                        point = it,
                         fromSelectionWidgetView = null,
                         inView = view
                     )
@@ -119,8 +113,7 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
     }
 
     class PlatformMagnifierImpl(
-        val density: Float,
-        val loupeSessionFactory: (Offset) -> CMPTextLoupeSession
+        val loupeSessionFactory: (CValue<CGPoint>) -> CMPTextLoupeSession
     ) : PlatformMagnifier {
 
         override val size: CValue<CGSize> = CGSizeMake(115.0, 80.0)
@@ -131,23 +124,12 @@ internal object PlatformMagnifierFactoryIos17Impl : PlatformMagnifierFactory {
             // is not required. loupe redraws automatically
         }
 
-        override fun update(sourceCenter: Offset) {
-
-            if (sourceCenter.isUnspecified)
-                return
-
-            val sourceCenterDp = sourceCenter / density
-
+        override fun update(sourceCenter: CValue<CGPoint>) {
             val session = loupeSession.value
-                ?: loupeSession.updateAndGet { it ?: loupeSessionFactory(sourceCenterDp) }
-
-            val sourceCenterPoint = CGPointMake(
-                sourceCenterDp.x.toDouble(),
-                sourceCenterDp.y.toDouble()
-            )
+                ?: loupeSession.updateAndGet { it ?: loupeSessionFactory(sourceCenter) }
 
             session?.moveToPoint(
-                point = sourceCenterPoint,
+                point = sourceCenter,
                 withCaretRect = CGRectZero.readValue(),
                 trackingCaret = false
             )
