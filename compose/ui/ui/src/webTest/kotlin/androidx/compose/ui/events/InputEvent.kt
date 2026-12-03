@@ -18,6 +18,7 @@ package androidx.compose.ui.events
 
 import androidx.compose.ui.platform.InputEventExt
 import androidx.compose.ui.platform.StaticRange
+import kotlin.js.unsafeCast
 import org.w3c.dom.events.UIEvent
 
 private external interface InputEventInit {
@@ -71,6 +72,23 @@ internal fun beforeInputWithTargetRange(
     return evt
 }
 
+internal fun beforeInputWithDataTransfer(
+    inputType: String,
+    data: String?,
+    startOffset: Int,
+    endOffset: Int,
+    dataTransferText: String
+): UIEvent {
+    val evt = beforeInputWithTargetRange(inputType, data, startOffset, endOffset)
+    evt.unsafeCast<InputEventExt>().firstRange = createStaticRange(startOffset, endOffset)
+    setDataTransfer(evt, dataTransferText)
+    return evt
+}
+
 private fun setTargetRange(event: UIEvent, startOffset: Int, endOffset: Int) {
     js("event.getTargetRanges = function() { return [{ startOffset: startOffset, endOffset: endOffset, collapsed: startOffset === endOffset }]; }")
+}
+
+private fun setDataTransfer(event: UIEvent, text: String) {
+    js("Object.defineProperty(event, 'dataTransfer', { value: { getData: function(type) { return type === 'text/plain' ? text : ''; } } })")
 }
