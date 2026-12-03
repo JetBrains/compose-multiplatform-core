@@ -174,10 +174,15 @@ internal class ComposeContainer(
     }
 
     fun hasInvalidations(): Boolean {
-        return view.hasInvalidations || mediator?.hasInvalidations == true ||
-            layersHolder?.layersViewController?.hasInvalidations == true ||
-            focusedViewsList.hasScheduledTasks ||
-            isAppearanceTransitionInProgress == true
+        val viewHasInvalidations = view.hasInvalidations
+        val mediatorHasInvalidations = mediator?.hasInvalidations == true
+        val layersHaveInvalidations = layersHolder?.layersViewController?.hasInvalidations == true
+        val focusedViewsHaveTasks = focusedViewsList.hasScheduledTasks
+        val appearanceTransitionInProgress = isAppearanceTransitionInProgress == true
+        val result = viewHasInvalidations || mediatorHasInvalidations || layersHaveInvalidations ||
+            focusedViewsHaveTasks || appearanceTransitionInProgress
+        println("BUGDBG:CMP-11212 ComposeContainer result=$result view=$viewHasInvalidations mediator=$mediatorHasInvalidations layers=$layersHaveInvalidations focusedViews=$focusedViewsHaveTasks appearance=$appearanceTransitionInProgress")
+        return result
     }
 
     private fun onLayoutSubviews(frameChoreographer: FrameChoreographer) {

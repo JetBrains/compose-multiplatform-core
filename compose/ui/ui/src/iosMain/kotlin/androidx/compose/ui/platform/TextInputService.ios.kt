@@ -90,9 +90,15 @@ internal class TextInputService(
             ?: selectionContainerConnection
 
     val hasInvalidations: Boolean
-        get() = currentInputConnection?.hasInvalidations == true ||
-            selectionContainerConnection?.hasInvalidations == true ||
-            holders.any { it.connection.hasInvalidations }
+        get() {
+            val currentConnectionHasInvalidations = currentInputConnection?.hasInvalidations == true
+            val selectionConnectionHasInvalidations = selectionContainerConnection?.hasInvalidations == true
+            val holdersHaveInvalidations = holders.any { it.connection.hasInvalidations }
+            val result = currentConnectionHasInvalidations || selectionConnectionHasInvalidations ||
+                holdersHaveInvalidations
+            println("BUGDBG:CMP-11212 TextInputService result=$result current=$currentConnectionHasInvalidations selection=$selectionConnectionHasInvalidations holders=$holdersHaveInvalidations holdersCount=${holders.size}")
+            return result
+        }
 
     private val holders = mutableSetOf<TextInputHolder>()
 

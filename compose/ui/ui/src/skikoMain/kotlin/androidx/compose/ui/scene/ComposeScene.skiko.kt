@@ -307,8 +307,11 @@ sealed interface ComposeScene : AutoCloseable {
  * Can be called from any thread.
  */
 @InternalComposeUiApi
-fun ComposeScene.hasInvalidations(): Boolean =
-    hasPendingMeasureOrLayout || hasPendingDraw
+fun ComposeScene.hasInvalidations(): Boolean {
+    val result = hasPendingMeasureOrLayout || hasPendingDraw
+    println("BUGDBG:CMP-11212 ComposeScene result=$result measure=$hasPendingMeasureOrLayout draw=$hasPendingDraw")
+    return result
+}
 
 /**
  * Returns the current content size (in pixels) in infinity constraints.

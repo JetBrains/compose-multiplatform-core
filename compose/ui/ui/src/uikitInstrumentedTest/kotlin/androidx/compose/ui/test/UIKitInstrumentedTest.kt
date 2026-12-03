@@ -569,7 +569,11 @@ internal class UIKitInstrumentedTest(
             val containerInvalidations =
                 hostingViewController?.hasInvalidations() ?: hostingView?.hasInvalidations()
                 ?: false
-            return !hadSnapshotChanges && !isApplyObserverNotificationPending && !containerInvalidations
+            val result = !hadSnapshotChanges && !isApplyObserverNotificationPending && !containerInvalidations
+            if (!result) {
+                println("BUGDBG:CMP-11212 UIKitInstrumentedTest result=$result snapshot=$hadSnapshotChanges applyObserver=$isApplyObserverNotificationPending container=$containerInvalidations")
+            }
+            return result
         }
 
     fun waitForIdle(timeoutMillis: Long = 5_000) {

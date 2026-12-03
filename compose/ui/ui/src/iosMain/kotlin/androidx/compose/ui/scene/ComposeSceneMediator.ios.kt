@@ -487,14 +487,19 @@ internal class ComposeSceneMediator(
     }
 
     val hasInvalidations: Boolean get() {
-        return scene.hasInvalidations() ||
-            frameChoreographer.frameRecomposer.hasPendingWork() ||
-            keyboardManager.hasPendingWork ||
-            isLayoutTransitionAnimating ||
-            semanticsOwnerListener.hasInvalidations ||
-            textInputService.hasInvalidations ||
-            interopContainer.hasPendingUpdates ||
-            setContent != null
+        val sceneHasInvalidations = scene.hasInvalidations()
+        val frameRecomposerHasWork = frameChoreographer.frameRecomposer.hasPendingWork()
+        val keyboardManagerHasWork = keyboardManager.hasPendingWork
+        val layoutTransitionAnimating = isLayoutTransitionAnimating
+        val semanticsOwnerHasInvalidations = semanticsOwnerListener.hasInvalidations
+        val textInputServiceHasInvalidations = textInputService.hasInvalidations
+        val interopContainerHasUpdates = interopContainer.hasPendingUpdates
+        val hasContent = setContent != null
+        val result = sceneHasInvalidations || frameRecomposerHasWork || keyboardManagerHasWork ||
+            layoutTransitionAnimating || semanticsOwnerHasInvalidations ||
+            textInputServiceHasInvalidations || interopContainerHasUpdates || hasContent
+        println("BUGDBG:CMP-11212 ComposeSceneMediator result=$result scene=$sceneHasInvalidations frameRecomposer=$frameRecomposerHasWork keyboard=$keyboardManagerHasWork layoutTransition=$layoutTransitionAnimating semantics=$semanticsOwnerHasInvalidations textInput=$textInputServiceHasInvalidations interop=$interopContainerHasUpdates content=$hasContent")
+        return result
     }
 
     init {

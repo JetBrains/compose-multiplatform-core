@@ -61,7 +61,13 @@ internal abstract class TextInputConnection(
 
     private var textInputServiceInvalidationsCount = 0
     val hasInvalidations: Boolean
-        get() = textInputServiceInvalidationsCount > 0 || isTextMenuTransitioning
+        get() {
+            val hasPendingInputServiceWork = textInputServiceInvalidationsCount > 0
+            val textMenuIsTransitioning = isTextMenuTransitioning
+            val result = hasPendingInputServiceWork || textMenuIsTransitioning
+            println("BUGDBG:CMP-11212 TextInputConnection result=$result pendingCount=$textInputServiceInvalidationsCount menuTransition=$textMenuIsTransitioning focused=$isFocused")
+            return result
+        }
 
     /**
      * Whether the text menu is scheduled to appear, or its appearance or disappearance is animating.
