@@ -403,15 +403,6 @@ internal abstract class TextInputConnection(
     }
 
     override fun setSelectedTextRange(range: TextRange?) {
-        val selection = currentRequest?.state?.selection
-        if (
-            range != null &&
-                selection != null &&
-                range.min == selection.min &&
-                range.max == selection.max
-        ) {
-            return
-        }
         edit(requireUpdateView = false) {
             if (range != null) {
                 setSelection(range.start, range.end)

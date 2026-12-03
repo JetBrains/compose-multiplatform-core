@@ -90,15 +90,7 @@ class TextInputReversedRangeTest {
     }
 
     @Test
-    fun setSelectedTextRangeWithSameBoundsKeepsReversedSelection() = runReversedSelectionTest { state, input ->
-        // uikit returns the same bounds without the selection direction
-        input.setSelectedTextRange(input.selectedTextRange)
-        waitForIdle()
-
-        assertEquals(TextRange(5, 2), state.selection, "Same bounds should keep the reversed selection")
-        assertEquals("abcdefgh", state.text, "Text should not change")
-
-        // a new reversed range keeps its direction so compare the bounds
+    fun setSelectedTextRangeWithDifferentBoundsUpdatesSelection() = runReversedSelectionTest { state, input ->
         input.setSelectedTextRange(input.textRange(TextRange(1, 3)))
         waitForIdle()
 
