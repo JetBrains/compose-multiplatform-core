@@ -16,6 +16,7 @@
 
 package androidx.compose.material3
 
+import androidx.collection.MutableIntList
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -170,7 +171,7 @@ actual fun DropdownMenu(
                 DropdownMenuPositionProvider(
                     contentOffset = offset,
                     density = density,
-                    dropdownMenuAnchorPosition = MenuAnchorPosition.Below,
+                    dropdownMenuAnchorPosition = SkikoDropdownMenuAnchorPosition,
                     horizontalMargin = 0
                 )
             }
@@ -203,6 +204,23 @@ actual fun DropdownMenu(
         }
     }
 }
+
+private val SkikoDropdownMenuAnchorPosition = MenuAnchorPosition.Custom(
+    xCandidates = MenuAnchorPosition.Below.xCandidates,
+    yCandidates = {
+        val candidates = MenuAnchorPosition.Below.yCandidates(this)
+        if (anchorBounds.top <= 0 && anchorBounds.bottom >= windowSize.height) {
+            // Safe-area insets can shift a window-spanning anchor's center into the top half.
+            // Align above its offset bottom edge and let the position provider clamp to the window.
+            MutableIntList(candidates.size).apply {
+                addAll(candidates)
+                this[lastIndex] = anchorBounds.bottom - menuSize.height
+            }
+        } else {
+            candidates
+        }
+    },
+)
 
 @Suppress("ModifierParameter")
 @Deprecated(
