@@ -266,10 +266,11 @@ internal abstract class TextInputConnection(
             return false
         }
         if (!_tempImeActionIsCalledWithHardwareReturnKey) {
-            if (imeAction == ImeAction.Default) {
-                imeActionHandler(ImeAction.Done)
-            } else {
-                imeActionHandler(imeAction)
+            val performedImeAction =
+                if (imeAction == ImeAction.Default) ImeAction.Done else imeAction
+            imeActionHandler(performedImeAction)
+            if (shouldReleaseFocusAfterImeAction(performedImeAction)) {
+                focusManager()?.releaseFocus()
             }
         }
         if (_tempHardwareReturnKeyPressed) {
@@ -277,6 +278,15 @@ internal abstract class TextInputConnection(
         }
         return true
     }
+
+    private fun shouldReleaseFocusAfterImeAction(imeAction: ImeAction): Boolean =
+        when (imeAction) {
+            ImeAction.Go,
+            ImeAction.Search,
+            ImeAction.Send,
+            ImeAction.Done -> true
+            else -> false
+        }
 
     /**
      * Returns true if there is a focused view in the window hierarchy that is an external text

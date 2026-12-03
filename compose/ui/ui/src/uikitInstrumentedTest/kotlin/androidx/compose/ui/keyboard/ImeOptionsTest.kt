@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.keyboard
 
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.TextField
 import androidx.compose.runtime.LaunchedEffect
@@ -26,12 +27,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.findAllUITextInputViews
+import androidx.compose.ui.test.findFocusedUITextInput
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.text.input.ImeAction
@@ -507,6 +510,34 @@ internal class ImeOptionsTest {
             )
         )
         assertEquals(UITextSpellCheckingType.UITextSpellCheckingTypeYes, input.spellCheckingType)
+    }
+
+    @Test
+    fun testImeActionClearsFocus() = runUIKitInstrumentedTest {
+        val focusRequester = FocusRequester()
+        var isFocused = false
+
+        setContent {
+            BasicTextField(
+                modifier = Modifier
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { isFocused = it.isFocused },
+                value = "",
+                onValueChange = {},
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go)
+            )
+            LaunchedEffect(Unit) {
+                focusRequester.requestFocus()
+            }
+        }
+
+        waitUntil("Text field should be focused before the IME action") { isFocused }
+        val input = assertNotNull(findFirstUITextInput() as? UITextInputProtocol)
+        input.insertText("\n")
+        waitUntil("IME action should clear text field focus") {
+            !isFocused && findFocusedUITextInput() == null
+        }
     }
 
     private fun UIKitInstrumentedTest.setContentAndFindInputView(
