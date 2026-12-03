@@ -50,6 +50,7 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.NavigationEventTransitionState.InProgress
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -103,13 +104,19 @@ internal abstract class PopupSwipeBackTest(
             }
         }
 
+        // Both inputs attach at the window's direct subview, above the hosting view.
+        // Capture the root input before the popup installs its own recognizers there.
         var gestureView = viewController.view
         while (gestureView.superview != gestureView.window) {
             gestureView = checkNotNull(gestureView.superview)
         }
         val rootRecognizers = gestureView.gestureRecognizers.orEmpty()
             .filterIsInstance<BackGestureRecognizer>()
-        assertEquals(2, rootRecognizers.size)
+        assertEquals(
+            expected = 2,
+            actual = rootRecognizers.size,
+            message = "Expected the root input's two edge recognizers before showing the popup"
+        )
         showPopup = true
         waitForIdle()
 
@@ -120,25 +127,34 @@ internal abstract class PopupSwipeBackTest(
         val start = if (isLtr) screenBounds.leftCenter() else {
             screenBounds.rightCenter().offsetBy(dx = (-1).dp)
         }
-        val step = if (isLtr) 16.dp else (-16).dp
+        val step = if (isLtr) 4.dp else (-4).dp
         val swipe = touchDown(start, fromEdge = true)
         try {
-            swipe.moveToLocationOnWindow(start.offsetBy(dx = step))
-            waitUntil("back swipe should start from the popup input") {
-                transitionState is InProgress
+            var position = start
+            for (move in 1..20) {
+                position = position.offsetBy(dx = step)
+                swipe.moveToLocationOnWindow(position)
+                waitForIdle()
+                if (transitionState is InProgress) break
             }
-            val initialEvent = assertIs<InProgress>(transitionState).latestEvent
+            val initialEvent = assertIs<InProgress>(
+                transitionState,
+                "Back swipe should start from the popup input within 80dp of travel"
+            ).latestEvent
+            assertEquals(0f, initialEvent.progress, "Back swipe should start at zero progress")
 
-            swipe.moveToLocationOnWindow(start.offsetBy(dx = step * 2))
+            swipe.moveToLocationOnWindow(position.offsetBy(dx = step))
             waitUntil("back swipe should report the next touch position") {
                 (transitionState as? InProgress)?.latestEvent?.let {
                     it.touchX != initialEvent.touchX
                 } == true
             }
 
+            val latestEvent = assertIs<InProgress>(transitionState).latestEvent
+            val widthPx = with(density) { screenSize.width.toPx() }
             assertEquals(
-                expected = 16f / screenSize.width.value,
-                actual = assertIs<InProgress>(transitionState).latestEvent.progress,
+                expected = abs(latestEvent.touchX - initialEvent.touchX) / widthPx,
+                actual = latestEvent.progress,
                 absoluteTolerance = 0.001f,
                 message = "Back progress should depend on finger travel, not the popup position"
             )
