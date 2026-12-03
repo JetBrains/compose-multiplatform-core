@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CMPInteropHostView : UIView
 
 @property(nonatomic, assign) UIEdgeInsets safeAreaInsetsOverride;
+@property(nonatomic, assign) UIEdgeInsets alignmentRectInsetsOverride;
 
 - (UIEdgeInsets)superSafeAreaInsets;
 

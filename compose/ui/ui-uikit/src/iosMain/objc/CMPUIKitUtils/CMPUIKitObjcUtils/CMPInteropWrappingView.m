@@ -38,6 +38,10 @@
     return self.safeAreaInsetsOverride;
 }
 
+- (UIEdgeInsets)alignmentRectInsets {
+    return self.alignmentRectInsetsOverride;
+}
+
 - (UIEdgeInsets)superSafeAreaInsets {
     return [super safeAreaInsets];
 }
