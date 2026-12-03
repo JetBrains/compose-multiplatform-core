@@ -78,9 +78,16 @@ internal class AwtClipboardManager : ClipboardManager {
 
 internal class AwtPlatformClipboard internal constructor() : Clipboard {
     override suspend fun getClipEntry(): ClipEntry? {
-        val transferable = systemClipboard?.getContents(null) ?: return null
+        val transferable = try {
+            systemClipboard?.getContents(null)
+        } catch (_: IllegalStateException) {
+            null
+        }
+        if (transferable == null) return null
+
         val flavors = transferable.transferDataFlavors
         if (flavors?.size == 0) return null
+
         return ClipEntry(transferable)
     }
 
