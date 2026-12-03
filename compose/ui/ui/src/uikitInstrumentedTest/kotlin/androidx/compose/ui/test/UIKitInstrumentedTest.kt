@@ -578,6 +578,7 @@ internal class UIKitInstrumentedTest(
         }
 
     fun waitForIdle(timeoutMillis: Long = 5_000) {
+        val startedAt = TimeSource.Monotonic.markNow()
         waitUntil(
             conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
             timeoutMillis = timeoutMillis
@@ -586,7 +587,11 @@ internal class UIKitInstrumentedTest(
             // Apply pending UIKit layout, e.g., after interop view frame changes. It may update
             // Compose state (insets, sizes) and schedule more work.
             appDelegate.window?.layoutIfNeeded()
-            isIdle
+            val sceneIsIdle = isIdle
+            if (!sceneIsIdle && startedAt.elapsedNow() > 2.seconds) {
+                debugCMP11212 = true
+            }
+            sceneIsIdle
         }
     }
 

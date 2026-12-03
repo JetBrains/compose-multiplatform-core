@@ -293,7 +293,7 @@ class TextFieldTransformationTest {
             textFieldType: BasicTextFieldType
         ) -> Unit
     ) {
-        debugCMP11212 = true
+        debugCMP11212 = false
         try {
             runTextFieldTest(
                 newContextMenuEnabled = false, // Context menu is not goal of this test
