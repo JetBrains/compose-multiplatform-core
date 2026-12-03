@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.window
 
+import androidx.compose.ui.debugCMP11212
 import androidx.collection.IntIntPair
 import androidx.compose.ui.uikit.utils.CMPDrawable
 import androidx.compose.ui.uikit.utils.CMPMetalLayer
@@ -102,7 +103,13 @@ internal class SurfaceMetalRedrawer(
     override var isForcedToPresentWithTransactionEveryFrame: Boolean = false
 
     override val hasInvalidations: Boolean
-        get() = latestPresentedFrame < latestFrame
+        get() {
+            val result = latestPresentedFrame < latestFrame
+            if (debugCMP11212) {
+                println("BUGDBG:CMP-11212 SurfaceMetalRedrawer result=$result latestFrame=$latestFrame latestPresentedFrame=$latestPresentedFrame")
+            }
+            return result
+        }
 
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal

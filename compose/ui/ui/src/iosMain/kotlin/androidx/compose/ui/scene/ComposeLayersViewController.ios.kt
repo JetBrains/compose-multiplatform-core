@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.scene
 
+import androidx.compose.ui.debugCMP11212
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.SkiaCanvasHolder
 import androidx.compose.ui.platform.WindowContext
@@ -178,9 +179,17 @@ internal class ComposeLayersViewController(
     }
 
     val hasInvalidations: Boolean
-        get() =
-            composeContainerView.hasInvalidations || needsLayerStackDraw ||
-                this.layers.any { it.hasInvalidations }
+        get() {
+            val containerViewHasInvalidations = composeContainerView.hasInvalidations
+            val layerStackNeedsDraw = needsLayerStackDraw
+            val layersHaveInvalidations = this.layers.any { it.hasInvalidations }
+            val result = containerViewHasInvalidations || layerStackNeedsDraw ||
+                layersHaveInvalidations
+            if (debugCMP11212) {
+                println("BUGDBG:CMP-11212 ComposeLayersViewController result=$result container=$containerViewHasInvalidations layerStackDraw=$layerStackNeedsDraw layers=$layersHaveInvalidations layersCount=${layers.size}")
+            }
+            return result
+        }
 
     private val layers = mutableListOf<IosComposeSceneLayer>()
 
