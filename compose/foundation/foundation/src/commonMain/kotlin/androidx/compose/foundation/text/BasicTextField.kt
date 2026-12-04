@@ -326,9 +326,6 @@ internal fun BasicTextField(
     val textToolbarHandler =
         remember(coroutineScope, currentTextToolbar) {
             object : TextToolbarHandler {
-                override val toolbarStatus: TextToolbarStatus
-                    get() = currentTextToolbar.status
-
                 override suspend fun showTextToolbar(
                     selectionState: TextFieldSelectionState,
                     rect: Rect,

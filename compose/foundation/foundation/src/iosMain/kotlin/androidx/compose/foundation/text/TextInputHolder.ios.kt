@@ -56,6 +56,7 @@ internal var SelectionManager.holder: TextInputContainer.Holder?
     }
 
 private val TextInputHolderAssociationKey: COpaquePointer = nativeHeap.alloc<IntVar>().ptr
+private val TextToolbarHiddenAssociationKey: COpaquePointer = nativeHeap.alloc<IntVar>().ptr
 
 /** Associated object storage, since the common text field states can't declare an iOS-only field. */
 @OptIn(InternalComposeUiApi::class)
@@ -87,6 +88,35 @@ private val Any.textInputHolderState: MutableState<TextInputContainer.Holder?>
 @OptIn(InternalComposeUiApi::class)
 internal val TextInputContainer.Holder?.isNativeTextInput: Boolean
     get() = this?.usingNativeTextInput() == true
+
+/**
+ * Indicates that UIKit dismissed this text field's toolbar without Compose requesting it.
+ *
+ * Stored as an associated object because `TransformedTextFieldState` is common code.
+ */
+internal var TransformedTextFieldState.textToolbarHidden: Boolean
+    get() = textToolbarHiddenState.value
+    set(value) {
+        textToolbarHiddenState.value = value
+    }
+
+@Suppress("UNCHECKED_CAST")
+private val Any.textToolbarHiddenState: MutableState<Boolean>
+    get() {
+        val existingState =
+            objc_getAssociatedObject(this, TextToolbarHiddenAssociationKey)
+                as? MutableState<Boolean>
+
+        return existingState
+            ?: mutableStateOf(false).also { state ->
+                objc_setAssociatedObject(
+                    this,
+                    TextToolbarHiddenAssociationKey,
+                    state,
+                    OBJC_ASSOCIATION_RETAIN
+                )
+            }
+    }
 
 internal val TextSelectionColors.nativeTintColor: Color?
     get() = handleColor.takeIf { it != DefaultTextSelectionColors.handleColor }

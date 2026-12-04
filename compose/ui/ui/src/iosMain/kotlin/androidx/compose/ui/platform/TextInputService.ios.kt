@@ -171,7 +171,14 @@ internal class TextInputService(
     val textToolbar: TextToolbar by lazy(LazyThreadSafetyMode.NONE) {
         object : TextToolbar {
             override val status: TextToolbarStatus
-                get() = textToolbarStatus
+                get() = if (toolbarConnection === selectionContainerConnection) {
+                    // A SelectionContainer menu is not owned by a text field. Keep its direct
+                    // UIKit status so text fields observing the shared toolbar do not treat this
+                    // menu as their own.
+                    toolbarConnection?.toolbarStatus ?: TextToolbarStatus.Hidden
+                } else {
+                    textToolbarStatus
+                }
 
             override fun showMenu(
                 rect: Rect,
@@ -198,8 +205,10 @@ internal class TextInputService(
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
                 )
-                textToolbarStatus = toolbarConnection?.toolbarStatus
-                    ?: TextToolbarStatus.Hidden
+                if (toolbarConnection !== selectionContainerConnection) {
+                    textToolbarStatus = toolbarConnection?.toolbarStatus
+                        ?: TextToolbarStatus.Hidden
+                }
             }
 
             override fun hide() {
