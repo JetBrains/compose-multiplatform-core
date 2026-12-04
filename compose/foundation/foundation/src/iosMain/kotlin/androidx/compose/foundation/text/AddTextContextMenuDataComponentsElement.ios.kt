@@ -19,7 +19,7 @@ package androidx.compose.foundation.text
 import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuComponent
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
-import androidx.compose.foundation.text.contextmenu.modifier.AddTextContextMenuDataComponentsNode
+import androidx.compose.foundation.text.contextmenu.modifier.AddTextContextMenuDataComponentsNode as TraversableTextContextMenuNode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatingNode
@@ -27,11 +27,11 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 
 internal fun Modifier.addTextContextMenuComponents(
-    builder: TextContextMenuBuilderScope.() -> Unit,
+    builder: TextContextMenuBuilderScope.(CompositionLocalConsumerModifierNode) -> Unit,
 ): Modifier = this then AddTextContextMenuDataComponentsElement(builder)
 
 private class AddTextContextMenuDataComponentsElement(
-    private val builder: TextContextMenuBuilderScope.() -> Unit,
+    private val builder: TextContextMenuBuilderScope.(CompositionLocalConsumerModifierNode) -> Unit,
 ) : ModifierNodeElement<androidx.compose.foundation.text.AddTextContextMenuDataComponentsNode>() {
     override fun create(): androidx.compose.foundation.text.AddTextContextMenuDataComponentsNode =
         androidx.compose.foundation.text.AddTextContextMenuDataComponentsNode(builder)
@@ -58,9 +58,9 @@ private class AddTextContextMenuDataComponentsElement(
 }
 
 private class AddTextContextMenuDataComponentsNode(
-    var builder: TextContextMenuBuilderScope.() -> Unit,
+    var builder: TextContextMenuBuilderScope.(CompositionLocalConsumerModifierNode) -> Unit,
 ) : DelegatingNode(), CompositionLocalConsumerModifierNode {
     init {
-        delegate(AddTextContextMenuDataComponentsNode { builder() })
+        delegate(TraversableTextContextMenuNode { builder(this@AddTextContextMenuDataComponentsNode) })
     }
 }

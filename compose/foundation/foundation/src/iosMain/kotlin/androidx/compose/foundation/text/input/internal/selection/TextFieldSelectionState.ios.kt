@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.input.internal.selection.TextToolbarStat
 import androidx.compose.foundation.text.input.internal.selection.TextToolbarState.None
 import androidx.compose.foundation.text.input.internal.selection.TextToolbarState.Selection
 import androidx.compose.foundation.text.isNativeTextInput
+import androidx.compose.foundation.text.pasteFromEditMenu
 import androidx.compose.foundation.text.selection.MouseSelectionObserver
 import androidx.compose.foundation.text.selection.SelectionAdjustment
 import androidx.compose.foundation.text.selection.awaitSelectionGestures
@@ -55,7 +56,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -390,7 +393,7 @@ internal actual class ClipboardPasteState actual constructor(private val clipboa
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
     coroutineScope: CoroutineScope
-): Modifier = addTextContextMenuComponents {
+): Modifier = addTextContextMenuComponents { node ->
     fun TextContextMenuBuilderScope.textFieldItem(
         key: Any,
         enabled: Boolean,
@@ -415,7 +418,10 @@ internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
         separator()
         textFieldItem(TextContextMenuKeys.CutKey, enabled = canShowCutMenuItem()) { cut() }
         textFieldItem(TextContextMenuKeys.CopyKey, enabled = canShowCopyMenuItem()) { copy(cancelSelection = false) }
-        textFieldItem(TextContextMenuKeys.PasteKey, enabled = canShowPasteMenuItem()) { paste() }
+        val clipboard = node.currentValueOf(LocalClipboard)
+        textFieldItem(TextContextMenuKeys.PasteKey, enabled = canShowPasteMenuItem()) {
+            pasteFromEditMenu(clipboard)
+        }
         textFieldItem(TextContextMenuKeys.SelectAllKey, enabled = canShowSelectAllMenuItem()) { selectAll() }
         separator()
     }

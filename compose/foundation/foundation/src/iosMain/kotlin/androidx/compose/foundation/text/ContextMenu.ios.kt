@@ -19,6 +19,7 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItemWithComposableLeadingIcon
@@ -32,6 +33,7 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState
+import androidx.compose.foundation.text.input.internal.selection.TextToolbarState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionContainerInputElement
 import androidx.compose.foundation.text.selection.SelectionManager
@@ -55,9 +57,12 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.NativeTextInputContextMenuCustomAction
 import androidx.compose.ui.platform.TextInputContainer
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.coroutines.resume
@@ -137,9 +142,12 @@ internal actual fun ContextMenuArea(
         LaunchedEffect(selectionState) { selectionState.updateClipboardEntry() }
         // this should be the same scope as at the root of BasicTextField
         val scope = rememberCoroutineScope()
+        val clipboard = LocalClipboard.current
         LegacyNativeEditMenuArea(
             holder = holder,
-            items = remember(selectionState, scope) { { selectionState.editMenuItems(scope) } },
+            items = remember(selectionState, scope, clipboard) {
+                { selectionState.editMenuItems(scope, clipboard) }
+            },
             content = content
         )
     }
@@ -436,7 +444,10 @@ private fun TextFieldSelectionManager.editMenuItems(scope: CoroutineScope): Cont
  * The context menu items of a [BasicTextField] (with [TextFieldState] argument) for
  * [ComposeFoundationFlags.isNewContextMenuEnabled] being `false`.
  */
-private fun TextFieldSelectionState.editMenuItems(scope: CoroutineScope): ContextMenuItems {
+private fun TextFieldSelectionState.editMenuItems(
+    scope: CoroutineScope,
+    clipboard: Clipboard,
+): ContextMenuItems {
     fun action(isEnabled: Boolean, block: suspend () -> Unit): (() -> Unit)? {
         if (!isEnabled) return null
         return {
@@ -450,7 +461,57 @@ private fun TextFieldSelectionState.editMenuItems(scope: CoroutineScope): Contex
     return ContextMenuItems(
         copy = action(canShowCopyMenuItem()) { copy(cancelSelection = false) },
         cut = action(canShowCutMenuItem()) { cut() },
-        paste = action(canShowPasteMenuItem()) { paste() },
+        paste = action(canShowPasteMenuItem()) { pasteFromEditMenu(clipboard) },
         selectAll = action(canShowSelectAllMenuItem()) { selectAll() }
     )
+}
+
+internal suspend fun TextFieldSelectionState.pasteFromEditMenu(clipboard: Clipboard) {
+    updateTextToolbarState(TextToolbarState.None)
+    if (!isPasteAllowed()) return
+    if (receiveContentConfiguration?.invoke() != null) return paste()
+    // Keep single-line and secure fields on the existing paste path.
+    if (textLayoutState.layoutResult?.layoutInput?.maxLines != Int.MAX_VALUE) return paste()
+
+    val pasted = clipboard.getClipEntry()?.readText() ?: return
+    if (pasted.isEmpty()) return onPasteEvent(AnnotatedString(pasted))
+    val text = textFieldState.untransformedText
+    val selection = text.selection
+    val before = text.getOrNull(selection.min - 1)
+    val after = text.getOrNull(selection.max)
+    val onBlankLine = selection.collapsed &&
+        (before == null || before == '\n') && (after == null || after == '\n')
+
+    val prefix = when {
+        onBlankLine && before == '\n' && pasted.first() != '\n' &&
+            text.getOrNull(selection.min - 2)?.let { it != '\n' } == true -> "\n"
+        before != null && !before.isWhitespace() && !pasted.first().isWhitespace() &&
+            !text.hasUnspacedCharacterAt(selection.min - 1, pasted.first()) &&
+            before !in "-/'\"" && before.category != CharCategory.START_PUNCTUATION &&
+            before.category != CharCategory.INITIAL_QUOTE_PUNCTUATION -> " "
+        else -> ""
+    }
+    val suffix = when {
+        onBlankLine && after == '\n' && pasted.last() != '\n' &&
+            text.getOrNull(selection.max + 1)?.let { it != '\n' } == true -> "\n"
+        after != null && !after.isWhitespace() && !pasted.last().isWhitespace() &&
+            !text.hasUnspacedCharacterAt(selection.max, pasted.last()) &&
+            after !in "-/'\".,;:!?%…" && after.category != CharCategory.END_PUNCTUATION &&
+            after.category != CharCategory.FINAL_QUOTE_PUNCTUATION -> " "
+        else -> ""
+    }
+
+    onPasteEvent(AnnotatedString(prefix + pasted + suffix))
+}
+
+private fun CharSequence.hasUnspacedCharacterAt(index: Int, pastedCharacter: Char): Boolean {
+    val character = this[index]
+    if (character in '\u0E00'..'\u0E7F') return pastedCharacter in '\u0E00'..'\u0E7F'
+    val start = if (character.isLowSurrogate() && getOrNull(index - 1)?.isHighSurrogate() == true) {
+        index - 1
+    } else {
+        index
+    }
+    val end = start + codePointAt(start).charCount()
+    return subSequence(start, end).toString().requiresCharacterLevelCursorPlacement(0)
 }

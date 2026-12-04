@@ -63,6 +63,9 @@ internal open class ComposeTextInputConnection(
     // Fixes a problem where the menu is shown before the textInputView gets its final layout.
     private var showMenuOrUpdatePosition = {}
 
+    var availablePasteAction: (() -> Unit)? = null
+        private set
+
     override val isInteractive: Boolean = true
 
     override val isEditable: Boolean = true
@@ -91,7 +94,7 @@ internal open class ComposeTextInputConnection(
         super.stop()
 
         textInputView.input = inactiveTextEditingDelegate
-        textInputView.updateAvailableSystemActions(null, null, null, null, null)
+        setAvailableEditMenuActions(null, null, null, null, null)
         showMenuOrUpdatePosition = {}
     }
 
@@ -230,6 +233,7 @@ internal open class ComposeTextInputConnection(
         selectAll: (() -> Unit)?,
         customActions: List<NativeTextInputContextMenuCustomAction>?
     ) {
+        availablePasteAction = paste
         textInputView.updateAvailableSystemActions(
             copyBlock = copy,
             cut = cut,

@@ -186,10 +186,13 @@ internal class TextInputService(
                     // SelectionContainer.
                     startSelectionContainerConnection()
                 }
-                toolbarConnection?.showToolbarMenu(
+                val connection = toolbarConnection ?: return
+                connection.showToolbarMenu(
                     rect = rect,
                     onCopyRequested = onCopyRequested,
-                    onPasteRequested = onPasteRequested,
+                    onPasteRequested = onPasteRequested?.let { fallback ->
+                        { (connection.availablePasteAction ?: fallback)() }
+                    },
                     onCutRequested = onCutRequested,
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
