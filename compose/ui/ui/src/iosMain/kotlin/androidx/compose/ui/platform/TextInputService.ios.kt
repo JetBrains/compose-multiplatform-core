@@ -82,6 +82,8 @@ internal class TextInputService(
 
     private var currentInputConnection: TextInputConnection? by mutableStateOf(null)
 
+    private var textToolbarStatus by mutableStateOf(TextToolbarStatus.Hidden)
+
     private var selectionContainerConnection: SelectionContainerConnection? = null
 
     private val toolbarConnection: ComposeTextInputConnection?
@@ -145,6 +147,7 @@ internal class TextInputService(
         }
         currentInputConnection?.stop()
         currentInputConnection = null
+        textToolbarStatus = TextToolbarStatus.Hidden
         listener.onInputDidStop()
     }
     private fun stopSelectionContainerConnection() {
@@ -152,6 +155,7 @@ internal class TextInputService(
         selectionContainerConnection?.rootView?.removeFromSuperview()
         selectionContainerConnection?.dispose()
         selectionContainerConnection = null
+        textToolbarStatus = TextToolbarStatus.Hidden
     }
     fun showSoftwareKeyboard() {
         currentInputConnection?.showKeyboard()
@@ -167,7 +171,7 @@ internal class TextInputService(
     val textToolbar: TextToolbar by lazy(LazyThreadSafetyMode.NONE) {
         object : TextToolbar {
             override val status: TextToolbarStatus
-                get() = toolbarConnection?.toolbarStatus ?: TextToolbarStatus.Hidden
+                get() = textToolbarStatus
 
             override fun showMenu(
                 rect: Rect,
@@ -194,10 +198,13 @@ internal class TextInputService(
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
                 )
+                textToolbarStatus = toolbarConnection?.toolbarStatus
+                    ?: TextToolbarStatus.Hidden
             }
 
             override fun hide() {
                 toolbarConnection?.hideToolbar()
+                textToolbarStatus = TextToolbarStatus.Hidden
                 stopSelectionContainerConnection()
             }
 
@@ -205,7 +212,8 @@ internal class TextInputService(
                 val connection = SelectionContainerConnection(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
-                    focusManager = focusManager
+                    focusManager = focusManager,
+                    onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
                 ).also {
                     it.rootView.setFrame(view.bounds)
                     view.addSubview(it.rootView)
@@ -258,7 +266,8 @@ internal class TextInputService(
                         coroutineScope = coroutineScope,
                         viewConfiguration = viewConfiguration,
                         focusedViewsList = focusedViewsList,
-                        focusManager = focusManager
+                        focusManager = focusManager,
+                        onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
                     )
                 }
 
@@ -279,7 +288,8 @@ internal class TextInputService(
                 val connection = SelectionContainerConnection(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
-                    focusManager = focusManager
+                    focusManager = focusManager,
+                    onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
                 )
                 view.addSubview(connection.rootView)
                 val holder = TextInputHolder(
@@ -301,6 +311,7 @@ internal class TextInputService(
         stopInput()
 
         holders.toList().forEach { it.remove() }
+        textToolbarStatus = TextToolbarStatus.Hidden
 
         listener = EmptyListener
         updateView = {}

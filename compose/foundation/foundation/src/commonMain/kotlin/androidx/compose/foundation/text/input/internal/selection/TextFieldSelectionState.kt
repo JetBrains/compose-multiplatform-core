@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -157,7 +158,7 @@ internal class TextFieldSelectionState(
     var hapticFeedBack: HapticFeedback? = null
 
     /** A handler to trigger the [TextToolbar] to be shown or hidden */
-    private var textToolbarHandler: TextToolbarHandler? = null
+    private var textToolbarHandler by mutableStateOf<TextToolbarHandler?>(null)
 
     /**
      * A state that maintains whether the user's last interaction with this text field was via
@@ -583,6 +584,7 @@ internal class TextFieldSelectionState(
             coroutineScope {
                 launch { observeTextChanges() }
                 launch { observeTextToolbarVisibility() }
+                launch { observeTextToolbarHidden() }
             }
         } finally {
             showCursorHandle = false
@@ -1261,6 +1263,26 @@ internal class TextFieldSelectionState(
                 showCursorHandle = false
                 // hide the toolbar any time text content changes.
                 updateTextToolbarState(None)
+            }
+    }
+
+    /**
+     * A platform can dismiss the text toolbar without Compose requesting it. Reset the requested
+     * toolbar state only while its content is still visible so temporary Compose-driven hides,
+     * such as dragging a handle or scrolling the content out of view, can restore the toolbar.
+     */
+    private suspend fun observeTextToolbarHidden() {
+        snapshotFlow { textToolbarHandler?.toolbarStatus }
+            .drop(1)
+            .collect { status ->
+                if (
+                    status == TextToolbarStatus.Hidden &&
+                    textToolbarState != None &&
+                    draggingHandle == null &&
+                    derivedVisibleContentBounds != null
+                ) {
+                    updateTextToolbarState(None)
+                }
             }
     }
 
@@ -1956,6 +1978,8 @@ private inline fun logDebug(text: () -> String) {
 
 /** A callback triggered when [TextToolbar] is requested to be shown. */
 internal interface TextToolbarHandler {
+    /** The current platform toolbar status. */
+    val toolbarStatus: TextToolbarStatus
 
     /**
      * @param selectionState - [TextFieldSelectionState] of the text field for which the

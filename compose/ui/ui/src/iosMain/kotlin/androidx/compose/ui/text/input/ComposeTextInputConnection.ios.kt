@@ -53,7 +53,8 @@ internal open class ComposeTextInputConnection(
     coroutineScope: CoroutineScope,
     viewConfiguration: ViewConfiguration,
     focusedViewsList: FocusedViewsList?,
-    focusManager: () -> ComposeSceneFocusManager?
+    focusManager: () -> ComposeSceneFocusManager?,
+    private val onEditMenuHidden: () -> Unit
 ) : TextInputConnection(
     updateView = updateView,
     coroutineScope = coroutineScope,
@@ -78,6 +79,13 @@ internal open class ComposeTextInputConnection(
         }
 
     override val rootView: UIView get() = textInputView
+
+    init {
+        textInputView.onEditMenuHidden = {
+            showMenuOrUpdatePosition = {}
+            onEditMenuHidden()
+        }
+    }
 
     override fun start(request: PlatformTextInputMethodRequest) {
         textInputView.input = this
