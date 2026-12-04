@@ -18,7 +18,6 @@ package androidx.compose.ui.scene
 
 import androidx.compose.ui.awt.toAwtRectangle
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.awt.toAwtColor
 import androidx.compose.ui.scene.skia.SkiaLayerComponent
 import androidx.compose.ui.scene.skia.SwingSkiaLayerComponent
@@ -66,8 +65,9 @@ internal class SwingComposeSceneLayer(
         }
 
         override fun paint(g: Graphics) {
-            scrimColor?.let { scrimColor ->
-                g.color = scrimColor.toAwtColor()
+            val color = scrimColor
+            if (color != null && composeContainer.shouldDrawScrim(this@SwingComposeSceneLayer)) {
+                g.color = color.toAwtColor()
                 g.fillRect(0, 0, width, height)
             }
 
@@ -92,8 +92,6 @@ internal class SwingComposeSceneLayer(
             mediator?.contentComponent?.isFocusable = value
             updateBounds()
         }
-
-    override var scrimColor: Color? = null
 
     init {
         drawBounds = IntRect(

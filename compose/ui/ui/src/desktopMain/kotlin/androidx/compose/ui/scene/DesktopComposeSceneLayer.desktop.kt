@@ -25,6 +25,8 @@ import androidx.compose.ui.awt.AwtEventListener
 import androidx.compose.ui.awt.AwtEventListeners
 import androidx.compose.ui.awt.toAwtRectangle
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.skiko.RecordDrawRectRenderDecorator
@@ -67,6 +69,31 @@ internal abstract class DesktopComposeSceneLayer(
     )
 
     protected abstract val mediator: ComposeSceneMediator?
+
+    override var scrimColor: Color? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            composeContainer.invalidateScrims()
+        }
+
+    val hasVisibleScrim: Boolean
+        get() = scrimColor?.let { it.isSpecified && it.alpha > 0f } == true
+
+    var isDismissing = false
+        private set
+
+    override fun onDialogDismissing() {
+        isDismissing = true
+    }
+
+    override val shouldAnimateScrim: Boolean
+        get() = composeContainer.shouldAnimateScrim(this)
+
+    fun invalidateOverlay() {
+        mediator?.onComposeInvalidation()
+    }
+
     private var drawBoundsRecorder: RecordDrawRectRenderDecorator? = null
 
     /**

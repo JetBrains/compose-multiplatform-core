@@ -29,6 +29,10 @@ internal object SkikoComposeUiFlags {
 
     @Suppress("MutableBareField")
     @JvmField
+    var isSingleDialogScrimEnabled: Boolean = true
+
+    @Suppress("MutableBareField")
+    @JvmField
     var useSnapshotCache: Boolean = true
 }
 
@@ -47,6 +51,13 @@ var ComposeUiFlags.isClearFocusOnMouseDownEnabled by SkikoComposeUiFlags::isClea
  */
 @ExperimentalComposeUiApi
 var ComposeUiFlags.isDialogAnimationEnabled by SkikoComposeUiFlags::isDialogAnimationEnabled
+
+/**
+ * Draws a single scrim below the topmost dimming dialog in each Compose host by default.
+ * Set this temporary flag to false at startup to let each dialog draw its own scrim.
+ */
+@ExperimentalComposeUiApi
+var ComposeUiFlags.isSingleDialogScrimEnabled by SkikoComposeUiFlags::isSingleDialogScrimEnabled
 
 /**
  * Whether [androidx.compose.ui.graphics.layer.GraphicsLayer] record their content into an
