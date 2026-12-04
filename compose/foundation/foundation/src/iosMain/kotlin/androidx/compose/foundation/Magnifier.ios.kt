@@ -210,10 +210,9 @@ internal class MagnifierNode(
                 // LocalUIViewController is not provided for unit tests - do nothing
                 return@observeReads
             }
-            val previousDensity = density
-            val density = currentValueOf(LocalDensity).also { this.density = it }
+            density = currentValueOf(LocalDensity)
 
-            if (magnifier == null || view != previousView || density != previousDensity) {
+            if (magnifier == null || view != previousView) {
                 recreateMagnifier()
             }
 
