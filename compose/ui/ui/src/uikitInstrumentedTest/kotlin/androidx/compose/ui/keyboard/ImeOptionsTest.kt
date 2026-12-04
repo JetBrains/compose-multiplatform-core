@@ -16,6 +16,10 @@
 
 package androidx.compose.ui.keyboard
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.TextField
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PlatformImeOptions
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -513,30 +518,71 @@ internal class ImeOptionsTest {
     }
 
     @Test
-    fun testImeActionClearsFocus() = runUIKitInstrumentedTest {
-        val focusRequester = FocusRequester()
-        var isFocused = false
+    fun testSingleLineImeActionFocusBehavior() = runUIKitInstrumentedTest(
+        params = singleLineImeActionFocusTestCases
+    ) { testCase ->
+        testImeActionFocusBehavior(testCase)
+    }
+
+    @Test
+    fun testMultilineImeActionFocusBehavior() = runUIKitInstrumentedTest(
+        params = multilineImeActionFocusTestCases
+    ) { testCase ->
+        testImeActionFocusBehavior(testCase)
+    }
+
+    private fun UIKitInstrumentedTest.testImeActionFocusBehavior(
+        testCase: ImeActionFocusTestCase
+    ) {
+        val action = testCase.action
+        val singleLine = testCase.singleLine
+        val expectedTarget = testCase.expectedTarget
+        val textFieldFocusRequester = FocusRequester()
+        var previousFocused = false
+        var textFieldFocused = false
+        var nextFocused = false
 
         setContent {
-            BasicTextField(
-                modifier = Modifier
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { isFocused = it.isFocused },
-                value = "",
-                onValueChange = {},
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go)
-            )
+            Column {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .onFocusChanged { previousFocused = it.isFocused }
+                        .focusable()
+                )
+                BasicTextField(
+                    modifier = Modifier
+                        .focusRequester(textFieldFocusRequester)
+                        .onFocusChanged { textFieldFocused = it.isFocused },
+                    value = "",
+                    onValueChange = {},
+                    singleLine = singleLine,
+                    keyboardOptions = KeyboardOptions(imeAction = action)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .onFocusChanged { nextFocused = it.isFocused }
+                        .focusable()
+                )
+            }
             LaunchedEffect(Unit) {
-                focusRequester.requestFocus()
+                textFieldFocusRequester.requestFocus()
             }
         }
 
-        waitUntil("Text field should be focused before the IME action") { isFocused }
+        waitUntil("Text field should be focused before the $action action") {
+            textFieldFocused && !previousFocused && !nextFocused
+        }
         val input = assertNotNull(findFirstUITextInput() as? UITextInputProtocol)
         input.insertText("\n")
-        waitUntil("IME action should clear text field focus") {
-            !isFocused && findFocusedUITextInput() == null
+        val lineDescription = if (singleLine) "single-line" else "multiline"
+        waitUntil("$action should focus $expectedTarget in a $lineDescription field") {
+            textFieldFocused == (expectedTarget == ExpectedFocusTarget.TextField) &&
+                previousFocused == (expectedTarget == ExpectedFocusTarget.Previous) &&
+                nextFocused == (expectedTarget == ExpectedFocusTarget.Next) &&
+                (findFocusedUITextInput() == null) ==
+                    (expectedTarget != ExpectedFocusTarget.TextField)
         }
     }
 
@@ -575,3 +621,52 @@ internal class ImeOptionsTest {
     private fun UIKitInstrumentedTest.findFirstUITextInput(): UIView? =
         findAllUITextInputViews().firstOrNull()
 }
+
+private enum class ExpectedFocusTarget {
+    TextField,
+    NoFocus,
+    Previous,
+    Next
+}
+
+private data class ImeActionFocusTestCase(
+    val action: ImeAction,
+    val singleLine: Boolean,
+    val expectedTarget: ExpectedFocusTarget
+)
+
+private val imeActionFocusTestCases =
+    listOf(false, true).flatMap { singleLine ->
+        listOf(
+            ImeAction.Unspecified,
+            ImeAction.None,
+            ImeAction.Default,
+            ImeAction.Go,
+            ImeAction.Search,
+            ImeAction.Send,
+            ImeAction.Previous,
+            ImeAction.Next,
+            ImeAction.Done,
+        ).map { action ->
+            ImeActionFocusTestCase(
+                action = action,
+                singleLine = singleLine,
+                expectedTarget = expectedFocusTarget(action, singleLine)
+            )
+        }
+    }
+
+private val singleLineImeActionFocusTestCases =
+    imeActionFocusTestCases.filter { it.singleLine }
+
+private val multilineImeActionFocusTestCases =
+    imeActionFocusTestCases.filter { !it.singleLine }
+
+private fun expectedFocusTarget(action: ImeAction, singleLine: Boolean): ExpectedFocusTarget =
+    when {
+        action == ImeAction.Previous -> ExpectedFocusTarget.Previous
+        action == ImeAction.Next -> ExpectedFocusTarget.Next
+        !singleLine -> ExpectedFocusTarget.TextField
+        action == ImeAction.None -> ExpectedFocusTarget.TextField
+        else -> ExpectedFocusTarget.NoFocus
+    }

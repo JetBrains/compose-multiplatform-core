@@ -260,7 +260,8 @@ internal abstract class TextInputConnection(
         } ?: false
 
     private fun runImeActionIfRequired(): Boolean {
-        val imeAction = currentRequest?.imeOptions?.imeAction ?: return false
+        val imeOptions = currentRequest?.imeOptions ?: return false
+        val imeAction = imeOptions.imeAction
         val imeActionHandler = currentRequest?.onImeAction ?: return false
         if (!imeActionRequired()) {
             return false
@@ -269,7 +270,7 @@ internal abstract class TextInputConnection(
             val performedImeAction =
                 if (imeAction == ImeAction.Default) ImeAction.Done else imeAction
             imeActionHandler(performedImeAction)
-            if (shouldReleaseFocusAfterImeAction(performedImeAction)) {
+            if (imeOptions.singleLine && shouldReleaseFocusAfterImeAction(performedImeAction)) {
                 focusManager()?.releaseFocus()
             }
         }
