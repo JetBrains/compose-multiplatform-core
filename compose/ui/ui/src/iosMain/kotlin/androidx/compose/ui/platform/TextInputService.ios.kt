@@ -96,6 +96,9 @@ internal class TextInputService(
 
     private val holders = mutableSetOf<TextInputHolder>()
 
+    private fun holderForConnection(connection: TextInputConnection?): TextInputHolder? =
+        holders.firstOrNull { it.connection === connection }
+
     suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
         coroutineScope {
             launch {
@@ -140,17 +143,19 @@ internal class TextInputService(
     }
 
     private fun stopInput() {
-        if (currentInputConnection == null) {
-            return
-        }
-        currentInputConnection?.stop()
+        val connection = currentInputConnection ?: return
+        connection.stop()
+        holderForConnection(connection)?.textToolbarHidden = false
         currentInputConnection = null
         listener.onInputDidStop()
     }
+
     private fun stopSelectionContainerConnection() {
-        selectionContainerConnection?.stop()
-        selectionContainerConnection?.rootView?.removeFromSuperview()
-        selectionContainerConnection?.dispose()
+        val connection = selectionContainerConnection ?: return
+        connection.stop()
+        connection.rootView.removeFromSuperview()
+        connection.dispose()
+        holderForConnection(connection)?.textToolbarHidden = false
         selectionContainerConnection = null
     }
     fun showSoftwareKeyboard() {
@@ -186,7 +191,8 @@ internal class TextInputService(
                     // SelectionContainer.
                     startSelectionContainerConnection()
                 }
-                toolbarConnection?.showToolbarMenu(
+                val connection = toolbarConnection
+                connection?.showToolbarMenu(
                     rect = rect,
                     onCopyRequested = onCopyRequested,
                     onPasteRequested = onPasteRequested,
@@ -194,10 +200,13 @@ internal class TextInputService(
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
                 )
+                holderForConnection(connection)?.textToolbarHidden = false
             }
 
             override fun hide() {
-                toolbarConnection?.hideToolbar()
+                val connection = toolbarConnection
+                connection?.hideToolbar()
+                holderForConnection(connection)?.textToolbarHidden = false
                 stopSelectionContainerConnection()
             }
 
@@ -205,7 +214,8 @@ internal class TextInputService(
                 val connection = SelectionContainerConnection(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
-                    focusManager = focusManager
+                    focusManager = focusManager,
+                    onEditMenuHidden = {}
                 ).also {
                     it.rootView.setFrame(view.bounds)
                     view.addSubview(it.rootView)
@@ -242,6 +252,7 @@ internal class TextInputService(
             override fun createTextInput(
                 delegate: TextInputContainer.Delegate
             ): TextInputContainer.Holder {
+                var textHolder: TextInputHolder? = null
                 val usingNativeTextInput = delegate.imeOptions.platformImeOptions.usingNativeTextInputOrDefault
                 val connection = if (usingNativeTextInput) {
                     NativeTextInputConnection(
@@ -258,7 +269,8 @@ internal class TextInputService(
                         coroutineScope = coroutineScope,
                         viewConfiguration = viewConfiguration,
                         focusedViewsList = focusedViewsList,
-                        focusManager = focusManager
+                        focusManager = focusManager,
+                        onEditMenuHidden = { textHolder?.textToolbarHidden = true }
                     )
                 }
 
@@ -271,25 +283,29 @@ internal class TextInputService(
                 )
 
                 holders.add(holder)
+                textHolder = holder
 
                 return holder
             }
 
             override fun createSelectionContainer(delegate: TextInputContainer.Delegate): TextInputContainer.Holder {
+                var textHolder: TextInputHolder? = null
                 val connection = SelectionContainerConnection(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
-                    focusManager = focusManager
+                    focusManager = focusManager,
+                    onEditMenuHidden = { textHolder?.textToolbarHidden = true }
                 )
                 view.addSubview(connection.rootView)
-                val holder = TextInputHolder(
+                val selectionHolder = TextInputHolder(
                     delegate = delegate,
                     connection = connection,
                     onRemove = { holders.remove(it) },
                 )
-                holders.add(holder)
+                holders.add(selectionHolder)
+                textHolder = selectionHolder
 
-                return holder
+                return selectionHolder
             }
 
             override fun activeSessionUsesNativeTextInput(): Boolean =
@@ -313,6 +329,8 @@ private class TextInputHolder(
     val connection: TextInputConnection,
     val onRemove: (TextInputHolder) -> Unit,
 ): TextInputContainer.Holder {
+    override var textToolbarHidden: Boolean by mutableStateOf(false)
+
     override fun setRect(rect: Rect) {
         connection.rootView.setFrame(rect.toDpRect(connection.rootView.density).toCGRect())
     }
@@ -324,6 +342,7 @@ private class TextInputHolder(
 
         connection.rootView.resignFirstResponder()
         connection.dispose()
+        textToolbarHidden = false
 
         removeView()
     }

@@ -508,6 +508,12 @@ internal class ComposeTextInputView(
 
     fun hideTextMenu() = this.hideEditMenu()
 
+    var onEditMenuHidden: (() -> Unit)? = null
+
+    override fun editMenuHidden() {
+        onEditMenuHidden?.invoke()
+    }
+
     fun isTextMenuShown() = isEditMenuShown
 
     fun isTextMenuTransitioning() = isEditMenuTransitioning
