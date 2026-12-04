@@ -210,6 +210,7 @@ internal class ComposeSceneMediator(
     private val mediaScope: IosUiMediaScope,
     composeSceneFactory: (platformContext: PlatformContext) -> ComposeScene,
     private val schedulePendingInteropViewUpdates: () -> Unit = {},
+    private val debugOwner: String = "unknown",
 ) {
     private var onPreviewKeyEvent: (KeyEvent) -> Boolean = { false }
     private var onKeyEvent: (KeyEvent) -> Boolean = { false }
@@ -444,6 +445,7 @@ internal class ComposeSceneMediator(
         KeyboardInsetsManager(
             view = _overlayView,
             frameChoreographer = frameChoreographer,
+            debugOwner = debugOwner,
             onKeyboardOverlapHeightChanged = { height ->
                 val heightPx = with(screenDensity) { height.roundToPx() }
                 if (windowInsetsManager.keyboardOverlapHeight.value != heightPx) {
@@ -466,12 +468,24 @@ internal class ComposeSceneMediator(
             focusedViewsList = focusedViewsList,
             listener = object : TextInputService.Listener {
                 override fun onInputWillStart() {
+                    println(
+                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
+                            "event=textInputWillStart keyboard=${keyboardManager.debugPendingState()}"
+                    )
                     keyboardManager.awaitKeyboardFrameIfNeeded()
                 }
                 override fun onInputDidStart() {
+                    println(
+                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
+                            "event=textInputDidStart keyboard=${keyboardManager.debugPendingState()}"
+                    )
                     animateKeyboardOffsetChanges = true
                 }
                 override fun onInputDidStop() {
+                    println(
+                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
+                            "event=textInputDidStop keyboard=${keyboardManager.debugPendingState()}"
+                    )
                     keyboardManager.cancelAwaitingKeyboardFrame()
                 }
             },
@@ -496,6 +510,14 @@ internal class ComposeSceneMediator(
             interopContainer.hasPendingUpdates ||
             setContent != null
     }
+
+    internal fun debugPendingState(): String =
+        "owner=$debugOwner scene=${scene.hasInvalidations()} " +
+            "frame=${frameChoreographer.frameRecomposer.hasPendingWork()} " +
+            "keyboard=${keyboardManager.debugPendingState()} " +
+            "layout=$isLayoutTransitionAnimating semantics=${semanticsOwnerListener.hasInvalidations} " +
+            "textInput=${textInputService.hasInvalidations} interop=${interopContainer.hasPendingUpdates} " +
+            "setContent=${setContent != null} displayLinkPaused=${frameChoreographer.isDisplayLinkPaused}"
 
     init {
         coroutineContext.job.invokeOnCompletion { dispose() }

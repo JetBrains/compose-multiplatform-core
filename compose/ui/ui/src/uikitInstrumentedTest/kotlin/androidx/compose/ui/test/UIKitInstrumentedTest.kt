@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.size
 import androidx.compose.ui.unit.toDpOffset
 import androidx.compose.ui.unit.toDpRect
+import androidx.compose.ui.window.KeyboardInsetsManager
 import androidx.compose.ui.window.KeyboardVisibilityListener
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
@@ -573,15 +574,24 @@ internal class UIKitInstrumentedTest(
         }
 
     fun waitForIdle(timeoutMillis: Long = 5_000) {
-        waitUntil(
-            conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
-            timeoutMillis = timeoutMillis
-        ) {
-            clearComposeContainerReferencesIfDetached()
-            // Apply pending UIKit layout, e.g., after interop view frame changes. It may update
-            // Compose state (insets, sizes) and schedule more work.
-            appDelegate.window?.layoutIfNeeded()
-            isIdle
+        try {
+            waitUntil(
+                conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
+                timeoutMillis = timeoutMillis
+            ) {
+                clearComposeContainerReferencesIfDetached()
+                // Apply pending UIKit layout, e.g., after interop view frame changes. It may update
+                // Compose state (insets, sizes) and schedule more work.
+                appDelegate.window?.layoutIfNeeded()
+                isIdle
+            }
+        } catch (error: AssertionError) {
+            println(
+                "BUGDBG:ios-keyboard-idle-flake waitForIdle timeout " +
+                    "keyboardManagers=${KeyboardInsetsManager.debugActiveInstances()} " +
+                    "container=${hostingViewController?.debugPendingState() ?: hostingView?.debugPendingState()}"
+            )
+            throw error
         }
     }
 

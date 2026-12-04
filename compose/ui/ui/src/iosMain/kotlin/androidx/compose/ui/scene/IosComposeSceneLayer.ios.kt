@@ -117,6 +117,7 @@ internal class IosComposeSceneLayer(
         navigationEventInput = navigationEventInput,
         mediaScope = mediaScope,
         schedulePendingInteropViewUpdates = layersViewController::invalidateDraw,
+        debugOwner = "IosComposeSceneLayer",
     ).also {
         interactionView.embedSubview(it.backgroundView)
         it.isInterceptingOutsideEvents = consumePointerInputOutside

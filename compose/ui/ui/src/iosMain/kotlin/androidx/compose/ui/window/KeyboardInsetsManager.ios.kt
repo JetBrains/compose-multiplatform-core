@@ -19,6 +19,7 @@ package androidx.compose.ui.window
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.CValue
@@ -42,6 +43,7 @@ import platform.UIKit.UIViewAnimationOptions
 internal class KeyboardInsetsManager(
     private val view: UIView,
     private val frameChoreographer: FrameChoreographer,
+    private val debugOwner: String = "unknown",
     private val onKeyboardOverlapHeightChanged: (Dp) -> Unit,
 ) : KeyboardVisibilitySubscriber, FrameChoreographer.Listener {
     private var isDisposed: Boolean = false
@@ -51,7 +53,25 @@ internal class KeyboardInsetsManager(
     private val coroutineScope = CoroutineScope(frameChoreographer.coroutineContext)
     private var awaitingKeyboardFrameJob: Job? = null
     private var activeAnimation: KeyboardAnimation? = null
+    private var lastLoggedProgress: Double? = null
+    private var displayLinkTickCount = 0
     val hasPendingWork get() = activeAnimation != null || awaitingKeyboardFrameJob != null
+
+    internal fun debugPendingState(): String =
+        "owner=$debugOwner view=${view.hashCode()} isStarted=$isStarted " +
+            "isDisposed=$isDisposed activeAnimation=${activeAnimation != null} " +
+            "awaitingKeyboardFrameJob=${awaitingKeyboardFrameJob != null}"
+
+    private fun debugLog(event: String) {
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner view=${view.hashCode()} " +
+                "activeAnimation=${activeAnimation != null} " +
+                "awaitingKeyboardFrameJob=${awaitingKeyboardFrameJob != null} event=$event"
+        )
+    }
+
+    private fun frameDescription(frame: CValue<CGRect>): String =
+        frame.useContents { "y=${origin.y},h=${size.height}" }
 
     private val keyboardFrame: CValue<CGRect>
         get() = keyboardGeometrySource.keyboardFrame
@@ -64,12 +84,18 @@ internal class KeyboardInsetsManager(
     )
 
     fun start() {
-        if (isStarted) return
+        debugLog("start")
+        activeInstances.add(this)
+        if (isStarted) {
+            debugLog("start skipped")
+            return
+        }
         isStarted = true
 
         KeyboardVisibilityListener.initialize()
         KeyboardVisibilityListener.addSubscriber(this)
         frameChoreographer.addListener(this)
+        debugLog("start completed")
 
         animateKeyboardOverlap(
             keyboardFrame,
@@ -80,19 +106,27 @@ internal class KeyboardInsetsManager(
     }
 
     fun stop() {
-        if (!isStarted) return
+        debugLog("stop")
+        activeInstances.remove(this)
+        if (!isStarted) {
+            debugLog("stop skipped")
+            return
+        }
         isStarted = false
         cancelAwaitingKeyboardFrame()
         KeyboardVisibilityListener.removeSubscriber(this)
         frameChoreographer.removeListener(this)
         cancelActiveAnimation()
+        debugLog("stop completed")
     }
 
     fun dispose() {
+        debugLog("dispose")
         check(!isDisposed) { "KeyboardInsetsManager is already disposed" }
         isDisposed = true
         stop()
         activitiesHandler.dispose()
+        debugLog("dispose completed")
     }
 
     /**
@@ -102,27 +136,47 @@ internal class KeyboardInsetsManager(
      * report a visible keyboard frame, and the wait would be indefinite.
      */
     fun awaitKeyboardFrameIfNeeded() {
+        debugLog("awaitKeyboardFrameIfNeeded keyboardHeight=${keyboardHeight(keyboardFrame)}")
         cancelAwaitingKeyboardFrame()
         if (keyboardHeight(keyboardFrame) == 0.0) {
+            debugLog("awaitKeyboardFrameJob start")
             awaitingKeyboardFrameJob = coroutineScope.launch {
                 delay(KEYBOARD_FRAME_AWAIT_TIMEOUT_MILLIS)
                 if (awaitingKeyboardFrameJob === coroutineContext[Job]) {
+                    debugLog("awaitKeyboardFrameJob timeout")
                     awaitingKeyboardFrameJob = null
                 }
             }
+        } else {
+            debugLog("awaitKeyboardFrameIfNeeded skipped")
         }
     }
 
     fun cancelAwaitingKeyboardFrame() {
+        if (awaitingKeyboardFrameJob != null) {
+            debugLog("awaitKeyboardFrameJob cancel")
+        }
         awaitingKeyboardFrameJob?.cancel()
         awaitingKeyboardFrameJob = null
     }
 
     override fun onDisplayLinkTick() {
         activeAnimation?.let { animation ->
-            val overlap = animation.keyboardOverlapHeight()
-            onKeyboardOverlapHeightChanged(overlap)
-            if (animation.progress() >= 1.0) {
+            val progress = animation.progress()
+            displayLinkTickCount++
+            val lastProgress = lastLoggedProgress
+            if (
+                lastProgress == null ||
+                abs(progress - lastProgress) >= 0.1 ||
+                displayLinkTickCount % 10 == 0
+            ) {
+                debugLog("displayLinkTick progress=$progress")
+                lastLoggedProgress = progress
+            }
+
+            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight(progress))
+            if (progress >= 1.0) {
+                debugLog("displayLinkTick finish progress=$progress")
                 finishAnimation(animation)
             }
         }
@@ -132,7 +186,9 @@ internal class KeyboardInsetsManager(
         targetFrame: CValue<CGRect>,
         duration: Double,
         animationOptions: UIViewAnimationOptions
-    ) = Unit
+    ) {
+        debugLog("keyboardWillShow frame=${frameDescription(targetFrame)} duration=$duration")
+    }
 
     override fun keyboardWillChangeFrame(
         currentFrame: CValue<CGRect>,
@@ -140,6 +196,10 @@ internal class KeyboardInsetsManager(
         duration: Double,
         animationOptions: UIViewAnimationOptions
     ) {
+        debugLog(
+            "keyboardWillChangeFrame current=${frameDescription(currentFrame)} " +
+                "target=${frameDescription(targetFrame)} duration=$duration"
+        )
         cancelAwaitingKeyboardFrame()
         animateKeyboardOverlap(
             currentFrame = currentFrame,
@@ -155,6 +215,10 @@ internal class KeyboardInsetsManager(
         duration: Double,
         animationOptions: UIViewAnimationOptions
     ) {
+        debugLog(
+            "keyboardWillHide current=${frameDescription(currentFrame)} " +
+                "target=${frameDescription(targetFrame)} duration=$duration"
+        )
         cancelAwaitingKeyboardFrame()
         // A preceding willChangeFrame may already have animated to the empty target frame.
         if (!CGRectIsEmpty(currentFrame)) {
@@ -164,6 +228,8 @@ internal class KeyboardInsetsManager(
                 duration = duration,
                 animationOptions = animationOptions
             )
+        } else {
+            debugLog("keyboardWillHide skipped empty current frame")
         }
     }
 
@@ -195,8 +261,12 @@ internal class KeyboardInsetsManager(
 
     /** Recomputes overlap after geometry changes, unless a keyboard animation is running. */
     fun updateOverlapForCurrentGeometry() {
+        debugLog("updateOverlapForCurrentGeometry")
         // Recomputing would cancel the running animation and snap to the target overlap.
-        if (!isStarted || activeAnimation != null) return
+        if (!isStarted || activeAnimation != null) {
+            debugLog("updateOverlapForCurrentGeometry skipped")
+            return
+        }
 
         val frame = keyboardFrame
         animateKeyboardOverlap(
@@ -246,11 +316,16 @@ internal class KeyboardInsetsManager(
     ) {
         // A willHide notification can interrupt an animation to the docked keyboard shortcut bar.
         // Continue from the visible animation position instead of its previous target.
+        debugLog(
+            "animateKeyboard request previous=$previousKeyboardTop target=$targetKeyboardTop " +
+                "duration=$duration hadActiveAnimation=${activeAnimation != null}"
+        )
         val currentKeyboardTop = activeAnimation?.keyboardTop() ?: previousKeyboardTop
         cancelActiveAnimation()
 
         val viewBounds = view.bounds
         if (currentKeyboardTop == targetKeyboardTop) {
+            debugLog("animateKeyboard skipped target reached")
             val overlap =
                 (CGRectGetMaxY(viewBounds) - targetKeyboardTop).coerceIn(
                     0.0,
@@ -273,6 +348,9 @@ internal class KeyboardInsetsManager(
             )
         activeAnimation = animation
         activitiesHandler.onActivitiesStarted()
+        lastLoggedProgress = null
+        displayLinkTickCount = 0
+        debugLog("animateKeyboard started")
 
         val animationTargetFrame = CGRectMake(0.0, 0.0, 0.0, ANIMATION_TARGET_SIZE)
 
@@ -306,8 +384,10 @@ internal class KeyboardInsetsManager(
         previousKeyboardTop + (targetKeyboardTop - previousKeyboardTop) * progress
 
     private fun finishAnimation(animation: KeyboardAnimation) {
+        debugLog("animation finish activeMatch=${activeAnimation === animation}")
         if (activeAnimation !== animation) {
             animation.progressView.removeFromSuperview()
+            debugLog("animation finish stale")
             return
         }
 
@@ -316,21 +396,29 @@ internal class KeyboardInsetsManager(
         activeAnimation = null
         activitiesHandler.onActivitiesEnded()
         animation.progressView.removeFromSuperview()
+        debugLog("animation completed")
     }
 
     private fun cancelActiveAnimation() {
         val animation = activeAnimation ?: return
+        debugLog("animation cancel")
         activeAnimation = null
         activitiesHandler.onActivitiesEnded()
         UIView.performWithoutAnimation {
             animation.progressView.layer.removeAllAnimations()
             animation.progressView.removeFromSuperview()
         }
+        debugLog("animation canceled")
     }
 
-    private companion object {
+    internal companion object {
         const val ANIMATION_TARGET_SIZE = 1000.0
         const val KEYBOARD_BOTTOM_EDGE_TOLERANCE = 0.5
         val KEYBOARD_FRAME_AWAIT_TIMEOUT_MILLIS = 500.milliseconds
+
+        private val activeInstances = mutableSetOf<KeyboardInsetsManager>()
+
+        internal fun debugActiveInstances(): List<String> =
+            activeInstances.map { it.debugPendingState() }
     }
 }
