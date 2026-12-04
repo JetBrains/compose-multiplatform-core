@@ -18,11 +18,13 @@ package androidx.compose.ui.scene
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ComposeFeatureFlags
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.LayerType
 import androidx.compose.ui.awt.AwtEventFilter
 import androidx.compose.ui.awt.AwtEventListener
 import androidx.compose.ui.awt.AwtEventListeners
 import androidx.compose.ui.awt.RenderSettings
+import androidx.compose.ui.isSingleDialogScrimEnabled
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
@@ -36,10 +38,12 @@ import androidx.compose.ui.unit.ExperimentalUnitApi
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastAll
+import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.awt.UNSPECIFIED_DIMENSION_VALUE
 import androidx.compose.ui.unit.union
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
+import androidx.compose.ui.util.fastLastOrNull
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
@@ -120,6 +124,7 @@ internal class ComposeContainer(
      * A list of additional layers. Layers are used to render [Popup]s and [Dialog]s.
      */
     private val layers = mutableListOf<DesktopComposeSceneLayer>()
+    private val scrimLayer get() = layers.fastLastOrNull { it.hasVisibleScrim }
 
     private var _windowContainer: JLayeredPane? = null
     var windowContainer: JLayeredPane
@@ -355,8 +360,43 @@ internal class ComposeContainer(
      * Callback to let layers draw overlay on main [mediator].
      */
     private fun onRenderOverlay(canvas: Canvas, width: Int, height: Int) {
-        layers.fastForEach {
-            it.onRenderOverlay(canvas, width, height, windowContext.isWindowTransparent)
+        drawWindowScrims(canvas, width, height, windowContext.isWindowTransparent)
+    }
+
+    fun drawWindowScrims(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        transparent: Boolean,
+        layer: DesktopComposeSceneLayer? = null,
+    ) {
+        if (ComposeUiFlags.isSingleDialogScrimEnabled) {
+            val top = scrimLayer ?: return
+            if (layer == null || layers.indexOf(layer) in 0 until layers.indexOf(top)) {
+                top.onRenderOverlay(canvas, width, height, transparent)
+            }
+        } else if (layer == null) {
+            layers.fastForEach { it.onRenderOverlay(canvas, width, height, transparent) }
+        } else {
+            layersAbove(layer).forEach { it.onRenderOverlay(canvas, width, height, transparent) }
+        }
+    }
+
+    fun shouldDrawScrim(layer: DesktopComposeSceneLayer): Boolean =
+        !ComposeUiFlags.isSingleDialogScrimEnabled || layer === scrimLayer
+
+    fun shouldAnimateScrim(layer: DesktopComposeSceneLayer): Boolean =
+        !ComposeUiFlags.isSingleDialogScrimEnabled || !layers.fastAny {
+            it !== layer && it.hasVisibleScrim && (!layer.isDismissing || !it.isDismissing)
+        }
+
+    fun invalidateScrims() {
+        if (!ComposeUiFlags.isSingleDialogScrimEnabled || isDisposed) return
+        if (layerType == LayerType.OnWindow) {
+            mediator.onComposeInvalidation()
+            layers.fastForEach { it.invalidateOverlay() }
+        } else {
+            windowContainer.repaint()
         }
     }
 
@@ -568,6 +608,7 @@ internal class ComposeContainer(
      */
     fun detachLayer(layer: DesktopComposeSceneLayer) {
         layers.remove(layer)
+        if (layer.hasVisibleScrim) invalidateScrims()
         onLayersChange(layer)
     }
 

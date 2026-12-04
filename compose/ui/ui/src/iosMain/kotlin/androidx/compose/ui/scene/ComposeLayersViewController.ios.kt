@@ -17,13 +17,17 @@
 package androidx.compose.ui.scene
 
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.graphics.SkiaCanvasHolder
+import androidx.compose.ui.isSingleDialogScrimEnabled
 import androidx.compose.ui.platform.WindowContext
 import androidx.compose.ui.uikit.addLayoutConstraintsToMatch
 import androidx.compose.ui.uikit.embedSubview
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dpSize
+import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.util.fastLastOrNull
 import androidx.compose.ui.viewinterop.InteropSyncTransaction
 import androidx.compose.ui.window.ComposeContainerView
 import androidx.compose.ui.window.DisplayLinkListener
@@ -369,6 +373,15 @@ internal class ComposeLayersViewController(
         invalidateDraw()
     }
 
+    fun shouldAnimateScrim(layer: IosComposeSceneLayer): Boolean =
+        !ComposeUiFlags.isSingleDialogScrimEnabled || !layers.fastAny {
+            it !== layer && it.hasVisibleScrim && (!layer.isDismissing || !it.isDismissing)
+        }
+
+    fun onScrimChanged() {
+        if (ComposeUiFlags.isSingleDialogScrimEnabled) invalidateLayerStackDraw()
+    }
+
     private fun needsComposeSceneDraw(): Boolean {
         layersCache.withCopy { layers ->
             return layers.any { it.needsComposeSceneDraw }
@@ -379,15 +392,18 @@ internal class ComposeLayersViewController(
     private fun draw(canvas: Canvas) {
         needsLayerStackDraw = false
         layoutInvalidationHandler.postponeLayoutInvalidationCalls {
-        canvasHolder.drawInto(canvas) {
-            // Some layers may be removed during rendering, because recomposition will happen in the
-            // process, so we need to make a temporary copy of the list
-            layersCache.withCopy { layers ->
-                layers.fastForEach {
-                    it.draw(this@drawInto)
+            canvasHolder.drawInto(canvas) {
+                // Recomposition during drawing can remove layers from the live list.
+                layersCache.withCopy { layers ->
+                    val drawAllScrims = !ComposeUiFlags.isSingleDialogScrimEnabled
+                    val scrimLayer = if (drawAllScrims) null else {
+                        layers.fastLastOrNull { it.hasVisibleScrim }
+                    }
+                    layers.fastForEach { layer ->
+                        layer.draw(this@drawInto, drawScrim = drawAllScrims || layer === scrimLayer)
+                    }
                 }
             }
-          }
         }
     }
 }
