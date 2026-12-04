@@ -519,24 +519,43 @@ internal class ImeOptionsTest {
 
     @Test
     fun testSingleLineImeActionFocusBehavior() = runUIKitInstrumentedTest(
-        params = singleLineImeActionFocusTestCases
-    ) { testCase ->
-        testImeActionFocusBehavior(testCase)
+        params = listOf(
+            ImeAction.Unspecified to ExpectedFocusTarget.NoFocus,
+            ImeAction.None to ExpectedFocusTarget.TextField,
+            ImeAction.Default to ExpectedFocusTarget.NoFocus,
+            ImeAction.Go to ExpectedFocusTarget.NoFocus,
+            ImeAction.Search to ExpectedFocusTarget.NoFocus,
+            ImeAction.Send to ExpectedFocusTarget.NoFocus,
+            ImeAction.Previous to ExpectedFocusTarget.Previous,
+            ImeAction.Next to ExpectedFocusTarget.Next,
+            ImeAction.Done to ExpectedFocusTarget.NoFocus,
+        )
+    ) { (action, expectedTarget) ->
+        testImeActionFocusBehavior(action, singleLine = true, expectedTarget)
     }
 
     @Test
     fun testMultilineImeActionFocusBehavior() = runUIKitInstrumentedTest(
-        params = multilineImeActionFocusTestCases
-    ) { testCase ->
-        testImeActionFocusBehavior(testCase)
+        params = listOf(
+            ImeAction.Unspecified to ExpectedFocusTarget.TextField,
+            ImeAction.None to ExpectedFocusTarget.TextField,
+            ImeAction.Default to ExpectedFocusTarget.TextField,
+            ImeAction.Go to ExpectedFocusTarget.TextField,
+            ImeAction.Search to ExpectedFocusTarget.TextField,
+            ImeAction.Send to ExpectedFocusTarget.TextField,
+            ImeAction.Previous to ExpectedFocusTarget.Previous,
+            ImeAction.Next to ExpectedFocusTarget.Next,
+            ImeAction.Done to ExpectedFocusTarget.TextField,
+        )
+    ) { (action, expectedTarget) ->
+        testImeActionFocusBehavior(action, singleLine = false, expectedTarget)
     }
 
     private fun UIKitInstrumentedTest.testImeActionFocusBehavior(
-        testCase: ImeActionFocusTestCase
+        action: ImeAction,
+        singleLine: Boolean,
+        expectedTarget: ExpectedFocusTarget
     ) {
-        val action = testCase.action
-        val singleLine = testCase.singleLine
-        val expectedTarget = testCase.expectedTarget
         val textFieldFocusRequester = FocusRequester()
         var previousFocused = false
         var textFieldFocused = false
@@ -628,45 +647,3 @@ private enum class ExpectedFocusTarget {
     Previous,
     Next
 }
-
-private data class ImeActionFocusTestCase(
-    val action: ImeAction,
-    val singleLine: Boolean,
-    val expectedTarget: ExpectedFocusTarget
-)
-
-private val imeActionFocusTestCases =
-    listOf(false, true).flatMap { singleLine ->
-        listOf(
-            ImeAction.Unspecified,
-            ImeAction.None,
-            ImeAction.Default,
-            ImeAction.Go,
-            ImeAction.Search,
-            ImeAction.Send,
-            ImeAction.Previous,
-            ImeAction.Next,
-            ImeAction.Done,
-        ).map { action ->
-            ImeActionFocusTestCase(
-                action = action,
-                singleLine = singleLine,
-                expectedTarget = expectedFocusTarget(action, singleLine)
-            )
-        }
-    }
-
-private val singleLineImeActionFocusTestCases =
-    imeActionFocusTestCases.filter { it.singleLine }
-
-private val multilineImeActionFocusTestCases =
-    imeActionFocusTestCases.filter { !it.singleLine }
-
-private fun expectedFocusTarget(action: ImeAction, singleLine: Boolean): ExpectedFocusTarget =
-    when {
-        action == ImeAction.Previous -> ExpectedFocusTarget.Previous
-        action == ImeAction.Next -> ExpectedFocusTarget.Next
-        !singleLine -> ExpectedFocusTarget.TextField
-        action == ImeAction.None -> ExpectedFocusTarget.TextField
-        else -> ExpectedFocusTarget.NoFocus
-    }
