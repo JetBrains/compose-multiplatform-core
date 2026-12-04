@@ -77,6 +77,26 @@ NS_ASSUME_NONNULL_BEGIN
     return [super isAccessibilityElement];
 }
 
+- (NSUInteger)accessibilityRowCount {
+    return 0;
+}
+
+- (NSUInteger)accessibilityColumnCount {
+    return 0;
+}
+
+- (nullable id<UIAccessibilityContainerDataTableCell>)accessibilityDataTableCellElementForRow:(NSUInteger)row column:(NSUInteger)column {
+    return nil;
+}
+
+- (NSRange)accessibilityRowRange {
+    return NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)accessibilityColumnRange {
+    return NSMakeRange(NSNotFound, 0);
+}
+
 - (BOOL)accessibilityActivate {
     return [super accessibilityActivate];
 }
