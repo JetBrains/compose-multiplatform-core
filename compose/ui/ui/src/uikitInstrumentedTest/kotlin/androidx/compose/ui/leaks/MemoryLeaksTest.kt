@@ -21,6 +21,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.TextField
 import androidx.compose.runtime.Composable
@@ -40,6 +41,9 @@ import androidx.compose.ui.test.findLayersViewController
 import androidx.compose.ui.test.waitForIdle
 import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.uikit.embedSubview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.UIKitView
+import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.window.ComposeUIView
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.compose.ui.window.Dialog
@@ -89,6 +93,70 @@ class MemoryLeaksTest {
         }
 
         assertTrue(composeLoaded)
+        assertNotNull(composeViewControllerRef?.get())
+
+        appDelegate.cleanUp()
+
+        assertDeallocated(composeViewControllerRef)
+    }
+
+    @Test
+    fun testComposeUIViewControllerWithUIKitViewDisposal() = runBlocking {
+        val appDelegate = MockAppDelegate()
+        var composeViewControllerRef: WeakReference<UIViewController>? = null
+        var interopViewCreated = false
+
+        run {
+            val controller = ComposeUIViewController({
+                enforceStrictPlistSanityCheck = false
+            }) {
+                UIKitView(
+                    factory = {
+                        interopViewCreated = true
+                        UIView()
+                    },
+                    modifier = Modifier.size(100.dp)
+                )
+            } as ComposeHostingViewController
+            composeViewControllerRef = WeakReference(controller)
+            appDelegate.setUpWindow(controller)
+
+            controller.waitForIdle()
+        }
+
+        assertTrue(interopViewCreated)
+        assertNotNull(composeViewControllerRef?.get())
+
+        appDelegate.cleanUp()
+
+        assertDeallocated(composeViewControllerRef)
+    }
+
+    @Test
+    fun testComposeUIViewControllerWithUIKitViewControllerDisposal() = runBlocking {
+        val appDelegate = MockAppDelegate()
+        var composeViewControllerRef: WeakReference<UIViewController>? = null
+        var interopViewControllerCreated = false
+
+        run {
+            val controller = ComposeUIViewController({
+                enforceStrictPlistSanityCheck = false
+            }) {
+                UIKitViewController(
+                    factory = {
+                        interopViewControllerCreated = true
+                        UIViewController()
+                    },
+                    modifier = Modifier.size(100.dp)
+                )
+            } as ComposeHostingViewController
+            composeViewControllerRef = WeakReference(controller)
+            appDelegate.setUpWindow(controller)
+
+            controller.waitForIdle()
+        }
+
+        assertTrue(interopViewControllerCreated)
         assertNotNull(composeViewControllerRef?.get())
 
         appDelegate.cleanUp()
