@@ -244,6 +244,32 @@ internal fun SemanticsNode.isScreenReaderFocusable(): Boolean {
     return !isTransparent && canBeAccessibilityElement()
 }
 
+/**
+ * Whether the node carries developer-provided [SemanticsProperties.CollectionInfo] semantics.
+ */
+internal fun SemanticsNode.hasCollectionInfo(): Boolean {
+    return unmergedConfig.getOrNull(SemanticsProperties.CollectionInfo) != null
+}
+
+/**
+ * Whether the subtree of the node contains collection items, i.e. nodes carrying
+ * [SemanticsProperties.CollectionItemInfo].
+ */
+internal fun SemanticsNode.hasCollectionItemDescendant(): Boolean {
+    if (!(layoutNode.isPlaced && layoutNode.isAttached)) return false
+
+    if (unmergedConfig.getOrNull(SemanticsProperties.CollectionItemInfo) != null) {
+        return true
+    }
+
+    for (child in replacedChildren) {
+        if (child.hasCollectionItemDescendant()) {
+            return true
+        }
+    }
+    return false
+}
+
 internal fun SemanticsNode.linkAttributedString(): NSAttributedString? {
     val (text, annotation) = this.findTextLinkAnnotation() ?: return null
 
