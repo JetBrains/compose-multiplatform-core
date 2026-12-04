@@ -597,11 +597,20 @@ internal class ImeOptionsTest {
         input.insertText("\n")
         val lineDescription = if (singleLine) "single-line" else "multiline"
         waitUntil("$action should focus $expectedTarget in a $lineDescription field") {
-            textFieldFocused == (expectedTarget == ExpectedFocusTarget.TextField) &&
-                previousFocused == (expectedTarget == ExpectedFocusTarget.Previous) &&
-                nextFocused == (expectedTarget == ExpectedFocusTarget.Next) &&
-                (findFocusedUITextInput() == null) ==
-                    (expectedTarget != ExpectedFocusTarget.TextField)
+            when (expectedTarget) {
+                ExpectedFocusTarget.TextField ->
+                    textFieldFocused && !previousFocused && !nextFocused &&
+                        findFocusedUITextInput() != null
+                ExpectedFocusTarget.NoFocus ->
+                    !textFieldFocused && !previousFocused && !nextFocused &&
+                        findFocusedUITextInput() == null
+                ExpectedFocusTarget.Previous ->
+                    !textFieldFocused && previousFocused && !nextFocused &&
+                        findFocusedUITextInput() == null
+                ExpectedFocusTarget.Next ->
+                    !textFieldFocused && !previousFocused && nextFocused &&
+                        findFocusedUITextInput() == null
+            }
         }
     }
 
