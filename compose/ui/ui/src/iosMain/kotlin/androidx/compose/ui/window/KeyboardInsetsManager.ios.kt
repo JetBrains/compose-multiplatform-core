@@ -120,7 +120,11 @@ internal class KeyboardInsetsManager(
 
     override fun onDisplayLinkTick() {
         activeAnimation?.let { animation ->
-            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight())
+            val overlap = animation.keyboardOverlapHeight()
+            onKeyboardOverlapHeightChanged(overlap)
+            if (animation.progress() >= 1.0) {
+                finishAnimation(animation)
+            }
         }
     }
 
