@@ -135,8 +135,7 @@ private class BasicTextFieldOverlayNode(
             this.transformedState.textToolbarHidden = false
             this.transformedState = transformedState
             transformedState.holder = holder
-            transformedState.textToolbarHidden =
-                textToolbarStatus == TextToolbarStatus.Hidden && delegate.isFocused
+            syncTextToolbarHiddenState()
             delegate.transformedState = transformedState
             observeMirroredState()
         }
@@ -171,8 +170,7 @@ private class BasicTextFieldOverlayNode(
 
         if (textToolbarStatus != this.textToolbarStatus) {
             this.textToolbarStatus = textToolbarStatus
-            transformedState.textToolbarHidden =
-                textToolbarStatus == TextToolbarStatus.Hidden && delegate.isFocused
+            syncTextToolbarHiddenState()
         }
 
         if (container != this.container) {
@@ -200,6 +198,11 @@ private class BasicTextFieldOverlayNode(
     private fun removeTextInput() {
         holder?.remove()
         holder = null
+    }
+
+    private fun syncTextToolbarHiddenState() {
+        transformedState.textToolbarHidden =
+            textToolbarStatus == TextToolbarStatus.Hidden && delegate.isFocused
     }
 
     private fun updateRect() {

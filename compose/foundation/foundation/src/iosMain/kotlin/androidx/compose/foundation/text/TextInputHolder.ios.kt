@@ -95,28 +95,29 @@ internal val TextInputContainer.Holder?.isNativeTextInput: Boolean
  * Stored as an associated object because `TransformedTextFieldState` is common code.
  */
 internal var TransformedTextFieldState.textToolbarHidden: Boolean
-    get() = textToolbarHiddenState.value
+    get() = textToolbarHiddenState(this).value
     set(value) {
-        textToolbarHiddenState.value = value
+        textToolbarHiddenState(this).value = value
     }
 
 @Suppress("UNCHECKED_CAST")
-private val Any.textToolbarHiddenState: MutableState<Boolean>
-    get() {
-        val existingState =
-            objc_getAssociatedObject(this, TextToolbarHiddenAssociationKey)
-                as? MutableState<Boolean>
+private fun textToolbarHiddenState(
+    state: TransformedTextFieldState
+): MutableState<Boolean> {
+    val existingState =
+        objc_getAssociatedObject(state, TextToolbarHiddenAssociationKey)
+            as? MutableState<Boolean>
 
-        return existingState
-            ?: mutableStateOf(false).also { state ->
-                objc_setAssociatedObject(
-                    this,
-                    TextToolbarHiddenAssociationKey,
-                    state,
-                    OBJC_ASSOCIATION_RETAIN
-                )
-            }
-    }
+    return existingState
+        ?: mutableStateOf(false).also { newState ->
+            objc_setAssociatedObject(
+                state,
+                TextToolbarHiddenAssociationKey,
+                newState,
+                OBJC_ASSOCIATION_RETAIN
+            )
+        }
+}
 
 internal val TextSelectionColors.nativeTintColor: Color?
     get() = handleColor.takeIf { it != DefaultTextSelectionColors.handleColor }

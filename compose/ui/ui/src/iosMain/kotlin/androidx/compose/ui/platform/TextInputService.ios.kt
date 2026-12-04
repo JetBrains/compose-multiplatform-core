@@ -98,6 +98,10 @@ internal class TextInputService(
 
     private val holders = mutableSetOf<TextInputHolder>()
 
+    private fun markTextToolbarHidden() {
+        textToolbarStatus = TextToolbarStatus.Hidden
+    }
+
     suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
         coroutineScope {
             launch {
@@ -147,7 +151,7 @@ internal class TextInputService(
         }
         currentInputConnection?.stop()
         currentInputConnection = null
-        textToolbarStatus = TextToolbarStatus.Hidden
+        markTextToolbarHidden()
         listener.onInputDidStop()
     }
     private fun stopSelectionContainerConnection() {
@@ -155,7 +159,7 @@ internal class TextInputService(
         selectionContainerConnection?.rootView?.removeFromSuperview()
         selectionContainerConnection?.dispose()
         selectionContainerConnection = null
-        textToolbarStatus = TextToolbarStatus.Hidden
+        markTextToolbarHidden()
     }
     fun showSoftwareKeyboard() {
         currentInputConnection?.showKeyboard()
@@ -213,7 +217,7 @@ internal class TextInputService(
 
             override fun hide() {
                 toolbarConnection?.hideToolbar()
-                textToolbarStatus = TextToolbarStatus.Hidden
+                markTextToolbarHidden()
                 stopSelectionContainerConnection()
             }
 
@@ -222,7 +226,7 @@ internal class TextInputService(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
                     focusManager = focusManager,
-                    onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
+                    onEditMenuHidden = { markTextToolbarHidden() }
                 ).also {
                     it.rootView.setFrame(view.bounds)
                     view.addSubview(it.rootView)
@@ -276,7 +280,7 @@ internal class TextInputService(
                         viewConfiguration = viewConfiguration,
                         focusedViewsList = focusedViewsList,
                         focusManager = focusManager,
-                        onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
+                        onEditMenuHidden = { markTextToolbarHidden() }
                     )
                 }
 
@@ -298,7 +302,7 @@ internal class TextInputService(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
                     focusManager = focusManager,
-                    onEditMenuHidden = { textToolbarStatus = TextToolbarStatus.Hidden }
+                    onEditMenuHidden = { markTextToolbarHidden() }
                 )
                 view.addSubview(connection.rootView)
                 val holder = TextInputHolder(
@@ -320,7 +324,7 @@ internal class TextInputService(
         stopInput()
 
         holders.toList().forEach { it.remove() }
-        textToolbarStatus = TextToolbarStatus.Hidden
+        markTextToolbarHidden()
 
         listener = EmptyListener
         updateView = {}
