@@ -35,8 +35,6 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.TextInputContainer
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.IosComposeUiTextFlags
@@ -101,8 +99,6 @@ private class BasicTextFieldOverlayNode(
 
     private var density: Density? = null
 
-    private var textToolbarStatus: TextToolbarStatus? = null
-
     private var focusObserverJob: Job? = null
 
     private var stateObserverJob: Job? = null
@@ -114,12 +110,10 @@ private class BasicTextFieldOverlayNode(
     }
 
     override fun onDetach() {
-        transformedState.textToolbarHidden = false
         removeTextInput()
         container = null
         bounds = null
         density = null
-        textToolbarStatus = null
     }
 
     @OptIn(ExperimentalComposeUiApi::class, ExperimentalTextApi::class)
@@ -132,10 +126,9 @@ private class BasicTextFieldOverlayNode(
             // The platform text input belongs to the text field rather than to the state object it
             // happens to be backed by, so hand the holder over instead of recreating it.
             this.transformedState.holder = null
-            this.transformedState.textToolbarHidden = false
             this.transformedState = transformedState
             transformedState.holder = holder
-            syncTextToolbarHiddenState()
+            holder?.textToolbarHidden = false
             delegate.transformedState = transformedState
             observeMirroredState()
         }
@@ -161,16 +154,9 @@ private class BasicTextFieldOverlayNode(
     override fun onObservedReadsChanged() {
         var container: TextInputContainer? = null
         var density: Density? = null
-        var textToolbarStatus: TextToolbarStatus? = null
         observeReads {
             container = currentValueOf(LocalTextInputContainer)
             density = currentValueOf(LocalDensity)
-            textToolbarStatus = currentValueOf(LocalTextToolbar).status
-        }
-
-        if (textToolbarStatus != this.textToolbarStatus) {
-            this.textToolbarStatus = textToolbarStatus
-            syncTextToolbarHiddenState()
         }
 
         if (container != this.container) {
@@ -198,11 +184,6 @@ private class BasicTextFieldOverlayNode(
     private fun removeTextInput() {
         holder?.remove()
         holder = null
-    }
-
-    private fun syncTextToolbarHiddenState() {
-        transformedState.textToolbarHidden =
-            textToolbarStatus == TextToolbarStatus.Hidden && delegate.isFocused
     }
 
     private fun updateRect() {

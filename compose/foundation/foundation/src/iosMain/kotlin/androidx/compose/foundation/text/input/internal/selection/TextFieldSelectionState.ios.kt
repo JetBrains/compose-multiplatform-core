@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItemWith
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
 import androidx.compose.foundation.text.determineCursorDesiredOffset
 import androidx.compose.foundation.text.holder
-import androidx.compose.foundation.text.textToolbarHidden
 import androidx.compose.foundation.text.input.TextFieldCharSequence
 import androidx.compose.foundation.text.input.internal.IndexTransformationType.Deletion
 import androidx.compose.foundation.text.input.internal.IndexTransformationType.Insertion
@@ -99,7 +98,7 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
 
     coroutineScope {
         launch {
-            snapshotFlow { textFieldState.textToolbarHidden }
+            snapshotFlow { textFieldState.holder?.textToolbarHidden ?: false }
                 .filter { hidden -> hidden && draggingHandle == null }
                 .collect {
                     if (derivedVisibleContentBounds != null) {

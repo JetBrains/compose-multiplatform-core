@@ -34,6 +34,11 @@ interface TextInputContainer {
      * A handle to a single text input, owned by the composable that requested it.
      */
     interface Holder {
+        /**
+         * Whether UIKit dismissed this input's edit menu without Compose requesting it.
+         */
+        var textToolbarHidden: Boolean
+
         fun setRect(rect: Rect)
         fun remove()
 
@@ -104,6 +109,10 @@ interface TextInputContainer {
 internal object EmptyTextInputContainer : TextInputContainer {
 
     private object EmptyHolder : TextInputContainer.Holder {
+        override var textToolbarHidden: Boolean
+            get() = false
+            set(value) = Unit
+
         override fun setRect(rect: Rect) = Unit
 
         override fun remove() = Unit

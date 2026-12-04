@@ -54,7 +54,7 @@ internal open class ComposeTextInputConnection(
     viewConfiguration: ViewConfiguration,
     focusedViewsList: FocusedViewsList?,
     focusManager: () -> ComposeSceneFocusManager?,
-    private val onEditMenuHidden: () -> Unit
+    private var onEditMenuHidden: (() -> Unit)?
 ) : TextInputConnection(
     updateView = updateView,
     coroutineScope = coroutineScope,
@@ -83,7 +83,7 @@ internal open class ComposeTextInputConnection(
     init {
         textInputView.onEditMenuHidden = {
             showMenuOrUpdatePosition = {}
-            onEditMenuHidden()
+            onEditMenuHidden?.invoke()
         }
     }
 
@@ -109,6 +109,9 @@ internal open class ComposeTextInputConnection(
         // Keep answering for the text that was here, without holding the text field alive.
         inactiveTextEditingDelegate = inactiveTextEditingDelegate.detachedCopy()
         textInputView.input = inactiveTextEditingDelegate
+
+        onEditMenuHidden = null
+        textInputView.onEditMenuHidden = null
     }
 
     override fun stateWillChange(textChanged: Boolean, selectionChanged: Boolean) {
