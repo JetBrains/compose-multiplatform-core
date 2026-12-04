@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -53,6 +54,7 @@ import androidx.compose.ui.test.assertVisibleInContainer
 import androidx.compose.ui.test.findNodeWithLabel
 import androidx.compose.ui.test.findNodeWithLabelOrNull
 import androidx.compose.ui.test.findNodeWithTag
+import androidx.compose.ui.test.focusedUITextInput
 import androidx.compose.ui.test.isContextMenuVisible
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.test.tapContextMenuButton
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.NativeTextInputView
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,6 +78,78 @@ import kotlin.test.assertTrue
 import platform.UIKit.UIPasteboard
 
 class TextFieldEditMenuTest {
+    @Test
+    fun testCutDismissesMenuWhenEditRejected() = runTextFieldTest(
+        newContextMenuEnabled = false,
+        usingNativeTextInput = false,
+        textFieldType = BasicTextFieldType.V2,
+    ) { _, _, _ ->
+        val state = TextFieldState("A selected")
+        val focusRequester = FocusRequester()
+        setContent {
+            Column(Modifier.safeDrawingPadding()) {
+                BasicTextField(
+                    state = state,
+                    modifier = textFieldModifier(focusRequester),
+                    keyboardOptions = testKeyboardOptions(usingNativeTextInput = false),
+                    inputTransformation = InputTransformation {
+                        if (changes.changeCount > 0) revertAllChanges()
+                    },
+                )
+            }
+        }
+        focusRequester.requestFocus()
+        waitForIdle()
+
+        openToolbar("TextField")
+        tapContextMenuButton("Cut")
+        waitForIdle()
+
+        assertEquals("A selected", state.text.toString())
+        assertEquals(TextRange(2, 10), state.selection)
+        waitUntil("Cut should dismiss the menu") { !isContextMenuVisible }
+        openToolbar("TextField")
+    }
+
+    @Test
+    fun testCutRemovesPrecedingWhitespace() {
+        for ((text, expected) in listOf("A selected" to "A", "A\n\nselected" to "A\n")) {
+            runTextFieldTest(textFieldType = BasicTextFieldType.V2) { _, usingNativeTextInput, textFieldType ->
+                val state = TestTextFieldState(text = text, textFieldType = textFieldType)
+                val focusRequester = FocusRequester()
+                setContent {
+                    Column(Modifier.safeDrawingPadding()) {
+                        TestTextField(
+                            state = state,
+                            modifier = textFieldModifier(focusRequester),
+                            keyboardOptions = testKeyboardOptions(usingNativeTextInput),
+                        )
+                    }
+                }
+                focusRequester.requestFocus()
+                waitForIdle()
+
+                findNodeWithTag("TextField").multiTapCharacter(text.length - 4, 2)
+                waitForContextMenu()
+                assertEquals(TextRange(text.length - 8, text.length), state.selection)
+                if (usingNativeTextInput) {
+                    (focusedUITextInput() as NativeTextInputView).cut(null)
+                } else {
+                    tapContextMenuButton("Cut")
+                }
+                waitForIdle()
+
+                assertEquals(expected, state.text)
+                assertEquals(TextRange(expected.length), state.selection)
+                assertEquals("selected", UIPasteboard.generalPasteboard().string)
+
+                state.state.undoState.undo()
+                assertEquals(text, state.text)
+                assertEquals(TextRange(text.length - 8, text.length), state.selection)
+            }
+        }
+    }
+
     @Test
     fun testTextFieldToolbarAppearance() = runTextFieldTest { _, usingNativeTextInput, textFieldType ->
         UIPasteboard.generalPasteboard().string = "Paste text"

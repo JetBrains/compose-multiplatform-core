@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.input
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.SkikoUITextInputTraits
 import androidx.compose.ui.platform.TextEditingDelegate
 import androidx.compose.ui.platform.TextEditorOffsetMapping
+import androidx.compose.ui.platform.getIosSelectionDeletionStart
 import androidx.compose.ui.platform.getUITextInputTraits
 import androidx.compose.ui.platform.isValidIn
 import androidx.compose.ui.platform.mapFromTransformed
@@ -384,13 +386,20 @@ internal abstract class TextInputConnection(
         }
     }
 
+    @OptIn(InternalComposeUiApi::class)
     override fun deleteBackward() {
-        if (currentTextFieldValue?.selection?.collapsed == true) {
+        val value = currentTextFieldValue ?: return
+        val selection = value.selection
+        if (selection.collapsed) {
             edit {
                 deleteSurroundingTextInCodePoints(1, 0)
             }
         } else {
+            val start = getIosSelectionDeletionStart(value.text, selection)
             edit {
+                if (start < selection.min && value.composition == null) {
+                    setSelection(start, selection.max)
+                }
                 commitText("", 0)
             }
         }

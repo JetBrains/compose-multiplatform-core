@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.uikit.utils.CMPTextInputStringTokenizer
@@ -25,10 +26,14 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.toCGRect
 import kotlin.math.absoluteValue
 import kotlinx.cinterop.CValue
+import kotlinx.cinterop.ExperimentalForeignApi
 import org.jetbrains.skia.BreakIterator
 import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSCharacterSet
+import platform.Foundation.NSMakeRange
+import platform.Foundation.NSRegularExpression
+import platform.Foundation.firstMatchInString
 import platform.UIKit.NSWritingDirection
 import platform.UIKit.NSWritingDirectionLeftToRight
 import platform.UIKit.NSWritingDirectionNatural
@@ -302,6 +307,37 @@ internal fun NativeTextEditingDelegate.detachedCopy() = DetachedTextEditingDeleg
 
 internal fun TextRange.isValidIn(length: Int): Boolean =
     start >= 0 && start <= end && end <= length
+
+@OptIn(ExperimentalForeignApi::class)
+private val wideCharacter = NSRegularExpression.regularExpressionWithPattern(
+    // UIKit preserves the space before emoji, even when they have wide presentation.
+    "^(?!\\p{Emoji_Presentation})[\\p{ea=W}\\p{ea=F}]",
+    0u,
+    null,
+)!!
+
+@InternalComposeUiApi
+fun getIosSelectionDeletionStart(text: CharSequence, selection: TextRange): Int {
+    val start = selection.min
+    if (start == 0 || selection.collapsed) return start
+
+    val next = text.getOrNull(selection.max)
+    val removePrecedingCharacter = when (text[start - 1]) {
+        ' ' -> next == null || next.isWhitespace() ||
+            NSCharacterSet.punctuationCharacterSet.characterIsMember(next.code.toUShort()) ||
+            isWideCharacter(next)
+        '\n' -> text.getOrNull(start - 2) == '\n' && (next == null || next == '\n')
+        else -> false
+    }
+    return if (removePrecedingCharacter) start - 1 else start
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun isWideCharacter(character: Char): Boolean {
+    // UIKit preserves the space before supplementary characters.
+    if (character.isSurrogate()) return false
+    return wideCharacter.firstMatchInString(character.toString(), 0u, NSMakeRange(0u, 1u)) != null
+}
 
 internal fun String.movePositionByGraphemes(position: Int, offset: Int): Int? {
     val newPosition = position + offset

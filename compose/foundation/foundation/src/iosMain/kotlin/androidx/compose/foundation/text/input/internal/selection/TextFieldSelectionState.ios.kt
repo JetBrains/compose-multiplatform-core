@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.addTextContextMenuComponents
 import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItemWithComposableLeadingIcon
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.cutOnIos
 import androidx.compose.foundation.text.determineCursorDesiredOffset
 import androidx.compose.foundation.text.holder
 import androidx.compose.foundation.text.input.TextFieldCharSequence
@@ -413,7 +414,7 @@ internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
 
     with(state) {
         separator()
-        textFieldItem(TextContextMenuKeys.CutKey, enabled = canShowCutMenuItem()) { cut() }
+        textFieldItem(TextContextMenuKeys.CutKey, enabled = canShowCutMenuItem()) { cutOnIos() }
         textFieldItem(TextContextMenuKeys.CopyKey, enabled = canShowCopyMenuItem()) { copy(cancelSelection = false) }
         textFieldItem(TextContextMenuKeys.PasteKey, enabled = canShowPasteMenuItem()) { paste() }
         textFieldItem(TextContextMenuKeys.SelectAllKey, enabled = canShowSelectAllMenuItem()) { selectAll() }

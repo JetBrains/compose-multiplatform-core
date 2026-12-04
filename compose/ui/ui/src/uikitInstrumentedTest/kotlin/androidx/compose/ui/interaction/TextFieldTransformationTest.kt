@@ -247,6 +247,45 @@ class TextFieldTransformationTest {
     }
 
     @Test
+    fun testDeleteBackwardWithSelection() = runTextFieldTest(
+        newContextMenuEnabled = false,
+        textFieldType = BasicTextFieldType.V2,
+    ) { _, nativeTextInput, textFieldType ->
+        val state = TestTextFieldState(textFieldType = textFieldType)
+        setShorterTextFieldContent(state, nativeTextInput)
+
+        fun checkDeletion(text: String, range: TextRange, expected: String, cursor: Int) {
+            state.state.edit {
+                replace(0, length, text)
+                selection = range
+            }
+            waitForIdle()
+
+            focusedUITextInput().deleteBackward()
+            waitForIdle()
+
+            assertEquals(expected, state.text, "Deleting $range from ${text.replace("\n", "\\n")}")
+            assertTextInputState(state, TextRange(cursor))
+        }
+
+        checkDeletion("First second", TextRange(6, 12), "First", 5)
+        checkDeletion("First second", TextRange(6, 9), "First ond", 6)
+        checkDeletion("First a字", TextRange(6, 7), "First字", 5)
+        checkDeletion("First a字", TextRange(7, 6), "First字", 5)
+        checkDeletion("First a𠀀", TextRange(6, 7), "First 𠀀", 6)
+        checkDeletion("First aあ", TextRange(6, 7), "Firstあ", 5)
+        checkDeletion("First a가", TextRange(6, 7), "First가", 5)
+        checkDeletion("First aＡ", TextRange(6, 7), "FirstＡ", 5)
+        checkDeletion("First a￥", TextRange(6, 7), "First￥", 5)
+        checkDeletion("First a〒", TextRange(6, 7), "First〒", 5)
+        checkDeletion("First a⌚", TextRange(6, 7), "First ⌚", 6)
+        checkDeletion("First aα", TextRange(6, 7), "First α", 6)
+        checkDeletion("First a😀", TextRange(6, 7), "First 😀", 6)
+        checkDeletion("First\n\nSecond", TextRange(7, 13), "First\n", 6)
+        checkDeletion("First\nSecond", TextRange(6, 12), "First\n", 6)
+    }
+
+    @Test
     fun testShorterTextReplaceSelection() = runTextFieldTransformationTest { nativeTextInput, textFieldType ->
         val state = TestTextFieldState(
             text = "12-34-56",

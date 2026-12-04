@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState
+import androidx.compose.foundation.text.input.internal.selection.TextToolbarState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionContainerInputElement
 import androidx.compose.foundation.text.selection.SelectionManager
@@ -58,6 +59,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.NativeTextInputContextMenuCustomAction
 import androidx.compose.ui.platform.TextInputContainer
+import androidx.compose.ui.platform.getIosSelectionDeletionStart
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.coroutines.resume
@@ -449,8 +451,24 @@ private fun TextFieldSelectionState.editMenuItems(scope: CoroutineScope): Contex
 
     return ContextMenuItems(
         copy = action(canShowCopyMenuItem()) { copy(cancelSelection = false) },
-        cut = action(canShowCutMenuItem()) { cut() },
+        cut = action(canShowCutMenuItem()) { cutOnIos() },
         paste = action(canShowPasteMenuItem()) { paste() },
         selectAll = action(canShowSelectAllMenuItem()) { selectAll() }
     )
+}
+
+internal suspend fun TextFieldSelectionState.cutOnIos() {
+    updateTextToolbarState(TextToolbarState.None)
+    if (!isCutAllowed()) return
+    val original = textFieldState.untransformedText
+    val start = getIosSelectionDeletionStart(original, original.selection)
+    if (start == original.selection.min) {
+        cut()
+        return
+    }
+    copy(cancelSelection = false)
+    if (textFieldState.untransformedText !== original || !isCutAllowed()) return
+    textFieldState.editUntransformedTextAsUser {
+        replace(start, original.selection.max, "")
+    }
 }
