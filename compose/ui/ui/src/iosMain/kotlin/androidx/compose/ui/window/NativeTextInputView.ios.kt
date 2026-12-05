@@ -265,10 +265,10 @@ internal class NativeTextInputView(
      */
     override fun insertText(text: String) {
         input.insertText(text)
-        dismissVisibleEditMenu()
+        dismissVisibleEditMenuIfNeeded()
     }
 
-    private fun dismissVisibleEditMenu() {
+    private fun dismissVisibleEditMenuIfNeeded() {
         if (!isEditMenuRequested) return
 
         for (interaction in interactions) {
