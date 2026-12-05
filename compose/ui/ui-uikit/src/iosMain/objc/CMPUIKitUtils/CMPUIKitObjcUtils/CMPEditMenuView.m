@@ -471,6 +471,9 @@ id _editInteraction;
     self.customActions = @[];
 }
 
+- (void)editMenuHidden {
+}
+
 - (BOOL)contextMenuItemsChangedCopy:(void (^)(void))copyBlock
                                 cut:(void (^)(void))cutBlock
                               paste:(void (^)(void))pasteBlock
@@ -626,6 +629,7 @@ willDismissMenuForConfiguration:(UIEditMenuConfiguration *)configuration
     }
     self.editInteraction = nil;
     self.editMenuState = CMPEditMenuStateHiding;
+    [self editMenuHidden];
     __weak __auto_type weak_self = self;
     [animator addCompletion:^{
         __auto_type self = weak_self;
