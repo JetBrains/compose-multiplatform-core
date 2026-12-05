@@ -22,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -166,10 +167,24 @@ internal class IosComposeSceneLayer(
                 value?.let {
                     scrimPaint.color = value
                 }
+                layersViewController.onScrimChanged()
             }
         }
 
     private val scrimPaint = Paint()
+
+    val hasVisibleScrim: Boolean
+        get() = scrimColor?.let { it.isSpecified && it.alpha > 0f } == true
+
+    var isDismissing = false
+        private set
+
+    override fun onDialogDismissing() {
+        isDismissing = true
+    }
+
+    override val shouldAnimateScrim: Boolean
+        get() = layersViewController.shouldAnimateScrim(this)
 
     private fun onDidMoveToWindow(window: UIWindow?) {
         if (window != null) {
@@ -180,8 +195,8 @@ internal class IosComposeSceneLayer(
 
     fun doMeasureAndLayout() = mediator.requestMeasureAndLayout()
 
-    fun draw(canvas: Canvas) {
-        if (scrimColor != null) {
+    fun draw(canvas: Canvas, drawScrim: Boolean) {
+        if (drawScrim && scrimColor != null) {
             val density = windowContext.screenDensity
             val rect = layersViewController.metalView.view.bounds.toDpRect().toRect(density)
 
