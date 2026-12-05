@@ -141,6 +141,9 @@ internal class IosComposeSceneLayer(
 
     val hasInvalidations by mediator::hasInvalidations
 
+    internal fun debugPendingState(): String =
+        "layer=${hashCode()} focusable=$focusable ${mediator.debugPendingState()}"
+
     var isFocusEnabled by mediator::isFocusEnabled
 
     override var density: Density

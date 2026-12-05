@@ -182,7 +182,7 @@ internal class ComposeContainer(
 
     internal fun debugPendingState(): String =
         "view=${view.hasInvalidations} mediator=${mediator?.debugPendingState()} " +
-            "layers=${layersHolder?.layersViewController?.hasInvalidations == true} " +
+            "layers=${layersHolder?.layersViewController?.debugPendingState()} " +
             "focusedViewsList=${focusedViewsList.hasScheduledTasks} " +
             "appearanceTransition=${isAppearanceTransitionInProgress == true}"
 

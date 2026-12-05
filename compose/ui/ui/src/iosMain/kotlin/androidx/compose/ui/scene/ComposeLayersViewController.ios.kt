@@ -182,6 +182,15 @@ internal class ComposeLayersViewController(
             composeContainerView.hasInvalidations || needsLayerStackDraw ||
                 this.layers.any { it.hasInvalidations }
 
+    internal fun debugPendingState(): String {
+        val layerStates = mutableListOf<String>()
+        layersCache.withCopy { layers ->
+            layers.forEach { layerStates.add(it.debugPendingState()) }
+        }
+        return "containerView=${composeContainerView.hasInvalidations} " +
+            "needsLayerStackDraw=$needsLayerStackDraw layers=$layerStates"
+    }
+
     private val layers = mutableListOf<IosComposeSceneLayer>()
 
     private var needsLayerStackDraw = false
@@ -366,6 +375,10 @@ internal class ComposeLayersViewController(
 
     private fun invalidateLayerStackDraw() {
         needsLayerStackDraw = true
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=invalidateLayerStackDraw layers=${layers.size}"
+        )
         invalidateDraw()
     }
 
@@ -377,11 +390,15 @@ internal class ComposeLayersViewController(
     }
 
     private fun draw(canvas: Canvas) {
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=draw begin ${debugPendingState()}"
+        )
         needsLayerStackDraw = false
         layoutInvalidationHandler.postponeLayoutInvalidationCalls {
         canvasHolder.drawInto(canvas) {
             // Some layers may be removed during rendering, because recomposition will happen in the
-            // process, so we need to make a temporary copy of the list
+            // process, so we need to use a temporary copy of the list
             layersCache.withCopy { layers ->
                 layers.fastForEach {
                     it.draw(this@drawInto)
@@ -389,6 +406,10 @@ internal class ComposeLayersViewController(
             }
           }
         }
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=draw end ${debugPendingState()}"
+        )
     }
 }
 
