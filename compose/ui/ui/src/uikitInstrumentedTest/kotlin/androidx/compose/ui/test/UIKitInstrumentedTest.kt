@@ -30,6 +30,7 @@ import androidx.compose.test.utils.activePinchEvents
 import androidx.compose.test.utils.activePresses
 import androidx.compose.test.utils.activeScrollEvents
 import androidx.compose.test.utils.activeTouches
+import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.platform.AccessibilityNotification
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.focus.FocusRequester
@@ -586,6 +587,7 @@ internal class UIKitInstrumentedTest(
                 isIdle
             }
         } catch (error: AssertionError) {
+            IOSIdleDiagnostics.dump()
             println(
                 "BUGDBG:ios-keyboard-idle-flake waitForIdle timeout " +
                     "keyboardManagers=${KeyboardInsetsManager.debugActiveInstances()} " +

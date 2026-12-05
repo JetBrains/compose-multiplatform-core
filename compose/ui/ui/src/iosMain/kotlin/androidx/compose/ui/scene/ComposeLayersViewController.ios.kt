@@ -17,6 +17,7 @@
 package androidx.compose.ui.scene
 
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.graphics.SkiaCanvasHolder
 import androidx.compose.ui.platform.WindowContext
 import androidx.compose.ui.uikit.addLayoutConstraintsToMatch
@@ -192,9 +193,13 @@ internal class ComposeLayersViewController(
     }
 
     private fun debugLog(event: String, details: String = "") {
-        println(
-            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
-                "event=$event ${if (details.isEmpty()) "" else "$details "}${debugPendingState()}"
+        val eventDetails = listOf(details, debugPendingState())
+            .filter { it.isNotEmpty() }
+            .joinToString(separator = " ")
+        IOSIdleDiagnostics.record(
+            owner = "ComposeLayersViewController",
+            event = event,
+            details = eventDetails,
         )
     }
 
@@ -390,9 +395,10 @@ internal class ComposeLayersViewController(
 
     private fun invalidateLayerStackDraw() {
         needsLayerStackDraw = true
-        println(
-            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
-                "event=invalidateLayerStackDraw layers=${layers.size}"
+        IOSIdleDiagnostics.record(
+            owner = "ComposeLayersViewController",
+            event = "invalidateLayerStackDraw",
+            details = "layers=${layers.size}",
         )
         invalidateDraw()
     }
@@ -405,10 +411,6 @@ internal class ComposeLayersViewController(
     }
 
     private fun draw(canvas: Canvas) {
-        println(
-            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
-                "event=draw begin ${debugPendingState()}"
-        )
         needsLayerStackDraw = false
         layoutInvalidationHandler.postponeLayoutInvalidationCalls {
         canvasHolder.drawInto(canvas) {
@@ -421,10 +423,6 @@ internal class ComposeLayersViewController(
             }
           }
         }
-        println(
-            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
-                "event=draw end ${debugPendingState()}"
-        )
     }
 }
 

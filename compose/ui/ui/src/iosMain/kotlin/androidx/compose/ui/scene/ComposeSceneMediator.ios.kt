@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.ExperimentalMediaQueryApi
+import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.UiMediaScope
 import androidx.compose.ui.draganddrop.IosDragAndDropManager
 import androidx.compose.ui.geometry.Offset
@@ -468,24 +469,15 @@ internal class ComposeSceneMediator(
             focusedViewsList = focusedViewsList,
             listener = object : TextInputService.Listener {
                 override fun onInputWillStart() {
-                    println(
-                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
-                            "event=textInputWillStart keyboard=${keyboardManager.debugPendingState()}"
-                    )
+                    IOSIdleDiagnostics.record(debugOwner, "textInputWillStart")
                     keyboardManager.awaitKeyboardFrameIfNeeded()
                 }
                 override fun onInputDidStart() {
-                    println(
-                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
-                            "event=textInputDidStart keyboard=${keyboardManager.debugPendingState()}"
-                    )
+                    IOSIdleDiagnostics.record(debugOwner, "textInputDidStart")
                     animateKeyboardOffsetChanges = true
                 }
                 override fun onInputDidStop() {
-                    println(
-                        "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner " +
-                            "event=textInputDidStop keyboard=${keyboardManager.debugPendingState()}"
-                    )
+                    IOSIdleDiagnostics.record(debugOwner, "textInputDidStop")
                     keyboardManager.cancelAwaitingKeyboardFrame()
                 }
             },

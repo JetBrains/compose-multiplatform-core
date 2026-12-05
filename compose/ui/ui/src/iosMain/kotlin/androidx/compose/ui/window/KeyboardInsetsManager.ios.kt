@@ -16,10 +16,10 @@
 
 package androidx.compose.ui.window
 
+import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.CValue
@@ -53,8 +53,7 @@ internal class KeyboardInsetsManager(
     private val coroutineScope = CoroutineScope(frameChoreographer.coroutineContext)
     private var awaitingKeyboardFrameJob: Job? = null
     private var activeAnimation: KeyboardAnimation? = null
-    private var lastLoggedProgress: Double? = null
-    private var displayLinkTickCount = 0
+    private var hasLoggedAnimationEnd = false
     val hasPendingWork get() = activeAnimation != null || awaitingKeyboardFrameJob != null
 
     internal fun debugPendingState(): String =
@@ -62,12 +61,8 @@ internal class KeyboardInsetsManager(
             "isDisposed=$isDisposed activeAnimation=${activeAnimation != null} " +
             "awaitingKeyboardFrameJob=${awaitingKeyboardFrameJob != null}"
 
-    private fun debugLog(event: String) {
-        println(
-            "BUGDBG:ios-keyboard-idle-flake owner=$debugOwner view=${view.hashCode()} " +
-                "activeAnimation=${activeAnimation != null} " +
-                "awaitingKeyboardFrameJob=${awaitingKeyboardFrameJob != null} event=$event"
-        )
+    private fun debugLog(event: String, details: String = "") {
+        IOSIdleDiagnostics.record(debugOwner, event, details = details)
     }
 
     private fun frameDescription(frame: CValue<CGRect>): String =
@@ -163,21 +158,11 @@ internal class KeyboardInsetsManager(
     override fun onDisplayLinkTick() {
         activeAnimation?.let { animation ->
             val progress = animation.progress()
-            displayLinkTickCount++
-            val lastProgress = lastLoggedProgress
-            if (
-                lastProgress == null ||
-                abs(progress - lastProgress) >= 0.1 ||
-                displayLinkTickCount % 10 == 0
-            ) {
-                debugLog("displayLinkTick progress=$progress")
-                lastLoggedProgress = progress
+            if (progress >= 1.0 && !hasLoggedAnimationEnd) {
+                debugLog("displayLinkTick reachedEnd", "progress=$progress")
+                hasLoggedAnimationEnd = true
             }
-
-            if (progress >= 1.0) {
-                debugLog("displayLinkTick reachedEnd progress=$progress")
-            }
-            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight())
+            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight(progress))
         }
     }
 
@@ -260,10 +245,8 @@ internal class KeyboardInsetsManager(
 
     /** Recomputes overlap after geometry changes, unless a keyboard animation is running. */
     fun updateOverlapForCurrentGeometry() {
-        debugLog("updateOverlapForCurrentGeometry")
         // Recomputing would cancel the running animation and snap to the target overlap.
         if (!isStarted || activeAnimation != null) {
-            debugLog("updateOverlapForCurrentGeometry skipped")
             return
         }
 
@@ -347,8 +330,7 @@ internal class KeyboardInsetsManager(
             )
         activeAnimation = animation
         activitiesHandler.onActivitiesStarted()
-        lastLoggedProgress = null
-        displayLinkTickCount = 0
+        hasLoggedAnimationEnd = false
         debugLog("animateKeyboard started")
 
         val animationTargetFrame = CGRectMake(0.0, 0.0, 0.0, ANIMATION_TARGET_SIZE)
