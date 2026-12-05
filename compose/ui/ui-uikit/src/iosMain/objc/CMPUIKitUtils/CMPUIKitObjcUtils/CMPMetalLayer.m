@@ -207,12 +207,18 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
     if (!CGSizeEqualToSize(drawable.textureSize, _drawableSize)) {
         [drawable dispose];
         // Invalid drawable size. Disposing.
+        if (displayHandler != nil) {
+            displayHandler();
+        }
         return;
     }
 
     if (_lastDrawablePresentedTime > drawable.presentedTime) {
         [self releaseDrawable:drawable];
         // Drop drawable that was scheduled before the already presented one
+        if (displayHandler != nil) {
+            displayHandler();
+        }
         return;
     }
 

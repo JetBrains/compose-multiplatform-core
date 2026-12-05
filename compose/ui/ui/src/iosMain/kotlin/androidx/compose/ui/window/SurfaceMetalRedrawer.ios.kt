@@ -45,6 +45,7 @@ import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.NSEC_PER_SEC
 import platform.darwin.dispatch_assert_queue
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_group_create
 import platform.darwin.dispatch_group_enter
 import platform.darwin.dispatch_group_leave
@@ -244,8 +245,9 @@ internal class SurfaceMetalRedrawer(
                 val frameId = ++latestFrame
 
                 val frame = Frame(
+                    id = frameId,
                     picture = picture,
-                    onDisplay = {
+                    onResolved = {
                         transactionQueue.performScheduledTransactions(index)
                         latestPresentedFrame = maxOf(latestPresentedFrame, frameId)
                     },
@@ -277,12 +279,28 @@ internal class SurfaceMetalRedrawer(
     }
 
     private class Frame(
+        val id: Int,
         val picture: Picture,
         val waitUntilCompletion: Boolean,
-        val onDisplay: () -> Unit,
+        val onResolved: () -> Unit,
     ) {
         fun dispose() {
             picture.close()
+        }
+
+        /**
+         * Resolves a frame that will not be presented. The callback mutates main-thread-only
+         * redrawer state, so it is always dispatched to the main queue.
+         */
+        fun resolve() {
+            dispatch_async(dispatch_get_main_queue()) {
+                onResolved()
+            }
+        }
+
+        fun disposeAndResolve() {
+            dispose()
+            resolve()
         }
     }
 
@@ -312,13 +330,16 @@ internal class SurfaceMetalRedrawer(
         check(NSThread.isMainThread)
 
         var isDrawing = false
+        var discardedFrame: Frame? = null
 
         nextFrameLock.doLocked {
             val hasScheduledFrame = nextFrameForRenderLoop != null
-            nextFrameForRenderLoop?.dispose()
+            discardedFrame = nextFrameForRenderLoop
             nextFrameForRenderLoop = frame
             isDrawing = isRenderLoopActive || hasScheduledFrame
         }
+
+        discardedFrame?.disposeAndResolve()
 
         return !isDrawing
     }
@@ -390,14 +411,14 @@ internal class SurfaceMetalRedrawer(
         }
 
         if (drawable == null) {
-            frame.dispose()
+            frame.disposeAndResolve()
             return
         }
 
         val surface = getSkiaSurface(drawable)
 
         if (surface == null) {
-            frame.dispose()
+            frame.disposeAndResolve()
             metalLayer.releaseDrawable(drawable)
             return
         }
@@ -408,6 +429,7 @@ internal class SurfaceMetalRedrawer(
 
         val commandBuffer = queue.commandBuffer()
         if (commandBuffer == null) {
+            frame.resolve()
             metalLayer.releaseDrawable(drawable)
             return
         }
@@ -422,14 +444,14 @@ internal class SurfaceMetalRedrawer(
         }
         if (!frame.waitUntilCompletion) {
             commandBuffer.addScheduledHandler {
-                metalLayer.presentDrawable(drawable, onDisplay = frame.onDisplay)
+                metalLayer.presentDrawable(drawable, onDisplay = frame.onResolved)
             }
         }
         commandBuffer.commit()
 
         if (frame.waitUntilCompletion) {
             commandBuffer.waitUntilScheduled()
-            metalLayer.presentDrawable(drawable, onDisplay = frame.onDisplay)
+            metalLayer.presentDrawable(drawable, onDisplay = frame.onResolved)
             commandBuffer.waitUntilCompleted()
         }
     }
