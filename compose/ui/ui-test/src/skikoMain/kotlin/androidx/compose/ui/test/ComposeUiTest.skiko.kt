@@ -269,6 +269,7 @@ open class SkikoComposeUiTest @InternalTestApi constructor(
                 timeout = testTimeout,
                 context = combinedRunTestCoroutineContext
             ) {
+                isTestOnUiThread = isOnUiThread()
                 composeRootRegistry.withRegistry {
                     withScene {
                         withRenderLoop {
@@ -489,15 +490,22 @@ open class SkikoComposeUiTest @InternalTestApi constructor(
     // so by default SkikoComposeUiTest doesn't expect any IdlingResource
     protected open fun areAllResourcesIdle() = true
 
+    /**
+     * Whether the test body runs on the UI thread, as on iOS. Then a call on the UI thread doesn't
+     * mean that the caller switched to it, so [setContent] still waits for idleness. Set when
+     * [runTest] starts.
+     */
+    private var isTestOnUiThread = false
+
     override fun setContent(composable: @Composable () -> Unit) {
-        if (isOnUiThread()) {
+        if (isOnUiThread() && !isTestOnUiThread) {
             scene.setContent(content = composable)
         } else {
             runOnUiThread {
                 scene.setContent(content = composable)
             }
 
-            // Only wait for idleness if not on the UI thread. If we are on the UI thread, the
+            // Only wait for idleness if the caller didn't switch to the UI thread. If it did, the
             // caller clearly wants to keep tight control over execution order, so don't go
             // executing future tasks on the main thread.
             waitForIdle()
