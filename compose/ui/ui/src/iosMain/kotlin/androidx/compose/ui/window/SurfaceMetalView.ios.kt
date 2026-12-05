@@ -107,25 +107,45 @@ internal class SurfaceMetalView(
     }
 
     fun dispose() {
+        println("BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView event=dispose begin")
         memoryWarningListener.dispose()
         cancelPendingDrawableDrain()
         redrawer.dispose()
+        println("BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView event=dispose end")
     }
 
     private var drainJob: Job? = null
 
     private fun scheduleDrawableDrain() {
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView " +
+                "event=scheduleDrawableDrain hadPendingJob=${drainJob != null}"
+        )
         drainJob?.cancel()
         drainJob = MainScope().launch {
             // Await a safe time to ensure the metal view won't be displayed again soon
             delay(500.milliseconds)
+            println(
+                "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView " +
+                    "event=drawableDrainDelayElapsed windowIsNull=${window == null}"
+            )
             if (window == null) {
+                println("BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView event=drawableDrain begin")
                 redrawer.drainSkiaSurfaces()
+                println("BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView event=drawableDrain end")
+            } else {
+                println(
+                    "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView " +
+                        "event=drawableDrain skipped reason=windowReattached"
+                )
             }
         }
     }
 
     private fun cancelPendingDrawableDrain() {
+        if (drainJob != null) {
+            println("BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView event=drawableDrain canceled")
+        }
         drainJob?.cancel()
     }
 
@@ -133,10 +153,18 @@ internal class SurfaceMetalView(
         super.didMoveToWindow()
 
         if (window == null) {
+            println(
+                "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView " +
+                    "event=didMoveToWindow windowIsNull=true"
+            )
             scheduleDrawableDrain()
             return
         }
 
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalView " +
+                "event=didMoveToWindow windowIsNull=false"
+        )
         cancelPendingDrawableDrain()
 
         val screen = window?.screen ?: return
