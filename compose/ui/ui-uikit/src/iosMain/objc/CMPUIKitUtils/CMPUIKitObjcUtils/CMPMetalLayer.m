@@ -163,23 +163,12 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
         }
 
         if (CACurrentMediaTime() - startTime >= kDrawableAcquisitionTimeout) {
-            NSLog(
-                @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=nextDrawableNil "
-                @"reason=timeout elapsed=%.6f retriesDisabled=%d",
-                CACurrentMediaTime() - startTime,
-                _disableDrawableAcquisitionRetries
-            );
             return nil;
         }
 
         [NSThread sleepForTimeInterval:kDrawablePollingInterval];
 
         if (_disableDrawableAcquisitionRetries) {
-            NSLog(
-                @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=nextDrawableNil "
-                @"reason=retriesDisabled elapsed=%.6f",
-                CACurrentMediaTime() - startTime
-            );
             return nil;
         }
     }
@@ -216,28 +205,20 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
     NSAssert([NSThread isMainThread], @"presentOnMainThread - must be called on main thread");
 
     if (!CGSizeEqualToSize(drawable.textureSize, _drawableSize)) {
-        NSLog(
-            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=presentOnMainThreadDrop "
-            @"reason=invalidSize drawableSize=%@ layerSize=%@ drawable=%p",
-            NSStringFromCGSize(drawable.textureSize),
-            NSStringFromCGSize(_drawableSize),
-            drawable
-        );
         [drawable dispose];
         // Invalid drawable size. Disposing.
+        if (displayHandler != nil) {
+            displayHandler();
+        }
         return;
     }
 
     if (_lastDrawablePresentedTime > drawable.presentedTime) {
-        NSLog(
-            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=presentOnMainThreadDrop "
-            @"reason=stale lastPresentedTime=%.6f drawablePresentedTime=%.6f drawable=%p",
-            _lastDrawablePresentedTime,
-            drawable.presentedTime,
-            drawable
-        );
         [self releaseDrawable:drawable];
         // Drop drawable that was scheduled before the already presented one
+        if (displayHandler != nil) {
+            displayHandler();
+        }
         return;
     }
 

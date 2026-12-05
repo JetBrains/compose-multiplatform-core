@@ -180,12 +180,6 @@ internal class ComposeContainer(
             isAppearanceTransitionInProgress == true
     }
 
-    internal fun debugPendingState(): String =
-        "view=${view.hasInvalidations} mediator=${mediator?.debugPendingState()} " +
-            "layers=${layersHolder?.layersViewController?.debugPendingState()} " +
-            "focusedViewsList=${focusedViewsList.hasScheduledTasks} " +
-            "appearanceTransition=${isAppearanceTransitionInProgress == true}"
-
     private fun onLayoutSubviews(frameChoreographer: FrameChoreographer) {
         frameChoreographer.runNonReentrantOrDispatch(
             task = {
@@ -330,7 +324,6 @@ internal class ComposeContainer(
             navigationEventInput = backNavigationEventInput,
             mediaScope = mediaScope,
             schedulePendingInteropViewUpdates = view::setNeedsDisplay,
-            debugOwner = "ComposeContainer",
         ).also { mediator ->
             mediator.rootForTestListener = rootForTestListener
             view.embedSubview(mediator.backgroundView)

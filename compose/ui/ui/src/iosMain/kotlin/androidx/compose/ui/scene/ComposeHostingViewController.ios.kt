@@ -56,9 +56,6 @@ internal class ComposeHostingViewController(
     fun hasInvalidations(): Boolean = container.hasInvalidations()
 
     @VisibleForTesting
-    internal fun debugPendingState(): String = container.debugPendingState()
-
-    @VisibleForTesting
     var rootForTestListener: PlatformContext.RootForTestListener?
         get() = container.rootForTestListener
         set(value) { container.rootForTestListener = value }

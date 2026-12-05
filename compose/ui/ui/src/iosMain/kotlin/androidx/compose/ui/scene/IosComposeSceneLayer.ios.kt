@@ -117,7 +117,6 @@ internal class IosComposeSceneLayer(
         navigationEventInput = navigationEventInput,
         mediaScope = mediaScope,
         schedulePendingInteropViewUpdates = layersViewController::invalidateDraw,
-        debugOwner = "IosComposeSceneLayer",
     ).also {
         interactionView.embedSubview(it.backgroundView)
         it.isInterceptingOutsideEvents = consumePointerInputOutside
@@ -140,9 +139,6 @@ internal class IosComposeSceneLayer(
         )
 
     val hasInvalidations by mediator::hasInvalidations
-
-    internal fun debugPendingState(): String =
-        "layer=${hashCode()} focusable=$focusable ${mediator.debugPendingState()}"
 
     var isFocusEnabled by mediator::isFocusEnabled
 

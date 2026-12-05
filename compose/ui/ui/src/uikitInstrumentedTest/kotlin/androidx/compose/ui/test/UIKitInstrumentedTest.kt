@@ -30,7 +30,6 @@ import androidx.compose.test.utils.activePinchEvents
 import androidx.compose.test.utils.activePresses
 import androidx.compose.test.utils.activeScrollEvents
 import androidx.compose.test.utils.activeTouches
-import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.platform.AccessibilityNotification
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.focus.FocusRequester
@@ -87,7 +86,6 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.size
 import androidx.compose.ui.unit.toDpOffset
 import androidx.compose.ui.unit.toDpRect
-import androidx.compose.ui.window.KeyboardInsetsManager
 import androidx.compose.ui.window.KeyboardVisibilityListener
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
@@ -575,25 +573,15 @@ internal class UIKitInstrumentedTest(
         }
 
     fun waitForIdle(timeoutMillis: Long = 5_000) {
-        try {
-            waitUntil(
-                conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
-                timeoutMillis = timeoutMillis
-            ) {
-                clearComposeContainerReferencesIfDetached()
-                // Apply pending UIKit layout, e.g., after interop view frame changes. It may update
-                // Compose state (insets, sizes) and schedule more work.
-                appDelegate.window?.layoutIfNeeded()
-                isIdle
-            }
-        } catch (error: AssertionError) {
-            IOSIdleDiagnostics.dump()
-            println(
-                "BUGDBG:ios-keyboard-idle-flake waitForIdle timeout " +
-                    "keyboardManagers=${KeyboardInsetsManager.debugActiveInstances()} " +
-                    "container=${hostingViewController?.debugPendingState() ?: hostingView?.debugPendingState()}"
-            )
-            throw error
+        waitUntil(
+            conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
+            timeoutMillis = timeoutMillis
+        ) {
+            clearComposeContainerReferencesIfDetached()
+            // Apply pending UIKit layout, e.g., after interop view frame changes. It may update
+            // Compose state (insets, sizes) and schedule more work.
+            appDelegate.window?.layoutIfNeeded()
+            isIdle
         }
     }
 

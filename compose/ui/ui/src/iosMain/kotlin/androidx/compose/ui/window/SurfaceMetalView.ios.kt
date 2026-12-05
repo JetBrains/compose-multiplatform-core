@@ -16,7 +16,6 @@
 
 package androidx.compose.ui.window
 
-import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.uikit.utils.CMPMetalLayer
 import androidx.compose.ui.viewinterop.InteropSyncTransaction
 import kotlin.time.Duration.Companion.milliseconds
@@ -108,44 +107,25 @@ internal class SurfaceMetalView(
     }
 
     fun dispose() {
-        debugLog("dispose begin")
         memoryWarningListener.dispose()
         cancelPendingDrawableDrain()
         redrawer.dispose()
-        debugLog("dispose end")
     }
 
     private var drainJob: Job? = null
 
-    private fun debugLog(event: String, details: String = "") {
-        IOSIdleDiagnostics.record(
-            owner = "SurfaceMetalView",
-            event = event,
-            details = details,
-        )
-    }
-
     private fun scheduleDrawableDrain() {
-        debugLog("scheduleDrawableDrain", "hadPendingJob=${drainJob != null}")
         drainJob?.cancel()
         drainJob = MainScope().launch {
             // Await a safe time to ensure the metal view won't be displayed again soon
             delay(500.milliseconds)
-            debugLog("drawableDrainDelayElapsed", "windowIsNull=${window == null}")
             if (window == null) {
-                debugLog("drawableDrain begin")
                 redrawer.drainSkiaSurfaces()
-                debugLog("drawableDrain end")
-            } else {
-                debugLog("drawableDrain skipped", "reason=windowReattached")
             }
         }
     }
 
     private fun cancelPendingDrawableDrain() {
-        if (drainJob != null) {
-            debugLog("drawableDrain canceled")
-        }
         drainJob?.cancel()
     }
 
@@ -153,12 +133,10 @@ internal class SurfaceMetalView(
         super.didMoveToWindow()
 
         if (window == null) {
-            debugLog("didMoveToWindow", "windowIsNull=true")
             scheduleDrawableDrain()
             return
         }
 
-        debugLog("didMoveToWindow", "windowIsNull=false")
         cancelPendingDrawableDrain()
 
         val screen = window?.screen ?: return

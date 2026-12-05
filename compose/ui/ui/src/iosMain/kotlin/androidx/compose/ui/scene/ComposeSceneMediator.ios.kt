@@ -25,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.ExperimentalMediaQueryApi
-import androidx.compose.ui.IOSIdleDiagnostics
 import androidx.compose.ui.UiMediaScope
 import androidx.compose.ui.draganddrop.IosDragAndDropManager
 import androidx.compose.ui.geometry.Offset
@@ -211,7 +210,6 @@ internal class ComposeSceneMediator(
     private val mediaScope: IosUiMediaScope,
     composeSceneFactory: (platformContext: PlatformContext) -> ComposeScene,
     private val schedulePendingInteropViewUpdates: () -> Unit = {},
-    private val debugOwner: String = "unknown",
 ) {
     private var onPreviewKeyEvent: (KeyEvent) -> Boolean = { false }
     private var onKeyEvent: (KeyEvent) -> Boolean = { false }
@@ -446,7 +444,6 @@ internal class ComposeSceneMediator(
         KeyboardInsetsManager(
             view = _overlayView,
             frameChoreographer = frameChoreographer,
-            debugOwner = debugOwner,
             onKeyboardOverlapHeightChanged = { height ->
                 val heightPx = with(screenDensity) { height.roundToPx() }
                 if (windowInsetsManager.keyboardOverlapHeight.value != heightPx) {
@@ -469,15 +466,12 @@ internal class ComposeSceneMediator(
             focusedViewsList = focusedViewsList,
             listener = object : TextInputService.Listener {
                 override fun onInputWillStart() {
-                    IOSIdleDiagnostics.record(debugOwner, "textInputWillStart")
                     keyboardManager.awaitKeyboardFrameIfNeeded()
                 }
                 override fun onInputDidStart() {
-                    IOSIdleDiagnostics.record(debugOwner, "textInputDidStart")
                     animateKeyboardOffsetChanges = true
                 }
                 override fun onInputDidStop() {
-                    IOSIdleDiagnostics.record(debugOwner, "textInputDidStop")
                     keyboardManager.cancelAwaitingKeyboardFrame()
                 }
             },
@@ -502,14 +496,6 @@ internal class ComposeSceneMediator(
             interopContainer.hasPendingUpdates ||
             setContent != null
     }
-
-    internal fun debugPendingState(): String =
-        "owner=$debugOwner scene=${scene.hasInvalidations()} " +
-            "frame=${frameChoreographer.frameRecomposer.hasPendingWork()} " +
-            "keyboard=${keyboardManager.debugPendingState()} " +
-            "layout=$isLayoutTransitionAnimating semantics=${semanticsOwnerListener.hasInvalidations} " +
-            "textInput=${textInputService.hasInvalidations} interop=${interopContainer.hasPendingUpdates} " +
-            "setContent=${setContent != null} displayLinkPaused=${frameChoreographer.isDisplayLinkPaused}"
 
     init {
         coroutineContext.job.invokeOnCompletion { dispose() }
