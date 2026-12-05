@@ -174,11 +174,10 @@ internal class KeyboardInsetsManager(
                 lastLoggedProgress = progress
             }
 
-            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight(progress))
             if (progress >= 1.0) {
-                debugLog("displayLinkTick finish progress=$progress")
-                finishAnimation(animation)
+                debugLog("displayLinkTick reachedEnd progress=$progress")
             }
+            onKeyboardOverlapHeightChanged(animation.keyboardOverlapHeight())
         }
     }
 
