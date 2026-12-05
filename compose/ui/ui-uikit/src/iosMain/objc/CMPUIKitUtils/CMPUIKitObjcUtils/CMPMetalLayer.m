@@ -53,6 +53,13 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
 - (void)setDrawableSize:(CGSize)size {
     NSAssert([NSThread isMainThread], @"setDrawableSize - must be called on main thread");
     if (!CGSizeEqualToSize(_drawableSize, size)) {
+        NSLog(
+            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=setDrawableSize "
+            @"oldSize=%@ newSize=%@ generation=%ld",
+            NSStringFromCGSize(_drawableSize),
+            NSStringFromCGSize(size),
+            (long)_drawablesGeneration
+        );
         [_drawablesLock lock];
         _drawableSize = size;
         [self drainDrawablesUnsafe];
@@ -163,12 +170,23 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
         }
 
         if (CACurrentMediaTime() - startTime >= kDrawableAcquisitionTimeout) {
+            NSLog(
+                @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=nextDrawableNil "
+                @"reason=timeout elapsed=%.6f retriesDisabled=%d",
+                CACurrentMediaTime() - startTime,
+                _disableDrawableAcquisitionRetries
+            );
             return nil;
         }
 
         [NSThread sleepForTimeInterval:kDrawablePollingInterval];
 
         if (_disableDrawableAcquisitionRetries) {
+            NSLog(
+                @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=nextDrawableNil "
+                @"reason=retriesDisabled elapsed=%.6f",
+                CACurrentMediaTime() - startTime
+            );
             return nil;
         }
     }
@@ -190,6 +208,13 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
 - (void)presentDrawable:(CMPDrawable *)drawable
               onDisplay:(void (^)(void))displayHandler {
     drawable.presentedTime = CACurrentMediaTime();
+    NSLog(
+        @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=presentDrawable "
+        @"isMainThread=%d presentedTime=%.6f drawable=%p",
+        [NSThread isMainThread],
+        drawable.presentedTime,
+        drawable
+    );
 
     if ([NSThread isMainThread]) {
         [self presentOnMainThread:drawable onDisplay: displayHandler];
@@ -205,12 +230,26 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
     NSAssert([NSThread isMainThread], @"presentOnMainThread - must be called on main thread");
 
     if (!CGSizeEqualToSize(drawable.textureSize, _drawableSize)) {
+        NSLog(
+            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=presentOnMainThreadDrop "
+            @"reason=invalidSize drawableSize=%@ layerSize=%@ drawable=%p",
+            NSStringFromCGSize(drawable.textureSize),
+            NSStringFromCGSize(_drawableSize),
+            drawable
+        );
         [drawable dispose];
         // Invalid drawable size. Disposing.
         return;
     }
 
     if (_lastDrawablePresentedTime > drawable.presentedTime) {
+        NSLog(
+            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=presentOnMainThreadDrop "
+            @"reason=stale lastPresentedTime=%.6f drawablePresentedTime=%.6f drawable=%p",
+            _lastDrawablePresentedTime,
+            drawable.presentedTime,
+            drawable
+        );
         [self releaseDrawable:drawable];
         // Drop drawable that was scheduled before the already presented one
         return;
@@ -231,6 +270,10 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
     [CATransaction setDisableActions:YES];
     self.contents = (__bridge id)drawable.surface;
     if (displayHandler != nil) {
+        NSLog(
+            @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=displayHandlerInvoked drawable=%p",
+            drawable
+        );
         displayHandler();
     }
     [CATransaction commit];
@@ -254,9 +297,21 @@ static const NSUInteger kBGRA32ColorFormatBytesPerPixel = 4;
 }
 
 - (void)drainDrawables {
+    NSLog(
+        @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=drainDrawables begin "
+        @"generation=%ld availableDrawables=%lu totalDrawables=%lu hasLastPresentedDrawable=%d",
+        (long)_drawablesGeneration,
+        (unsigned long)_availableDrawables.count,
+        (unsigned long)_totalDrawables,
+        _lastPresentedDrawable != nil
+    );
     [_drawablesLock lock];
     [self drainDrawablesUnsafe];
     [_drawablesLock unlock];
+    NSLog(
+        @"BUGDBG:ios-keyboard-idle-flake owner=CMPMetalLayer event=drainDrawables end generation=%ld",
+        (long)_drawablesGeneration
+    );
 }
 
 @end

@@ -182,6 +182,22 @@ internal class ComposeLayersViewController(
             composeContainerView.hasInvalidations || needsLayerStackDraw ||
                 this.layers.any { it.hasInvalidations }
 
+    internal fun debugPendingState(): String {
+        val layerStates = mutableListOf<String>()
+        layersCache.withCopy { layers ->
+            layers.forEach { layerStates.add(it.debugPendingState()) }
+        }
+        return "containerView=${composeContainerView.hasInvalidations} " +
+            "needsLayerStackDraw=$needsLayerStackDraw layers=$layerStates"
+    }
+
+    private fun debugLog(event: String, details: String = "") {
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=$event ${if (details.isEmpty()) "" else "$details "}${debugPendingState()}"
+        )
+    }
+
     private val layers = mutableListOf<IosComposeSceneLayer>()
 
     private var needsLayerStackDraw = false
@@ -230,9 +246,13 @@ internal class ComposeLayersViewController(
 
     private fun hide() {
         (view as ComposeLayersView).onParentLayoutChanged = {}
+        debugLog("hide begin", "hadSuperview=${view.superview != null} layerCount=${layers.size}")
         if (view.superview != null) {
             needsLayerStackDraw = false
             view.removeFromSuperview()
+            debugLog("hide removedFromSuperview")
+        } else {
+            debugLog("hide skipped reason=noSuperview")
         }
     }
 
@@ -258,6 +278,7 @@ internal class ComposeLayersViewController(
 
     fun attach(layer: IosComposeSceneLayer) {
         val isFirstLayer = layers.isEmpty()
+        debugLog("attach", "isFirstLayer=$isFirstLayer layerCountBefore=${layers.size}")
         composeContainerView.insertSubview(layer.interactionView, belowSubview = metalView.view)
         layer.interactionView.addLayoutConstraintsToMatch(composeContainerView)
         composeContainerView.embedSubview(layer.overlayView)
@@ -280,6 +301,7 @@ internal class ComposeLayersViewController(
     }
 
     fun detach(layer: IosComposeSceneLayer) {
+        debugLog("detach begin", "layerCountBefore=${layers.size}")
         if (hasViewAppeared) {
             layer.sceneWillDisappear()
         }
@@ -291,9 +313,11 @@ internal class ComposeLayersViewController(
 
         if (this.layers.isEmpty()) {
             // It was the last layer, remove the view and execute the actions immediately
+            debugLog("detach lastLayer")
             hide()
 
             transaction.performTransaction()
+            debugLog("detach lastLayer completed")
         } else {
             // It wasn't the last layer, pending transactions should be added to the list
             removedLayersTransactions.add(transaction)
@@ -366,6 +390,10 @@ internal class ComposeLayersViewController(
 
     private fun invalidateLayerStackDraw() {
         needsLayerStackDraw = true
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=invalidateLayerStackDraw layers=${layers.size}"
+        )
         invalidateDraw()
     }
 
@@ -377,11 +405,15 @@ internal class ComposeLayersViewController(
     }
 
     private fun draw(canvas: Canvas) {
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=draw begin ${debugPendingState()}"
+        )
         needsLayerStackDraw = false
         layoutInvalidationHandler.postponeLayoutInvalidationCalls {
         canvasHolder.drawInto(canvas) {
             // Some layers may be removed during rendering, because recomposition will happen in the
-            // process, so we need to make a temporary copy of the list
+            // process, so we need to use a temporary copy of the list
             layersCache.withCopy { layers ->
                 layers.fastForEach {
                     it.draw(this@drawInto)
@@ -389,6 +421,10 @@ internal class ComposeLayersViewController(
             }
           }
         }
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=ComposeLayersViewController " +
+                "event=draw end ${debugPendingState()}"
+        )
     }
 }
 

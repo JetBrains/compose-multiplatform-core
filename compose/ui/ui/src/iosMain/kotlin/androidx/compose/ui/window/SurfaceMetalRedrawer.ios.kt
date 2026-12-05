@@ -104,6 +104,18 @@ internal class SurfaceMetalRedrawer(
     override val hasInvalidations: Boolean
         get() = latestPresentedFrame < latestFrame
 
+    private fun debugPendingState(): String =
+        "latestFrame=$latestFrame latestPresentedFrame=$latestPresentedFrame " +
+            "hasInvalidations=${latestPresentedFrame < latestFrame}"
+
+    private fun debugLog(event: String, details: String = "") {
+        val pendingState = if (NSThread.isMainThread) debugPendingState() else ""
+        println(
+            "BUGDBG:ios-keyboard-idle-flake owner=SurfaceMetalRedrawer " +
+                "event=$event ${if (details.isEmpty()) "" else "$details "}$pendingState"
+        )
+    }
+
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal
      * rendering will be optimized for direct-to-screen rendering.
@@ -146,9 +158,11 @@ internal class SurfaceMetalRedrawer(
      */
     fun drainSkiaSurfaces() {
         check(NSThread.isMainThread) { "SurfaceMetalRedrawer.drainSkiaSurfaces() must be called on main thread" }
-        awaitRenderingQueueTasksCompletion()
+        debugLog("drainSkiaSurfaces begin")
+        awaitRenderingQueueTasksCompletion("drainSkiaSurfaces")
         metalLayer.drainDrawables()
         disposeDrawableAssociatedResources(metalLayer.drawablesGeneration.toInt())
+        debugLog("drainSkiaSurfaces end")
     }
 
     /**
@@ -165,6 +179,7 @@ internal class SurfaceMetalRedrawer(
     @OptIn(ExperimentalSkikoApi::class)
     override fun dispose() {
         check(!isDisposed) { "MetalRedrawer.dispose() was called more than once" }
+        debugLog("dispose begin")
         isDisposed = true
 
         retrieveInteropTransaction = { InteropSyncTransaction.Empty }
@@ -173,26 +188,32 @@ internal class SurfaceMetalRedrawer(
 
         releaseCachedCommandQueue(queue)
 
-        awaitRenderingQueueTasksCompletion()
+        awaitRenderingQueueTasksCompletion("dispose")
         disposeDrawableAssociatedResources(null)
         pictureRecorder.close()
         context?.close()
         context = null
+        debugLog("dispose end")
     }
 
-    private fun awaitRenderingQueueTasksCompletion() {
+    private fun awaitRenderingQueueTasksCompletion(caller: String) {
         check(NSThread.isMainThread) { "MetalRedrawer.awaitRenderingQueueTasksCompletion() must be called on main thread" }
+        debugLog("awaitRenderingQueueTasksCompletion begin", "caller=$caller")
 
         // Remove the currently scheduled frame, if any
         submitNextFrameForRenderLoop(null)
+        debugLog("awaitRenderingQueueTasksCompletion scheduled frame removed")
 
         metalLayer.disableDrawableAcquisitionRetries = true
+        debugLog("awaitRenderingQueueTasksCompletion dispatchSync begin")
         dispatch_sync(renderingQueue) {}
+        debugLog("awaitRenderingQueueTasksCompletion dispatchSync end")
         metalLayer.disableDrawableAcquisitionRetries = false
+        debugLog("awaitRenderingQueueTasksCompletion end", "caller=$caller")
     }
 
     override fun awaitRenderingCompletion() {
-        awaitRenderingQueueTasksCompletion()
+        awaitRenderingQueueTasksCompletion("awaitRenderingCompletion")
         disposeDrawableAssociatedResources(metalLayer.drawablesGeneration.toInt())
         // If an application enters the background, synchronously wait for inflightCommandBuffersGroup, as per
         // https://developer.apple.com/documentation/metal/gpu_devices_and_work_submission/preparing_your_metal_app_to_run_in_the_background?language=objc
@@ -244,16 +265,27 @@ internal class SurfaceMetalRedrawer(
                 val frameId = ++latestFrame
 
                 val frame = Frame(
+                    id = frameId,
                     picture = picture,
                     onDisplay = {
+                        val previousPresentedFrame = latestPresentedFrame
                         transactionQueue.performScheduledTransactions(index)
                         latestPresentedFrame = maxOf(latestPresentedFrame, frameId)
+                        debugLog(
+                            "frame onDisplay",
+                            "frame=$frameId transactionIndex=$index " +
+                                "previousPresentedFrame=$previousPresentedFrame"
+                        )
                     },
                     waitUntilCompletion = waitUntilCompletion
                 )
+                debugLog(
+                    "frame created",
+                    "frame=$frameId transactionIndex=$index waitUntilCompletion=$waitUntilCompletion"
+                )
 
                 if (waitUntilCompletion) {
-                    awaitRenderingQueueTasksCompletion()
+                    awaitRenderingQueueTasksCompletion("render(waitUntilCompletion=true)")
                     renderAndPresentFrame(frame)
                 } else {
                     if (submitNextFrameForRenderLoop(frame)) {
@@ -277,6 +309,7 @@ internal class SurfaceMetalRedrawer(
     }
 
     private class Frame(
+        val id: Int,
         val picture: Picture,
         val waitUntilCompletion: Boolean,
         val onDisplay: () -> Unit,
@@ -312,12 +345,24 @@ internal class SurfaceMetalRedrawer(
         check(NSThread.isMainThread)
 
         var isDrawing = false
+        var discardedFrameId: Int? = null
 
         nextFrameLock.doLocked {
             val hasScheduledFrame = nextFrameForRenderLoop != null
+            discardedFrameId = nextFrameForRenderLoop?.id
             nextFrameForRenderLoop?.dispose()
             nextFrameForRenderLoop = frame
             isDrawing = isRenderLoopActive || hasScheduledFrame
+        }
+
+        discardedFrameId?.let {
+            debugLog(
+                "scheduled frame discarded",
+                "discardedFrame=$it incomingFrame=${frame?.id} isDrawing=$isDrawing"
+            )
+        }
+        if (frame == null) {
+            debugLog("scheduled frame slot cleared")
         }
 
         return !isDrawing
@@ -383,6 +428,11 @@ internal class SurfaceMetalRedrawer(
 
     @OptIn(ExperimentalSkikoApi::class)
     private fun renderAndPresentFrame(frame: Frame) {
+        debugLog(
+            "renderAndPresentFrame begin",
+            "frame=${frame.id} waitUntilCompletion=${frame.waitUntilCompletion} " +
+                "thread=${if (NSThread.isMainThread) "main" else "rendering"}"
+        )
         disposeDrawableAssociatedResources(generation = metalLayer.drawablesGeneration.toInt())
 
         val drawable = trace("MetalRedrawer:draw:nextDrawable") {
@@ -390,6 +440,7 @@ internal class SurfaceMetalRedrawer(
         }
 
         if (drawable == null) {
+            debugLog("frame dropped", "frame=${frame.id} reason=nextDrawable_nil")
             frame.dispose()
             return
         }
@@ -397,6 +448,7 @@ internal class SurfaceMetalRedrawer(
         val surface = getSkiaSurface(drawable)
 
         if (surface == null) {
+            debugLog("frame dropped", "frame=${frame.id} reason=skia_surface_nil")
             frame.dispose()
             metalLayer.releaseDrawable(drawable)
             return
@@ -408,6 +460,7 @@ internal class SurfaceMetalRedrawer(
 
         val commandBuffer = queue.commandBuffer()
         if (commandBuffer == null) {
+            debugLog("frame dropped", "frame=${frame.id} reason=command_buffer_nil")
             metalLayer.releaseDrawable(drawable)
             return
         }
@@ -426,11 +479,14 @@ internal class SurfaceMetalRedrawer(
             }
         }
         commandBuffer.commit()
+        debugLog("commandBuffer committed", "frame=${frame.id} waitUntilCompletion=${frame.waitUntilCompletion}")
 
         if (frame.waitUntilCompletion) {
             commandBuffer.waitUntilScheduled()
+            debugLog("synchronous presentation requested", "frame=${frame.id}")
             metalLayer.presentDrawable(drawable, onDisplay = frame.onDisplay)
             commandBuffer.waitUntilCompleted()
+            debugLog("synchronous commandBuffer completed", "frame=${frame.id}")
         }
     }
 
