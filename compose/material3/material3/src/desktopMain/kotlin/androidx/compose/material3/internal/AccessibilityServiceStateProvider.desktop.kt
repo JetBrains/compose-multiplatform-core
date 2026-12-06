@@ -1,5 +1,5 @@
 /*
- * Copyright 2024 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,7 +21,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 
 // TODO https://youtrack.jetbrains.com/issue/COMPOSE-1394/Implement-rememberAccessibilityServiceState
-
 private val AccessibilityServiceEnabled = mutableStateOf(false)
 
 /**
