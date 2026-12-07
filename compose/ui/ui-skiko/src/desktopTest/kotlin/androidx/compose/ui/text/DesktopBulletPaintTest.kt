@@ -137,6 +137,34 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
         assertThat(bounds.top).isAtLeast(paragraph.getLineTop(1).toInt())
     }
 
+    @Test
+    fun bulletOfEmptyLastLineHiddenByMaxLines_isNotPainted() {
+        val text = "A\n"
+        val bullets = listOf(Range(bullet, text.length, text.length))
+
+        assertThat(redBounds(paint(bullets, text = text, maxLines = 1))).isNull()
+    }
+
+    @Test
+    fun bulletOfEmptyLastLineHiddenByMaxLines_isNotPainted_afterEmptyVisibleLine() {
+        val text = "A\n\n"
+        val bullets = listOf(Range(bullet, text.length, text.length))
+
+        assertThat(redBounds(paint(bullets, text = text, maxLines = 2))).isNull()
+    }
+
+    @Test
+    fun bulletOfEmptyLastLine_isPaintedBesideTheLastLine() {
+        val text = "A\n"
+        val bullets = listOf(Range(bullet, text.length, text.length))
+        val paragraph = paragraph(bullets, text = text)
+
+        val bounds = checkNotNull(redBounds(paint(bullets, text = text))) {
+            "no bullet was painted"
+        }
+        assertThat(bounds.top).isAtLeast(paragraph.getLineTop(1).toInt())
+    }
+
     private fun paragraph(
         bullets: List<Range<Bullet>>,
         text: String = TEXT,
