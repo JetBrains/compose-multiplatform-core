@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-package androidx.compose.foundation.cupertino
+package androidx.compose.ui.scroll
 
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberOverscrollEffect
@@ -30,33 +30,32 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.ComposeUiTest
-import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.UIKitInstrumentedTest
+import androidx.compose.ui.test.runUIKitInstrumentedTest
+import androidx.compose.ui.test.utils.up
+import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import platform.UIKit.UITouch
 
-class CupertinoOverscrollEffectTest {
-
-    private val listTag = "list"
+/**
+ * Tests that the iOS overscroll effect doesn't swallow the drag delta that nested scroll parents
+ * should receive (CMP-9100).
+ */
+internal class OverscrollNestedScrollTest {
 
     @Test
-    fun nestedPreScrollReceivesDeltaWhileOverscrolled() = runComposeUiTest {
-        // Start slightly scrolled, so that the list reaches the top in the middle of the drag
-        // and the remainder of that frame's delta starts the overscroll.
-        val listState = LazyListState(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 10)
+    fun testNestedPreScrollReceivesDeltaWhileOverscrolled() = runUIKitInstrumentedTest {
+        lateinit var overscrollEffect: OverscrollEffect
         var consumedByParent = 0f
         val connection = object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (listState.firstVisibleItemIndex > 0 ||
-                    listState.firstVisibleItemScrollOffset > 0) {
+                // Let the list start overscrolling first. Ignore the fling after the release.
+                if (source != NestedScrollSource.UserInput || !overscrollEffect.isInProgress) {
                     return Offset.Zero
                 }
-                // Consume all downward drag delta once the list is at the top
+                // Then consume all downward drag delta
                 val consumed = available.y.coerceAtLeast(0f)
                 consumedByParent += consumed
                 return Offset(0f, consumed)
@@ -64,20 +63,23 @@ class CupertinoOverscrollEffectTest {
         }
 
         setContent {
-            TestList(listState, Modifier.nestedScroll(connection))
+            overscrollEffect = rememberOverscrollEffect()!!
+            TestList(LazyListState(), Modifier.nestedScroll(connection), overscrollEffect)
         }
 
-        dragDown(steps = 10, stepPx = 20f)
+        dragDown().up()
+        waitForIdle()
 
+        val expectedMin = with(density) { 100.dp.toPx() }
         assertTrue(
-            consumedByParent > 100f,
-            "Parent should receive the drag delta in onPreScroll after the list reaches the top, " +
+            consumedByParent > expectedMin,
+            "Parent should receive the drag delta in onPreScroll while the list is overscrolled, " +
                 "but it consumed only $consumedByParent px"
         )
     }
 
     @Test
-    fun nestedPostScrollReceivesDeltaWhileOverscrolled() = runComposeUiTest {
+    fun testNestedPostScrollReceivesDeltaWhileOverscrolled() = runUIKitInstrumentedTest {
         var postScrollAvailable = 0f
         val connection = object : NestedScrollConnection {
             override fun onPostScroll(
@@ -85,8 +87,10 @@ class CupertinoOverscrollEffectTest {
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                // Observe, but don't consume
-                postScrollAvailable += available.y.coerceAtLeast(0f)
+                // Observe the drag, but don't consume
+                if (source == NestedScrollSource.UserInput) {
+                    postScrollAvailable += available.y.coerceAtLeast(0f)
+                }
                 return Offset.Zero
             }
         }
@@ -96,35 +100,34 @@ class CupertinoOverscrollEffectTest {
             overscrollEffect = rememberOverscrollEffect()!!
             TestList(LazyListState(), Modifier.nestedScroll(connection), overscrollEffect)
         }
-        assertIs<CupertinoOverscrollEffect>(overscrollEffect)
 
-        dragDown(steps = 10, stepPx = 20f, release = false)
+        val touch = dragDown()
+        val isOverscrollInProgress = overscrollEffect.isInProgress
+        touch.up()
+        waitForIdle()
 
-        assertTrue(overscrollEffect.isInProgress, "Overscroll should be in progress")
+        assertTrue(isOverscrollInProgress, "Overscroll should be in progress")
+        val expectedMin = with(density) { 100.dp.toPx() }
         assertTrue(
-            postScrollAvailable > 100f,
+            postScrollAvailable > expectedMin,
             "Parent should receive the unconsumed drag delta in onPostScroll while the list is " +
                 "overscrolled, but it received only $postScrollAvailable px"
         )
-
-        onNodeWithTag(listTag).performTouchInput { up() }
     }
 
-    private fun ComposeUiTest.dragDown(
-        steps: Int,
-        stepPx: Float,
-        release: Boolean = true
-    ) {
-        val list = onNodeWithTag(listTag)
-        list.performTouchInput { down(center) }
-        // Deliver each move in a separate frame, so that the deltas are not coalesced
-        repeat(steps) {
-            list.performTouchInput { moveBy(Offset(0f, stepPx)) }
+    /**
+     * Drags down from the center of the screen in several steps, each delivered in a separate
+     * frame, and returns the touch without lifting it.
+     */
+    private fun UIKitInstrumentedTest.dragDown(): UITouch {
+        val start = screenSize.center
+        val touch = touchDown(start)
+        val dragDelta = screenSize.center.y / 10
+        for (step in 1..10) {
+            touch.dragTo(y = start.y + dragDelta * step)
             waitForIdle()
         }
-        if (release) {
-            list.performTouchInput { up() }
-        }
+        return touch
     }
 
     @Composable
@@ -134,7 +137,7 @@ class CupertinoOverscrollEffectTest {
         overscrollEffect: OverscrollEffect? = rememberOverscrollEffect()
     ) {
         LazyColumn(
-            modifier = modifier.size(200.dp).testTag(listTag),
+            modifier = modifier.fillMaxSize(),
             state = state,
             overscrollEffect = overscrollEffect
         ) {
