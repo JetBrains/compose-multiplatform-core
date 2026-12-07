@@ -1283,7 +1283,8 @@ internal class AccessibilityMediator(
                 }
 
                 if (isEnabled) {
-                    if (isAccessibilityActive) {
+                    // The tree may have been already synced after an accessibility action.
+                    if (isAccessibilityActive && isSyncNeeded) {
                         scheduleAccessibilityDisablingAndCleanup()
                         val time = measureTime {
                             sync()
@@ -1402,8 +1403,14 @@ internal class AccessibilityMediator(
      */
     fun syncAfterAccessibilityAction() {
         performPendingUpdates()
-        if (isEnabled && isAccessibilityActive && hasPendingInvalidations) {
-            sync()
+        if (isEnabled && isAccessibilityActive && isSyncNeeded) {
+            scheduleAccessibilityDisablingAndCleanup()
+            val notifications = syncTree()
+            // Post the notifications after the action returns, so that iOS Accessibility reads
+            // the activated element first, as before.
+            coroutineScope.launch {
+                notifications.fastForEach { it.postNotification() }
+            }
         }
     }
 
@@ -1417,7 +1424,13 @@ internal class AccessibilityMediator(
         invalidateSemanticsTree()
     }
 
+    /**
+     * Indicates that the semantics tree has changed since the last sync.
+     */
+    private var isSyncNeeded = false
+
     private fun invalidateSemanticsTree() {
+        isSyncNeeded = true
         hasPendingInvalidations = true
         invalidationChannel.trySend(Unit)
     }
@@ -1717,6 +1730,15 @@ internal class AccessibilityMediator(
      * Performs a complete sync of the accessibility tree with the current semantics tree.
      */
     private fun sync() {
+        syncTree().fastForEach { it.postNotification() }
+    }
+
+    /**
+     * Syncs the accessibility tree with the current semantics tree and returns the notifications
+     * to post about the changes.
+     */
+    private fun syncTree(): List<AccessibilityNotification> {
+        isSyncNeeded = false
         val rootSemanticsNode = owner.unmergedRootSemanticsNode
 
         check(!view.isAccessibilityElement) {
@@ -1745,8 +1767,7 @@ internal class AccessibilityMediator(
 
         // Post layout notification first, then the live region announcement (if any) so that
         // the announcement is the last posted notification, as iOS VoiceOver expects.
-        updateFocusedElement().postNotification()
-        liveRegionAnnouncement?.postNotification()
+        return listOfNotNull(updateFocusedElement(), liveRegionAnnouncement)
     }
 
     private fun updateFocusedElement(): AccessibilityNotification {
