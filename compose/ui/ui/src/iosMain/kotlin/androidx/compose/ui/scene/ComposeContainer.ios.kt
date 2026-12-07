@@ -175,7 +175,7 @@ internal class ComposeContainer(
     }
 
     fun debugInvalidations(): String = "view=${view.hasInvalidations}(${view.debugFrames}) mediator=[${mediator?.debugInvalidations()}] " +
-        "layers=${layersHolder?.layersViewController?.hasInvalidations} focused=${focusedViewsList.hasScheduledTasks} " +
+        "layers=${layersHolder?.layersViewController?.hasInvalidations}${layersHolder?.layersViewController?.debugInvalidations()} focused=${focusedViewsList.hasScheduledTasks} " +
         "appearance=$isAppearanceTransitionInProgress"
 
     fun hasInvalidations(): Boolean {

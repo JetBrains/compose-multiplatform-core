@@ -33,6 +33,7 @@ import androidx.compose.ui.window.onDraw
 import kotlin.coroutines.CoroutineContext
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.readValue
+import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
@@ -176,6 +177,12 @@ internal class ComposeLayersViewController(
         this.view = ComposeLayersView()
         this.view.addSubview(composeContainerView)
     }
+
+    fun debugInvalidations(): String =
+        "{container=${composeContainerView.hasInvalidations}(${composeContainerView.debugFrames}) " +
+            "needsLayerStackDraw=$needsLayerStackDraw superview=${view.superview != null} window=${view.window != null} " +
+            "metalWindow=${composeContainerView.window != null} bounds=${view.bounds.useContents { "${size.width}x${size.height}" }} " +
+            "hidden=${view.hidden} layers=${layers.map { "(${it.hasInvalidations}: ${it.debugInvalidations()})" }}}"
 
     val hasInvalidations: Boolean
         get() =

@@ -139,6 +139,7 @@ internal class IosComposeSceneLayer(
         )
 
     val hasInvalidations by mediator::hasInvalidations
+    fun debugInvalidations(): String = mediator.debugInvalidations()
 
     var isFocusEnabled by mediator::isFocusEnabled
 
