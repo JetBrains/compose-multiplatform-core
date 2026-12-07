@@ -74,6 +74,7 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
             jsDate.toLocaleDateString(
                 locales = locale.toLanguageTag(),
                 options = dateLocaleOptions {
+                    timeZone = "UTC"
                     month = it
                 }
             )
@@ -83,6 +84,7 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
             jsDate.toLocaleDateString(
                 locales = locale.toLanguageTag(),
                 options = dateLocaleOptions {
+                    timeZone = "UTC"
                     weekday = it
                 }
             )
@@ -106,6 +108,7 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
         return jsDate.toLocaleDateString(
             locales = locale.toLanguageTag(),
             options = dateLocaleOptions {
+                timeZone = "UTC"
                 when {
                     skeleton.contains("y", true) -> NUMERIC
                     else -> null

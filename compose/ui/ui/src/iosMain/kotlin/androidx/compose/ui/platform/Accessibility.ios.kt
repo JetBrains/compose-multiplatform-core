@@ -28,6 +28,7 @@ import androidx.compose.ui.node.requireLayoutNode
 import androidx.compose.ui.platform.accessibility.AccessibilityScrollEventResult
 import androidx.compose.ui.platform.accessibility.accessibilityAttributedValue
 import androidx.compose.ui.platform.accessibility.accessibilityCustomActions
+import androidx.compose.ui.platform.accessibility.accessibilityHint
 import androidx.compose.ui.platform.accessibility.accessibilityTraits
 import androidx.compose.ui.platform.accessibility.allScrollableParentNodeIds
 import androidx.compose.ui.platform.accessibility.attributedContentDescription
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.accessibility.scrollIfPossible
 import androidx.compose.ui.platform.accessibility.scrollToCenterRectIfNeeded
 import androidx.compose.ui.platform.accessibility.sortFlattenChildren
 import androidx.compose.ui.platform.accessibility.unclippedBoundsInWindow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -251,7 +253,7 @@ private sealed interface AccessibilityNode {
                 ?: semanticsNode.linkTag()
 
         override val accessibilityHint: String?
-            get() = cachedConfig.getOrNull(SemanticsActions.OnClick)?.label
+            get() = cachedConfig.accessibilityHint()
 
         override val accessibilityCustomActions: List<UIAccessibilityCustomAction>
             get() = cachedConfig.accessibilityCustomActions()
@@ -1979,7 +1981,24 @@ private val SemanticsNode.isValid: Boolean
     get() = layoutNode.isPlaced && layoutNode.isAttached
 
 private val SemanticsNode.isTraversalGroup: Boolean
-    get() = unmergedConfig.getOrElse(SemanticsProperties.IsTraversalGroup) { false }
+    get() = unmergedConfig.getOrElse(SemanticsProperties.IsTraversalGroup) { false } || isSelectableTabGroup
+
+// A selectable group of tabs (TabRow, NavigationBar, ...) is announced as its own
+// container, like the container of the tab buttons of a native UITabBar. Tabs may sit
+// behind intermediate semantics nodes in custom layouts, so the whole subtree is matched.
+private val SemanticsNode.isSelectableTabGroup: Boolean
+    get() = unmergedConfig.contains(SemanticsProperties.SelectableGroup) && hasTabDescendant()
+
+private fun SemanticsNode.hasTabDescendant(): Boolean {
+    replacedChildren.fastForEach { child ->
+        if (child.unmergedConfig.getOrNull(SemanticsProperties.Role) == Role.Tab ||
+            child.hasTabDescendant()
+        ) {
+            return true
+        }
+    }
+    return false
+}
 
 /**
  * Divides semantics beyond bounds children to be located before and after the block of visible
