@@ -192,6 +192,7 @@ internal class TextInputService(
                     startSelectionContainerConnection()
                 }
                 val connection = toolbarConnection
+                holderForConnection(connection)?.resetTextToolbarHidden()
                 connection?.showToolbarMenu(
                     rect = rect,
                     onCopyRequested = onCopyRequested,
@@ -200,7 +201,6 @@ internal class TextInputService(
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
                 )
-                holderForConnection(connection)?.resetTextToolbarHidden()
             }
 
             override fun hide() {
