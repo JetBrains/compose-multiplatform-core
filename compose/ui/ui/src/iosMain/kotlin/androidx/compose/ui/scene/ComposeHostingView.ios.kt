@@ -56,6 +56,7 @@ internal class ComposeHostingView(
 
     @VisibleForTesting
     fun hasInvalidations(): Boolean = container.hasInvalidations()
+    fun debugInvalidations(): String = container.debugInvalidations()
     @VisibleForTesting
     var rootForTestListener: PlatformContext.RootForTestListener?
         get() = container.rootForTestListener

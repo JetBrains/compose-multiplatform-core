@@ -174,6 +174,10 @@ internal class ComposeContainer(
         return mediator?.prepareAndGetSizeTransitionAnimation(withProgress) ?: {}
     }
 
+    fun debugInvalidations(): String = "view=${view.hasInvalidations}(${view.debugFrames}) mediator=[${mediator?.debugInvalidations()}] " +
+        "layers=${layersHolder?.layersViewController?.hasInvalidations} focused=${focusedViewsList.hasScheduledTasks} " +
+        "appearance=$isAppearanceTransitionInProgress"
+
     fun hasInvalidations(): Boolean {
         return view.hasInvalidations || mediator?.hasInvalidations == true ||
             layersHolder?.layersViewController?.hasInvalidations == true ||

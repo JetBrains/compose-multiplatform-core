@@ -89,6 +89,9 @@ internal class TextInputService(
             ?: holders.firstOrNull { it.delegate.isFocused }?.connection as? ComposeTextInputConnection
             ?: selectionContainerConnection
 
+    fun debugInvalidations(): String = "current=${currentInputConnection?.debugInvalidations()} " +
+        "selection=${selectionContainerConnection?.debugInvalidations()} holders=${holders.map { it.connection.debugInvalidations() }}"
+
     val hasInvalidations: Boolean
         get() = currentInputConnection?.hasInvalidations == true ||
             selectionContainerConnection?.hasInvalidations == true ||

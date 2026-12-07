@@ -66,6 +66,7 @@ internal class ComposeContainerView(
 
     val redrawer: MetalRedrawer? get() = metalView?.redrawer
     val hasInvalidations: Boolean get() = redrawer?.hasInvalidations ?: false
+    val debugFrames: String get() = (redrawer as? SurfaceMetalRedrawer)?.debugFrames ?: "-"
 
     override fun canBecomeFirstResponder(): Boolean {
         return true

@@ -486,6 +486,10 @@ internal class ComposeSceneMediator(
         )
     }
 
+    fun debugInvalidations(): String = "scene=${scene.hasInvalidations()} recomposer=${frameChoreographer.frameRecomposer.hasPendingWork()} " +
+        "keyboard=${keyboardManager.hasPendingWork} layoutAnim=$isLayoutTransitionAnimating semantics=${semanticsOwnerListener.hasInvalidations} " +
+        "textInput=[${textInputService.debugInvalidations()}] interop=${interopContainer.hasPendingUpdates} setContent=${setContent != null}"
+
     val hasInvalidations: Boolean get() {
         return scene.hasInvalidations() ||
             frameChoreographer.frameRecomposer.hasPendingWork() ||

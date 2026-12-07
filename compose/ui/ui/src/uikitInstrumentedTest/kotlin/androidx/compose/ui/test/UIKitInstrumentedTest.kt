@@ -178,9 +178,17 @@ internal fun runUIKitInstrumentedTest(useHostingView: Boolean, testBlock: UIKitI
     with(UIKitInstrumentedTest(useHostingView = useHostingView)) {
         try {
             testBlock()
-        } finally {
-            tearDown()
+        } catch (e: Throwable) {
+            // Report the test failure, not a follow-up tear down failure caused by the state the
+            // failed test left behind.
+            try {
+                tearDown()
+            } catch (tearDownError: Throwable) {
+                e.addSuppressed(tearDownError)
+            }
+            throw e
         }
+        tearDown()
     }
 }
 
@@ -573,6 +581,14 @@ internal class UIKitInstrumentedTest(
         }
 
     fun waitForIdle(timeoutMillis: Long = 5_000) {
+        try { waitForIdleImpl(timeoutMillis) } catch (e: Throwable) {
+            println("Debug: waitForIdle timeout: snapshot=${Snapshot.current.hasPendingChanges()} applyPending=${Snapshot.isApplyObserverNotificationPending} " +
+                "container=${hostingViewController?.debugInvalidations() ?: hostingView?.debugInvalidations()}")
+            throw e
+        }
+    }
+
+    private fun waitForIdleImpl(timeoutMillis: Long) {
         waitUntil(
             conditionDescription = "waitForIdle: timeout ${timeoutMillis}ms reached.",
             timeoutMillis = timeoutMillis

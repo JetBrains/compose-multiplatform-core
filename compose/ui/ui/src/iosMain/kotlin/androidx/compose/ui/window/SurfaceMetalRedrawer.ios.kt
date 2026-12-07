@@ -104,6 +104,8 @@ internal class SurfaceMetalRedrawer(
     override val hasInvalidations: Boolean
         get() = latestPresentedFrame < latestFrame
 
+    val debugFrames: String get() = "$latestPresentedFrame/$latestFrame"
+
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal
      * rendering will be optimized for direct-to-screen rendering.

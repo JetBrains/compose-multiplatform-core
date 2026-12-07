@@ -60,6 +60,8 @@ internal abstract class TextInputConnection(
 ): TextEditingDelegate {
 
     private var textInputServiceInvalidationsCount = 0
+    fun debugInvalidations(): String = "(count=$textInputServiceInvalidationsCount menuTransitioning=$isTextMenuTransitioning)"
+
     val hasInvalidations: Boolean
         get() = textInputServiceInvalidationsCount > 0 || isTextMenuTransitioning
 
