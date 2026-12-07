@@ -278,7 +278,9 @@ private sealed interface AccessibilityNode {
             val onClick = config.getOrNull(SemanticsActions.OnClick) ?: return false
             val action = onClick.action ?: return false
 
-            return action()
+            return action().also {
+                mediator.syncAfterAccessibilityAction()
+            }
         }
 
         override fun accessibilityIncrement() =
@@ -1104,6 +1106,7 @@ internal class AccessibilityMediator(
     val coroutineContext: CoroutineContext,
     val performEscape: () -> Boolean,
     val onScreenReaderActive: (Boolean) -> Unit,
+    val performPendingUpdates: () -> Unit,
 ) {
     private var focusMode: AccessibilityElementFocusMode = AccessibilityElementFocusMode.None
 
@@ -1386,6 +1389,21 @@ internal class AccessibilityMediator(
 
                 AccessibilityNotification(UIAccessibilityLayoutChangedNotification, elementToFocus = element).postNotification()
             }
+        }
+    }
+
+    /**
+     * Applies the changes made by an accessibility action and syncs the tree right away.
+     *
+     * iOS Accessibility reads the state of the element as soon as the action returns, the same
+     * way as for UIKit controls, which update their state within the action. Without it, the
+     * element reports its previous or a partially updated state, for example a new state
+     * description together with the previous selected trait.
+     */
+    fun syncAfterAccessibilityAction() {
+        performPendingUpdates()
+        if (isEnabled && isAccessibilityActive && hasPendingInvalidations) {
+            sync()
         }
     }
 

@@ -123,6 +123,8 @@ import platform.UIKit.accessibilityActivate
 import platform.UIKit.accessibilityDecrement
 import platform.UIKit.accessibilityHint
 import platform.UIKit.accessibilityIncrement
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.accessibilityValue
 import platform.UIKit.setAccessibilityLabel
 import platform.UIKit.setIsAccessibilityElement
 
@@ -498,6 +500,40 @@ class ComponentsAccessibilitySemanticTest {
 
         findNodeWithTag("TriStateCheckbox").element?.accessibilityActivate()
         assertEquals(ToggleableState.On, triStateCheckbox)
+    }
+
+    @Test
+    fun testRadioButtonStateIsUpdatedOnActivation() = runUIKitInstrumentedTest {
+        var selected by mutableStateOf(false)
+        setContent {
+            RadioButton(
+                selected = selected,
+                onClick = { selected = !selected },
+                modifier = Modifier.semantics {
+                    stateDescription = selected.toString()
+                    testTag = "RadioButton"
+                }
+            )
+        }
+
+        // VoiceOver reads the new state of the element right after activating it, so the state
+        // changed by the action must already be reflected when the activation returns.
+        val element = findNodeWithTag("RadioButton").element!!
+        fun assertState(isSelected: Boolean) {
+            assertEquals(
+                isSelected,
+                element.accessibilityTraits and UIAccessibilityTraitSelected != 0UL,
+                "Selected trait"
+            )
+            assertEquals(isSelected.toString(), element.accessibilityValue, "Value")
+        }
+
+        element.accessibilityActivate()
+        assertState(isSelected = true)
+
+        waitForIdle()
+        element.accessibilityActivate()
+        assertState(isSelected = false)
     }
 
     @Test

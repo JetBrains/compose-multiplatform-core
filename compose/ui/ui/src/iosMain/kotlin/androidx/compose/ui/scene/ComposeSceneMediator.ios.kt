@@ -140,12 +140,14 @@ import platform.UIKit.UIView
  * @property view The UI container associated with the semantics owner.
  * @property coroutineContext The coroutine context to use for handling semantics changes.
  * @property performEscape A lambda to delegate accessibility escape operation. Returns true if the escape was handled, false otherwise.
+ * @property performPendingUpdates A lambda to apply pending recomposition, measure and layout synchronously.
  */
 private class SemanticsOwnerListenerImpl(
     private val view: UIView,
     private val coroutineContext: CoroutineContext,
     private val performEscape: () -> Boolean,
     private val onScreenReaderActive: (Boolean) -> Unit,
+    private val performPendingUpdates: () -> Unit,
 ) : PlatformContext.SemanticsOwnerListener {
 
     private var accessibilityMediator: AccessibilityMediator? = null
@@ -163,7 +165,8 @@ private class SemanticsOwnerListenerImpl(
                 semanticsOwner,
                 coroutineContext,
                 performEscape,
-                onScreenReaderActive
+                onScreenReaderActive,
+                performPendingUpdates
             ).also {
                 it.isEnabled = isEnabled
             }
@@ -425,7 +428,11 @@ internal class ComposeSceneMediator(
 
                 down || up
             },
-            onScreenReaderActive = { platformScreenReader.isActive = it }
+            onScreenReaderActive = { platformScreenReader.isActive = it },
+            performPendingUpdates = {
+                frameChoreographer.performRecomposerFrameIfNeeded()
+                requestMeasureAndLayout()
+            }
         )
     }
 
