@@ -87,9 +87,9 @@ internal class KeyboardFrameSource(
     override val keyboardFrame: CValue<CGRect>
         get() {
             val notificationFrame = notificationSource.keyboardFrame
-            val layoutGuideFrame = layoutGuideSource.keyboardFrame
-
             if (CGRectIsEmpty(notificationFrame)) return notificationFrame
+
+            val layoutGuideFrame = layoutGuideSource.keyboardFrame
             if (CGRectIsEmpty(layoutGuideFrame)) return notificationFrame
             return if (CGRectGetMinY(layoutGuideFrame) < CGRectGetMinY(notificationFrame)) {
                 layoutGuideFrame

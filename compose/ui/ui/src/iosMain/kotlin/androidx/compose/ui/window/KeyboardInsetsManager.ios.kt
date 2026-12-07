@@ -195,6 +195,12 @@ internal class KeyboardInsetsManager(
         if (!isStarted || activeAnimation != null) return
 
         val frame = keyboardFrame
+        if (CGRectIsEmpty(frame)) {
+            // This runs on every layout pass, and without a keyboard there's nothing to overlap.
+            onKeyboardOverlapHeightChanged(0.dp)
+            return
+        }
+
         animateKeyboardOverlap(
             currentFrame = frame,
             targetFrame = frame,
