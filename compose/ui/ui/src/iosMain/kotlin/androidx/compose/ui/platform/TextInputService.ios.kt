@@ -145,7 +145,7 @@ internal class TextInputService(
     private fun stopInput() {
         val connection = currentInputConnection ?: return
         connection.stop()
-        holderForConnection(connection)?.textToolbarHidden = false
+        holderForConnection(connection)?.resetTextToolbarHidden()
         currentInputConnection = null
         listener.onInputDidStop()
     }
@@ -155,7 +155,7 @@ internal class TextInputService(
         connection.stop()
         connection.rootView.removeFromSuperview()
         connection.dispose()
-        holderForConnection(connection)?.textToolbarHidden = false
+        holderForConnection(connection)?.resetTextToolbarHidden()
         selectionContainerConnection = null
     }
     fun showSoftwareKeyboard() {
@@ -200,13 +200,13 @@ internal class TextInputService(
                     onSelectAllRequested = onSelectAllRequested,
                     customActions = null,
                 )
-                holderForConnection(connection)?.textToolbarHidden = false
+                holderForConnection(connection)?.resetTextToolbarHidden()
             }
 
             override fun hide() {
                 val connection = toolbarConnection
                 connection?.hideToolbar()
-                holderForConnection(connection)?.textToolbarHidden = false
+                holderForConnection(connection)?.resetTextToolbarHidden()
                 stopSelectionContainerConnection()
             }
 
@@ -270,7 +270,7 @@ internal class TextInputService(
                         viewConfiguration = viewConfiguration,
                         focusedViewsList = focusedViewsList,
                         focusManager = focusManager,
-                        onEditMenuHidden = { textHolder?.textToolbarHidden = true }
+                        onEditMenuHidden = { textHolder?.markTextToolbarHidden() }
                     )
                 }
 
@@ -294,7 +294,7 @@ internal class TextInputService(
                     coroutineScope = coroutineScope,
                     viewConfiguration = viewConfiguration,
                     focusManager = focusManager,
-                    onEditMenuHidden = { textHolder?.textToolbarHidden = true }
+                    onEditMenuHidden = { textHolder?.markTextToolbarHidden() }
                 )
                 view.addSubview(connection.rootView)
                 val selectionHolder = TextInputHolder(
@@ -329,7 +329,18 @@ private class TextInputHolder(
     val connection: TextInputConnection,
     val onRemove: (TextInputHolder) -> Unit,
 ): TextInputContainer.Holder {
-    override var textToolbarHidden: Boolean by mutableStateOf(false)
+    private val textToolbarHiddenState = mutableStateOf(false)
+
+    override val textToolbarHidden: Boolean
+        get() = textToolbarHiddenState.value
+
+    fun markTextToolbarHidden() {
+        textToolbarHiddenState.value = true
+    }
+
+    override fun resetTextToolbarHidden() {
+        textToolbarHiddenState.value = false
+    }
 
     override fun setRect(rect: Rect) {
         connection.rootView.setFrame(rect.toDpRect(connection.rootView.density).toCGRect())
@@ -342,7 +353,7 @@ private class TextInputHolder(
 
         connection.rootView.resignFirstResponder()
         connection.dispose()
-        textToolbarHidden = false
+        resetTextToolbarHidden()
 
         removeView()
     }

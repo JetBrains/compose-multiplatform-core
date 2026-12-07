@@ -37,7 +37,13 @@ interface TextInputContainer {
         /**
          * Whether UIKit dismissed this input's edit menu without Compose requesting it.
          */
-        var textToolbarHidden: Boolean
+        val textToolbarHidden: Boolean
+
+        /**
+         * Restores the initial state after the edit menu is hidden, allowing a new text field state
+         * to show the menu again.
+         */
+        fun resetTextToolbarHidden()
 
         fun setRect(rect: Rect)
         fun remove()
@@ -109,9 +115,9 @@ interface TextInputContainer {
 internal object EmptyTextInputContainer : TextInputContainer {
 
     private object EmptyHolder : TextInputContainer.Holder {
-        override var textToolbarHidden: Boolean
-            get() = false
-            set(value) = Unit
+        override val textToolbarHidden: Boolean = false
+
+        override fun resetTextToolbarHidden() = Unit
 
         override fun setRect(rect: Rect) = Unit
 
