@@ -111,9 +111,40 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
         assertThat(bounds.width).isEqualTo(bulletSizePx)
     }
 
-    private fun paragraph(bullets: List<Range<Bullet>>): Paragraph {
+    @Test
+    fun bulletOfLineHiddenByMaxLines_isNotPainted() {
+        val bullets = listOf(Range(bullet, TWO_LINES.indexOf('B'), TWO_LINES.length))
+
+        assertThat(redBounds(paint(bullets, text = TWO_LINES, maxLines = 1))).isNull()
+    }
+
+    @Test
+    fun bulletOfLineHiddenByMaxLines_isNotPainted_whenEllipsized() {
+        val bullets = listOf(Range(bullet, TWO_LINES.indexOf('B'), TWO_LINES.length))
+
+        val image = paint(bullets, text = TWO_LINES, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        assertThat(redBounds(image)).isNull()
+    }
+
+    @Test
+    fun bulletOfSecondLine_isPaintedBesideTheSecondLine() {
+        val bullets = listOf(Range(bullet, TWO_LINES.indexOf('B'), TWO_LINES.length))
+        val paragraph = paragraph(bullets, text = TWO_LINES)
+
+        val bounds = checkNotNull(redBounds(paint(bullets, text = TWO_LINES))) {
+            "no bullet was painted"
+        }
+        assertThat(bounds.top).isAtLeast(paragraph.getLineTop(1).toInt())
+    }
+
+    private fun paragraph(
+        bullets: List<Range<Bullet>>,
+        text: String = TEXT,
+        maxLines: Int = Int.MAX_VALUE,
+        overflow: TextOverflow = TextOverflow.Clip,
+    ): Paragraph {
         val intrinsics = ParagraphIntrinsics(
-            text = TEXT,
+            text = text,
             style = TextStyle(
                 fontSize = fontSize,
                 color = Color.Black,
@@ -126,13 +157,19 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
         return Paragraph(
             paragraphIntrinsics = intrinsics,
             constraints = Constraints(maxWidth = canvasWidth),
-            overflow = TextOverflow.Clip
+            maxLines = maxLines,
+            overflow = overflow
         )
     }
 
-    private fun paint(bullets: List<Range<Bullet>>): ImageBitmap {
+    private fun paint(
+        bullets: List<Range<Bullet>>,
+        text: String = TEXT,
+        maxLines: Int = Int.MAX_VALUE,
+        overflow: TextOverflow = TextOverflow.Clip,
+    ): ImageBitmap {
         val image = ImageBitmap(canvasWidth, canvasHeight)
-        paragraph(bullets).paint(Canvas(image))
+        paragraph(bullets, text, maxLines, overflow).paint(Canvas(image))
         return image
     }
 
@@ -164,5 +201,6 @@ class DesktopBulletPaintTest : SkikoComposeTestBase() {
 
     private companion object {
         const val TEXT = "Item"
+        const val TWO_LINES = "A\nB"
     }
 }

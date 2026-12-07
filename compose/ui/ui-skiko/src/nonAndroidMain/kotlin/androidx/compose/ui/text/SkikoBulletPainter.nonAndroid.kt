@@ -172,6 +172,11 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             if (widthPx.isNaN() || heightPx.isNaN() || gapPx.isNaN()) return@fastForEachIndexed
 
             val line = lineMetricsForOffset(range.start) ?: return@fastForEachIndexed
+            // The lookup falls back to the last line for an offset on a line cut off by maxLines.
+            if (
+                range.start >= line.endIncludingNewline &&
+                line.endIncludingNewline < layouter.text.length
+            ) return@fastForEachIndexed
             val lineTop = (line.baseline - line.ascent).toFloat()
             val lineBottom = (line.baseline + line.descent).toFloat()
             val yCenter = (lineTop + lineBottom) / 2f
