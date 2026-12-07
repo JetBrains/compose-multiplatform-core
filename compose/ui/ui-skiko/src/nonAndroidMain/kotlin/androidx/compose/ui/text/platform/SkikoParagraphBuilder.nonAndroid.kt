@@ -722,12 +722,11 @@ internal class ParagraphBuilder(
             }
         }
         val height = if (paragraph.lineNumber <= 1) {
-            // Not the sum of the ascent and the descent: skia rounds the height of this line as
-            // it does that of any other, and trims it as the first and the last line of the
-            // paragraph.
+            // The line must fill the paragraph, which descent - ascent doesn't: skia rounds
+            // the paragraph's height and applies the line height trim to it.
             paragraph.height.toDouble()
         } else {
-            // Placeholders only, on several lines of which this stands for the first
+            // Placeholders on several lines: the paragraph's height covers all of them
             descent - ascent
         }
         return arrayOf(

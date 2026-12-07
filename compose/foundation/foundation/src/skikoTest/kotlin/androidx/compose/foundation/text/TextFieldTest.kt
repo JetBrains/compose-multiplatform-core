@@ -90,7 +90,6 @@ class TextFieldTest {
         }
     }
 
-    // https://youtrack.jetbrains.com/issue/CMP-10222
     @Suppress("DEPRECATION")
     @Test
     fun singleLine_hasTheSameHeightEmptyAndWithText() = runComposeUiTest {
