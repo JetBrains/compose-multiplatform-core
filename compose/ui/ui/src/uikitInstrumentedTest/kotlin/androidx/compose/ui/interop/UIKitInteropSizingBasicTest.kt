@@ -38,8 +38,11 @@ import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import platform.CoreGraphics.CGPointMake
 import platform.UIKit.NSLayoutConstraint
 import platform.UIKit.UIColor
 import platform.UIKit.UISwitch
@@ -52,21 +55,43 @@ class UIKitInteropSizingBasicTest {
         val switch = UISwitch()
 
         setContent {
-            UIKitView(
-                factory = { switch },
-                properties = UIKitInteropProperties(placedAsOverlay = overlay)
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                UIKitView(
+                    factory = { switch },
+                    modifier = Modifier.size(width = 51.dp, height = 31.dp),
+                    properties = UIKitInteropProperties(placedAsOverlay = overlay)
+                )
+            }
         }
 
         waitUntil("Interop view was not attached and laid out") { switch.window != null }
         switch.superview?.layoutIfNeeded()
 
         val switchSize = switch.frame.useContents { size.toDpSize() }
-        val clippingSize = switch.superview?.superview?.bounds?.useContents { size.toDpSize() }
+        val wrappingView = checkNotNull(switch.superview?.superview)
+        val expectedClippingSize = if (overlay) screenSize else switchSize
 
-        // Overlay wrappers extend to the root on sides without a Compose clip, so native effects
-        // are not clipped by the interop bounds. Background interop keeps its exact clipped bounds.
-        assertEquals(if (overlay) screenSize else switchSize, clippingSize)
+        // The native view can be attached before its scheduled wrapper-frame update is performed.
+        waitUntil("Interop wrapper bounds were not updated") {
+            wrappingView.bounds.useContents { size.toDpSize() } == expectedClippingSize
+        }
+        assertEquals(expectedClippingSize, wrappingView.bounds.useContents { size.toDpSize() })
+
+        val switchPoint = wrappingView.convertPoint(switch.center, fromView = switch)
+        assertNotNull(
+            wrappingView.hitTest(switchPoint, withEvent = null),
+            "A native interop child must remain hittable",
+        )
+
+        if (overlay) {
+            val outsidePoint = wrappingView.bounds.useContents {
+                CGPointMake(size.width - 1.0, size.height - 1.0)
+            }
+            assertNull(
+                wrappingView.hitTest(outsidePoint, withEvent = null),
+                "An expanded overlay wrapper must not receive touches outside its native child",
+            )
+        }
     }
 
     @Test
