@@ -2,3 +2,5 @@ Merge script: compilation failure
 Requested at: 2026-12-08T18:28:06.090669205Z
 
 Air: unresolved - Gradle 9.5.0 verification blocked because services.gradle.org failed DNS resolution after four attempts
+
+Produced by Air Automations. Name: AOSP Merges / Run: https://air.jetbrains.cloud/org/05cf1a7f-6ab5-713b-abd3-29d0c8a05e2d/automations/aeefe510-9f34-4bbe-b6f6-db539bf3d1bb?run=414e0563-08bc-4d80-8ea3-23bb0ced95cf
