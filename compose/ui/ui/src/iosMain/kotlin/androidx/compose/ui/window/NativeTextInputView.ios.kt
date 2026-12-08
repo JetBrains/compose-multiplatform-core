@@ -265,6 +265,16 @@ internal class NativeTextInputView(
      */
     override fun insertText(text: String) {
         input.insertText(text)
+        dismissVisibleEditMenuIfNeeded()
+    }
+
+    private fun dismissVisibleEditMenuIfNeeded() {
+        if (!isEditMenuRequested) return
+
+        for (interaction in interactions) {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
+        isEditMenuRequested = false
     }
 
     /**
@@ -583,7 +593,7 @@ internal class NativeTextInputView(
     override fun characterRangeAtPoint(point: CValue<CGPoint>): UITextRange? {
         val characterRange =
             input.characterRangeAtPoint(point.useContents { DpOffset(x.dp, y.dp) }) ?: return null
-        return TextInputRange(characterRange.start, characterRange.end)
+        return characterRange.toUITextRange()
     }
 
     override fun textStylingAtPosition(

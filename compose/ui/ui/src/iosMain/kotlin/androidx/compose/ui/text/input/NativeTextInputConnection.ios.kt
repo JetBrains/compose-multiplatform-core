@@ -197,7 +197,7 @@ internal class NativeTextInputConnection(
         if (range.collapsed || isIncorrect(range)) {
             return emptyList()
         }
-        val transformedRange = offsetMapping.mapToTransformed(range)
+        val transformedRange = mapToTransformedOrdered(range)
         if (transformedRange.collapsed) {
             return emptyList()
         }
@@ -295,7 +295,7 @@ internal class NativeTextInputConnection(
         if (range.collapsed || isIncorrect(range)) {
             return null
         }
-        val transformedRange = offsetMapping.mapToTransformed(range)
+        val transformedRange = mapToTransformedOrdered(range)
         if (transformedRange.collapsed) {
             return null
         }
@@ -338,7 +338,7 @@ internal class NativeTextInputConnection(
         val transformedTextOffset =
             transformedTextLayoutResult.getOffsetForPosition(point.toOffset(rootView.density))
         return offsetMapping.mapFromTransformed(transformedTextOffset)
-            .coerceIn(withinRange.start, withinRange.end)
+            .coerceIn(withinRange.min, withinRange.max)
     }
 
     override fun characterRangeAtPoint(point: DpOffset): TextRange? {
@@ -346,7 +346,8 @@ internal class NativeTextInputConnection(
         val transformedPointOffset =
             transformedTextLayoutResult.getOffsetForPosition(point.toOffset(rootView.density))
         val wordBoundary = transformedTextLayoutResult.getWordBoundary(transformedPointOffset)
-        return offsetMapping.mapFromTransformed(wordBoundary)
+        val mappedRange = offsetMapping.mapFromTransformed(wordBoundary)
+        return TextRange(mappedRange.min, mappedRange.max)
     }
 
     override fun positionWithinRange(
@@ -355,12 +356,12 @@ internal class NativeTextInputConnection(
     ): Int? {
         if (isIncorrect(range)) return null
         return when (farthestInDirection) {
-            TextLayoutDirection.Up -> range.start
-            TextLayoutDirection.Down -> range.end
+            TextLayoutDirection.Up -> range.min
+            TextLayoutDirection.Down -> range.max
             else -> {
                 val transformedTextLayoutResult = transformedTextLayoutResult ?: return null
                 val mapping = offsetMapping
-                val transformedRange = mapping.mapToTransformed(range)
+                val transformedRange = mapToTransformedOrdered(range)
                 val startLine = transformedTextLayoutResult.getLineForOffset(transformedRange.start)
                 val endLine = transformedTextLayoutResult.getLineForOffset(transformedRange.end)
 

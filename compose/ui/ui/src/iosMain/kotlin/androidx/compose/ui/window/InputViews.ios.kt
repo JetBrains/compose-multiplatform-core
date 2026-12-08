@@ -66,6 +66,7 @@ import platform.UIKit.UIScrollTypeMaskAll
 import platform.UIKit.UIScrollView
 import platform.UIKit.UITouch
 import platform.UIKit.UIView
+import platform.UIKit.UIWindow
 import platform.UIKit.endEditing
 import platform.UIKit.setAccessibilityElements
 import platform.UIKit.setState
@@ -150,6 +151,13 @@ private class TouchesGestureRecognizer(
 
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent) {
         super.touchesBegan(touches, withEvent)
+
+        // UIKit delays view delivery while its menu passthrough gate handles the touch.
+        // Gesture recognizers still receive it, so defer to UIKit before sending a Compose press.
+        if (touches.any { touch -> (touch as UITouch).hasWindowPassthroughGate() }) {
+            cancelAllTrackedTouches()
+            return
+        }
 
         val touchesToHitTestResult = touches.associate { touch ->
             touch as UITouch
@@ -1056,6 +1064,13 @@ private fun UIGestureRecognizer.isUINavigationControllerContentSwipeGestureRecog
         this is UIScreenEdgePanGestureRecognizer &&
         className() == "_UIParallaxTransitionPanGestureRecognizer" &&
         name == "UINavigationController.contentSwipe"
+
+private fun UITouch.hasWindowPassthroughGate(): Boolean =
+    gestureRecognizers.orEmpty().any { recognizer ->
+        recognizer is UIGestureRecognizer && recognizer.view is UIWindow &&
+            recognizer.delaysTouchesBegan &&
+            recognizer.className() == "_UIPassthroughGateGestureRecognizer"
+    }
 
 @OptIn(BetaInteropApi::class)
 private fun NSObject.className() = this.`class`()?.let { NSStringFromClass(it) }

@@ -20,6 +20,7 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Delay
@@ -27,6 +28,7 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.handleCoroutineException
 import kotlinx.coroutines.launch
 
 /**
@@ -141,9 +143,7 @@ internal class FlushCoroutineDispatcher(
         synchronized(delayedTasksLock) {
             delayedTasks.add(task)
         }
-        val job = scope.launch {
-            @Suppress("ConvertLongToDuration")
-            kotlinx.coroutines.delay(timeMillis)
+        val handle = postDelayed(timeMillis) {
             performRun {
                 val isTaskAlive = synchronized(delayedTasksLock) {
                     delayedTasks.remove(task)
@@ -153,11 +153,43 @@ internal class FlushCoroutineDispatcher(
                 }
             }
         }
+
         return DisposableHandle {
-            job.cancel()
+            handle.dispose()
             synchronized(delayedTasksLock) {
                 delayedTasks.remove(task)
             }
         }
     }
+
+    private fun postDelayed(timeMillis: Long, block: () -> Unit): DisposableHandle {
+        // Schedule directly on the scope dispatcher's timer when it has one. Launching a coroutine
+        // and cancelling it when the handle is disposed would resume it with a
+        // CancellationException, and throwing is expensive, especially on Kotlin/Native.
+        val scopeContext = scope.coroutineContext
+        val scopeDelay = scopeContext[ContinuationInterceptor] as? Delay
+        return if (scopeDelay != null) {
+            val runTaskHandlingExceptions = Runnable {
+                // Report exceptions the same way a coroutine launched in the scope would
+                try {
+                    block()
+                } catch (_: CancellationException) {
+                } catch (e: Throwable) {
+                    handleCoroutineException(scopeContext, e)
+                }
+            }
+            scopeDelay.invokeOnTimeout(timeMillis, runTaskHandlingExceptions, scopeContext)
+        } else {
+            val job = scope.launch {
+                @Suppress("ConvertLongToDuration")
+                kotlinx.coroutines.delay(timeMillis)
+                block()
+            }
+            DisposableHandle { job.cancel(DelayedTaskCancellationException) }
+        }
+    }
 }
+
+// Reuse a pre-created exception to avoid capturing a new stack trace on every cancellation.
+private val DelayedTaskCancellationException =
+    CancellationException("FlushCoroutineDispatcher delayed task was cancelled")

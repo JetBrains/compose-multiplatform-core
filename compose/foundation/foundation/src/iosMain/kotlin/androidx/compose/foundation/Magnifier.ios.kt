@@ -44,10 +44,8 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.roundToIntSize
-import androidx.compose.ui.unit.toSize
+import kotlin.math.roundToInt
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.launch
 import org.jetbrains.skiko.OS
@@ -65,7 +63,7 @@ internal val MagnifierPositionInWindow =
 
 internal class MagnifierElement(
     private val sourceCenter: Density.() -> Offset,
-    private val onSizeChanged: ((DpSize) -> Unit)?,
+    private val onSizeChanged: ((IntSize) -> Unit)?,
     private val color : Color = Color.Unspecified,
     private val platformMagnifierFactory: PlatformMagnifierFactory,
     private val hapticFeedback: HapticFeedback?,
@@ -122,7 +120,7 @@ internal class MagnifierElement(
 
 internal class MagnifierNode(
     var sourceCenter: Density.() -> Offset,
-    var onSizeChanged: ((DpSize) -> Unit)?,
+    var onSizeChanged: ((IntSize) -> Unit)?,
     var color : Color = Color.Unspecified,
     var platformMagnifierFactory: PlatformMagnifierFactory,
     var hapticFeedback: HapticFeedback?,
@@ -168,7 +166,7 @@ internal class MagnifierNode(
 
     fun update(
         sourceCenter: Density.() -> Offset = this.sourceCenter,
-        onSizeChanged: ((DpSize) -> Unit)? = this.onSizeChanged,
+        onSizeChanged: ((IntSize) -> Unit)? = this.onSizeChanged,
         color: Color = this.color,
         platformMagnifierFactory: PlatformMagnifierFactory = this.platformMagnifierFactory,
         hapticFeedback: HapticFeedback?,
@@ -212,10 +210,9 @@ internal class MagnifierNode(
                 // LocalUIViewController is not provided for unit tests - do nothing
                 return@observeReads
             }
-            val previousDensity = density
-            val density = currentValueOf(LocalDensity).also { this.density = it }
+            density = currentValueOf(LocalDensity)
 
-            if (magnifier == null || view != previousView || density != previousDensity) {
+            if (magnifier == null || view != previousView) {
                 recreateMagnifier()
             }
 
@@ -226,12 +223,7 @@ internal class MagnifierNode(
     private fun recreateMagnifier() {
         magnifier?.dismiss()
         val view = view ?: return
-        val density = density ?: return
-        magnifier = platformMagnifierFactory.create(
-            view = view,
-            density = density,
-            color = color
-        )
+        magnifier = platformMagnifierFactory.create(view = view, color = color)
         updateSizeIfNecessary()
     }
 
@@ -247,22 +239,22 @@ internal class MagnifierNode(
                 Offset.Unspecified
             }
 
-        val sourceCenterInView = view?.window?.takeIf {
+        val view = view ?: return
+        val sourceCenterInView = view.window?.takeIf {
             sourceCenterInWindow.isSpecified
         }?.let { window ->
-            view!!.convertPoint(
+            val screenScale = window.screen.scale
+            val point = view.convertPoint(
                 CGPointMake(
-                    sourceCenterInWindow.x.toDouble() / density.density,
-                    sourceCenterInWindow.y.toDouble() / density.density
+                    sourceCenterInWindow.x / screenScale,
+                    sourceCenterInWindow.y / screenScale
                 ),
                 fromCoordinateSpace = window.coordinateSpace()
-            ).useContents {
-                // HACK: Applying additional offset to adjust magnifier location
-                // when platform layers are disabled.
-                val additionalViewOffsetInWindow = view!!.layer.affineTransform().useContents {
-                    Offset(tx.toFloat(), ty.toFloat()) * density.density
-                }
-                Offset(x.toFloat(), y.toFloat()) * density.density + additionalViewOffsetInWindow
+            )
+            // HACK: Applying additional offset to adjust magnifier location
+            // when platform layers are disabled.
+            view.layer.affineTransform().useContents {
+                point.useContents { CGPointMake(x + tx, y + ty) }
             }
         }
 
@@ -279,11 +271,13 @@ internal class MagnifierNode(
 
     private fun updateSizeIfNecessary() {
         val magnifier = magnifier ?: return
-        val density = density ?: return
-
-        if (magnifier.size != previousSize) {
-            onSizeChanged?.invoke(with(density) { magnifier.size.toSize().toDpSize() })
-            previousSize = magnifier.size
+        val screenScale = view?.window?.screen?.scale ?: return
+        val size = magnifier.size.useContents {
+            IntSize((width * screenScale).roundToInt(), (height * screenScale).roundToInt())
+        }
+        if (size != previousSize) {
+            onSizeChanged?.invoke(size)
+            previousSize = size
         }
     }
 
@@ -360,14 +354,14 @@ internal class SelectionMagnifierNode<M>(
     ObserverModifierNode,
     CompositionLocalConsumerModifierNode {
 
-    private var magnifierSizeDp by mutableStateOf(DpSize.Zero)
+    private var magnifierSize by mutableStateOf(IntSize.Zero)
 
     private val magnifierNode = delegate(
         MagnifierNode(
             sourceCenter = {
-                calculateCenter(magnifierSizeDp.toSize().roundToIntSize())
+                calculateCenter(magnifierSize)
             },
-            onSizeChanged = { magnifierSizeDp = it },
+            onSizeChanged = { magnifierSize = it },
             hapticFeedback = manager.hapticFeedback(),
             platformMagnifierFactory = PlatformMagnifierFactory.getForCurrentPlatform()
         )
