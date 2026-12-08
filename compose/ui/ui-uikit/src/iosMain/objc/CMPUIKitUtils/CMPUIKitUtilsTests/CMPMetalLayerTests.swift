@@ -175,7 +175,7 @@ final class CMPMetalLayerTests: XCTestCase {
         XCTAssertEqual(drawable2?.textureSize.height, 200, "New drawable should have new size")
     }
 
-    func testPresentingWrongSizeDrawableDropsDrawableAndCallsCompletion() {
+    func testPresentingWrongSizeDrawableIsIgnored() {
         layer.drawableSize = CGSize(width: 100, height: 100)
 
         let drawable = layer.nextDrawable()
@@ -185,13 +185,15 @@ final class CMPMetalLayerTests: XCTestCase {
         layer.drawableSize = CGSize(width: 200, height: 200)
 
         // Try to present old drawable with wrong size
-        var completionCallCount = 0
+        var completionCalled = false
         layer.present(drawable!) {
-            completionCallCount += 1
+            completionCalled = true
         }
 
-        // The drawable is dropped, but its frame must still be resolved exactly once.
-        XCTAssertEqual(completionCallCount, 1, "Wrong-sized drawable should resolve its frame once")
+        // Should be ignored (completion might or might not be called depending on implementation)
+        // Just verify it doesn't crash
+        XCTAssert(true, "Should not crash when presenting wrong-sized drawable")
+        XCTAssertFalse(completionCalled, "Should not call completion when present wrong-sized drawable")
     }
 
     // MARK: - GPU Completion Tracking Tests
@@ -390,21 +392,21 @@ final class CMPMetalLayerTests: XCTestCase {
 
     // MARK: - Frame Ordering Tests
 
-    func testOlderFrameIsDroppedButCompletionIsCalledWhenNewerFrameAlreadyPresented() {
+    func testOlderFrameIsDroppedWhenNewerFrameAlreadyPresented() {
         layer.drawableSize = CGSize(width: 100, height: 100)
 
         let drawable1 = layer.nextDrawable()!
         let drawable2 = layer.nextDrawable()!
 
         let backgroundPresented = DispatchSemaphore(value: 0)
-        var drawable1CompletionCallCount = 0
-        var drawable2CompletionCallCount = 0
+        var drawable1CompletionCalled = false
+        var drawable2CompletionCalled = false
 
         // Schedule frame from background queue. presentDrawable sets drawable1.presentedTime = t1
         // and then dispatches the actual on-screen presentation to the main thread asynchronously.
         DispatchQueue.global().async {
             self.layer.present(drawable1) {
-                drawable1CompletionCallCount += 1
+                drawable1CompletionCalled = true
             }
             // Signal only after presentDrawable has set presentedTime and queued the main-thread block.
             backgroundPresented.signal()
@@ -416,11 +418,11 @@ final class CMPMetalLayerTests: XCTestCase {
         // Present drawable2 synchronously from main thread: sets presentedTime = t2 > t1
         // and calls presentOnMainThread immediately (before drawable1's queued block can run).
         layer.present(drawable2) {
-            drawable2CompletionCallCount += 1
+            drawable2CompletionCalled = true
         }
 
-        XCTAssertEqual(drawable2CompletionCallCount, 1, "Newer frame should be presented immediately")
-        XCTAssertEqual(drawable1CompletionCallCount, 0, "Older frame should not have been presented yet")
+        XCTAssertTrue(drawable2CompletionCalled, "Newer frame should be presented immediately")
+        XCTAssertFalse(drawable1CompletionCalled, "Older frame should not have been presented yet")
 
         // Drain the main queue so drawable1's pending block executes.
         let expectation = self.expectation(description: "Main run loop processes queued block")
@@ -429,9 +431,9 @@ final class CMPMetalLayerTests: XCTestCase {
         }
         wait(for: [expectation], timeout: 1.0)
 
-        // drawable1 is dropped because its presentedTime (t1) is older than the already
-        // presented drawable2's time (t2), but its frame must still be resolved exactly once.
-        XCTAssertEqual(drawable1CompletionCallCount, 1, "Dropped older frame should resolve exactly once")
+        // drawable1's block should have been dropped: its presentedTime (t1) is older than
+        // the already-presented drawable2's time (t2), so completion must not be called.
+        XCTAssertFalse(drawable1CompletionCalled, "Frame scheduled before a newer presented frame must be dropped")
     }
 
     // MARK: - Disabled Drawable Acquisition Retries

@@ -60,8 +60,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Presents drawable on screen via CATransaction. Thread-safe; dispatches to main thread if needed.
- * The displayHandler is called on the main thread exactly once, either with the presentation
- * CATransaction or when the drawable is dropped because its size is invalid or it is stale.
+ * The displayHandler is called on the main thread with the presentation CATransaction only when
+ * content of the drawable is presented.
  */
 - (void)presentDrawable:(CMPDrawable *)drawable
               onDisplay:(void (^)(void))displayHandler;
