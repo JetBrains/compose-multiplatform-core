@@ -64,7 +64,9 @@ class UIKitInteropSizingBasicTest {
         val switchSize = switch.frame.useContents { size.toDpSize() }
         val clippingSize = switch.superview?.superview?.bounds?.useContents { size.toDpSize() }
 
-        assertEquals(switchSize, clippingSize)
+        // Overlay wrappers extend to the root on sides without a Compose clip, so native effects
+        // are not clipped by the interop bounds. Background interop keeps its exact clipped bounds.
+        assertEquals(if (overlay) screenSize else switchSize, clippingSize)
     }
 
     @Test

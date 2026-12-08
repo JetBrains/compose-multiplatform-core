@@ -29,6 +29,7 @@ val IosSpecificFeatures = Screen.Selection(
     AccessibilityLiveRegionExample,
     InteropViewAndSemanticsConfigMerge,
     InteropExample,
+    OverlayInteropAnimationExample,
     ReusableMapsExample,
     UpdatableInteropPropertiesExample,
     IosImeOptionsExample,

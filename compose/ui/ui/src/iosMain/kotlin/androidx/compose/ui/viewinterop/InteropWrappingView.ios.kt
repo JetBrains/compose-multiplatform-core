@@ -70,6 +70,7 @@ internal class InteropWrappingView(
 
     init {
         userInteractionEnabled = interactionMode != null
+        clipsToBounds = true
         attachedCompositionContext = compositionContext
     }
 

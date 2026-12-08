@@ -16,8 +16,13 @@
 
 package androidx.compose.mpp.demo
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -77,6 +85,7 @@ import platform.UIKit.UILabel
 import platform.UIKit.UIMenu
 import platform.UIKit.UINavigationController
 import platform.UIKit.UIScrollView
+import platform.UIKit.UISwitch
 import platform.UIKit.UITextField
 import platform.UIKit.UIViewController
 import platform.UIKit.addChildViewController
@@ -93,6 +102,69 @@ val InteropExample = Screen.Example("Interop") {
         ComposeSwipeBackFullscreenSection()
         UIScrollViewSection()
         ComposeInsideScrollViewSection()
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+val OverlayInteropAnimationExample =
+    Screen.Example("Overlay interop animation") {
+    var expanded by remember { mutableStateOf(true) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFFEFEFF4))
+            .safeDrawingPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Overlay interop animation")
+        Text(
+            "Observe that the native views and their shadows are clipped correctly."
+        )
+        Button(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (expanded) "Collapse rows" else "Expand rows")
+        }
+
+        repeat(4) { index ->
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = tween(650)),
+                exit = shrinkVertically(animationSpec = tween(650))
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .background(Color.White)
+                ) {
+                    Text(
+                        "Row ${index + 1}",
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp)
+                    )
+                    UIKitView(
+                        factory = {
+                            UISwitch().apply {
+                                layer.shadowColor = UIColor.blackColor.CGColor
+                                layer.shadowOpacity = 0.6f
+                                layer.shadowRadius = 6.0
+                                layer.shadowOffset = CGSizeMake(0.0, 3.0)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 16.dp)
+                            .size(width = 51.dp, height = 31.dp),
+                        properties = UIKitInteropProperties(placedAsOverlay = true)
+                    )
+                }
+            }
+        }
     }
 }
 
