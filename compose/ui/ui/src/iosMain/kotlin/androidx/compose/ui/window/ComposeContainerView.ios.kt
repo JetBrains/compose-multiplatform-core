@@ -30,7 +30,6 @@ import platform.CoreGraphics.CGRectEqualToRect
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSize
 import platform.QuartzCore.CALayer
-import platform.UIKit.NSStringFromCGRect
 import platform.UIKit.UIColor
 import platform.UIKit.UIEvent
 import platform.UIKit.UIGraphicsImageRenderer
@@ -66,6 +65,8 @@ internal class ComposeContainerView(
 
     val redrawer: MetalRedrawer? get() = metalView?.redrawer
     val hasInvalidations: Boolean get() = redrawer?.hasInvalidations ?: false
+
+    private var isDisplayRequested = false
 
     override fun canBecomeFirstResponder(): Boolean {
         return true
@@ -188,10 +189,26 @@ internal class ComposeContainerView(
      * Core Animation then calls [displayLayer] at the same point of the transaction commit.
      */
     override fun setNeedsDisplay() {
+        requestDisplay()
+    }
+
+    /**
+     * Same as [setNeedsDisplay], but cheap to call repeatedly: the scene invalidates drawing many
+     * times per frame, and each call of an Objective-C method (which [setNeedsDisplay] is, even
+     * when called from Kotlin) has a noticeable cost.
+     */
+    private fun requestDisplay() {
+        if (isDisplayRequested) return
+
         layer.setNeedsDisplay()
+        // Core Animation ignores the request while the bounds of the layer are empty.
+        isDisplayRequested = layer.needsDisplay()
     }
 
     override fun displayLayer(layer: CALayer) {
+        // Reset before drawing, so that a request made while drawing reaches the layer.
+        isDisplayRequested = false
+
         onDraw(needsSynchronousDraw)
 
         needsSynchronousDraw = false
