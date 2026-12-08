@@ -1,2 +1,4 @@
 Merge script: compilation failure
 Requested at: 2026-12-08T18:28:06.090669205Z
+
+Air: unresolved - Gradle 9.5.0 verification blocked because services.gradle.org failed DNS resolution after four attempts
