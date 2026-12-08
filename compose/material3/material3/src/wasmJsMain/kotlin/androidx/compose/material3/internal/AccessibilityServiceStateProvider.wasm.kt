@@ -23,13 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 // TODO https://youtrack.jetbrains.com/issue/COMPOSE-1394/Implement-rememberAccessibilityServiceState
 private val AccessibilityServiceEnabled = mutableStateOf(false)
 
-/**
- * Returns the state of whether any accessibility services are enabled.
- *
- * @param listenToTouchExplorationState whether to track the enabled/disabled state of touch
- * exploration (i.e. TalkBack)
- * @param listenToSwitchAccessState whether to track the enabled/disabled state of Switch Access
- */
 @Composable
 internal actual fun rememberAccessibilityServiceState(
     listenToTouchExplorationState: Boolean,
