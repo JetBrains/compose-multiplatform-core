@@ -17,6 +17,7 @@
 package androidx.compose.ui.input.pointer.util
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.indirect.IndirectPointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -68,6 +69,10 @@ private class IosVelocityTracker: PlatformVelocityTracker {
         }
         lastMoveEventTimeStamp = event.uptimeMillis
     }
+
+    // TODO(Merge) Major, Implement after merging 97a452b8f5a978942af2667e921f45c4c51b92d5
+    // Track indirect pointer samples; without this, their velocity is not tracked.
+    override fun addIndirectPointerInputChange(event: IndirectPointerInputChange): Unit = Unit
 
     override fun calculateVelocity(maximumVelocity: Velocity): Velocity {
         val velocityX = xVelocityTracker.calculateVelocity(maximumVelocity.x)
