@@ -21,5 +21,11 @@ import androidx.compose.ui.semantics.SemanticsNode
 internal actual val SemanticsNode.hasFocusAndWindowFocus: Boolean
     get() = false // TODO: https://youtrack.jetbrains.com/issue/CMP-10168
 
+// TODO(Merge) Normal, Implement after merging 0a3c41440382d7cda019452a0d488ce1225f0694
+// Determine whether a node in the Compose root has focus. Without this, unfocused key events can
+// be silently dropped on Skiko targets.
+internal actual val SemanticsNode.rootHasFocus: Boolean
+    get() = true
+
 // TODO(https://youtrack.jetbrains.com/issue/CMP-11180) Implement Skiko waitForWindowFocus behavior.
 internal actual fun TestContext.waitForWindowFocus(roots: List<SemanticsNode>): Boolean = false
