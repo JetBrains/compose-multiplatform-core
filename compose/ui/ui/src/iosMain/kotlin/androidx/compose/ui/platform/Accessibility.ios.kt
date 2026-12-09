@@ -1106,8 +1106,10 @@ internal class AccessibilityMediator(
     val coroutineContext: CoroutineContext,
     val performEscape: () -> Boolean,
     val onScreenReaderActive: (Boolean) -> Unit,
-    val performPendingUpdates: () -> Unit,
+    performPendingUpdates: () -> Unit,
 ) {
+    private var performPendingUpdates: (() -> Unit)? = performPendingUpdates
+
     private var focusMode: AccessibilityElementFocusMode = AccessibilityElementFocusMode.None
 
     var focusedNodesScrollableParentsIds: Set<Int> = setOf()
@@ -1283,8 +1285,7 @@ internal class AccessibilityMediator(
                 }
 
                 if (isEnabled) {
-                    // The tree may have been already synced after an accessibility action.
-                    if (isAccessibilityActive && isSyncNeeded) {
+                    if (isAccessibilityActive) {
                         scheduleAccessibilityDisablingAndCleanup()
                         val time = measureTime {
                             sync()
@@ -1402,8 +1403,15 @@ internal class AccessibilityMediator(
      * description together with the previous selected trait.
      */
     fun syncAfterAccessibilityAction() {
-        performPendingUpdates()
-        if (isEnabled && isAccessibilityActive && isSyncNeeded) {
+        val performPendingUpdates = performPendingUpdates ?: return
+        // The invalidations caused by the pending updates are covered by the sync below.
+        isSyncingAfterAccessibilityAction = true
+        try {
+            performPendingUpdates()
+        } finally {
+            isSyncingAfterAccessibilityAction = false
+        }
+        if (isEnabled && isAccessibilityActive) {
             scheduleAccessibilityDisablingAndCleanup()
             val notifications = syncTree()
             // Post the notifications after the action returns, so that iOS Accessibility reads
@@ -1411,6 +1419,8 @@ internal class AccessibilityMediator(
             coroutineScope.launch {
                 notifications.fastForEach { it.postNotification() }
             }
+        } else {
+            invalidateSemanticsTree()
         }
     }
 
@@ -1425,17 +1435,21 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Indicates that the semantics tree has changed since the last sync.
+     * Indicates that the tree is synced right after the changes made by an accessibility action,
+     * so the invalidations are not sent to the main loop.
      */
-    private var isSyncNeeded = false
+    private var isSyncingAfterAccessibilityAction = false
 
     private fun invalidateSemanticsTree() {
-        isSyncNeeded = true
+        if (isSyncingAfterAccessibilityAction) {
+            return
+        }
         hasPendingInvalidations = true
         invalidationChannel.trySend(Unit)
     }
 
     fun dispose() {
+        performPendingUpdates = null
         focusObserver.dispose()
         job.cancel()
         disableAccessibilityJob?.cancel()
@@ -1738,7 +1752,6 @@ internal class AccessibilityMediator(
      * to post about the changes.
      */
     private fun syncTree(): List<AccessibilityNotification> {
-        isSyncNeeded = false
         val rootSemanticsNode = owner.unmergedRootSemanticsNode
 
         check(!view.isAccessibilityElement) {
