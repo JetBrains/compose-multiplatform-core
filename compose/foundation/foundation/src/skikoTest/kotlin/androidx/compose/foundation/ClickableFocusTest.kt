@@ -74,7 +74,7 @@ class ClickableFocusTest {
     @Suppress("DEPRECATION")
     @Test
     fun focus_is_requested_when_click_with_mouse_on_clickable() = runComposeUiTest {
-        if (!isRequestFocusOnClickEnabled()) return@runComposeUiTest
+        if (!isRequestFocusOnMouseDown()) return@runComposeUiTest
 
         setContent {
             Column {
@@ -96,7 +96,7 @@ class ClickableFocusTest {
     @Suppress("DEPRECATION")
     @Test
     fun focus_is_requested_when_click_with_mouse_on_toggleable() = runComposeUiTest {
-        if (!isRequestFocusOnClickEnabled()) return@runComposeUiTest
+        if (!isRequestFocusOnMouseDown()) return@runComposeUiTest
 
         setContent {
             Column {
@@ -118,7 +118,7 @@ class ClickableFocusTest {
     @Suppress("DEPRECATION")
     @Test
     fun focus_is_requested_when_click_with_mouse_on_selectable() = runComposeUiTest {
-        if (!isRequestFocusOnClickEnabled()) return@runComposeUiTest
+        if (!isRequestFocusOnMouseDown()) return@runComposeUiTest
 
         setContent {
             Column {
@@ -142,7 +142,7 @@ class ClickableFocusTest {
         content: @Composable (indication1: TestFocusIndicationNodeFactory, indication2: TestFocusIndicationNodeFactory) -> Unit
     ) = runComposeUiTest {
         // the test depends on "Request focus on click" feature
-        if (!isRequestFocusOnClickEnabled()) return@runComposeUiTest
+        if (!isRequestFocusOnMouseDown()) return@runComposeUiTest
 
         val indication1 = TestFocusIndicationNodeFactory()
         val indication2 = TestFocusIndicationNodeFactory()
