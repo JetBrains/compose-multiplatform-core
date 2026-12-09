@@ -282,7 +282,7 @@ class GLRendererTest {
 
         val width = 5
         val height = 8
-        val reader = createImageReader(width, height)
+        val reader = createImageReader(width, height, numRenders)
         val glRenderer = GLRenderer()
         glRenderer.start()
 
@@ -392,17 +392,17 @@ class GLRendererTest {
         assertTrue(attachLatch.await(3000, TimeUnit.MILLISECONDS))
     }
 
-    private fun createImageReader(width: Int, height: Int): ImageReader =
+    private fun createImageReader(width: Int, height: Int, maxImages: Int = 1): ImageReader =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ImageReader.newInstance(
                 width,
                 height,
                 PixelFormat.RGBA_8888,
-                1,
+                maxImages,
                 HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
             )
         } else {
-            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 1)
+            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, maxImages)
         }
 
     /**
@@ -410,7 +410,8 @@ class GLRendererTest {
      * This must be broken out into a separate class instead of being defined within the test class
      * as the test runner will inspect all methods + parameter types in advance. If a parameter type
      * does not exist on a particular API level, it will crash even if there are
-     * corresponding @SdkSuppress and @RequiresApi See https://b.corp.google.com/issues/221485597
+     * corresponding @SdkSuppress and @RequiresApi See
+     * https://issuetracker.google.com/issues/221485597
      */
     private fun verifyImageContent(width: Int, height: Int, image: Image, targetColor: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -580,9 +581,8 @@ class GLRendererTest {
         }
     }
 
-    // maxSdkVersion due to b/427258439
     @Test
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.N, maxSdkVersion = 34)
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.N)
     fun testSurfaceViewResumeRendersContent() {
         var surfaceView: SurfaceView? = null
         var glRenderer: GLRenderer? = null
@@ -721,9 +721,8 @@ class GLRendererTest {
         assertFalse(target!!.isAttached())
     }
 
-    // maxSdkVersion due to b/427258439
     @Test
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.N, maxSdkVersion = 34)
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.N)
     fun testTextureViewRendersAfterSurfaceTextureAvailable() {
         var textureView: TextureView? = null
         var glRenderer: GLRenderer? = null

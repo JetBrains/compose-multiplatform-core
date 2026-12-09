@@ -17,16 +17,15 @@
 package androidx.compose.foundation.text.input
 
 import android.R
+import android.content.ClipData
 import android.os.Build
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.style.BackgroundColorSpan
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,14 +71,16 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
@@ -127,7 +128,6 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -136,11 +136,10 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalTestApi::class)
 @LargeTest
 @RunWith(AndroidJUnit4::class)
 internal class BasicTextFieldTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val immRule = ComposeInputMethodManagerTestRule()
 
@@ -1092,7 +1091,9 @@ internal class BasicTextFieldTest {
         node.performTouchInput { longClick(center) }
         rule.waitForIdle()
 
-        node.performSemanticsAction(SemanticsActions.PasteText) { it() }
+        node.performSemanticsAction(SemanticsActions.PasteText) {
+            val _ = it()
+        }
         rule.waitForIdle()
 
         assertThat(tfs.text.toString()).isEqualTo(longText)
@@ -1175,6 +1176,28 @@ internal class BasicTextFieldTest {
     }
 
     @Test
+    fun paste_contextMenuAction_pastesFromClipEntryWithHtml() {
+        val clipData = ClipData.newHtmlText("label", "plain text", "<b>plain text</b>")
+        val clipEntry = clipData.toClipEntry()
+        val clipboard = FakeClipboard(clipEntry)
+        val state = TextFieldState("Hello, ", initialSelection = TextRange(7))
+        inputMethodInterceptor.setTextFieldTestContent {
+            CompositionLocalProvider(LocalClipboard provides clipboard) {
+                BasicTextField(state = state, modifier = Modifier.testTag(Tag))
+            }
+        }
+
+        requestFocus(Tag)
+
+        inputMethodInterceptor.withInputConnection { performContextMenuAction(R.id.paste) }
+
+        rule.runOnIdle {
+            assertThat(state.text.toString()).isEqualTo("Hello, plain text")
+            assertThat(state.selection).isEqualTo(TextRange(17))
+        }
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     fun textField_textAlignCenter_defaultWidth() {
         val fontSize = 50
@@ -1220,6 +1243,7 @@ internal class BasicTextFieldTest {
                         style = textStyle,
                         density = density,
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = LocalLocaleList.current,
                     )
                     .width
 
@@ -1256,6 +1280,7 @@ internal class BasicTextFieldTest {
                         style = textStyle,
                         density = density,
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = LocalLocaleList.current,
                     )
                     .width
 
@@ -1292,7 +1317,6 @@ internal class BasicTextFieldTest {
                     density = density,
                     enabled = true,
                     readOnly = false,
-                    isFocused = false,
                     isPassword = false,
                     toolbarRequester = FakeToolbarRequester(),
                     coroutineScope = CoroutineScope(EmptyCoroutineContext),
@@ -1307,7 +1331,7 @@ internal class BasicTextFieldTest {
 
     @Test
     fun changingInputTransformation_doesNotRestartInput() {
-        var inputTransformation by mutableStateOf(InputTransformation.maxLength(10))
+        var inputTransformation by mutableStateOf(InputTransformation.maxLengthTrim(10))
         inputMethodInterceptor.setTextFieldTestContent {
             val state = remember { TextFieldState() }
             BasicTextField(
@@ -1321,7 +1345,7 @@ internal class BasicTextFieldTest {
         inputMethodInterceptor.assertSessionActive()
         inputMethodInterceptor.assertThatSessionCount().isEqualTo(1)
 
-        inputTransformation = InputTransformation.maxLength(15)
+        inputTransformation = InputTransformation.maxLengthTrim(15)
 
         inputMethodInterceptor.assertSessionActive()
         inputMethodInterceptor.assertThatSessionCount().isEqualTo(1)
@@ -1330,7 +1354,11 @@ internal class BasicTextFieldTest {
     @Test
     fun changingInputTransformation_restartsInput_ifKeyboardOptionsChange() {
         var inputTransformation by mutableStateOf<InputTransformation?>(null)
+
+        lateinit var locale: Locale
+
         inputMethodInterceptor.setTextFieldTestContent {
+            locale = LocalLocale.current
             val state = remember { TextFieldState() }
             BasicTextField(
                 state = state,
@@ -1343,7 +1371,7 @@ internal class BasicTextFieldTest {
         inputMethodInterceptor.assertSessionActive()
         inputMethodInterceptor.assertThatSessionCount().isEqualTo(1)
 
-        inputTransformation = InputTransformation.allCaps(Locale.current)
+        inputTransformation = InputTransformation.allCaps(locale)
 
         inputMethodInterceptor.assertSessionActive()
         inputMethodInterceptor.assertThatSessionCount().isEqualTo(2)
@@ -1580,7 +1608,7 @@ internal class BasicTextFieldTest {
     fun whenWindowFocusGained_unfocusedTextFieldStateIsNotRecomposed() {
         val state = TextFieldState("Hello")
         var isWindowFocused by mutableStateOf(false)
-        var windowInfo =
+        val windowInfo =
             object : WindowInfo {
                 override val isWindowFocused: Boolean
                     get() = isWindowFocused
@@ -1747,6 +1775,7 @@ internal class BasicTextFieldTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun whenCursorOutOfView_bringCursorIntoView_withCoreTextField() {
         val tag = "textField"
         val scrollState = ScrollState(0)

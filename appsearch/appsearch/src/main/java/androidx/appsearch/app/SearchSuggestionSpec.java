@@ -17,6 +17,7 @@
 package androidx.appsearch.app;
 
 import android.annotation.SuppressLint;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.Parcelable;
@@ -29,6 +30,8 @@ import androidx.annotation.RequiresFeature;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
 import androidx.appsearch.annotation.Document;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.exceptions.AppSearchException;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
@@ -60,6 +63,7 @@ import java.util.Set;
 // TODO(b/384721898): Switching to JSpecify annotations changes APIs once synced to platform.
 //  Do not switch unless you've checked that no APIs are affected.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class SearchSuggestionSpec extends AbstractSafeParcelable {
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @FlaggedApi(Flags.FLAG_ENABLE_SAFE_PARCELABLE_2)
@@ -91,7 +95,7 @@ public final class SearchSuggestionSpec extends AbstractSafeParcelable {
     @Field(id = 7, getter = "getSearchStringParameters")
     private final @NonNull List<String> mSearchStringParameters;
 
-    /** @exportToFramework:hide */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @Constructor
     public SearchSuggestionSpec(
@@ -118,9 +122,8 @@ public final class SearchSuggestionSpec extends AbstractSafeParcelable {
 
     /**
      * Ranking Strategy for {@link SearchSuggestionResult}.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @IntDef(value = {
             SUGGESTION_RANKING_STRATEGY_NONE,
             SUGGESTION_RANKING_STRATEGY_DOCUMENT_COUNT,
@@ -469,7 +472,6 @@ public final class SearchSuggestionSpec extends AbstractSafeParcelable {
             }
             return addFilterProperties(schema, propertyPathsArrayList);
         }
-
 
 // @exportToFramework:startStrip()
         /**

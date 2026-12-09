@@ -62,6 +62,8 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -253,7 +255,9 @@ class ComposeUiTestTest {
 
     @Test
     fun shouldKeepCustomCoroutineContextElements() =
-        runComposeUiTest(runTestContext = MyCustomElement("testElement")) {
+        runComposeUiTest(
+            config = ComposeUiTestConfig(runTestContext = MyCustomElement("testElement"))
+        ) {
             val frameClock = coroutineContext[MonotonicFrameClock.Key]
             assertThat(frameClock).isNotNull()
             assertThat(coroutineContext[MyCustomElement.Key]!!.value).isEqualTo("testElement")
@@ -271,7 +275,9 @@ class ComposeUiTestTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun canOverrideRunTestDispatcher() =
-        runComposeUiTest(runTestContext = UnconfinedTestDispatcher()) {
+        runComposeUiTest(
+            config = ComposeUiTestConfig(runTestContext = UnconfinedTestDispatcher())
+        ) {
             var i = 0
             CoroutineScope(coroutineContext).launch { i = 10 }
             assertThat(i).isEqualTo(10)
@@ -281,7 +287,9 @@ class ComposeUiTestTest {
     fun timeoutInAndroidComposeUiTestEnvironment() =
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             val testEnvironment =
-                AndroidComposeUiTestEnvironment<ComponentActivity>(testTimeout = 1.milliseconds) {
+                AndroidComposeUiTestEnvironment<ComponentActivity>(
+                    config = ComposeUiTestConfig(testTimeout = 1.milliseconds)
+                ) {
                     scenario.getActivity()
                 }
 
@@ -303,7 +311,19 @@ class ComposeUiTestTest {
             Unit
         }
 
+    @Test
+    fun awaitIdle_withoutComposeRoot_returnsAfterTimeout() =
+        runAndroidComposeUiTest<ComponentActivity>(
+            ComposeUiTestConfig(testTimeout = ComposeTestTimeout)
+        ) {
+            val duration = measureTime { awaitIdle() }
+
+            assertThat(duration).isLessThan(ComposeTestTimeout)
+        }
+
     class MyCustomElement(val value: String) : AbstractCoroutineContextElement(MyCustomElement) {
         companion object Key : CoroutineContext.Key<MyCustomElement>
     }
 }
+
+private val ComposeTestTimeout = 5.seconds

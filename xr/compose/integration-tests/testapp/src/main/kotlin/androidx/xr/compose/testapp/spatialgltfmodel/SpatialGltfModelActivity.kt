@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+@file:kotlin.OptIn(
+    androidx.xr.compose.subspace.ExperimentalSpatialGltfAnimationApi::class,
+    androidx.xr.compose.subspace.ExperimentalSpatialGltfModelApi::class,
+)
+
 package androidx.xr.compose.testapp.spatialgltfmodel
 
 import android.annotation.SuppressLint
@@ -22,7 +27,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,20 +64,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialGltfModel
 import androidx.xr.compose.subspace.SpatialGltfModelAnimation
-import androidx.xr.compose.subspace.SpatialGltfModelAnimation.AnimationState.Companion.Paused
-import androidx.xr.compose.subspace.SpatialGltfModelAnimation.AnimationState.Companion.Playing
 import androidx.xr.compose.subspace.SpatialGltfModelSource
 import androidx.xr.compose.subspace.SpatialGltfModelState
 import androidx.xr.compose.subspace.SpatialMainPanel
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.SpatialRow
 import androidx.xr.compose.subspace.SubspaceComposable
+import androidx.xr.compose.subspace.draw.scale
+import androidx.xr.compose.subspace.layout.MovePolicy
 import androidx.xr.compose.subspace.layout.SpatialMoveEvent
 import androidx.xr.compose.subspace.layout.SpatialRoundedCornerShape
 import androidx.xr.compose.subspace.layout.SubspaceModifier
@@ -82,12 +88,11 @@ import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.heightIn
 import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.offset
+import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.rotate
-import androidx.xr.compose.subspace.layout.transformingMovable
 import androidx.xr.compose.subspace.layout.width
 import androidx.xr.compose.subspace.rememberSpatialGltfModelState
 import androidx.xr.compose.testapp.ui.components.CommonTestScaffold
-import androidx.xr.compose.unit.Meter
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
@@ -95,15 +100,15 @@ import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AlphaMode
 import androidx.xr.scenecore.GltfModelNode
 import androidx.xr.scenecore.KhronosPbrMaterial
+import androidx.xr.scenecore.PixelDensity
+import androidx.xr.scenecore.scene
 import java.nio.file.Paths
-import kotlin.math.roundToLong
-import kotlin.time.Duration.Companion.milliseconds
 
 class SpatialGltfModelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.enableEdgeToEdge(window)
 
         setContent {
             val state = remember { DragonControlState() }
@@ -114,10 +119,8 @@ class SpatialGltfModelActivity : ComponentActivity() {
 
     @Composable
     fun SpatialContent(state: DragonControlState) {
-        val session = LocalSession.current
-        LaunchedEffect(session) {
-            state.initializeSession(checkNotNull(session) { "session must be initialized" })
-        }
+        val session = LocalSession.current ?: return
+        LaunchedEffect(session) { state.initializeSession(session) }
 
         SpatialRow {
             DragonModel(state = state, modifier = SubspaceModifier.fillMaxWidth(0.7f))
@@ -156,7 +159,16 @@ class SpatialGltfModelActivity : ComponentActivity() {
                 SwitchRow(
                     label = "Use App-Managed Movement (movable)",
                     checked = state.useCustomMovement,
-                    onCheckedChange = { state.useCustomMovement = it },
+                    onCheckedChange = {
+                        state.resetCustomMovement()
+                        state.useCustomMovement = it
+                    },
+                )
+
+                SwitchRow(
+                    label = "Enable Resizable (resizable)",
+                    checked = state.isResizable,
+                    onCheckedChange = { state.isResizable = it },
                 )
 
                 if (state.useCustomMovement) {
@@ -170,7 +182,7 @@ class SpatialGltfModelActivity : ComponentActivity() {
 
                 Spacer(Modifier.height(16.dp))
 
-                // Nodes List & Transform Controls
+                // Nodes & Animations Lists with Detail Controls
                 Row(Modifier.weight(1f)) {
                     Column(Modifier.weight(0.4f).fillMaxSize()) {
                         Text(
@@ -192,8 +204,45 @@ class SpatialGltfModelActivity : ComponentActivity() {
                                     modifier =
                                         Modifier.fillMaxWidth()
                                             .clickable {
+                                                state.selectedAnimation = null
                                                 state.selectedNode = node
                                                 state.updateTransformDataFromNode(node)
+                                            }
+                                            .background(
+                                                if (isSelected) Color.Blue.copy(alpha = 0.2f)
+                                                else Color.Transparent
+                                            )
+                                            .padding(8.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider()
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            "Animations (${state.animations.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        LazyColumn(
+                            Modifier.fillMaxWidth()
+                                .weight(1f)
+                                .background(Color.LightGray.copy(alpha = 0.1f))
+                        ) {
+                            itemsIndexed(state.animations) { index, animation ->
+                                val isSelected = state.selectedAnimation == animation
+                                val animState = animation.animationState
+                                Text(
+                                    text = "${animation.name ?: "Animation $index"} ($animState)",
+                                    fontSize = 14.sp,
+                                    fontWeight =
+                                        if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .clickable {
+                                                state.selectedNode = null
+                                                state.selectedAnimation = animation
                                             }
                                             .background(
                                                 if (isSelected) Color.Blue.copy(alpha = 0.2f)
@@ -208,64 +257,14 @@ class SpatialGltfModelActivity : ComponentActivity() {
                     Spacer(Modifier.width(16.dp))
 
                     Column(Modifier.weight(0.6f).fillMaxSize()) {
-                        if (state.selectedNode != null) {
+                        val selectedAnimation = state.selectedAnimation
+                        if (selectedAnimation != null) {
+                            AnimationControls(selectedAnimation)
+                        } else if (state.selectedNode != null) {
                             TransformControls(state)
                         } else {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Select a node", color = Color.Gray)
-                            }
-                        }
-                    }
-                }
-
-                // Animation List & Animation Controls
-                Row(Modifier.weight(1f)) {
-                    Column(Modifier.weight(0.4f).fillMaxSize()) {
-                        Text(
-                            "Animations (${state.animations.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        LazyColumn(
-                            Modifier.fillMaxWidth()
-                                .weight(1f)
-                                .background(Color.LightGray.copy(alpha = 0.1f))
-                        ) {
-                            itemsIndexed(state.animations) { ix, animation ->
-                                val isSelected = state.selectedAnimation == animation
-                                val displayName = animation.name ?: "Animation $ix"
-                                val playingText =
-                                    when (animation.animationState) {
-                                        Playing,
-                                        Paused -> " (${animation.animationState})"
-                                        else -> ""
-                                    }
-                                Text(
-                                    text = "$displayName$playingText",
-                                    fontSize = 14.sp,
-                                    fontWeight =
-                                        if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier =
-                                        Modifier.fillMaxWidth()
-                                            .clickable { state.selectedAnimation = animation }
-                                            .background(
-                                                if (isSelected) Color.Blue.copy(alpha = 0.2f)
-                                                else Color.Transparent
-                                            )
-                                            .padding(8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.width(16.dp))
-
-                    Column(Modifier.weight(0.6f).fillMaxSize()) {
-                        val animation = state.selectedAnimation
-                        if (animation != null) {
-                            AnimationControls(animation)
-                        } else {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("Select an animation", color = Color.Gray)
+                                Text("Select a node or animation", color = Color.Gray)
                             }
                         }
                     }
@@ -276,57 +275,54 @@ class SpatialGltfModelActivity : ComponentActivity() {
 
     @Composable
     fun AnimationControls(animation: SpatialGltfModelAnimation) {
-        var seekStartTime by remember(animation) { mutableStateOf(0.milliseconds) }
-
-        LaunchedEffect(seekStartTime) { animation.seekTo(seekStartTime) }
+        val stateColor =
+            when (animation.animationState) {
+                SpatialGltfModelAnimation.AnimationState.Playing -> Color(0xFF2E7D32)
+                SpatialGltfModelAnimation.AnimationState.Paused -> Color(0xFFEF6C00)
+                else -> Color.Gray
+            }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-            Text("Animation Controls", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Animation: ${animation.name ?: "Unnamed"}",
+                style = MaterialTheme.typography.titleMedium,
+            )
             Spacer(Modifier.height(8.dp))
 
-            LazyColumn {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
+                    Text(
+                        text = "State: ${animation.animationState}",
+                        color = stateColor,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(text = "Duration: ${animation.duration}", fontSize = 13.sp)
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { animation.start() }) { Text("Start") }
+                        Button(onClick = { animation.loop() }) { Text("Loop") }
+                        Button(onClick = { animation.stop() }) { Text("Stop") }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { animation.pause() }) { Text("Pause") }
+                        Button(onClick = { animation.resume() }) { Text("Resume") }
+                    }
+                }
+                item {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("Playback Speed", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     SliderRow(
                         label = "Speed",
-                        value = animation.speed,
-                        min = -2f,
-                        max = 2f,
-                        onValueChange = { animation.speed = it },
+                        value = animation.playbackSpeed,
+                        min = -1f,
+                        max = 3f,
+                        onValueChange = { animation.playbackSpeed = it },
                     )
-                }
-                item {
-                    SliderRow(
-                        label = "Seek to (ms)",
-                        value = seekStartTime.inWholeMilliseconds.toFloat(),
-                        min = 0f,
-                        max = animation.duration.inWholeMilliseconds.toFloat(),
-                        onValueChange = { seekStartTime = it.roundToLong().milliseconds },
-                    )
-                }
-                item {
-                    if (animation.animationState != Playing) {
-                        Button(
-                            onClick = {
-                                animation.start()
-                                seekStartTime = 0.milliseconds
-                            }
-                        ) {
-                            Text("Play")
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                animation.loop()
-                                seekStartTime = 0.milliseconds
-                            }
-                        ) {
-                            Text("Play Looping")
-                        }
-                    } else {
-                        Button(onClick = { animation.stop() }) { Text("Stop") }
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = { animation.pause() }) { Text("Pause") }
-                    }
+                    Button(onClick = { animation.playbackSpeed = 1.0f }) { Text("Reset Speed") }
                 }
             }
         }
@@ -419,6 +415,8 @@ class SpatialGltfModelActivity : ComponentActivity() {
     @Composable
     @SubspaceComposable
     fun DragonModel(state: DragonControlState, modifier: SubspaceModifier = SubspaceModifier) {
+        val session = checkNotNull(LocalSession.current) { "session must be initialized" }
+        val pixelDensity = remember { session.scene.virtualPixelDensity }
         val dragonModelState =
             rememberSpatialGltfModelState(
                 source = SpatialGltfModelSource.fromPath(Paths.get("models", "Dragon_Evolved.gltf"))
@@ -448,15 +446,24 @@ class SpatialGltfModelActivity : ComponentActivity() {
 
         LaunchedEffect(dragonModelState) { state.dragonModelState = dragonModelState }
 
-        val movementModifier =
+        var movementModifier =
             if (state.useCustomMovement) {
                 modifier
                     .offset(x = state.customX, y = state.customY, z = state.customZ)
                     .rotate(state.customRotation)
-                    .movable(scaleWithDistance = false, onMove = customMovement)
+                    .movable(
+                        movePolicy =
+                            MovePolicy.custom(scaleWithDistance = false, onMove = customMovement)
+                    )
+                    .scale(1.1f)
             } else {
-                modifier.transformingMovable(scaleWithDistance = false)
+                modifier
+                    .movable(movePolicy = MovePolicy.system(scaleWithDistance = false))
+                    .scale(1.1f)
             }
+        if (state.isResizable) {
+            movementModifier = movementModifier.resizable()
+        }
 
         SpatialGltfModel(state = dragonModelState, modifier = movementModifier) {
             val selectedNode = state.selectedNode
@@ -464,6 +471,8 @@ class SpatialGltfModelActivity : ComponentActivity() {
                 val nodeOffset =
                     createSpatialOffset(
                         translation = selectedNode.modelPose.translation,
+                        pixelDensity = pixelDensity,
+                        density = density,
                         rotation = if (state.useRotation) selectedNode.modelPose.rotation else null,
                     )
 
@@ -492,6 +501,23 @@ class SpatialGltfModelActivity : ComponentActivity() {
         }
     }
 
+    /** Converts a 3D translation to a SubspaceOffset. */
+    fun createSpatialOffset(
+        translation: Vector3,
+        pixelDensity: PixelDensity,
+        density: Density,
+        rotation: Quaternion? = null,
+    ): SubspaceModifier {
+        return with(density) {
+            SubspaceModifier.offset(
+                    x = pixelDensity.convertMetersToPixels(translation.x).toDp(),
+                    y = pixelDensity.convertMetersToPixels(translation.y).toDp(),
+                    z = pixelDensity.convertMetersToPixels(translation.z).toDp(),
+                )
+                .let { if (rotation != null) it.rotate(rotation) else it }
+        }
+    }
+
     data class TransformData(
         val translation: Vector3 = Vector3(0f, 0f, 0f),
         val rotationEuler: Vector3 = Vector3(0f, 0f, 0f),
@@ -507,12 +533,13 @@ class SpatialGltfModelActivity : ComponentActivity() {
             get() = dragonModelState?.animations ?: emptyList()
 
         var selectedNode by mutableStateOf<GltfModelNode?>(null)
-
         var selectedAnimation by mutableStateOf<SpatialGltfModelAnimation?>(null)
+
         var useRotation by mutableStateOf(false)
         var showArrows by mutableStateOf(false)
 
         var useCustomMovement by mutableStateOf(false)
+        var isResizable by mutableStateOf(false)
 
         var customX by mutableStateOf(0.dp)
         var customY by mutableStateOf(0.dp)
@@ -623,18 +650,9 @@ class SpatialGltfModelActivity : ComponentActivity() {
             node.localScale = scale
         }
     }
-
-    /** Converts a 3D translation to a SubspaceOffset. */
-    fun createSpatialOffset(translation: Vector3, rotation: Quaternion? = null): SubspaceModifier {
-        return SubspaceModifier.offset(
-                x = Meter(translation.x).toDp(),
-                y = Meter(translation.y).toDp(),
-                z = Meter(translation.z).toDp(),
-            )
-            .let { if (rotation != null) it.rotate(rotation) else it }
-    }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 fun SliderRow(label: String, value: Float, min: Float, max: Float, onValueChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {

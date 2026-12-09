@@ -17,10 +17,10 @@
 package androidx.compose.runtime.saveable
 
 import androidx.collection.MutableScatterMap
-import androidx.collection.mutableScatterMapOf
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.saveable.SaveableStateRegistry.Entry
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.savedstate.SavedStateContainer
 
 /** Allows components to save and restore their state using the saved instance state mechanism. */
 public interface SaveableStateRegistry {
@@ -82,104 +82,79 @@ public fun SaveableStateRegistry(
     canBeSaved: (Any) -> Boolean,
 ): SaveableStateRegistry = SaveableStateRegistryImpl(restoredValues, canBeSaved)
 
+/**
+ * Creates [SaveableStateRegistry] backed by the given [SavedStateContainer].
+ *
+ * @param container The [SavedStateContainer] to back this [SaveableStateRegistry]
+ * @param canBeSaved Function which returns true if the given value can be saved by the registry
+ */
+public fun SaveableStateRegistry(
+    container: SavedStateContainer,
+    canBeSaved: (Any) -> Boolean,
+): SaveableStateRegistry = SaveableStateRegistryImpl(container = container, canBeSaved = canBeSaved)
+
 /** CompositionLocal with a current [SaveableStateRegistry] instance. */
 public val LocalSaveableStateRegistry: ProvidableCompositionLocal<SaveableStateRegistry?> =
     staticCompositionLocalOf<SaveableStateRegistry?> { null }
 
-// CharSequence.isBlank() allocates an iterator because it calls indices.all{}
-private fun CharSequence.fastIsBlank(): Boolean {
-    var blank = true
-    for (i in 0 until length) {
-        if (!this[i].isWhitespace()) {
-            blank = false
-            break
-        }
-    }
-    return blank
-}
-
-private fun <K, V> Map<K, V>.toMutableScatterMap(): MutableScatterMap<K, V> {
-    return MutableScatterMap<K, V>(size).also { it += this }
-}
-
 private class SaveableStateRegistryImpl(
-    restored: Map<String, List<Any?>>?,
+    private val container: SavedStateContainer,
+    restored: Map<String, List<Any?>>? = null,
     private val canBeSaved: (Any) -> Boolean,
 ) : SaveableStateRegistry {
 
-    private val restored: MutableScatterMap<String, List<Any?>>? =
-        if (!restored.isNullOrEmpty()) restored.toMutableScatterMap() else null
+    constructor(
+        restored: Map<String, List<Any?>>?,
+        canBeSaved: (Any) -> Boolean,
+    ) : this(SavedStateContainer(), restored, canBeSaved)
 
-    private var valueProviders: MutableScatterMap<String, MutableList<() -> Any?>>? = null
+    private val saveableStateValue =
+        container.getOrPut(SAVEABLE_STATE_VALUE_KEY) {
+            SaveableStateValue(restored = restored, canBeSaved = canBeSaved)
+        }
 
     override fun canBeSaved(value: Any): Boolean = canBeSaved.invoke(value)
 
-    override fun consumeRestored(key: String): Any? {
-        val list = restored?.remove(key)
-        return if (!list.isNullOrEmpty()) {
-            if (list.size > 1) {
-                restored?.put(key, list.subList(1, list.size))
-            }
-            list[0]
-        } else {
-            null
-        }
-    }
+    override fun consumeRestored(key: String): Any? = saveableStateValue.consumeRestored(key)
 
-    override fun registerProvider(key: String, valueProvider: () -> Any?): Entry {
-        require(!key.fastIsBlank()) { "Registered key is empty or blank" }
-        val valueProviders =
-            valueProviders
-                ?: mutableScatterMapOf<String, MutableList<() -> Any?>>().also {
-                    valueProviders = it
-                }
-        valueProviders.getOrPut(key) { mutableListOf() }.add(valueProvider)
-        return object : Entry {
-            override fun unregister() {
-                val list = valueProviders.remove(key)
-                list?.remove(valueProvider)
-                if (!list.isNullOrEmpty()) {
-                    // if there are other providers for this key return list back to the map
-                    valueProviders[key] = list
-                }
-            }
-        }
-    }
+    override fun registerProvider(key: String, valueProvider: () -> Any?): Entry =
+        saveableStateValue.registerProvider(key, valueProvider)
 
-    override fun performSave(): Map<String, List<Any?>> {
-        if (restored == null && valueProviders == null) {
-            return emptyMap()
-        }
-        // TODO: Use a MutableScatterMap.asMap(), but we first need to make that map wrapper
-        //  serializable
-        val expectedMapSize = (restored?.size ?: 0) + (valueProviders?.size ?: 0)
-        val map =
-            HashMap<String, List<Any?>>(expectedMapSize).apply {
-                restored?.forEach { k, v -> this[k] = v }
-            }
-        valueProviders?.forEach { key, list ->
-            if (list.size == 1) {
-                val value = list[0].invoke()
-                if (value != null) {
-                    check(canBeSaved(value)) { generateCannotBeSavedErrorMessage(value) }
-                    map[key] = arrayListOf<Any?>(value)
-                }
-            } else {
-                // if we have multiple providers we should store null values as well to preserve
-                // the order in which providers were registered. say there were two providers.
-                // the first provider returned null(nothing to save) and the second one returned
-                // "1". when we will be restoring the first provider would restore null (it is the
-                // same as to have nothing to restore) and the second one restore "1".
-                map[key] =
-                    List(list.size) { index ->
-                        val value = list[index].invoke()
-                        if (value != null) {
-                            check(canBeSaved(value)) { generateCannotBeSavedErrorMessage(value) }
-                        }
-                        value
-                    }
-            }
-        }
-        return map
-    }
+    override fun performSave(): Map<String, List<Any?>> = saveableStateValue.value
 }
+
+/**
+ * Wraps [MutableScatterMap] as standard [Map].
+ *
+ * Matches `ScatterMap` from [SaveableStateRegistry.performSave] to represent underlying
+ * [MutableScatterMap] state.
+ *
+ * **Note**: Implements [JvmSerializable] to satisfy `canBeSavedToBundle` checks. Android OS
+ * `Parcel.writeValue` matches [Map] interface before `Serializable` or `Parcelable`. It serializes
+ * it as standard JVM `HashMap` (via optimized `writeMapInternal`), bypassing custom `Parcelable`
+ * implementations.
+ */
+@Suppress("AsCollectionCall")
+internal class ScatterMapWrapper(
+    private val base: MutableScatterMap<String, List<Any?>> = MutableScatterMap()
+) : Map<String, List<Any?>> by base.asMap(), JvmSerializable
+
+/**
+ * Platform-agnostic representation of JVM `java.io.Serializable`.
+ *
+ * Resolves to `java.io.Serializable` on JVM and Android. Resolves to empty interface on other
+ * platforms.
+ *
+ * **Rationale**: [SaveableStateRegistry] checks type safety using `canBeSavedToBundle` before
+ * saving. Custom wrappers must implement `Serializable` or `Parcelable` to pass this check.
+ *
+ * Implementing `Serializable` or `Parcelable` on classes implementing `Map` is ignored during
+ * parceling. Android OS `Parcel.writeValue` matches `Map` interface before `Serializable` or
+ * `Parcelable`. Since Bundle marshalling uses `writeValue` for all entries, these classes are
+ * always serialized as standard JVM `HashMap` (via optimized `writeMapInternal`), bypassing custom
+ * `Parcelable` implementations.
+ *
+ * Implementing `JvmSerializable` on [ScatterMapWrapper] satisfies `canBeSaved` check while
+ * acknowledging that custom parceling is bypassed.
+ */
+internal expect interface JvmSerializable

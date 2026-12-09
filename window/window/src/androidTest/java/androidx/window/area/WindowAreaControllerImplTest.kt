@@ -37,7 +37,6 @@ import androidx.window.area.WindowAreaCapability.Status.Companion.WINDOW_AREA_ST
 import androidx.window.area.WindowAreaCapability.Status.Companion.WINDOW_AREA_STATUS_UNAVAILABLE
 import androidx.window.area.WindowAreaControllerImpl.Companion.REAR_DISPLAY_WINDOW_AREA_TOKEN
 import androidx.window.area.adapter.WindowAreaAdapter
-import androidx.window.core.ExperimentalWindowApi
 import androidx.window.extensions.area.ExtensionWindowAreaPresentation
 import androidx.window.extensions.area.ExtensionWindowAreaStatus
 import androidx.window.extensions.area.WindowAreaComponent
@@ -53,6 +52,7 @@ import java.lang.IllegalArgumentException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -62,7 +62,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalWindowApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class WindowAreaControllerImplTest {
 
     @get:Rule
@@ -79,93 +79,91 @@ class WindowAreaControllerImplTest {
      */
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
-    fun testRearFacingWindowAreaList(): Unit =
-        testScope.runTest {
-            assumeTrue(Build.VERSION.SDK_INT > Build.VERSION_CODES.Q)
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            activityScenario.scenario.onActivity {
-                val extensionComponent = FakeWindowAreaComponent()
-                val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
-                extensionComponent.currentRearDisplayStatus = STATUS_UNAVAILABLE
-                extensionComponent.currentRearDisplayPresentationStatus = STATUS_UNAVAILABLE
-                val collector = TestWindowAreaListConsumer()
-                controller.addWindowAreasListener(Runnable::run, collector)
+    fun testRearFacingWindowAreaList(): Unit = testScope.runTest {
+        assumeTrue(Build.VERSION.SDK_INT > Build.VERSION_CODES.Q)
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        activityScenario.scenario.onActivity {
+            val extensionComponent = FakeWindowAreaComponent()
+            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+            extensionComponent.currentRearDisplayStatus = STATUS_UNAVAILABLE
+            extensionComponent.currentRearDisplayPresentationStatus = STATUS_UNAVAILABLE
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
 
-                val capabilityMap = HashMap<WindowAreaCapability.Operation, WindowAreaCapability>()
-                val rearDisplayCapability =
-                    WindowAreaCapability(OPERATION_TRANSFER_TO_AREA, WINDOW_AREA_STATUS_UNAVAILABLE)
-                val rearDisplayPresentationCapability =
-                    WindowAreaCapability(OPERATION_PRESENT_ON_AREA, WINDOW_AREA_STATUS_UNAVAILABLE)
-                capabilityMap[OPERATION_TRANSFER_TO_AREA] = rearDisplayCapability
-                capabilityMap[OPERATION_PRESENT_ON_AREA] = rearDisplayPresentationCapability
+            val capabilityMap = HashMap<WindowAreaCapability.Operation, WindowAreaCapability>()
+            val rearDisplayCapability =
+                WindowAreaCapability(OPERATION_TRANSFER_TO_AREA, WINDOW_AREA_STATUS_UNAVAILABLE)
+            val rearDisplayPresentationCapability =
+                WindowAreaCapability(OPERATION_PRESENT_ON_AREA, WINDOW_AREA_STATUS_UNAVAILABLE)
+            capabilityMap[OPERATION_TRANSFER_TO_AREA] = rearDisplayCapability
+            capabilityMap[OPERATION_PRESENT_ON_AREA] = rearDisplayPresentationCapability
 
-                var expectedAreaInfo =
-                    WindowArea(
-                        windowMetrics =
-                            WindowMetricsCalculator.fromDisplayMetrics(
-                                extensionComponent.rearDisplayMetrics
-                            ),
-                        type = WindowArea.Type.TYPE_REAR_FACING,
-                        token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
-                        capabilityMap = capabilityMap,
-                    )
+            var expectedAreaInfo =
+                WindowArea(
+                    windowMetrics =
+                        WindowMetricsCalculator.fromDisplayMetrics(
+                            extensionComponent.rearDisplayMetrics
+                        ),
+                    type = WindowArea.Type.TYPE_REAR_FACING,
+                    token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
+                    capabilityMap = capabilityMap,
+                )
 
-                assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
+            assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
 
-                extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+            extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
 
-                val updatedRearDisplayCapability =
-                    WindowAreaCapability(OPERATION_TRANSFER_TO_AREA, WINDOW_AREA_STATUS_AVAILABLE)
-                capabilityMap[OPERATION_TRANSFER_TO_AREA] = updatedRearDisplayCapability
+            val updatedRearDisplayCapability =
+                WindowAreaCapability(OPERATION_TRANSFER_TO_AREA, WINDOW_AREA_STATUS_AVAILABLE)
+            capabilityMap[OPERATION_TRANSFER_TO_AREA] = updatedRearDisplayCapability
 
-                expectedAreaInfo =
-                    WindowArea(
-                        windowMetrics =
-                            WindowMetricsCalculator.fromDisplayMetrics(
-                                extensionComponent.rearDisplayMetrics
-                            ),
-                        type = WindowArea.Type.TYPE_REAR_FACING,
-                        token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
-                        capabilityMap = capabilityMap,
-                    )
+            expectedAreaInfo =
+                WindowArea(
+                    windowMetrics =
+                        WindowMetricsCalculator.fromDisplayMetrics(
+                            extensionComponent.rearDisplayMetrics
+                        ),
+                    type = WindowArea.Type.TYPE_REAR_FACING,
+                    token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
+                    capabilityMap = capabilityMap,
+                )
 
-                assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
+            assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
 
-                // Update the presentation capability status and verify that only one window area
-                // info is still returned
-                extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
+            // Update the presentation capability status and verify that only one window area
+            // info is still returned
+            extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
 
-                val updatedRearDisplayPresentationCapability =
-                    WindowAreaCapability(OPERATION_PRESENT_ON_AREA, WINDOW_AREA_STATUS_AVAILABLE)
-                capabilityMap[OPERATION_PRESENT_ON_AREA] = updatedRearDisplayPresentationCapability
+            val updatedRearDisplayPresentationCapability =
+                WindowAreaCapability(OPERATION_PRESENT_ON_AREA, WINDOW_AREA_STATUS_AVAILABLE)
+            capabilityMap[OPERATION_PRESENT_ON_AREA] = updatedRearDisplayPresentationCapability
 
-                expectedAreaInfo =
-                    WindowArea(
-                        windowMetrics =
-                            WindowMetricsCalculator.fromDisplayMetrics(
-                                extensionComponent.rearDisplayMetrics
-                            ),
-                        type = WindowArea.Type.TYPE_REAR_FACING,
-                        token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
-                        capabilityMap = capabilityMap,
-                    )
+            expectedAreaInfo =
+                WindowArea(
+                    windowMetrics =
+                        WindowMetricsCalculator.fromDisplayMetrics(
+                            extensionComponent.rearDisplayMetrics
+                        ),
+                    type = WindowArea.Type.TYPE_REAR_FACING,
+                    token = REAR_DISPLAY_WINDOW_AREA_TOKEN,
+                    capabilityMap = capabilityMap,
+                )
 
-                assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
-            }
+            assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
         }
+    }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.N)
     @Test
-    fun testWindowAreaListNullComponent(): Unit =
-        testScope.runTest {
-            activityScenario.scenario.onActivity {
-                val controller = EmptyWindowAreaControllerImpl()
-                val collector = TestWindowAreaListConsumer()
-                controller.addWindowAreasListener(Runnable::run, collector)
-                assertEquals(collector.values.size, 1)
-                assertEquals(listOf(), collector.values[0])
-            }
+    fun testWindowAreaListNullComponent(): Unit = testScope.runTest {
+        activityScenario.scenario.onActivity {
+            val controller = EmptyWindowAreaControllerImpl()
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
+            assertEquals(collector.values.size, 1)
+            assertEquals(listOf(), collector.values[0])
         }
+    }
 
     /**
      * Tests the [WindowAreaController.transferToWindowArea] flow. Tests the flow through
@@ -175,57 +173,50 @@ class WindowAreaControllerImplTest {
      */
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
-    fun testTransferToRearFacingWindowArea(): Unit =
-        testScope.runTest {
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            val extensions = FakeWindowAreaComponent()
-            val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
-            extensions.currentRearDisplayStatus = STATUS_AVAILABLE
-            val collector = TestWindowAreaListConsumer()
-            controller.addWindowAreasListener(Runnable::run, collector)
-            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+    fun testTransferToRearFacingWindowArea(): Unit = testScope.runTest {
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        val extensions = FakeWindowAreaComponent()
+        val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
+        extensions.currentRearDisplayStatus = STATUS_AVAILABLE
+        val collector = TestWindowAreaListConsumer()
+        controller.addWindowAreasListener(Runnable::run, collector)
+        val windowArea: WindowArea? = collector.values.last().firstOrNull()
 
-            assertNotNull(windowArea)
-            assertEquals(
-                WINDOW_AREA_STATUS_AVAILABLE,
-                windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
-            )
+        assertNotNull(windowArea)
+        assertEquals(
+            WINDOW_AREA_STATUS_AVAILABLE,
+            windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+        )
 
-            activityScenario.scenario.onActivity { testActivity ->
-                testActivity.resetLayoutCounter()
-                testActivity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                testActivity.waitForLayout()
-            }
-
-            activityScenario.scenario.onActivity { testActivity ->
-                assert(
-                    testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                )
-                testActivity.resetLayoutCounter()
-
-                controller.transferToWindowArea(windowArea.token, testActivity)
-                testActivity.waitForLayout()
-                assert(
-                    testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                )
-            }
-            val activeWindowArea: WindowArea? = collector.values.last().firstOrNull()
-
-            assertNotNull(activeWindowArea)
-            assertEquals(
-                WINDOW_AREA_STATUS_ACTIVE,
-                activeWindowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
-            )
-
-            activityScenario.scenario.onActivity { testActivity ->
-                testActivity.resetLayoutCounter()
-                controller.transferToWindowArea(null, testActivity)
-                testActivity.waitForLayout()
-                assert(
-                    testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                )
-            }
+        activityScenario.scenario.onActivity { testActivity ->
+            testActivity.resetLayoutCounter()
+            testActivity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            testActivity.waitForLayout()
         }
+
+        activityScenario.scenario.onActivity { testActivity ->
+            assert(testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+            testActivity.resetLayoutCounter()
+
+            controller.transferToWindowArea(windowArea.token, testActivity)
+            testActivity.waitForLayout()
+            assert(testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+        }
+        val activeWindowArea: WindowArea? = collector.values.last().firstOrNull()
+
+        assertNotNull(activeWindowArea)
+        assertEquals(
+            WINDOW_AREA_STATUS_ACTIVE,
+            activeWindowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+        )
+
+        activityScenario.scenario.onActivity { testActivity ->
+            testActivity.resetLayoutCounter()
+            controller.transferToWindowArea(null, testActivity)
+            testActivity.waitForLayout()
+            assert(testActivity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        }
+    }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
@@ -247,28 +238,27 @@ class WindowAreaControllerImplTest {
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun testTransferRearDisplayReturnsError(
         initialState: @WindowAreaComponent.WindowAreaStatus Int
-    ) =
-        testScope.runTest {
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            val extensions = FakeWindowAreaComponent()
-            val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
-            extensions.currentRearDisplayStatus = initialState
-            val collector = TestWindowAreaListConsumer()
-            controller.addWindowAreasListener(Runnable::run, collector)
-            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+    ) = testScope.runTest {
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        val extensions = FakeWindowAreaComponent()
+        val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
+        extensions.currentRearDisplayStatus = initialState
+        val collector = TestWindowAreaListConsumer()
+        controller.addWindowAreasListener(Runnable::run, collector)
+        val windowArea: WindowArea? = collector.values.last().firstOrNull()
 
-            assertNotNull(windowArea)
-            assertEquals(
-                windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
-                WindowAreaAdapter.translate(initialState),
-            )
+        assertNotNull(windowArea)
+        assertEquals(
+            windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+            WindowAreaAdapter.translate(initialState),
+        )
 
-            activityScenario.scenario.onActivity { testActivity ->
-                assertFailsWith<IllegalStateException> {
-                    controller.transferToWindowArea(windowArea.token, testActivity)
-                }
+        activityScenario.scenario.onActivity { testActivity ->
+            assertFailsWith<IllegalStateException> {
+                controller.transferToWindowArea(windowArea.token, testActivity)
             }
         }
+    }
 
     /**
      * Tests the presentation flow on to a rear facing display works as expected. The
@@ -281,117 +271,114 @@ class WindowAreaControllerImplTest {
      */
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
-    fun testPresentRearDisplayArea(): Unit =
-        testScope.runTest {
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            val extensions = FakeWindowAreaComponent()
-            val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
+    fun testPresentRearDisplayArea(): Unit = testScope.runTest {
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        val extensions = FakeWindowAreaComponent()
+        val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
 
-            extensions.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
-            extensions.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
-            val collector = TestWindowAreaListConsumer()
-            controller.addWindowAreasListener(Runnable::run, collector)
-            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+        extensions.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+        extensions.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
+        val collector = TestWindowAreaListConsumer()
+        controller.addWindowAreasListener(Runnable::run, collector)
+        val windowArea: WindowArea? = collector.values.last().firstOrNull()
 
-            assertNotNull(windowArea)
-            assertTrue {
-                windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
-                    WINDOW_AREA_STATUS_AVAILABLE
-            }
-
-            val callback = TestWindowAreaPresentationSessionCallback()
-            activityScenario.scenario.onActivity { testActivity ->
-                controller.presentContentOnWindowArea(
-                    windowArea.token,
-                    testActivity,
-                    Runnable::run,
-                    callback,
-                )
-                assert(callback.sessionActive)
-                assert(!callback.contentVisible)
-
-                callback.presentation?.setContentView(TextView(testActivity))
-                assert(callback.contentVisible)
-                assert(callback.sessionActive)
-
-                callback.presentation?.close()
-                assert(!callback.contentVisible)
-                assert(!callback.sessionActive)
-            }
+        assertNotNull(windowArea)
+        assertTrue {
+            windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
+                WINDOW_AREA_STATUS_AVAILABLE
         }
+
+        val callback = TestWindowAreaPresentationSessionCallback()
+        activityScenario.scenario.onActivity { testActivity ->
+            controller.presentContentOnWindowArea(
+                windowArea.token,
+                testActivity,
+                Runnable::run,
+                callback,
+            )
+            assert(callback.sessionActive)
+            assert(!callback.contentVisible)
+
+            callback.presentation?.setContentView(TextView(testActivity))
+            assert(callback.contentVisible)
+            assert(callback.sessionActive)
+
+            callback.presentation?.close()
+            assert(!callback.contentVisible)
+            assert(!callback.sessionActive)
+        }
+    }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
-    fun testRearDisplayPresentationModeSessionEndedError(): Unit =
-        testScope.runTest {
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            val extensionComponent = FakeWindowAreaComponent()
-            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+    fun testRearDisplayPresentationModeSessionEndedError(): Unit = testScope.runTest {
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        val extensionComponent = FakeWindowAreaComponent()
+        val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
 
-            extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
-            extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_UNAVAILABLE)
-            val collector = TestWindowAreaListConsumer()
-            controller.addWindowAreasListener(Runnable::run, collector)
-            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+        extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+        extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_UNAVAILABLE)
+        val collector = TestWindowAreaListConsumer()
+        controller.addWindowAreasListener(Runnable::run, collector)
+        val windowArea: WindowArea? = collector.values.last().firstOrNull()
 
-            assertNotNull(windowArea)
-            assertTrue {
-                windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
-                    WINDOW_AREA_STATUS_UNAVAILABLE
-            }
-
-            val callback = TestWindowAreaPresentationSessionCallback()
-            activityScenario.scenario.onActivity { testActivity ->
-                controller.presentContentOnWindowArea(
-                    windowArea.token,
-                    testActivity,
-                    Runnable::run,
-                    callback,
-                )
-                assert(!callback.sessionActive)
-                assert(callback.sessionError != null)
-                assert(callback.sessionError is IllegalStateException)
-            }
+        assertNotNull(windowArea)
+        assertTrue {
+            windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
+                WINDOW_AREA_STATUS_UNAVAILABLE
         }
+
+        val callback = TestWindowAreaPresentationSessionCallback()
+        activityScenario.scenario.onActivity { testActivity ->
+            controller.presentContentOnWindowArea(
+                windowArea.token,
+                testActivity,
+                Runnable::run,
+                callback,
+            )
+            assert(!callback.sessionActive)
+            assert(callback.sessionError != null)
+            assert(callback.sessionError is IllegalStateException)
+        }
+    }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
     @Test
-    fun testPresentContentWithNewControllerThrowsException(): Unit =
-        testScope.runTest {
-            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
-            val extensions = FakeWindowAreaComponent()
-            val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
+    fun testPresentContentWithNewControllerThrowsException(): Unit = testScope.runTest {
+        assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+        val extensions = FakeWindowAreaComponent()
+        val controller = WindowAreaControllerImpl(windowAreaComponent = extensions)
 
-            extensions.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
-            extensions.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
+        extensions.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+        extensions.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
 
-            val collector = TestWindowAreaListConsumer()
-            controller.addWindowAreasListener(Runnable::run, collector)
-            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+        val collector = TestWindowAreaListConsumer()
+        controller.addWindowAreasListener(Runnable::run, collector)
+        val windowArea: WindowArea? = collector.values.last().firstOrNull()
 
-            assertNotNull(windowArea)
-            assertEquals(
-                WINDOW_AREA_STATUS_AVAILABLE,
-                windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status,
+        assertNotNull(windowArea)
+        assertEquals(
+            WINDOW_AREA_STATUS_AVAILABLE,
+            windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status,
+        )
+
+        // Create a new controller to start the presentation.
+        val controller2 = WindowAreaControllerImpl(windowAreaComponent = extensions)
+
+        val callback = TestWindowAreaPresentationSessionCallback()
+        activityScenario.scenario.onActivity { testActivity ->
+            controller2.presentContentOnWindowArea(
+                windowArea.token,
+                testActivity,
+                Runnable::run,
+                callback,
             )
 
-            // Create a new controller to start the presentation.
-            val controller2 = WindowAreaControllerImpl(windowAreaComponent = extensions)
-
-            val callback = TestWindowAreaPresentationSessionCallback()
-            activityScenario.scenario.onActivity { testActivity ->
-                controller2.presentContentOnWindowArea(
-                    windowArea.token,
-                    testActivity,
-                    Runnable::run,
-                    callback,
-                )
-
-                assert(!callback.sessionActive)
-                assert(callback.sessionError != null)
-                assert(callback.sessionError is IllegalArgumentException)
-            }
+            assert(!callback.sessionActive)
+            assert(callback.sessionError != null)
+            assert(callback.sessionError is IllegalArgumentException)
         }
+    }
 
     /**
      * Tests that we can get a list of [WindowArea] objects with a type of
@@ -431,6 +418,158 @@ class WindowAreaControllerImplTest {
 
                 assertEquals(listOf(expectedAreaInfo), collector.values[collector.values.size - 1])
             }
+        }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test
+    fun testStartRearDisplayPresentationSession_extensionsThrowsException(): Unit =
+        testScope.runTest {
+            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+            val extensionComponent = FakeWindowAreaComponentIllegalStateException()
+            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+
+            extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+            extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
+            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+
+            assertNotNull(windowArea)
+            assertTrue {
+                windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
+                    WINDOW_AREA_STATUS_AVAILABLE
+            }
+
+            val callback = TestWindowAreaPresentationSessionCallback()
+            activityScenario.scenario.onActivity { testActivity ->
+                controller.presentContentOnWindowArea(
+                    windowArea.token,
+                    testActivity,
+                    Runnable::run,
+                    callback,
+                )
+                assert(!callback.sessionActive)
+                assert(callback.sessionError != null)
+                assert(callback.sessionError is IllegalStateException)
+            }
+        }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test
+    fun testStartRearDisplayPresentationSession_secondRequestReceivesException(): Unit =
+        testScope.runTest {
+            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+            val extensionComponent = FakeWindowAreaComponentNoOpPresentationSession()
+            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+
+            extensionComponent.updateRearDisplayStatusListeners(STATUS_AVAILABLE)
+            extensionComponent.updateRearDisplayPresentationStatusListeners(STATUS_AVAILABLE)
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
+            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+
+            assertNotNull(windowArea)
+            assertTrue {
+                windowArea.getCapability(OPERATION_PRESENT_ON_AREA).status ==
+                    WINDOW_AREA_STATUS_AVAILABLE
+            }
+
+            val callback = TestWindowAreaPresentationSessionCallback()
+            activityScenario.scenario.onActivity { testActivity ->
+                controller.presentContentOnWindowArea(
+                    windowArea.token,
+                    testActivity,
+                    Runnable::run,
+                    callback,
+                )
+                assert(!callback.sessionActive)
+            }
+            val callback2 = TestWindowAreaPresentationSessionCallback()
+            activityScenario.scenario.onActivity { testActivity ->
+                controller.presentContentOnWindowArea(
+                    windowArea.token,
+                    testActivity,
+                    Runnable::run,
+                    callback2,
+                )
+                assert(!callback2.sessionActive)
+                assert(callback2.sessionError != null)
+                assert(callback2.sessionError is IllegalStateException)
+            }
+        }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test
+    fun testStartRearDisplaySession_extensionsThrowsException_callsEndAndRethrows(): Unit =
+        testScope.runTest {
+            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+            val expectedException = SecurityException("Failed to start rear display session")
+            val extensionComponent =
+                FakeWindowAreaComponentStartRearDisplayException(startException = expectedException)
+            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+
+            extensionComponent.currentRearDisplayStatus = STATUS_AVAILABLE
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
+            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+
+            assertNotNull(windowArea)
+            assertEquals(
+                WINDOW_AREA_STATUS_AVAILABLE,
+                windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+            )
+
+            activityScenario.scenario.onActivity { testActivity ->
+                val actualException =
+                    assertFailsWith<SecurityException> {
+                        controller.transferToWindowArea(windowArea.token, testActivity)
+                    }
+                assertSame(expectedException, actualException)
+                assertTrue(extensionComponent.endRearDisplaySessionCalled)
+            }
+        }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test
+    fun testStartRearDisplaySession_endRearDisplaySessionThrows_rethrowsOriginalException(): Unit =
+        testScope.runTest {
+            assumeAtLeastWindowExtensionVersion(minVendorApiLevel)
+            val expectedException = SecurityException("Failed to start rear display session")
+            val endException = IllegalStateException("Failed to end rear display session")
+            val extensionComponent =
+                FakeWindowAreaComponentStartRearDisplayException(
+                    startException = expectedException,
+                    endException = endException,
+                )
+            val controller = WindowAreaControllerImpl(windowAreaComponent = extensionComponent)
+
+            extensionComponent.currentRearDisplayStatus = STATUS_AVAILABLE
+            val collector = TestWindowAreaListConsumer()
+            controller.addWindowAreasListener(Runnable::run, collector)
+            val windowArea: WindowArea? = collector.values.last().firstOrNull()
+
+            assertNotNull(windowArea)
+            assertEquals(
+                WINDOW_AREA_STATUS_AVAILABLE,
+                windowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+            )
+
+            activityScenario.scenario.onActivity { testActivity ->
+                val actualException =
+                    assertFailsWith<SecurityException> {
+                        controller.transferToWindowArea(windowArea.token, testActivity)
+                    }
+                assertSame(expectedException, actualException)
+                assertTrue(extensionComponent.endRearDisplaySessionCalled)
+            }
+
+            extensionComponent.updateRearDisplayStatusListeners(STATUS_UNAVAILABLE)
+            val updatedWindowArea = collector.values.last().firstOrNull()
+            assertNotNull(updatedWindowArea)
+            assertEquals(
+                WINDOW_AREA_STATUS_UNAVAILABLE,
+                updatedWindowArea.getCapability(OPERATION_TRANSFER_TO_AREA).status,
+            )
         }
 
     @RequiresApi(Build.VERSION_CODES.N)
@@ -550,6 +689,46 @@ class WindowAreaControllerImplTest {
     private class FakeWindowAreaComponentClassCastException : FakeWindowAreaComponent() {
         override fun getRearDisplayMetrics(): DisplayMetrics {
             throw ClassCastException()
+        }
+    }
+
+    private class FakeWindowAreaComponentIllegalStateException : FakeWindowAreaComponent() {
+        override fun startRearDisplayPresentationSession(
+            activity: Activity,
+            consumer: Consumer<Int>,
+        ) {
+            throw IllegalStateException()
+        }
+    }
+
+    /**
+     * Test class to no op when a presentation session is started. This allows us to better test the
+     * scenario of a client attempting to start two sessions with the same [WindowAreaToken].
+     */
+    private class FakeWindowAreaComponentNoOpPresentationSession : FakeWindowAreaComponent() {
+        override fun startRearDisplayPresentationSession(
+            activity: Activity,
+            consumer: Consumer<Int>,
+        ) {}
+    }
+
+    private class FakeWindowAreaComponentStartRearDisplayException(
+        private val startException: RuntimeException,
+        private val endException: RuntimeException? = null,
+    ) : FakeWindowAreaComponent() {
+        var endRearDisplaySessionCalled: Boolean = false
+
+        override fun startRearDisplaySession(
+            activity: Activity,
+            rearDisplaySessionConsumer: Consumer<Int>,
+        ) {
+            throw startException
+        }
+
+        override fun endRearDisplaySession() {
+            endRearDisplaySessionCalled = true
+            endException?.let { throw it }
+            super.endRearDisplaySession()
         }
     }
 

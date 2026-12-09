@@ -26,7 +26,6 @@ import androidx.compose.remote.core.SerializableToString;
 import androidx.compose.remote.core.WireBuffer;
 import androidx.compose.remote.core.documentation.DocumentationBuilder;
 import androidx.compose.remote.core.operations.layout.ActionOperation;
-import androidx.compose.remote.core.operations.layout.Component;
 import androidx.compose.remote.core.operations.utilities.StringSerializer;
 import androidx.compose.remote.core.serialize.MapSerializer;
 import androidx.compose.remote.core.serialize.Serializable;
@@ -84,18 +83,18 @@ public class HostActionMetadataOperation extends Operation
         return (indent != null ? indent : "") + toString();
     }
 
+    /** Returns {@code mMetadataId}, the id of the text passed with the action. */
+    public int getMetadataId() {
+        return mMetadataId;
+    }
+
     @Override
     public void write(@NonNull WireBuffer buffer) {
         apply(buffer, mActionId, mMetadataId);
     }
 
     @Override
-    public void runAction(
-            @NonNull RemoteContext context,
-            @NonNull CoreDocument document,
-            @NonNull Component component,
-            float x,
-            float y) {
+    public void runAction(@NonNull RemoteContext context, @NonNull CoreDocument document) {
         String metadata = context.getText(mMetadataId);
         if (metadata == null) {
             metadata = "";

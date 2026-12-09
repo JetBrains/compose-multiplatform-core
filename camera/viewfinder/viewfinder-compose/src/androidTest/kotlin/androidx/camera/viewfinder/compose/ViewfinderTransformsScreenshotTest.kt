@@ -17,6 +17,7 @@
 package androidx.camera.viewfinder.compose
 
 import android.util.Size
+import androidx.camera.testing.impl.RequireForegroundRule
 import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
@@ -28,7 +29,6 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
 import com.google.common.truth.TruthJUnit.assume
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,9 +64,14 @@ class ViewfinderTransformsScreenshotTest(
             }
     }
 
-    @get:Rule val composeTestRule = createComposeRule(StandardTestDispatcher())
+    // Evaluate screenshotRule before requireForegroundRule and composeTestRule so non-supported
+    // devices skip without UI preparation or launching ComponentActivity.
+    @get:Rule(order = 0)
+    val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_CAMERA_VIEWFINDER_COMPOSE)
 
-    @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_CAMERA_VIEWFINDER_COMPOSE)
+    @get:Rule(order = 1) val requireForegroundRule = RequireForegroundRule()
+
+    @get:Rule(order = 2) val composeTestRule = createComposeRule()
 
     @Test
     fun viewfinderTransformsCorrectly() = runBlocking {

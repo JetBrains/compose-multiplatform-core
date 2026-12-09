@@ -22,12 +22,10 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.view.Surface
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraTimestamp
 import androidx.camera.camera2.pipe.CaptureSequence
 import androidx.camera.camera2.pipe.CaptureSequences.invokeOnRequest
 import androidx.camera.camera2.pipe.CaptureSequences.invokeOnRequests
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestFailure
@@ -37,6 +35,9 @@ import androidx.camera.camera2.pipe.StreamGraph
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.StrictMode
 import androidx.camera.camera2.pipe.core.Debug
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.CameraId
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -61,6 +62,7 @@ internal class Camera2CaptureSequence(
     CaptureSequence<CaptureRequest> {
     private val debugId = captureSequenceDebugIds.incrementAndGet()
     private val hasStarted = CompletableDeferred<Unit>()
+    private val remainingRequests = atomic(captureRequestList.size)
 
     init {
         check(captureRequestList.size == captureMetadataList.size) {
@@ -104,7 +106,7 @@ internal class Camera2CaptureSequence(
     ) {
         Debug.traceStart { "onCaptureStarted" }
         val timestamp = CameraTimestamp(captureTimestamp)
-        val frameNumber = FrameNumber(captureFrameNumber)
+        val frameNumber = CameraFrameNumber(captureFrameNumber)
 
         hasStarted.complete(Unit)
 
@@ -127,12 +129,12 @@ internal class Camera2CaptureSequence(
         partialCaptureResult: CaptureResult,
     ) {
         Debug.traceStart { "onCaptureProgressed" }
-        val frameNumber = FrameNumber(partialCaptureResult.frameNumber)
-        val frameMetadata = AndroidFrameMetadata(partialCaptureResult, cameraId)
+        val frameNumber = CameraFrameNumber(partialCaptureResult.frameNumber)
 
         // Load the request and throw if we are not able to find an associated request. Under
         // normal circumstances this should never happen.
         val request = readRequestMetadata(captureRequest)
+        val frameMetadata = AndroidFrameMetadata(partialCaptureResult, cameraId, request)
 
         invokeOnRequest(request) { it.onPartialCaptureResult(request, frameNumber, frameMetadata) }
         Debug.traceStop()
@@ -146,7 +148,7 @@ internal class Camera2CaptureSequence(
     ) {
         Debug.traceStart { "onReadoutStarted" }
         val readoutTimestamp = SensorTimestamp(captureTimestamp)
-        val frameNumber = FrameNumber(captureFrameNumber)
+        val frameNumber = CameraFrameNumber(captureFrameNumber)
 
         // Load the request and throw if we are not able to find an associated request. Under
         // normal circumstances this should never happen.
@@ -160,17 +162,20 @@ internal class Camera2CaptureSequence(
         captureSession: CameraCaptureSession,
         captureRequest: CaptureRequest,
         captureResult: TotalCaptureResult,
-    ) = onCaptureCompleted(captureRequest, captureResult, FrameNumber(captureResult.frameNumber))
+    ) =
+        onCaptureCompleted(
+            captureRequest,
+            captureResult,
+            CameraFrameNumber(captureResult.frameNumber),
+        )
 
     override fun onCaptureCompleted(
         captureRequest: CaptureRequest,
         captureResult: TotalCaptureResult,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
     ) {
         Debug.traceStart { "onCaptureCompleted" }
-        Debug.traceStart { "onCaptureSequenceComplete" }
-        sequenceListener.onCaptureSequenceComplete(this)
-        Debug.traceStop() // onCaptureSequenceComplete
+        tryCompleteCaptureSequence()
 
         // Load the request and throw if we are not able to find an associated request. Under
         // normal circumstances this should never happen.
@@ -181,8 +186,6 @@ internal class Camera2CaptureSequence(
         invokeOnRequest(request) { it.onTotalCaptureResult(request, frameNumber, frameInfo) }
         Debug.traceStop() // onTotalCaptureResult
 
-        // TODO: Implement a proper mechanism to delay the firing of onComplete(). See
-        // androidx.camera.camera2.pipe.Request.Listener for context.
         Debug.traceStart { "onComplete" }
         invokeOnRequest(request) { it.onComplete(request, frameNumber, frameInfo) }
         Debug.traceStop() // onComplete
@@ -213,7 +216,7 @@ internal class Camera2CaptureSequence(
 
         invokeCaptureFailure(
             request,
-            FrameNumber(captureFailure.frameNumber),
+            CameraFrameNumber(captureFailure.frameNumber),
             androidCaptureFailure,
         )
         Debug.traceStop() // onCaptureFailed
@@ -221,14 +224,25 @@ internal class Camera2CaptureSequence(
 
     private fun invokeCaptureFailure(
         request: RequestMetadata,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
         requestFailure: RequestFailure,
     ) {
-        sequenceListener.onCaptureSequenceComplete(this)
+        tryCompleteCaptureSequence()
         invokeOnRequest(request) { it.onFailed(request, frameNumber, requestFailure) }
     }
 
-    override fun onCaptureFailed(captureRequest: CaptureRequest, frameNumber: FrameNumber) {
+    private fun tryCompleteCaptureSequence() {
+        // For non-repeating sequences, only mark the sequence complete once every request in the
+        // burst has reached a terminal callback (onCaptureCompleted or onCaptureFailed). Repeating
+        // sequences only complete via onCaptureSequenceCompleted or onCaptureSequenceAborted.
+        if (!repeating && remainingRequests.decrementAndGet() == 0) {
+            Debug.traceStart { "onCaptureSequenceComplete" }
+            sequenceListener.onCaptureSequenceComplete(this)
+            Debug.traceStop() // onCaptureSequenceComplete
+        }
+    }
+
+    override fun onCaptureFailed(captureRequest: CaptureRequest, frameNumber: CameraFrameNumber) {
         Debug.traceStart { "onCaptureFailed" }
         hasStarted.complete(Unit)
 
@@ -255,7 +269,7 @@ internal class Camera2CaptureSequence(
         frameId: Long,
     ) {
         Debug.traceStart { "onCaptureBufferLost" }
-        val frameNumber = FrameNumber(frameId)
+        val frameNumber = CameraFrameNumber(frameId)
         val streamId = getStreamId(surface)
         val outputId = surfaceToOutputMap[surface]
         checkNotNull(streamId) { "Unable to find the streamId for $surface on $frameNumber" }
@@ -298,7 +312,7 @@ internal class Camera2CaptureSequence(
                 "$captureSequenceId!"
         }
 
-        val frameNumber = FrameNumber(captureFrameNumber)
+        val frameNumber = CameraFrameNumber(captureFrameNumber)
         invokeOnRequests { request, _, listener ->
             listener.onRequestSequenceCompleted(request, frameNumber)
         }

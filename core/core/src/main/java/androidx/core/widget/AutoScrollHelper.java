@@ -136,7 +136,7 @@ public abstract class AutoScrollHelper implements View.OnTouchListener {
     private static final int VERTICAL = 1;
 
     /** Scroller used to control acceleration toward maximum velocity. */
-    final ClampedScroller mScroller = new ClampedScroller();
+    private final ClampedScroller mScroller = new ClampedScroller();
 
     /** Interpolator used to scale velocity with touch position. */
     private final Interpolator mEdgeInterpolator = new AccelerateInterpolator();
@@ -243,7 +243,7 @@ public abstract class AutoScrollHelper implements View.OnTouchListener {
     }
 
     /**
-     * @return True if this helper is enabled and responding to touch events.
+     * Returns true if this helper is enabled and responding to touch events.
      */
     public boolean isEnabled() {
         return mEnabled;

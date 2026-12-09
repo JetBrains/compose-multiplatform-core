@@ -28,10 +28,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.creation.compose.layout.RemoteAbsoluteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
+import androidx.compose.remote.creation.compose.layout.RemoteAllStatesLayout
 import androidx.compose.remote.creation.compose.layout.RemoteBox
-import androidx.compose.remote.creation.compose.layout.RemoteStateLayout
+import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
@@ -39,10 +41,10 @@ import androidx.compose.remote.creation.compose.modifier.size
 import androidx.compose.remote.creation.compose.modifier.wrapContentSize
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteDp
-import androidx.compose.remote.creation.compose.state.rememberNamedRemoteInt
+import androidx.compose.remote.creation.compose.state.RemoteInt.Companion.createNamedRemoteInt
 import androidx.compose.remote.integration.demos.common.RemoteDemo
 import androidx.compose.remote.integration.demos.common.propertyName
-import androidx.compose.remote.tooling.preview.RemotePreviewWrapper
+import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,14 +55,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
 
 private const val ALIGNMENT_ID = "ALIGNMENT_ID"
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to setUserLocalInt
 @Composable
-fun RemoteBoxAlignmentsDemo() {
+fun RemoteBoxAlignmentsDemo(onDocument: (CoreDocument) -> Unit = {}) {
     val alignments =
         listOf(
             0 to RemoteAlignment.TopStart,
@@ -112,21 +113,25 @@ fun RemoteBoxAlignmentsDemo() {
             }
         }
 
-        RemoteDemo(update = { player -> player.setUserLocalInt(ALIGNMENT_ID, selectedAlignment) }) {
+        RemoteDemo(
+            update = { player -> player.setUserLocalInt(ALIGNMENT_ID, selectedAlignment) },
+            onDocument = onDocument,
+        ) {
             RemoteBoxAlignmentsDemoContent(alignments)
         }
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to RemoteComponentPreview, setUserLocalInt
 @Composable
+@RemoteComposable
 private fun RemoteBoxAlignmentsDemoContent(alignments: List<Pair<Int, RemoteAlignment>>) {
-    val currentState = rememberNamedRemoteInt(ALIGNMENT_ID, alignments[0].first)
+    val currentState = remember { createNamedRemoteInt(ALIGNMENT_ID, alignments[0].first) }
 
-    RemoteStateLayout(
+    RemoteAllStatesLayout(
         modifier = RemoteModifier.wrapContentSize(),
-        state = currentState,
-        states = alignments.map { it.first }.toIntArray(),
+        currentState = currentState,
+        stateCount = alignments.size,
     ) { state ->
         RemoteBox(
             modifier = RemoteModifier.fillMaxSize().background(RemoteColor(Color.LightGray)),
@@ -145,9 +150,10 @@ private fun RemoteBoxAlignmentsDemoPreview() {
     RemoteBoxAlignmentsDemo()
 }
 
-@Preview
-@PreviewWrapper(wrapper = RemotePreviewWrapper::class)
+@Suppress("RestrictedApiAndroidX") // Referring to RemoteComponentPreview, setUserLocalInt
+@RemoteComponentPreview
 @Composable
+@RemoteComposable
 fun RemoteBoxAlignmentsDemoContentPreview() {
     RemoteBoxAlignmentsDemoContent(alignments = listOf(0 to RemoteAlignment.Center))
 }

@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
-import androidx.build.SoftwareType
+
 import androidx.build.PlatformIdentifier
+import androidx.build.SoftwareType
+import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     id("AndroidXPlugin")
@@ -33,17 +35,14 @@ androidXMultiplatform {
         commonMain.dependencies {
             api(libs.kotlinCoroutinesCore)
             api(libs.androidx.annotation)
-            implementation("androidx.collection:collection:1.6.0")
+            implementation("androidx.annotation:annotation:1.10.0")
+            implementation("androidx.collection:collection:1.7.0")
         }
 
         commonTest.dependencies {
             implementation(libs.kotlinTest)
             implementation(libs.kotlinCoroutinesCore)
             implementation(libs.kotlinCoroutinesTest)
-        }
-
-        androidMain.dependencies {
-            implementation("androidx.annotation:annotation:1.10.0")
         }
 
         desktopTest.dependencies {
@@ -73,5 +72,8 @@ androidx {
     description = "Android Tracing"
     deviceTests {
         enableAlsoRunningOnPhysicalDevices = true
+        // Pure test execution is fast (small number of unit tests) relative to device setup/teardown.
+        // Restricting to 1 shard eliminates redundant multi-device setup waste without impacting wall-clock latency on Tradefed.
+        maxShardCount = 1
     }
 }

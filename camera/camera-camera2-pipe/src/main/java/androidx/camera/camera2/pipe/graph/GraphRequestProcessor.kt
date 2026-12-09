@@ -145,11 +145,22 @@ private constructor(
                 // A burst is classified as a reprocessing burst if *any* of the items have a non
                 // null inputRequest. If this happens, abort the entire burst and close all
                 // of the images.
-                for (request in requests) {
-                    // Ensure the image, if it exists, is closed.
-                    request.inputRequest?.image?.close()
-                    for (listener in request.listeners) {
-                        listener.onAborted(request)
+                for (i in requests.indices) {
+                    // Ensure any owned input image is closed.
+                    requests[i].close()
+                }
+                // Invoke graph-level listeners before request-specific listeners so internal state
+                // (such as FrameDistributor) is updated first.
+                for (i in requests.indices) {
+                    val request = requests[i]
+                    for (listenerIndex in listeners.indices) {
+                        listeners[listenerIndex].onAborted(request)
+                    }
+                }
+                for (i in requests.indices) {
+                    val request = requests[i]
+                    for (listenerIndex in request.listeners.indices) {
+                        request.listeners[listenerIndex].onAborted(request)
                     }
                 }
                 // Tell the calling method that the request was successfully handled. In this
@@ -201,6 +212,9 @@ private constructor(
                 }
 
             if (result != -1) {
+                for (i in requests.indices) {
+                    requests[i].close()
+                }
                 captureSequence.invokeOnRequestSequenceSubmitted()
                 captured = true
                 Log.debug { "$this submitted $captureSequence" }

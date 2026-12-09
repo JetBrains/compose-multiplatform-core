@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.compose.ui {
 
   public final class AbsoluteAlignment {
@@ -71,13 +72,31 @@ package androidx.compose.ui {
   }
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalComposeUiApi public final class AndroidComposeUiFlags {
-    property public boolean isAccessibilityShowOnScreenNestedScrollingEnabled;
+    property public boolean isAlwaysScrollDuringScrollCaptureEnabled;
+    property public boolean isContentCaptureSemanticsBatchingEnabled;
+    property public boolean isContentCaptureV2Enabled;
+    property public boolean isDelayAndroidViewsHandlerCreationEnabled;
     property public boolean isFrameworkVelocityTrackerEnabled;
-    property public boolean isViewBasedSemanticsHandlerEnabled;
+    property public boolean isHardwareNavigationHandlingEnabled;
+    property public boolean isNestedScrollInteropMeasureAndLayoutEnabled;
+    property public boolean isNestedScrollInteropViewHolderFixEnabled;
+    property public boolean isOutOfFrameSchedulerForTextInputEventsEnabled;
+    property public boolean isPointerInteropFilterNodeEnabled;
+    property public boolean isScrollAccessibilityFocusEventEnabled;
+    property public boolean isSkipRedundantRestartInputOnInitialFocusEnabled;
     field public static final androidx.compose.ui.AndroidComposeUiFlags INSTANCE;
-    field public static boolean isAccessibilityShowOnScreenNestedScrollingEnabled;
+    field public static boolean isAlwaysScrollDuringScrollCaptureEnabled;
+    field public static boolean isContentCaptureSemanticsBatchingEnabled;
+    field public static boolean isContentCaptureV2Enabled;
+    field public static boolean isDelayAndroidViewsHandlerCreationEnabled;
     field public static boolean isFrameworkVelocityTrackerEnabled;
-    field public static boolean isViewBasedSemanticsHandlerEnabled;
+    field public static boolean isHardwareNavigationHandlingEnabled;
+    field public static boolean isNestedScrollInteropMeasureAndLayoutEnabled;
+    field public static boolean isNestedScrollInteropViewHolderFixEnabled;
+    field public static boolean isOutOfFrameSchedulerForTextInputEventsEnabled;
+    field public static boolean isPointerInteropFilterNodeEnabled;
+    field public static boolean isScrollAccessibilityFocusEventEnabled;
+    field public static boolean isSkipRedundantRestartInputOnInitialFocusEnabled;
   }
 
   @androidx.compose.runtime.Immutable public final class BiasAbsoluteAlignment implements androidx.compose.ui.Alignment {
@@ -152,18 +171,26 @@ package androidx.compose.ui {
   @SuppressCompatibility @androidx.compose.ui.ExperimentalComposeUiApi public final class ComposeUiFlags {
     property public boolean isAccessibilityShouldIncludeOffscreenChildrenEnabled;
     property public boolean isBypassUnfocusableComposeViewEnabled;
+    property public boolean isCancelPointerInputOnUnplacedEnabled;
     property public boolean isFocusRestorationEnabled;
     property public boolean isInitialFocusOnFocusableAvailable;
     property public boolean isMediaQueryIntegrationEnabled;
+    property public boolean isSemanticsSortUnclippedFallbackEnabled;
     property public boolean isSkipNonImportantSemanticsNodesHitTestEnabled;
+    property public boolean isTriggerMoveEventsWhenLocationHasNotChangedEnabled;
+    property public boolean isVectorDrawCacheSharingEnabled;
     property public boolean isViewFocusFixEnabled;
     field public static final androidx.compose.ui.ComposeUiFlags INSTANCE;
     field public static boolean isAccessibilityShouldIncludeOffscreenChildrenEnabled;
     field public static boolean isBypassUnfocusableComposeViewEnabled;
+    field public static boolean isCancelPointerInputOnUnplacedEnabled;
     field public static boolean isFocusRestorationEnabled;
     field public static boolean isInitialFocusOnFocusableAvailable;
     field public static boolean isMediaQueryIntegrationEnabled;
+    field public static boolean isSemanticsSortUnclippedFallbackEnabled;
     field public static boolean isSkipNonImportantSemanticsNodesHitTestEnabled;
+    field public static boolean isTriggerMoveEventsWhenLocationHasNotChangedEnabled;
+    field public static boolean isVectorDrawCacheSharingEnabled;
     field public static boolean isViewFocusFixEnabled;
   }
 
@@ -214,8 +241,10 @@ package androidx.compose.ui {
   }
 
   @SuppressCompatibility public final class MediaQueryKt {
-    method @BytecodeOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> derivedMediaQuery(kotlin.jvm.functions.Function1<? super androidx.compose.ui.UiMediaScope!,? extends T>, androidx.compose.runtime.Composer?, int);
-    method @KotlinOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> derivedMediaQuery(kotlin.jvm.functions.Function1<androidx.compose.ui.UiMediaScope,T> query);
+    method @BytecodeOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> computedMediaQuery(kotlin.jvm.functions.Function1<? super androidx.compose.ui.UiMediaScope!,? extends T>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> computedMediaQuery(kotlin.jvm.functions.Function1<androidx.compose.ui.UiMediaScope,T> query);
+    method @BytecodeOnly @Deprecated @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> derivedMediaQuery(kotlin.jvm.functions.Function1<? super androidx.compose.ui.UiMediaScope!,? extends T>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @Deprecated @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalMediaQueryApi public static <T> androidx.compose.runtime.State<T> derivedMediaQuery(kotlin.jvm.functions.Function1<androidx.compose.ui.UiMediaScope,T> query);
     method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.UiMediaScope> getLocalUiMediaScope();
     method @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static inline <T> T mediaQuery(androidx.compose.runtime.CompositionLocalAccessorScope, kotlin.jvm.functions.Function1<? super androidx.compose.ui.UiMediaScope,? extends T> query);
     method @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static inline <T> T mediaQuery(androidx.compose.ui.node.CompositionLocalConsumerModifierNode, kotlin.jvm.functions.Function1<? super androidx.compose.ui.UiMediaScope,? extends T> query);
@@ -253,9 +282,9 @@ package androidx.compose.ui {
     method @InaccessibleFromKotlin public final androidx.compose.ui.Modifier.Node getNode();
     method @InaccessibleFromKotlin public boolean getShouldAutoInvalidate();
     method @InaccessibleFromKotlin public final boolean isAttached();
-    method public void onAttach();
-    method public void onDetach();
-    method public void onReset();
+    method @EmptySuper public void onAttach();
+    method @EmptySuper public void onDetach();
+    method @EmptySuper public void onReset();
     method public final void sideEffect(kotlin.jvm.functions.Function0<kotlin.Unit> effect);
     property public final kotlinx.coroutines.CoroutineScope coroutineScope;
     property public final boolean isAttached;
@@ -286,11 +315,11 @@ package androidx.compose.ui {
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public interface UiMediaScope {
     method @InaccessibleFromKotlin public boolean getHasCamera();
     method @InaccessibleFromKotlin public boolean getHasMicrophone();
-    method @BytecodeOnly public String getKeyboardKind-J9_QTjY();
-    method @BytecodeOnly public String getPointerPrecision-fpxItnM();
-    method @BytecodeOnly public String getViewingDistance-tKro-MQ();
+    method @BytecodeOnly public int getKeyboardKind-J9_QTjY();
+    method @BytecodeOnly public int getPointerPrecision-fpxItnM();
+    method @BytecodeOnly public int getViewingDistance-tKro-MQ();
     method @BytecodeOnly @androidx.compose.runtime.annotation.FrequentlyChangingValue public float getWindowHeight-D9Ej5fM();
-    method @BytecodeOnly public String getWindowPosture-m18o9QQ();
+    method @InaccessibleFromKotlin public androidx.compose.ui.UiMediaScope.WindowPosture getWindowPosture();
     method @BytecodeOnly @androidx.compose.runtime.annotation.FrequentlyChangingValue public float getWindowWidth-D9Ej5fM();
     property public abstract boolean hasCamera;
     property public abstract boolean hasMicrophone;
@@ -298,70 +327,100 @@ package androidx.compose.ui {
     property public abstract androidx.compose.ui.UiMediaScope.PointerPrecision pointerPrecision;
     property public abstract androidx.compose.ui.UiMediaScope.ViewingDistance viewingDistance;
     property @androidx.compose.runtime.annotation.FrequentlyChangingValue public abstract androidx.compose.ui.unit.Dp windowHeight;
-    property public abstract androidx.compose.ui.UiMediaScope.Posture windowPosture;
+    property public abstract androidx.compose.ui.UiMediaScope.WindowPosture windowPosture;
     property @androidx.compose.runtime.annotation.FrequentlyChangingValue public abstract androidx.compose.ui.unit.Dp windowWidth;
   }
 
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.FoldOrientation {
+    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.FoldOrientation! box-impl(int);
+    method @BytecodeOnly public int unbox-impl();
+    field public static final androidx.compose.ui.UiMediaScope.FoldOrientation.Companion Companion;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.FoldOrientation.Companion {
+    method @BytecodeOnly public int getHorizontal-hIhEK1o();
+    method @BytecodeOnly public int getVertical-hIhEK1o();
+    property public androidx.compose.ui.UiMediaScope.FoldOrientation Horizontal;
+    property public androidx.compose.ui.UiMediaScope.FoldOrientation Vertical;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.FoldState {
+    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.FoldState! box-impl(int);
+    method @BytecodeOnly public int unbox-impl();
+    field public static final androidx.compose.ui.UiMediaScope.FoldState.Companion Companion;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.FoldState.Companion {
+    method @BytecodeOnly public int getFlat-O5fZRa0();
+    method @BytecodeOnly public int getHalfOpened-O5fZRa0();
+    property public androidx.compose.ui.UiMediaScope.FoldState Flat;
+    property public androidx.compose.ui.UiMediaScope.FoldState HalfOpened;
+  }
+
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.KeyboardKind {
-    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.KeyboardKind! box-impl(String!);
-    method @BytecodeOnly public String! unbox-impl();
+    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.KeyboardKind! box-impl(int);
+    method @BytecodeOnly public int unbox-impl();
     field public static final androidx.compose.ui.UiMediaScope.KeyboardKind.Companion Companion;
   }
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.KeyboardKind.Companion {
-    method @BytecodeOnly public String getNone-J9_QTjY();
-    method @BytecodeOnly public String getPhysical-J9_QTjY();
-    method @BytecodeOnly public String getVirtual-J9_QTjY();
+    method @BytecodeOnly public int getNone-J9_QTjY();
+    method @BytecodeOnly public int getPhysical-J9_QTjY();
+    method @BytecodeOnly public int getVirtual-J9_QTjY();
     property public androidx.compose.ui.UiMediaScope.KeyboardKind None;
     property public androidx.compose.ui.UiMediaScope.KeyboardKind Physical;
     property public androidx.compose.ui.UiMediaScope.KeyboardKind Virtual;
   }
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.PointerPrecision {
-    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.PointerPrecision! box-impl(String!);
-    method @BytecodeOnly public String! unbox-impl();
+    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.PointerPrecision! box-impl(int);
+    method @BytecodeOnly public int unbox-impl();
     field public static final androidx.compose.ui.UiMediaScope.PointerPrecision.Companion Companion;
   }
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.PointerPrecision.Companion {
-    method @BytecodeOnly public String getBlunt-fpxItnM();
-    method @BytecodeOnly public String getCoarse-fpxItnM();
-    method @BytecodeOnly public String getFine-fpxItnM();
-    method @BytecodeOnly public String getNone-fpxItnM();
+    method @BytecodeOnly public int getBlunt-fpxItnM();
+    method @BytecodeOnly public int getCoarse-fpxItnM();
+    method @BytecodeOnly public int getFine-fpxItnM();
+    method @BytecodeOnly public int getNone-fpxItnM();
     property public androidx.compose.ui.UiMediaScope.PointerPrecision Blunt;
     property public androidx.compose.ui.UiMediaScope.PointerPrecision Coarse;
     property public androidx.compose.ui.UiMediaScope.PointerPrecision Fine;
     property public androidx.compose.ui.UiMediaScope.PointerPrecision None;
   }
 
-  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.Posture {
-    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.Posture! box-impl(String!);
-    method @BytecodeOnly public String! unbox-impl();
-    field public static final androidx.compose.ui.UiMediaScope.Posture.Companion Companion;
-  }
-
-  @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.Posture.Companion {
-    method @BytecodeOnly public String getBook-m18o9QQ();
-    method @BytecodeOnly public String getFlat-m18o9QQ();
-    method @BytecodeOnly public String getTabletop-m18o9QQ();
-    property public androidx.compose.ui.UiMediaScope.Posture Book;
-    property public androidx.compose.ui.UiMediaScope.Posture Flat;
-    property public androidx.compose.ui.UiMediaScope.Posture Tabletop;
-  }
-
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi @kotlin.jvm.JvmInline public static final value class UiMediaScope.ViewingDistance {
-    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.ViewingDistance! box-impl(String!);
-    method @BytecodeOnly public String! unbox-impl();
+    method @BytecodeOnly public static androidx.compose.ui.UiMediaScope.ViewingDistance! box-impl(int);
+    method @BytecodeOnly public int unbox-impl();
     field public static final androidx.compose.ui.UiMediaScope.ViewingDistance.Companion Companion;
   }
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.ViewingDistance.Companion {
-    method @BytecodeOnly public String getFar-tKro-MQ();
-    method @BytecodeOnly public String getMedium-tKro-MQ();
-    method @BytecodeOnly public String getNear-tKro-MQ();
+    method @BytecodeOnly public int getFar-tKro-MQ();
+    method @BytecodeOnly public int getMedium-tKro-MQ();
+    method @BytecodeOnly public int getNear-tKro-MQ();
     property public androidx.compose.ui.UiMediaScope.ViewingDistance Far;
     property public androidx.compose.ui.UiMediaScope.ViewingDistance Medium;
     property public androidx.compose.ui.UiMediaScope.ViewingDistance Near;
+  }
+
+  @SuppressCompatibility @androidx.compose.runtime.Immutable @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.WindowFold {
+    ctor @KotlinOnly public UiMediaScope.WindowFold(androidx.compose.ui.UiMediaScope.FoldState state, androidx.compose.ui.UiMediaScope.FoldOrientation orientation);
+    ctor @BytecodeOnly public UiMediaScope.WindowFold(int, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public int getOrientation-hIhEK1o();
+    method @BytecodeOnly public int getState-O5fZRa0();
+    property public androidx.compose.ui.UiMediaScope.FoldOrientation orientation;
+    property public androidx.compose.ui.UiMediaScope.FoldState state;
+  }
+
+  @SuppressCompatibility @androidx.compose.runtime.Immutable @androidx.compose.ui.ExperimentalMediaQueryApi public static final class UiMediaScope.WindowPosture {
+    ctor public UiMediaScope.WindowPosture(java.util.List<androidx.compose.ui.UiMediaScope.WindowFold> folds);
+    method @InaccessibleFromKotlin public java.util.List<androidx.compose.ui.UiMediaScope.WindowFold> getFolds();
+    method @InaccessibleFromKotlin public boolean isFlat();
+    method @InaccessibleFromKotlin public boolean isTabletop();
+    property public java.util.List<androidx.compose.ui.UiMediaScope.WindowFold> folds;
+    property public boolean isFlat;
+    property public boolean isTabletop;
   }
 
   public final class ZIndexModifierKt {
@@ -552,6 +611,8 @@ package androidx.compose.ui.autofill {
 
   public final class ContentType_androidKt {
     method public static androidx.compose.ui.autofill.ContentType ContentType(String contentHint);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static java.util.Set<java.lang.String> getContentHints(androidx.compose.ui.autofill.ContentType);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static java.util.Set<java.lang.String> androidx.compose.ui.autofill.ContentType.contentHints;
   }
 
   public interface FillableData {
@@ -664,13 +725,63 @@ package androidx.compose.ui.draw {
     method @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier alpha(androidx.compose.ui.Modifier, float alpha);
   }
 
+  public final class BackdropBlurKt {
+    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur(androidx.compose.ui.Modifier, androidx.compose.ui.graphics.blur.BlurRadiusSpec blurRadiusSpec, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment, optional @FloatRange(from=0.0, to=1.0) float grainIntensity);
+    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur(androidx.compose.ui.Modifier, androidx.compose.ui.unit.Dp radius, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment);
+    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur(androidx.compose.ui.Modifier, androidx.compose.ui.unit.Dp radiusX, androidx.compose.ui.unit.Dp radiusY, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment);
+    method @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.draw.BackdropBlurScope,kotlin.Unit> block);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur-1fqS-gw(androidx.compose.ui.Modifier, float, float, androidx.compose.ui.graphics.Shape);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! backdropBlur-1fqS-gw$default(androidx.compose.ui.Modifier!, float, float, androidx.compose.ui.draw.BlurredEdgeTreatment!, int, Object!);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur-F8QBwvs(androidx.compose.ui.Modifier, float, androidx.compose.ui.graphics.Shape);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! backdropBlur-F8QBwvs$default(androidx.compose.ui.Modifier!, float, androidx.compose.ui.draw.BlurredEdgeTreatment!, int, Object!);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier backdropBlur-d3-LrFo(androidx.compose.ui.Modifier, androidx.compose.ui.graphics.blur.BlurRadiusSpec, androidx.compose.ui.graphics.Shape, @FloatRange(from=0.0, to=1.0) float);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! backdropBlur-d3-LrFo$default(androidx.compose.ui.Modifier!, androidx.compose.ui.graphics.blur.BlurRadiusSpec!, androidx.compose.ui.draw.BlurredEdgeTreatment!, float, int, Object!);
+  }
+
+  public sealed nonexhaustive interface BackdropBlurScope extends androidx.compose.ui.unit.Density {
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.blur.BlurRadiusSpec getBlurRadiusSpec();
+    method @BytecodeOnly public androidx.compose.ui.graphics.Shape getEdgeTreatment---Goahg();
+    method @InaccessibleFromKotlin @FloatRange(from=0.0, to=1.0) public float getGrainIntensity();
+    method @BytecodeOnly public long getSize-MYxV2XQ();
+    method @InaccessibleFromKotlin public void setBlurRadiusSpec(androidx.compose.ui.graphics.blur.BlurRadiusSpec);
+    method @BytecodeOnly public void setEdgeTreatment-JyGir4Q(androidx.compose.ui.graphics.Shape);
+    method @InaccessibleFromKotlin public void setGrainIntensity(@FloatRange(from=0.0, to=1.0) float);
+    property public abstract androidx.compose.ui.graphics.blur.BlurRadiusSpec blurRadiusSpec;
+    property public abstract androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment;
+    property @FloatRange(from=0.0, to=1.0) public abstract float grainIntensity;
+    property public abstract androidx.compose.ui.unit.DpSize size;
+  }
+
   public final class BlurKt {
+    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur(androidx.compose.ui.Modifier, androidx.compose.ui.graphics.blur.BlurRadiusSpec blurRadiusSpec, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment, optional @FloatRange(from=0.0, to=1.0) float alpha, optional @FloatRange(from=0.0, to=1.0) float grainIntensity);
     method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur(androidx.compose.ui.Modifier, androidx.compose.ui.unit.Dp radius, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment);
     method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur(androidx.compose.ui.Modifier, androidx.compose.ui.unit.Dp radiusX, androidx.compose.ui.unit.Dp radiusY, optional androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment);
+    method @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.draw.BlurScope,kotlin.Unit> block);
     method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur-1fqS-gw(androidx.compose.ui.Modifier, float, float, androidx.compose.ui.graphics.Shape);
     method @BytecodeOnly public static androidx.compose.ui.Modifier! blur-1fqS-gw$default(androidx.compose.ui.Modifier!, float, float, androidx.compose.ui.draw.BlurredEdgeTreatment!, int, Object!);
     method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur-F8QBwvs(androidx.compose.ui.Modifier, float, androidx.compose.ui.graphics.Shape);
     method @BytecodeOnly public static androidx.compose.ui.Modifier! blur-F8QBwvs$default(androidx.compose.ui.Modifier!, float, androidx.compose.ui.draw.BlurredEdgeTreatment!, int, Object!);
+    method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! blur-d3-LrFo(androidx.compose.ui.Modifier!, androidx.compose.ui.graphics.blur.BlurRadiusSpec!, androidx.compose.ui.graphics.Shape!, float);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! blur-d3-LrFo$default(androidx.compose.ui.Modifier!, androidx.compose.ui.graphics.blur.BlurRadiusSpec!, androidx.compose.ui.draw.BlurredEdgeTreatment!, float, int, Object!);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier blur-s8jK5nU(androidx.compose.ui.Modifier, androidx.compose.ui.graphics.blur.BlurRadiusSpec, androidx.compose.ui.graphics.Shape, @FloatRange(from=0.0, to=1.0) float, @FloatRange(from=0.0, to=1.0) float);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! blur-s8jK5nU$default(androidx.compose.ui.Modifier!, androidx.compose.ui.graphics.blur.BlurRadiusSpec!, androidx.compose.ui.draw.BlurredEdgeTreatment!, float, float, int, Object!);
+  }
+
+  public sealed nonexhaustive interface BlurScope extends androidx.compose.ui.unit.Density {
+    method @InaccessibleFromKotlin public float getAlpha();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.blur.BlurRadiusSpec getBlurRadiusSpec();
+    method @BytecodeOnly public androidx.compose.ui.graphics.Shape getEdgeTreatment---Goahg();
+    method @InaccessibleFromKotlin @FloatRange(from=0.0, to=1.0) public float getGrainIntensity();
+    method @BytecodeOnly public long getSize-MYxV2XQ();
+    method @InaccessibleFromKotlin public void setAlpha(float);
+    method @InaccessibleFromKotlin public void setBlurRadiusSpec(androidx.compose.ui.graphics.blur.BlurRadiusSpec);
+    method @BytecodeOnly public void setEdgeTreatment-JyGir4Q(androidx.compose.ui.graphics.Shape);
+    method @InaccessibleFromKotlin public void setGrainIntensity(@FloatRange(from=0.0, to=1.0) float);
+    property public abstract float alpha;
+    property public abstract androidx.compose.ui.graphics.blur.BlurRadiusSpec blurRadiusSpec;
+    property public abstract androidx.compose.ui.draw.BlurredEdgeTreatment edgeTreatment;
+    property @FloatRange(from=0.0, to=1.0) public abstract float grainIntensity;
+    property public abstract androidx.compose.ui.unit.DpSize size;
   }
 
   @androidx.compose.runtime.Immutable @kotlin.jvm.JvmInline public final value class BlurredEdgeTreatment {
@@ -1077,6 +1188,7 @@ package androidx.compose.ui.focus {
   }
 
   public final class RequestChildFocusKt {
+    method public static boolean requestFocusForChildInLocalBounds(androidx.compose.ui.node.DelegatableNode, int left, int top, int right, int bottom);
     method public static boolean requestFocusForChildInRootBounds(androidx.compose.ui.node.DelegatableNode, int left, int top, int right, int bottom);
   }
 
@@ -1100,16 +1212,18 @@ package androidx.compose.ui.graphics {
   }
 
   public final class GraphicsLayerModifierKt {
-    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier graphicsLayer(androidx.compose.ui.Modifier, optional float scaleX, optional float scaleY, optional float alpha, optional float translationX, optional float translationY, optional float shadowElevation, optional float rotationX, optional float rotationY, optional float rotationZ, optional float cameraDistance, optional androidx.compose.ui.graphics.TransformOrigin transformOrigin, optional androidx.compose.ui.graphics.Shape shape, optional boolean clip, optional androidx.compose.ui.graphics.RenderEffect? renderEffect, optional androidx.compose.ui.graphics.Color ambientShadowColor, optional androidx.compose.ui.graphics.Color spotShadowColor, optional androidx.compose.ui.graphics.CompositingStrategy compositingStrategy, optional androidx.compose.ui.graphics.BlendMode blendMode, optional androidx.compose.ui.graphics.ColorFilter? colorFilter, optional androidx.compose.ui.graphics.LayerOutsets outsets);
+    method @KotlinOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier graphicsLayer(androidx.compose.ui.Modifier, optional float scaleX, optional float scaleY, optional float alpha, optional float translationX, optional float translationY, optional float shadowElevation, optional float rotationX, optional float rotationY, optional float rotationZ, optional float cameraDistance, optional androidx.compose.ui.graphics.TransformOrigin transformOrigin, optional androidx.compose.ui.graphics.Shape shape, optional boolean clip, optional androidx.compose.ui.graphics.RenderEffect? renderEffect, optional androidx.compose.ui.graphics.Color ambientShadowColor, optional androidx.compose.ui.graphics.Color spotShadowColor, optional androidx.compose.ui.graphics.CompositingStrategy compositingStrategy, optional androidx.compose.ui.graphics.BlendMode blendMode, optional androidx.compose.ui.graphics.ColorFilter? colorFilter, optional androidx.compose.ui.graphics.LayerOutsets outsets, optional androidx.compose.ui.graphics.RenderEffect? backdropRenderEffect);
     method @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier graphicsLayer(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.GraphicsLayerScope,kotlin.Unit> block);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-2Xn7asI(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-2Xn7asI$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, int, Object!);
-    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier graphicsLayer-56HxDYs(androidx.compose.ui.Modifier, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape, boolean, androidx.compose.ui.graphics.RenderEffect?, long, long, int, int, androidx.compose.ui.graphics.ColorFilter?, androidx.compose.ui.graphics.LayerOutsets);
-    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-56HxDYs$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!, androidx.compose.ui.graphics.LayerOutsets!, int, Object!);
+    method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-56HxDYs(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!, androidx.compose.ui.graphics.LayerOutsets!);
+    method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-56HxDYs$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!, androidx.compose.ui.graphics.LayerOutsets!, int, Object!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-Ap8cVGQ(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-Ap8cVGQ$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, Object!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-_6ThJ44(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-_6ThJ44$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!, int, Object!);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier graphicsLayer-hJLepHo(androidx.compose.ui.Modifier, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape, boolean, androidx.compose.ui.graphics.RenderEffect?, long, long, int, int, androidx.compose.ui.graphics.ColorFilter?, androidx.compose.ui.graphics.LayerOutsets, androidx.compose.ui.graphics.RenderEffect?);
+    method @BytecodeOnly @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-hJLepHo$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, int, androidx.compose.ui.graphics.ColorFilter!, androidx.compose.ui.graphics.LayerOutsets!, androidx.compose.ui.graphics.RenderEffect!, int, Object!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-pANQ8Wg(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-pANQ8Wg$default(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean, androidx.compose.ui.graphics.RenderEffect!, long, long, int, Object!);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Stable public static androidx.compose.ui.Modifier! graphicsLayer-sKFY_QE(androidx.compose.ui.Modifier!, float, float, float, float, float, float, float, float, float, float, long, androidx.compose.ui.graphics.Shape!, boolean);
@@ -1120,6 +1234,7 @@ package androidx.compose.ui.graphics {
   @androidx.compose.ui.layout.PlacementScopeMarker @kotlin.jvm.JvmDefaultWithCompatibility public interface GraphicsLayerScope extends androidx.compose.ui.unit.Density {
     method @InaccessibleFromKotlin public float getAlpha();
     method @BytecodeOnly public default long getAmbientShadowColor-0d7_KjU();
+    method @InaccessibleFromKotlin public default androidx.compose.ui.graphics.RenderEffect? getBackdropRenderEffect();
     method @BytecodeOnly public default int getBlendMode-0nO6VwU();
     method @InaccessibleFromKotlin public float getCameraDistance();
     method @InaccessibleFromKotlin public boolean getClip();
@@ -1141,6 +1256,7 @@ package androidx.compose.ui.graphics {
     method @InaccessibleFromKotlin public float getTranslationY();
     method @InaccessibleFromKotlin public void setAlpha(float);
     method @BytecodeOnly public default void setAmbientShadowColor-8_81llA(long);
+    method @InaccessibleFromKotlin public default void setBackdropRenderEffect(androidx.compose.ui.graphics.RenderEffect?);
     method @BytecodeOnly public default void setBlendMode-s9anfk8(int);
     method @InaccessibleFromKotlin public void setCameraDistance(float);
     method @InaccessibleFromKotlin public void setClip(boolean);
@@ -1161,6 +1277,7 @@ package androidx.compose.ui.graphics {
     method @InaccessibleFromKotlin public void setTranslationY(float);
     property public abstract float alpha;
     property public default androidx.compose.ui.graphics.Color ambientShadowColor;
+    property public default androidx.compose.ui.graphics.RenderEffect? backdropRenderEffect;
     property public default androidx.compose.ui.graphics.BlendMode blendMode;
     property public abstract float cameraDistance;
     property public abstract boolean clip;
@@ -1192,29 +1309,13 @@ package androidx.compose.ui.graphics {
     field public static final float DefaultCameraDistance = 8.0f;
   }
 
-  public final class MeshGradientKt {
-    method public static androidx.compose.ui.Modifier meshGradient(androidx.compose.ui.Modifier, @IntRange(from=1L) int rows, @IntRange(from=1L) int columns, optional boolean hasBicubicColor, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.MeshGradientScope,kotlin.Unit> block);
-    method @BytecodeOnly public static androidx.compose.ui.Modifier! meshGradient$default(androidx.compose.ui.Modifier!, int, int, boolean, kotlin.jvm.functions.Function1!, int, Object!);
-  }
-
-  public interface MeshGradientRenderer {
-    method public void draw(androidx.compose.ui.graphics.drawscope.DrawScope, int rows, int columns, float[] positions, int[] colors, optional float[]? leftBezierOffsets, optional float[]? topBezierOffsets, optional float[]? rightBezierOffsets, optional float[]? bottomBezierOffsets, optional boolean hasBicubicColor);
-    method @BytecodeOnly public static void draw$default(androidx.compose.ui.graphics.MeshGradientRenderer!, androidx.compose.ui.graphics.drawscope.DrawScope!, int, int, float[]!, int[]!, float[]!, float[]!, float[]!, float[]!, boolean, int, Object!);
-  }
-
-  public final class MeshGradientRenderer_androidKt {
-    method public static androidx.compose.ui.graphics.MeshGradientRenderer MeshGradientRenderer();
-  }
-
-  public final class MeshGradientScope {
-    ctor public MeshGradientScope(int rows, int columns);
-    method @InaccessibleFromKotlin public int getColumns();
-    method @InaccessibleFromKotlin public int getRows();
-    method @KotlinOnly public void setVertex(int row, int column, androidx.compose.ui.geometry.Offset position, androidx.compose.ui.graphics.Color color, optional androidx.compose.ui.geometry.Offset leftControlPoint, optional androidx.compose.ui.geometry.Offset topControlPoint, optional androidx.compose.ui.geometry.Offset rightControlPoint, optional androidx.compose.ui.geometry.Offset bottomControlPoint);
-    method @BytecodeOnly public void setVertex-6uS4IUQ(int, int, long, long, long, long, long, long);
-    method @BytecodeOnly public static void setVertex-6uS4IUQ$default(androidx.compose.ui.graphics.MeshGradientScope!, int, int, long, long, long, long, long, long, int, Object!);
-    property public int columns;
-    property public int rows;
+  public final class TextureAtlasHelperKt {
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(Object?, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.TextureAtlasScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(Object? key1, kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit> block);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(java.lang.Object?... keys, kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit> block);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(Object![], kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.TextureAtlasScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.TextureAtlasScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.graphics.TextureAtlas rememberTextureAtlas(kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit> block);
   }
 
   @androidx.compose.runtime.Immutable @kotlin.jvm.JvmInline public final value class TransformOrigin {
@@ -1229,7 +1330,6 @@ package androidx.compose.ui.graphics {
     method @BytecodeOnly public static float getPivotFractionX-impl(long);
     method @BytecodeOnly public static float getPivotFractionY-impl(long);
     method @BytecodeOnly public long unbox-impl();
-    property @kotlin.PublishedApi internal long packedValue;
     property public float pivotFractionX;
     property public float pivotFractionY;
     field public static final androidx.compose.ui.graphics.TransformOrigin.Companion Companion;
@@ -1594,9 +1694,8 @@ package androidx.compose.ui.input {
 package androidx.compose.ui.input.indirect {
 
   public final class AndroidIndirectPointerEvent_androidKt {
-    method @KotlinOnly @SuppressCompatibility @androidx.compose.ui.ExperimentalIndirectPointerApi public static androidx.compose.ui.input.indirect.IndirectPointerEvent IndirectPointerEvent(android.view.MotionEvent motionEvent, optional androidx.compose.ui.input.indirect.IndirectPointerEventPrimaryDirectionalMotionAxis primaryDirectionalMotionAxis, optional android.view.MotionEvent? previousMotionEvent);
-    method @BytecodeOnly @SuppressCompatibility @androidx.compose.ui.ExperimentalIndirectPointerApi public static androidx.compose.ui.input.indirect.IndirectPointerEvent IndirectPointerEvent-eAXfkT4(android.view.MotionEvent, int, android.view.MotionEvent?);
-    method @BytecodeOnly @SuppressCompatibility @androidx.compose.ui.ExperimentalIndirectPointerApi public static androidx.compose.ui.input.indirect.IndirectPointerEvent! IndirectPointerEvent-eAXfkT4$default(android.view.MotionEvent!, int, android.view.MotionEvent!, int, Object!);
+    method @KotlinOnly @org.jetbrains.annotations.TestOnly public static androidx.compose.ui.input.indirect.IndirectPointerEvent IndirectPointerEvent(java.util.List<androidx.compose.ui.input.indirect.IndirectPointerInputChange> changes, androidx.compose.ui.input.indirect.IndirectPointerEventType type, androidx.compose.ui.input.indirect.IndirectPointerEventPrimaryDirectionalMotionAxis primaryDirectionalMotionAxis, android.view.MotionEvent motionEvent);
+    method @BytecodeOnly @org.jetbrains.annotations.TestOnly public static androidx.compose.ui.input.indirect.IndirectPointerEvent IndirectPointerEvent-ixkH3tc(java.util.List<androidx.compose.ui.input.indirect.IndirectPointerInputChange!>, int, int, android.view.MotionEvent);
     method @InaccessibleFromKotlin public static android.view.MotionEvent getNativeEvent(androidx.compose.ui.input.indirect.IndirectPointerEvent);
     property public static android.view.MotionEvent androidx.compose.ui.input.indirect.IndirectPointerEvent.nativeEvent;
   }
@@ -1646,6 +1745,10 @@ package androidx.compose.ui.input.indirect {
     ctor @KotlinOnly public IndirectPointerInputChange(androidx.compose.ui.input.pointer.PointerId id, long uptimeMillis, androidx.compose.ui.geometry.Offset position, boolean pressed, float pressure, long previousUptimeMillis, androidx.compose.ui.geometry.Offset previousPosition, boolean previousPressed);
     ctor @BytecodeOnly public IndirectPointerInputChange(long, long, long, boolean, float, long, long, boolean, kotlin.jvm.internal.DefaultConstructorMarker!);
     method public void consume();
+    method @KotlinOnly public androidx.compose.ui.input.indirect.IndirectPointerInputChange copy(optional androidx.compose.ui.input.pointer.PointerId id, optional long uptimeMillis, optional androidx.compose.ui.geometry.Offset position, optional boolean pressed, optional float pressure, optional long previousUptimeMillis, optional androidx.compose.ui.geometry.Offset previousPosition, optional boolean previousPressed, optional java.util.List<androidx.compose.ui.input.pointer.HistoricalChange> historical);
+    method @BytecodeOnly public androidx.compose.ui.input.indirect.IndirectPointerInputChange copy-oRTnPKo(long, long, long, boolean, float, long, long, boolean, java.util.List<androidx.compose.ui.input.pointer.HistoricalChange!>);
+    method @BytecodeOnly public static androidx.compose.ui.input.indirect.IndirectPointerInputChange! copy-oRTnPKo$default(androidx.compose.ui.input.indirect.IndirectPointerInputChange!, long, long, long, boolean, float, long, long, boolean, java.util.List!, int, Object!);
+    method @InaccessibleFromKotlin public java.util.List<androidx.compose.ui.input.pointer.HistoricalChange> getHistorical();
     method @BytecodeOnly public long getId-J3iCeTQ();
     method @BytecodeOnly public long getPosition-F1C5BW0();
     method @InaccessibleFromKotlin public boolean getPressed();
@@ -1655,6 +1758,7 @@ package androidx.compose.ui.input.indirect {
     method @InaccessibleFromKotlin public long getPreviousUptimeMillis();
     method @InaccessibleFromKotlin public long getUptimeMillis();
     method @InaccessibleFromKotlin public boolean isConsumed();
+    property public java.util.List<androidx.compose.ui.input.pointer.HistoricalChange> historical;
     property public androidx.compose.ui.input.pointer.PointerId id;
     property public boolean isConsumed;
     property public androidx.compose.ui.geometry.Offset position;
@@ -2464,9 +2568,10 @@ package androidx.compose.ui.input.pointer {
   }
 
   @kotlin.jvm.JvmInline public final value class PointerButtons {
-    ctor @KotlinOnly public PointerButtons(int packedValue);
+    ctor @KotlinOnly public PointerButtons(optional int packedValue);
     method @BytecodeOnly public static androidx.compose.ui.input.pointer.PointerButtons! box-impl(int);
     method @BytecodeOnly public static int constructor-impl(int);
+    method @BytecodeOnly public static int constructor-impl$default(int, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     method @BytecodeOnly public int unbox-impl();
   }
 
@@ -2740,9 +2845,10 @@ package androidx.compose.ui.input.pointer {
   }
 
   @kotlin.jvm.JvmInline public final value class PointerKeyboardModifiers {
-    ctor @KotlinOnly public PointerKeyboardModifiers(int packedValue);
+    ctor @KotlinOnly public PointerKeyboardModifiers(optional int packedValue);
     method @BytecodeOnly public static androidx.compose.ui.input.pointer.PointerKeyboardModifiers! box-impl(int);
     method @BytecodeOnly public static int constructor-impl(int);
+    method @BytecodeOnly public static int constructor-impl$default(int, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     method @BytecodeOnly public int unbox-impl();
   }
 
@@ -2796,9 +2902,6 @@ package androidx.compose.ui.input.pointer {
 
 package androidx.compose.ui.input.pointer.util {
 
-  @SuppressCompatibility @kotlin.RequiresOptIn(message="This an opt-in flag to test the Velocity Tracker strategy algorithm used for calculating gesture velocities in Compose.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) public @interface ExperimentalVelocityTrackerApi {
-  }
-
   public final class VelocityTracker {
     ctor public VelocityTracker();
     method @KotlinOnly public void addPosition(long timeMillis, androidx.compose.ui.geometry.Offset position);
@@ -2821,6 +2924,7 @@ package androidx.compose.ui.input.pointer.util {
   }
 
   public final class VelocityTrackerKt {
+    method public static void addIndirectPointerInputChange(androidx.compose.ui.input.pointer.util.VelocityTracker, androidx.compose.ui.input.indirect.IndirectPointerInputChange event);
     method public static void addPointerInputChange(androidx.compose.ui.input.pointer.util.VelocityTracker, androidx.compose.ui.input.pointer.PointerInputChange event);
     method @KotlinOnly public static void addPointerInputChange(androidx.compose.ui.input.pointer.util.VelocityTracker, androidx.compose.ui.input.pointer.PointerInputChange event, androidx.compose.ui.geometry.Offset offset);
     method @BytecodeOnly public static void addPointerInputChange-0AR0LA0(androidx.compose.ui.input.pointer.util.VelocityTracker, androidx.compose.ui.input.pointer.PointerInputChange, long);
@@ -3090,9 +3194,11 @@ package androidx.compose.ui.layout {
     method @InaccessibleFromKotlin public androidx.compose.ui.unit.LayoutDirection getLayoutDirection();
     method public java.util.List<androidx.compose.ui.layout.ModifierInfo> getModifierInfo();
     method @InaccessibleFromKotlin public androidx.compose.ui.layout.LayoutInfo? getParentInfo();
+    method @InaccessibleFromKotlin @SuppressCompatibility @IntRange(from=0L) @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public default int getPlaceOrder();
     method @InaccessibleFromKotlin public int getSemanticsId();
     method @InaccessibleFromKotlin public androidx.compose.ui.platform.ViewConfiguration getViewConfiguration();
     method @InaccessibleFromKotlin public int getWidth();
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public default float getZIndex();
     method @InaccessibleFromKotlin public boolean isAttached();
     method @InaccessibleFromKotlin public default boolean isDeactivated();
     method @InaccessibleFromKotlin public boolean isPlaced();
@@ -3106,9 +3212,24 @@ package androidx.compose.ui.layout {
     property public default boolean isVirtual;
     property public abstract androidx.compose.ui.unit.LayoutDirection layoutDirection;
     property public abstract androidx.compose.ui.layout.LayoutInfo? parentInfo;
+    property @SuppressCompatibility @IntRange(from=0L) @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public default int placeOrder;
     property public abstract int semanticsId;
     property public abstract androidx.compose.ui.platform.ViewConfiguration viewConfiguration;
     property public abstract int width;
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public default float zIndex;
+    field @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static final androidx.compose.ui.layout.LayoutInfo.Companion Companion;
+    field @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static final int NotPlacedPlaceOrder = 2147483647; // 0x7fffffff
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static final class LayoutInfo.Companion {
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static int NotPlacedPlaceOrder;
+    field public static final int NotPlacedPlaceOrder = 2147483647; // 0x7fffffff
+  }
+
+  @SuppressCompatibility public final class LayoutInfoKt {
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static void calculateOuterBoundsInRoot(androidx.compose.ui.layout.LayoutInfo, androidx.compose.ui.geometry.MutableRect rect);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean isTransparent(androidx.compose.ui.layout.LayoutInfo);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean androidx.compose.ui.layout.LayoutInfo.isTransparent;
   }
 
   public final class LayoutInfo_androidKt {
@@ -3125,11 +3246,9 @@ package androidx.compose.ui.layout {
     method @BytecodeOnly @androidx.compose.runtime.Composable @androidx.compose.ui.UiComposable public static void Layout(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>, androidx.compose.ui.Modifier?, androidx.compose.ui.layout.MeasurePolicy, androidx.compose.runtime.Composer?, int, int);
     method @KotlinOnly @Deprecated @androidx.compose.runtime.Composable @androidx.compose.ui.UiComposable public static void MultiMeasureLayout(optional androidx.compose.ui.Modifier modifier, kotlin.jvm.functions.Function0<kotlin.Unit> content, androidx.compose.ui.layout.MeasurePolicy measurePolicy);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable @androidx.compose.ui.UiComposable public static void MultiMeasureLayout(androidx.compose.ui.Modifier?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>, androidx.compose.ui.layout.MeasurePolicy, androidx.compose.runtime.Composer?, int, int);
-    method @kotlin.PublishedApi internal static kotlin.jvm.functions.Function0<kotlin.Unit> combineAsVirtualLayouts(java.util.List<? extends kotlin.jvm.functions.Function0<kotlin.Unit>> contents);
-    method @InaccessibleFromKotlin @Deprecated @kotlin.PublishedApi internal static kotlin.jvm.functions.Function1<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode>,kotlin.Unit> materializerOf(androidx.compose.ui.Modifier modifier);
-    method @KotlinOnly @kotlin.PublishedApi internal static kotlin.jvm.functions.Function1<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode>,kotlin.Unit> materializerOf(androidx.compose.ui.Modifier modifier);
-    method @KotlinOnly @Deprecated @kotlin.PublishedApi internal static kotlin.jvm.functions.Function1<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode>,kotlin.Unit> materializerOfWithCompositionLocalInjection(androidx.compose.ui.Modifier modifier);
-    method @InaccessibleFromKotlin @kotlin.PublishedApi internal static kotlin.jvm.functions.Function1<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode>,kotlin.Unit> modifierMaterializerOf(androidx.compose.ui.Modifier modifier);
+    method @BytecodeOnly @kotlin.PublishedApi internal static kotlin.jvm.functions.Function2<androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> combineAsVirtualLayouts(java.util.List<? extends kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>!>);
+    method @BytecodeOnly @Deprecated @kotlin.PublishedApi internal static kotlin.jvm.functions.Function3<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode!>!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> materializerOf(androidx.compose.ui.Modifier);
+    method @BytecodeOnly @kotlin.PublishedApi internal static kotlin.jvm.functions.Function3<androidx.compose.runtime.SkippableUpdater<androidx.compose.ui.node.ComposeUiNode!>!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> modifierMaterializerOf(androidx.compose.ui.Modifier);
   }
 
   @kotlin.jvm.JvmDefaultWithCompatibility public interface LayoutModifier extends androidx.compose.ui.Modifier.Element {
@@ -3179,11 +3298,15 @@ package androidx.compose.ui.layout {
   public interface MeasureResult {
     method @InaccessibleFromKotlin public java.util.Map<androidx.compose.ui.layout.AlignmentLine,java.lang.Integer> getAlignmentLines();
     method @InaccessibleFromKotlin public int getHeight();
+    method @InaccessibleFromKotlin public default kotlin.jvm.functions.Function2<androidx.compose.ui.layout.RulerScope,androidx.compose.ui.layout.Ruler,kotlin.Unit>? getRulerProvider();
     method @InaccessibleFromKotlin public default kotlin.jvm.functions.Function1<androidx.compose.ui.layout.RulerScope,kotlin.Unit>? getRulers();
     method @InaccessibleFromKotlin public int getWidth();
+    method @InaccessibleFromKotlin public default kotlin.jvm.functions.Function1<androidx.compose.ui.layout.Ruler,java.lang.Boolean>? isRulerProvided();
     method public void placeChildren();
     property public abstract java.util.Map<androidx.compose.ui.layout.AlignmentLine,java.lang.Integer> alignmentLines;
     property public abstract int height;
+    property public default kotlin.jvm.functions.Function1<androidx.compose.ui.layout.Ruler,java.lang.Boolean>? isRulerProvided;
+    property public default kotlin.jvm.functions.Function2<androidx.compose.ui.layout.RulerScope,androidx.compose.ui.layout.Ruler,kotlin.Unit>? rulerProvider;
     property public default kotlin.jvm.functions.Function1<androidx.compose.ui.layout.RulerScope,kotlin.Unit>? rulers;
     property public abstract int width;
   }
@@ -3191,8 +3314,10 @@ package androidx.compose.ui.layout {
   @androidx.compose.ui.layout.MeasureScopeMarker @kotlin.jvm.JvmDefaultWithCompatibility public interface MeasureScope extends androidx.compose.ui.layout.IntrinsicMeasureScope {
     method public default androidx.compose.ui.layout.MeasureResult layout(int width, int height, optional java.util.Map<androidx.compose.ui.layout.AlignmentLine,java.lang.Integer> alignmentLines, kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.Placeable.PlacementScope,kotlin.Unit> placementBlock);
     method public default androidx.compose.ui.layout.MeasureResult layout(int width, int height, optional java.util.Map<androidx.compose.ui.layout.AlignmentLine,java.lang.Integer> alignmentLines, optional kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.RulerScope,kotlin.Unit>? rulers, kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.Placeable.PlacementScope,kotlin.Unit> placementBlock);
+    method public default androidx.compose.ui.layout.MeasureResult layout(int width, int height, kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.Ruler,java.lang.Boolean> isRulerProvided, kotlin.jvm.functions.Function2<? super androidx.compose.ui.layout.RulerScope,? super androidx.compose.ui.layout.Ruler,kotlin.Unit> rulerProvider, optional java.util.Map<androidx.compose.ui.layout.AlignmentLine,java.lang.Integer> alignmentLines, kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.Placeable.PlacementScope,kotlin.Unit> placementBlock);
     method @BytecodeOnly public static androidx.compose.ui.layout.MeasureResult! layout$default(androidx.compose.ui.layout.MeasureScope!, int, int, java.util.Map!, kotlin.jvm.functions.Function1!, int, Object!);
     method @BytecodeOnly public static androidx.compose.ui.layout.MeasureResult! layout$default(androidx.compose.ui.layout.MeasureScope!, int, int, java.util.Map!, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function1!, int, Object!);
+    method @BytecodeOnly public static androidx.compose.ui.layout.MeasureResult! layout$default(androidx.compose.ui.layout.MeasureScope!, int, int, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function2!, java.util.Map!, kotlin.jvm.functions.Function1!, int, Object!);
   }
 
   @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @kotlin.DslMarker public @interface MeasureScopeMarker {
@@ -3229,7 +3354,7 @@ package androidx.compose.ui.layout {
   }
 
   public final class MultiContentMeasurePolicyKt {
-    method @kotlin.PublishedApi internal static androidx.compose.ui.layout.MeasurePolicy createMeasurePolicy(androidx.compose.ui.layout.MultiContentMeasurePolicy measurePolicy);
+    method @BytecodeOnly @kotlin.PublishedApi internal static androidx.compose.ui.layout.MeasurePolicy createMeasurePolicy(androidx.compose.ui.layout.MultiContentMeasurePolicy);
   }
 
   public final class OnFirstVisibleModifierKt {
@@ -3505,27 +3630,30 @@ package androidx.compose.ui.layout {
   }
 
   public static final class SubcomposeSlotReusePolicy.SlotIdsSet implements java.util.Collection<java.lang.Object?> kotlin.jvm.internal.markers.KMappedMarker {
-    method @BytecodeOnly public boolean addAll(java.util.Collection<? extends java.lang.Object!>!);
+    method @InaccessibleFromKotlin public boolean add(Object! p);
+    method @InaccessibleFromKotlin public boolean addAll(java.util.Collection<? extends java.lang.Object?>! p);
     method public void clear();
-    method public boolean contains(Object? element);
+    method @InaccessibleFromKotlin public boolean contains(Object? element);
+    method @InaccessibleFromKotlin public boolean contains(Object? element);
+    method @KotlinOnly public operator boolean contains(Object? element);
     method public boolean containsAll(java.util.Collection<? extends java.lang.Object?> elements);
     method public inline void fastForEach(kotlin.jvm.functions.Function1<java.lang.Object?,kotlin.Unit> block);
     method public void forEach(kotlin.jvm.functions.Function1<java.lang.Object?,kotlin.Unit> block);
-    method @InaccessibleFromKotlin @kotlin.PublishedApi internal androidx.collection.MutableOrderedScatterSet<java.lang.Object?> getSet();
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.collection.MutableOrderedScatterSet<java.lang.Object?> getSet();
     method @InaccessibleFromKotlin public int getSize();
     method public boolean isEmpty();
     method public java.util.Iterator<java.lang.Object?> iterator();
-    method public boolean remove(Object? slotId);
+    method @InaccessibleFromKotlin public boolean remove(Object? slotId);
+    method @KotlinOnly public boolean remove(Object? slotId);
     method public boolean removeAll(java.util.Collection<? extends java.lang.Object?> slotIds);
     method public boolean removeAll(kotlin.jvm.functions.Function1<java.lang.Object?,java.lang.Boolean> predicate);
     method @BytecodeOnly public boolean removeIf(java.util.function.Predicate<? super java.lang.Object!>!);
     method public boolean retainAll(java.util.Collection<? extends java.lang.Object?> slotIds);
     method public boolean retainAll(kotlin.jvm.functions.Function1<java.lang.Object?,java.lang.Boolean> predicate);
-    method @BytecodeOnly public int size();
-    method @BytecodeOnly public Object![]! toArray();
-    method @BytecodeOnly public <T> T[]! toArray(T[]!);
+    method @InaccessibleFromKotlin public int size();
+    method @InaccessibleFromKotlin public Object![]! toArray();
+    method @InaccessibleFromKotlin public <T> T[]! toArray(T[]! p);
     method public void trimToSize(int maxSlotsToRetainForReuse);
-    property @kotlin.PublishedApi internal androidx.collection.MutableOrderedScatterSet<java.lang.Object?> set;
     property public int size;
   }
 
@@ -3601,7 +3729,185 @@ package androidx.compose.ui.layout {
   }
 
   public final class WindowInsetsRulersKt {
+    method public static void disable(androidx.compose.ui.layout.WindowInsetsRulers.Companion);
     method public static java.util.List<androidx.compose.ui.layout.RectRulers> getDisplayCutoutBounds(androidx.compose.ui.layout.Placeable.PlacementScope);
+  }
+
+}
+
+package androidx.compose.ui.lighting {
+
+  @androidx.compose.runtime.Stable public final class DirectionalLight extends androidx.compose.ui.lighting.Light {
+    ctor @KotlinOnly public DirectionalLight(androidx.compose.ui.graphics.Color color, float directionX, float directionY, float directionZ, @FloatRange(from=0.0) float intensity);
+    ctor @BytecodeOnly public DirectionalLight(long, float, float, float, @FloatRange(from=0.0) float, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getColor-0d7_KjU();
+    method @InaccessibleFromKotlin public float getDirectionX();
+    method @InaccessibleFromKotlin public float getDirectionY();
+    method @InaccessibleFromKotlin public float getDirectionZ();
+    method @InaccessibleFromKotlin public float getIntensity();
+    property public androidx.compose.ui.graphics.Color color;
+    property public float directionX;
+    property public float directionY;
+    property public float directionZ;
+    property public float intensity;
+    field public static final androidx.compose.ui.lighting.DirectionalLight.Companion Companion;
+  }
+
+  public static final class DirectionalLight.Companion {
+    method @KotlinOnly public androidx.compose.ui.lighting.DirectionalLight fromAngles(androidx.compose.ui.graphics.Color color, float planeAngleDegrees, float elevationDegrees, @FloatRange(from=0.0) float intensity);
+    method @BytecodeOnly public androidx.compose.ui.lighting.DirectionalLight fromAngles-Iv8Zu3U(long, float, float, @FloatRange(from=0.0) float);
+  }
+
+  public final class IlluminationModifierKt {
+    method @KotlinOnly public static androidx.compose.ui.Modifier illuminate(androidx.compose.ui.Modifier, optional androidx.compose.ui.graphics.BlendMode blendMode, kotlin.jvm.functions.Function1<androidx.compose.ui.lighting.IlluminationScope,kotlin.Unit> block);
+    method @KotlinOnly public static androidx.compose.ui.Modifier illuminate(androidx.compose.ui.Modifier, java.util.List<androidx.compose.ui.lighting.Light> lights, androidx.compose.ui.lighting.SurfaceMaterial surfaceMaterial, androidx.compose.ui.lighting.SurfaceGeometrySpec surfaceGeometrySpec, optional androidx.compose.ui.graphics.BlendMode blendMode);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier illuminate-TPEHhCM(androidx.compose.ui.Modifier, int, kotlin.jvm.functions.Function1<? super androidx.compose.ui.lighting.IlluminationScope!,kotlin.Unit!>);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! illuminate-TPEHhCM$default(androidx.compose.ui.Modifier!, int, kotlin.jvm.functions.Function1!, int, Object!);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier illuminate-UXdrQoc(androidx.compose.ui.Modifier, java.util.List<? extends androidx.compose.ui.lighting.Light!>, androidx.compose.ui.lighting.SurfaceMaterial, androidx.compose.ui.lighting.SurfaceGeometrySpec, int);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! illuminate-UXdrQoc$default(androidx.compose.ui.Modifier!, java.util.List!, androidx.compose.ui.lighting.SurfaceMaterial!, androidx.compose.ui.lighting.SurfaceGeometrySpec!, int, int, Object!);
+  }
+
+  public final class IlluminationScope {
+    method @InaccessibleFromKotlin public java.util.List<androidx.compose.ui.lighting.Light> getLights();
+    method @InaccessibleFromKotlin public androidx.compose.ui.lighting.SurfaceGeometrySpec getSurfaceGeometrySpec();
+    method @InaccessibleFromKotlin public androidx.compose.ui.lighting.SurfaceMaterial getSurfaceMaterial();
+    method @InaccessibleFromKotlin public void setLights(java.util.List<? extends androidx.compose.ui.lighting.Light>);
+    method @InaccessibleFromKotlin public void setSurfaceGeometrySpec(androidx.compose.ui.lighting.SurfaceGeometrySpec);
+    method @InaccessibleFromKotlin public void setSurfaceMaterial(androidx.compose.ui.lighting.SurfaceMaterial);
+    property public java.util.List<androidx.compose.ui.lighting.Light> lights;
+    property public androidx.compose.ui.lighting.SurfaceGeometrySpec surfaceGeometrySpec;
+    property public androidx.compose.ui.lighting.SurfaceMaterial surfaceMaterial;
+    field public static final androidx.compose.ui.lighting.IlluminationScope.Companion Companion;
+  }
+
+  public static final class IlluminationScope.Companion {
+    method @InaccessibleFromKotlin public int getMaxLightsAllowed();
+    method public boolean isSupported();
+    property public int MaxLightsAllowed;
+  }
+
+  @androidx.compose.runtime.Stable public abstract class Light {
+    method @BytecodeOnly public abstract long getColor-0d7_KjU();
+    method @InaccessibleFromKotlin public abstract float getIntensity();
+    method @InaccessibleFromKotlin public androidx.compose.ui.lighting.LightPosition getPosition();
+    property public abstract androidx.compose.ui.graphics.Color color;
+    property public abstract float intensity;
+    property public androidx.compose.ui.lighting.LightPosition position;
+  }
+
+  public final class LightAnchorModifierKt {
+    method public static androidx.compose.ui.Modifier lightAnchor(androidx.compose.ui.Modifier, androidx.compose.ui.lighting.LightAnchorState state);
+  }
+
+  @androidx.compose.runtime.Stable public final class LightAnchorState {
+    ctor @androidx.compose.runtime.annotation.RememberInComposition public LightAnchorState();
+  }
+
+  public abstract class LightPosition {
+    method @BytecodeOnly public abstract long getOffset-RKDOV3M();
+    property public abstract androidx.compose.ui.unit.DpOffset offset;
+  }
+
+  public static final class LightPosition.Anchored extends androidx.compose.ui.lighting.LightPosition {
+    ctor @KotlinOnly public LightPosition.Anchored(androidx.compose.ui.lighting.LightAnchorState state, optional androidx.compose.ui.unit.DpOffset offset);
+    ctor @BytecodeOnly public LightPosition.Anchored(androidx.compose.ui.lighting.LightAnchorState!, long, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public LightPosition.Anchored(androidx.compose.ui.lighting.LightAnchorState!, long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getOffset-RKDOV3M();
+    method @InaccessibleFromKotlin public androidx.compose.ui.lighting.LightAnchorState getState();
+    property public androidx.compose.ui.unit.DpOffset offset;
+    property public androidx.compose.ui.lighting.LightAnchorState state;
+  }
+
+  public static final class LightPosition.Global extends androidx.compose.ui.lighting.LightPosition {
+    ctor @KotlinOnly public LightPosition.Global(androidx.compose.ui.unit.DpOffset offset);
+    ctor @BytecodeOnly public LightPosition.Global(long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getOffset-RKDOV3M();
+    property public androidx.compose.ui.unit.DpOffset offset;
+  }
+
+  public static final class LightPosition.Local extends androidx.compose.ui.lighting.LightPosition {
+    ctor @KotlinOnly public LightPosition.Local(androidx.compose.ui.unit.DpOffset offset);
+    ctor @BytecodeOnly public LightPosition.Local(long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getOffset-RKDOV3M();
+    property public androidx.compose.ui.unit.DpOffset offset;
+  }
+
+  @androidx.compose.runtime.Stable public final class PointLight extends androidx.compose.ui.lighting.Light {
+    ctor @KotlinOnly public PointLight(androidx.compose.ui.graphics.Color color, androidx.compose.ui.lighting.LightPosition position, androidx.compose.ui.unit.Dp elevation, androidx.compose.ui.unit.Dp falloffRadius, @FloatRange(from=0.0) float intensity);
+    ctor @BytecodeOnly public PointLight(long, androidx.compose.ui.lighting.LightPosition!, float, float, @FloatRange(from=0.0) float, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getColor-0d7_KjU();
+    method @BytecodeOnly public float getElevation-D9Ej5fM();
+    method @BytecodeOnly public float getFalloffRadius-D9Ej5fM();
+    method @InaccessibleFromKotlin public float getIntensity();
+    property public androidx.compose.ui.graphics.Color color;
+    property public androidx.compose.ui.unit.Dp elevation;
+    property public androidx.compose.ui.unit.Dp falloffRadius;
+    property public float intensity;
+    property public androidx.compose.ui.lighting.LightPosition position;
+  }
+
+  @androidx.compose.runtime.Stable public final class SpotLight extends androidx.compose.ui.lighting.Light {
+    ctor @KotlinOnly public SpotLight(androidx.compose.ui.graphics.Color color, androidx.compose.ui.lighting.LightPosition position, androidx.compose.ui.unit.DpOffset targetOffset, androidx.compose.ui.unit.Dp elevation, androidx.compose.ui.unit.Dp falloffRadius, @FloatRange(from=0.0, to=90.0) float coneAngleDegrees, @FloatRange(from=0.0) float intensity, optional @FloatRange(from=0.0, to=1.0) float penumbra);
+    ctor @BytecodeOnly public SpotLight(long, androidx.compose.ui.lighting.LightPosition!, long, float, float, float, float, float, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public SpotLight(long, androidx.compose.ui.lighting.LightPosition!, long, float, float, @FloatRange(from=0.0, to=90.0) float, @FloatRange(from=0.0) float, @FloatRange(from=0.0, to=1.0) float, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public long getColor-0d7_KjU();
+    method @InaccessibleFromKotlin public float getConeAngleDegrees();
+    method @BytecodeOnly public float getElevation-D9Ej5fM();
+    method @BytecodeOnly public float getFalloffRadius-D9Ej5fM();
+    method @InaccessibleFromKotlin public float getIntensity();
+    method @InaccessibleFromKotlin public float getPenumbra();
+    method @BytecodeOnly public long getTargetOffset-RKDOV3M();
+    property public androidx.compose.ui.graphics.Color color;
+    property public float coneAngleDegrees;
+    property public androidx.compose.ui.unit.Dp elevation;
+    property public androidx.compose.ui.unit.Dp falloffRadius;
+    property public float intensity;
+    property public float penumbra;
+    property public androidx.compose.ui.lighting.LightPosition position;
+    property public androidx.compose.ui.unit.DpOffset targetOffset;
+    field public static final androidx.compose.ui.lighting.SpotLight.Companion Companion;
+  }
+
+  public static final class SpotLight.Companion {
+    method @KotlinOnly public androidx.compose.ui.lighting.SpotLight fromAngles(androidx.compose.ui.graphics.Color color, androidx.compose.ui.lighting.LightPosition position, float planeAngleDegrees, @FloatRange(from=0.0, to=90.0, fromInclusive=false) float elevationDegrees, androidx.compose.ui.unit.Dp elevation, androidx.compose.ui.unit.Dp falloffRadius, @FloatRange(from=0.0, to=90.0) float coneAngleDegrees, @FloatRange(from=0.0) float intensity, optional @FloatRange(from=0.0, to=1.0) float penumbra);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SpotLight fromAngles-M1kw3R4(long, androidx.compose.ui.lighting.LightPosition, float, @FloatRange(from=0.0, to=90.0, fromInclusive=false) float, float, float, @FloatRange(from=0.0, to=90.0) float, @FloatRange(from=0.0) float, @FloatRange(from=0.0, to=1.0) float);
+    method @BytecodeOnly public static androidx.compose.ui.lighting.SpotLight! fromAngles-M1kw3R4$default(androidx.compose.ui.lighting.SpotLight.Companion!, long, androidx.compose.ui.lighting.LightPosition!, float, float, float, float, float, float, float, int, Object!);
+  }
+
+  @androidx.compose.runtime.Immutable public abstract sealed nonexhaustive class SurfaceGeometrySpec {
+    field public static final androidx.compose.ui.lighting.SurfaceGeometrySpec.Companion Companion;
+  }
+
+  public static final class SurfaceGeometrySpec.Companion {
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec concave(androidx.compose.ui.graphics.Shape shape, androidx.compose.ui.unit.Dp thickness, androidx.compose.ui.unit.Dp bevelWidth);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec concave-VpY3zN4(androidx.compose.ui.graphics.Shape, float, float);
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec convex(androidx.compose.ui.graphics.Shape shape, androidx.compose.ui.unit.Dp thickness, androidx.compose.ui.unit.Dp bevelWidth);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec convex-VpY3zN4(androidx.compose.ui.graphics.Shape, float, float);
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec flat(androidx.compose.ui.graphics.Shape shape, androidx.compose.ui.unit.Dp thickness);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceGeometrySpec flat-3ABfNKs(androidx.compose.ui.graphics.Shape, float);
+  }
+
+  @androidx.compose.runtime.Immutable public final class SurfaceMaterial {
+    ctor @BytecodeOnly public SurfaceMaterial();
+    ctor @BytecodeOnly public SurfaceMaterial(long, long, float, float, float, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceMaterial diffuse(androidx.compose.ui.graphics.Color color);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceMaterial diffuse-8_81llA(long);
+    method public androidx.compose.ui.lighting.SurfaceMaterial fresnel(@FloatRange(from=0.0, to=1.0) float reflectivity, optional @FloatRange(from=0.0, to=1.0) float intensity);
+    method @BytecodeOnly public static androidx.compose.ui.lighting.SurfaceMaterial! fresnel$default(androidx.compose.ui.lighting.SurfaceMaterial!, float, float, int, Object!);
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceMaterial specular(androidx.compose.ui.graphics.Color color, @FloatRange(from=0.0, fromInclusive=false) float shininess);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceMaterial specular-DxMtmZc(long, @FloatRange(from=0.0, fromInclusive=false) float);
+    field public static final androidx.compose.ui.lighting.SurfaceMaterial.Companion Companion;
+  }
+
+  public static final class SurfaceMaterial.Companion {
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceMaterial diffuse(androidx.compose.ui.graphics.Color color);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceMaterial diffuse-8_81llA(long);
+    method public androidx.compose.ui.lighting.SurfaceMaterial fresnel(@FloatRange(from=0.0, to=1.0) float reflectivity, optional @FloatRange(from=0.0, to=1.0) float intensity);
+    method @BytecodeOnly public static androidx.compose.ui.lighting.SurfaceMaterial! fresnel$default(androidx.compose.ui.lighting.SurfaceMaterial.Companion!, float, float, int, Object!);
+    method @InaccessibleFromKotlin public androidx.compose.ui.lighting.SurfaceMaterial getNone();
+    method @KotlinOnly public androidx.compose.ui.lighting.SurfaceMaterial specular(androidx.compose.ui.graphics.Color color, @FloatRange(from=0.0, fromInclusive=false) float shininess);
+    method @BytecodeOnly public androidx.compose.ui.lighting.SurfaceMaterial specular-DxMtmZc(long, @FloatRange(from=0.0, fromInclusive=false) float);
+    property public androidx.compose.ui.lighting.SurfaceMaterial None;
   }
 
 }
@@ -3668,7 +3974,7 @@ package androidx.compose.ui.modifier {
 
 package androidx.compose.ui.node {
 
-  @kotlin.PublishedApi internal interface ComposeUiNode {
+  @BytecodeOnly @kotlin.PublishedApi internal interface ComposeUiNode {
     method @InaccessibleFromKotlin public int getCompositeKeyHash();
     method @InaccessibleFromKotlin public androidx.compose.runtime.CompositionLocalMap getCompositionLocalMap();
     method @InaccessibleFromKotlin public androidx.compose.ui.unit.Density getDensity();
@@ -3693,7 +3999,7 @@ package androidx.compose.ui.node {
     field public static final androidx.compose.ui.node.ComposeUiNode.Companion Companion;
   }
 
-  public static final class ComposeUiNode.Companion {
+  @BytecodeOnly @kotlin.PublishedApi internal static final class ComposeUiNode.Companion {
     method @InaccessibleFromKotlin public kotlin.jvm.functions.Function1<androidx.compose.ui.node.ComposeUiNode,kotlin.Unit> getApplyOnDeactivatedNodeAssertion();
     method @InaccessibleFromKotlin public kotlin.jvm.functions.Function0<androidx.compose.ui.node.ComposeUiNode> getConstructor();
     method @InaccessibleFromKotlin public kotlin.jvm.functions.Function2<androidx.compose.ui.node.ComposeUiNode,java.lang.Integer,kotlin.Unit> getSetCompositeKeyHash();
@@ -3725,8 +4031,8 @@ package androidx.compose.ui.node {
 
   public interface DelegatableNode {
     method @InaccessibleFromKotlin public androidx.compose.ui.Modifier.Node getNode();
-    method public default void onDensityChange();
-    method public default void onLayoutDirectionChange();
+    method @EmptySuper public default void onDensityChange();
+    method @EmptySuper public default void onLayoutDirectionChange();
     property public abstract androidx.compose.ui.Modifier.Node node;
   }
 
@@ -3796,7 +4102,7 @@ package androidx.compose.ui.node {
 
   public interface DrawModifierNode extends androidx.compose.ui.node.DelegatableNode {
     method public void draw(androidx.compose.ui.graphics.drawscope.ContentDrawScope);
-    method public default void onMeasureResultChanged();
+    method @EmptySuper public default void onMeasureResultChanged();
   }
 
   public final class DrawModifierNodeKt {
@@ -3808,7 +4114,7 @@ package androidx.compose.ui.node {
     method public void onGloballyPositioned(androidx.compose.ui.layout.LayoutCoordinates coordinates);
   }
 
-  @SuppressCompatibility @kotlin.RequiresOptIn(message="This API is internal to library.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.PROPERTY_SETTER}) public @interface InternalCoreApi {
+  @Deprecated @SuppressCompatibility @kotlin.RequiresOptIn(message="This API is internal to library.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.PROPERTY_SETTER}) public @interface InternalCoreApi {
   }
 
   @SuppressCompatibility @androidx.compose.ui.InternalComposeUiApi public sealed nonexhaustive interface InteroperableComposeUiNode {
@@ -3816,9 +4122,9 @@ package androidx.compose.ui.node {
   }
 
   public interface LayoutAwareModifierNode extends androidx.compose.ui.node.MeasuredSizeAwareModifierNode androidx.compose.ui.node.DelegatableNode {
-    method public default void onPlaced(androidx.compose.ui.layout.LayoutCoordinates coordinates);
-    method @KotlinOnly public default void onRemeasured(androidx.compose.ui.unit.IntSize size);
-    method @BytecodeOnly public default void onRemeasured-ozmzZPI(long);
+    method @EmptySuper public default void onPlaced(androidx.compose.ui.layout.LayoutCoordinates coordinates);
+    method @KotlinOnly @EmptySuper public default void onRemeasured(androidx.compose.ui.unit.IntSize size);
+    method @BytecodeOnly @EmptySuper public default void onRemeasured-ozmzZPI(long);
   }
 
   public interface LayoutModifierNode extends androidx.compose.ui.node.DelegatableNode {
@@ -3834,6 +4140,7 @@ package androidx.compose.ui.node {
     method public static void invalidateLayer(androidx.compose.ui.node.LayoutModifierNode);
     method public static void invalidateMeasurement(androidx.compose.ui.node.LayoutModifierNode);
     method public static void invalidatePlacement(androidx.compose.ui.node.LayoutModifierNode);
+    method public static void invalidateRulers(androidx.compose.ui.node.LayoutModifierNode);
     method public static void remeasureSync(androidx.compose.ui.node.LayoutModifierNode);
     method public static void updateLayerBlock(androidx.compose.ui.node.LayoutModifierNode, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.GraphicsLayerScope,kotlin.Unit>? layerBlock);
   }
@@ -3856,6 +4163,11 @@ package androidx.compose.ui.node {
     property public final kotlin.sequences.Sequence<androidx.compose.ui.platform.ValueElement> inspectableElements;
     property public final String? nameFallback;
     property public final Object? valueOverride;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public interface ObservationTarget {
+    method @InaccessibleFromKotlin public boolean isObservationValid();
+    property public abstract boolean isObservationValid;
   }
 
   public interface ObserverModifierNode extends androidx.compose.ui.node.DelegatableNode {
@@ -3898,11 +4210,13 @@ package androidx.compose.ui.node {
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsOwner getSemanticsOwner();
     method @InaccessibleFromKotlin @Deprecated public androidx.compose.ui.text.input.TextInputService getTextInputService();
     method public default void measureAndLayoutForTest();
-    method @SuppressCompatibility @androidx.compose.ui.ExperimentalIndirectPointerApi public default boolean sendIndirectPointerEvent(androidx.compose.ui.input.indirect.IndirectPointerEvent indirectPointerEvent);
+    method public default void runAndClearPendingCallbacks();
+    method public default boolean sendIndirectPointerEvent(androidx.compose.ui.input.indirect.IndirectPointerEvent indirectPointerEvent);
     method @KotlinOnly public boolean sendKeyEvent(androidx.compose.ui.input.key.KeyEvent keyEvent);
     method @BytecodeOnly public boolean sendKeyEvent-ZmokQxo(android.view.KeyEvent);
     method public default void setAccessibilityEventBatchIntervalMillis(long intervalMillis);
     method public default void setUncaughtExceptionHandler(androidx.compose.ui.node.RootForTest.UncaughtExceptionHandler? handler);
+    method public default void updateSemanticsForTest();
     property public abstract androidx.compose.ui.unit.Density density;
     property public abstract androidx.compose.ui.semantics.SemanticsOwner semanticsOwner;
     property @Deprecated public abstract androidx.compose.ui.text.input.TextInputService textInputService;
@@ -4024,9 +4338,20 @@ package androidx.compose.ui.platform {
     method @BytecodeOnly public static long calculateRecommendedTimeoutMillis$default(androidx.compose.ui.platform.AccessibilityManager!, long, boolean, boolean, boolean, int, Object!);
   }
 
+  @VisibleForTesting public interface AndroidClipboard extends androidx.compose.ui.platform.Clipboard {
+    method @InaccessibleFromKotlin public android.content.ClipboardManager getClipboardManager();
+    property public abstract android.content.ClipboardManager clipboardManager;
+    property @Deprecated public default android.content.ClipboardManager nativeClipboard;
+  }
+
   public final class AndroidClipboardManager_androidKt {
     method public static androidx.compose.ui.platform.ClipEntry toClipEntry(android.content.ClipData);
     method public static androidx.compose.ui.platform.ClipMetadata toClipMetadata(android.content.ClipDescription);
+  }
+
+  public final class AndroidClipboard_androidKt {
+    method @InaccessibleFromKotlin public static android.content.ClipboardManager getNativeClipboardManager(androidx.compose.ui.platform.Clipboard);
+    property public static android.content.ClipboardManager androidx.compose.ui.platform.Clipboard.nativeClipboardManager;
   }
 
   @SuppressCompatibility public final class AndroidComposeViewAccessibilityDelegateCompat_androidKt {
@@ -4042,12 +4367,14 @@ package androidx.compose.ui.platform {
     method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<android.content.res.Resources> getLocalResources();
     method @InaccessibleFromKotlin @Deprecated public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.savedstate.SavedStateRegistryOwner> getLocalSavedStateRegistryOwner();
     method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<android.view.View> getLocalView();
+    method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<android.view.Window?> getLocalWindow();
     property public static androidx.compose.runtime.ProvidableCompositionLocal<android.content.res.Configuration> LocalConfiguration;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<android.content.Context> LocalContext;
     property @Deprecated public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.lifecycle.LifecycleOwner> LocalLifecycleOwner;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<android.content.res.Resources> LocalResources;
     property @Deprecated public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.savedstate.SavedStateRegistryOwner> LocalSavedStateRegistryOwner;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<android.view.View> LocalView;
+    property public static androidx.compose.runtime.ProvidableCompositionLocal<android.view.Window?> LocalWindow;
   }
 
   public final class AndroidUiDispatcher extends kotlinx.coroutines.CoroutineDispatcher {
@@ -4062,6 +4389,8 @@ package androidx.compose.ui.platform {
   public static final class AndroidUiDispatcher.Companion {
     method @InaccessibleFromKotlin public kotlin.coroutines.CoroutineContext getCurrentThread();
     method @InaccessibleFromKotlin public kotlin.coroutines.CoroutineContext getMain();
+    method public void removeTracer();
+    method public void setTracer(androidx.compose.ui.platform.UiDispatcherTracer tracer);
     property public kotlin.coroutines.CoroutineContext CurrentThread;
     property public kotlin.coroutines.CoroutineContext Main;
   }
@@ -4098,6 +4427,11 @@ package androidx.compose.ui.platform {
     property public float touchSlop;
   }
 
+  public final class AndroidWindowInfo_androidKt {
+    method @InaccessibleFromKotlin public static boolean isCrossWindowBlurEnabled(androidx.compose.ui.platform.WindowInfo);
+    property public static boolean androidx.compose.ui.platform.WindowInfo.isCrossWindowBlurEnabled;
+  }
+
   @kotlin.jvm.JvmInline public final value class AutoClearFocusBehavior {
     method @BytecodeOnly public static androidx.compose.ui.platform.AutoClearFocusBehavior! box-impl(int);
     method @BytecodeOnly public int unbox-impl();
@@ -4117,21 +4451,37 @@ package androidx.compose.ui.platform {
     ctor public ClipEntry(android.content.ClipData clipData);
     method @InaccessibleFromKotlin public android.content.ClipData getClipData();
     method @InaccessibleFromKotlin public androidx.compose.ui.platform.ClipMetadata getClipMetadata();
+    method public suspend Object? readHtml(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readPlainText(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readText(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readUrl(kotlin.coroutines.Continuation<? super java.lang.String?>);
     property public android.content.ClipData clipData;
     property public androidx.compose.ui.platform.ClipMetadata clipMetadata;
+    field public static final androidx.compose.ui.platform.ClipEntry.Companion Companion;
+  }
+
+  public static final class ClipEntry.Companion {
+    method public androidx.compose.ui.platform.ClipEntry withText(String plainText, optional String? html);
+    method @BytecodeOnly public static androidx.compose.ui.platform.ClipEntry! withText$default(androidx.compose.ui.platform.ClipEntry.Companion!, String!, String!, int, Object!);
+    method public androidx.compose.ui.platform.ClipEntry withUrl(String url, optional String plainText, optional String? html);
+    method @BytecodeOnly public static androidx.compose.ui.platform.ClipEntry! withUrl$default(androidx.compose.ui.platform.ClipEntry.Companion!, String!, String!, String!, int, Object!);
   }
 
   public final class ClipMetadata {
     ctor public ClipMetadata(android.content.ClipDescription clipDescription);
     method @InaccessibleFromKotlin public android.content.ClipDescription getClipDescription();
+    method public boolean hasHtml();
+    method public boolean hasPlainText();
+    method public boolean hasText();
+    method public boolean hasUrl();
     property public android.content.ClipDescription clipDescription;
   }
 
   public interface Clipboard {
     method public suspend Object? getClipEntry(kotlin.coroutines.Continuation<? super androidx.compose.ui.platform.ClipEntry?>);
-    method @InaccessibleFromKotlin public android.content.ClipboardManager getNativeClipboard();
+    method @InaccessibleFromKotlin @Deprecated public default android.content.ClipboardManager getNativeClipboard();
     method public suspend Object? setClipEntry(androidx.compose.ui.platform.ClipEntry? clipEntry, kotlin.coroutines.Continuation<? super kotlin.Unit>);
-    property public abstract android.content.ClipboardManager nativeClipboard;
+    property @Deprecated public default android.content.ClipboardManager nativeClipboard;
   }
 
   @SuppressCompatibility public final class ClipboardExtensions_androidKt {
@@ -4146,6 +4496,53 @@ package androidx.compose.ui.platform {
     method @Deprecated public default void setClip(androidx.compose.ui.platform.ClipEntry? clipEntry);
     method @Deprecated public void setText(androidx.compose.ui.text.AnnotatedString annotatedString);
     property @Deprecated public default android.content.ClipboardManager nativeClipboard;
+  }
+
+  @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public interface ComposeUiHost {
+    method public void addAndroidView(android.view.View view, int semanticsId, kotlin.jvm.functions.Function0<kotlin.Unit> invalidateMeasurement);
+    method public void clearHostFocus();
+    method public void drawAndroidView(android.view.View view, androidx.compose.ui.graphics.Canvas canvas);
+    method @InaccessibleFromKotlin public androidx.compose.ui.unit.Density getDensity();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.GraphicsContext getGraphicsContext();
+    method @InaccessibleFromKotlin public androidx.compose.ui.unit.LayoutDirection getLayoutDirection();
+    method @InaccessibleFromKotlin public android.view.View getView();
+    method @InaccessibleFromKotlin public android.view.Window? getWindow();
+    method public void invalidateDraw();
+    method public void invalidateMeasurement();
+    method @KotlinOnly public androidx.compose.ui.geometry.Offset localToScreen(androidx.compose.ui.geometry.Offset relativeToLocal);
+    method @BytecodeOnly public long localToScreen-MK-Hz9U(long);
+    method public <T extends androidx.compose.ui.node.ObservationTarget> void observeReads(T target, kotlin.jvm.functions.Function1<? super T,kotlin.Unit> onChanged, kotlin.jvm.functions.Function0<kotlin.Unit> block);
+    method public void onAutofillRequested(androidx.compose.ui.layout.LayoutInfo node);
+    method public void onChangesApplied();
+    method public void onFocusChanged(androidx.compose.ui.layout.LayoutInfo? previous, androidx.compose.ui.layout.LayoutInfo? current);
+    method public void onLayoutChanged(androidx.compose.ui.layout.LayoutInfo node);
+    method public void onNodeAttached(androidx.compose.ui.layout.LayoutInfo node);
+    method public void onNodeDeactivated(androidx.compose.ui.layout.LayoutInfo node);
+    method public void onNodeDetached(androidx.compose.ui.layout.LayoutInfo node);
+    method public void onNodeReused(androidx.compose.ui.layout.LayoutInfo node, int previousSemanticsId);
+    method public void onSemanticsChanged(androidx.compose.ui.layout.LayoutInfo node, androidx.compose.ui.semantics.SemanticsPropertyProvider? previousConfig);
+    method public void removeAndroidView(android.view.View view, int semanticsId);
+    method @KotlinOnly public boolean requestHostFocus(androidx.compose.ui.focus.FocusDirection focusDirection, androidx.compose.ui.geometry.Rect? previouslyFocusedRect);
+    method @BytecodeOnly public boolean requestHostFocus-aToIllA(int, androidx.compose.ui.geometry.Rect?);
+    method @KotlinOnly public androidx.compose.ui.geometry.Offset screenToLocal(androidx.compose.ui.geometry.Offset relativeToScreen);
+    method @BytecodeOnly public long screenToLocal-MK-Hz9U(long);
+    method public suspend Object? startInputMethod(androidx.compose.ui.platform.PlatformTextInputMethodRequest request, kotlin.coroutines.Continuation<? extends java.lang.Object?>);
+    method @KotlinOnly public void transformToScreen(androidx.compose.ui.graphics.Matrix matrix);
+    method @BytecodeOnly public void transformToScreen-58bKbWc(float[]);
+    method public void voteFrameRate(@FloatRange(from=0.0, to=360.0) float frameRate);
+    method @KotlinOnly public void voteFrameRateCategory(androidx.compose.ui.FrameRateCategory category);
+    method @BytecodeOnly public void voteFrameRateCategory-ZIQXMlg(float);
+    property public abstract androidx.compose.ui.unit.Density density;
+    property public abstract androidx.compose.ui.graphics.GraphicsContext graphicsContext;
+    property public abstract androidx.compose.ui.unit.LayoutDirection layoutDirection;
+    property public abstract android.view.View view;
+    property public abstract android.view.Window? window;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public final class ComposeUiSharedResources {
+    ctor public ComposeUiSharedResources(android.content.res.Configuration initialConfiguration);
+    method public void clear();
+    method public void onConfigurationChanged(android.content.res.Configuration newConfiguration);
   }
 
   public final class ComposeView extends androidx.compose.ui.platform.AbstractComposeView {
@@ -4165,14 +4562,14 @@ package androidx.compose.ui.platform {
   }
 
   public final class ComposeViewContext {
-    ctor public ComposeViewContext(android.view.View view, optional androidx.compose.runtime.CompositionContext compositionContext, optional androidx.lifecycle.LifecycleOwner lifecycleOwner, optional androidx.savedstate.SavedStateRegistryOwner savedStateRegistryOwner, optional androidx.lifecycle.ViewModelStoreOwner? viewModelStoreOwner);
+    ctor public ComposeViewContext(android.view.View view, optional androidx.compose.runtime.CompositionContext? compositionContext, optional androidx.lifecycle.LifecycleOwner? lifecycleOwner, optional androidx.savedstate.SavedStateRegistryOwner? savedStateRegistryOwner, optional androidx.lifecycle.ViewModelStoreOwner? viewModelStoreOwner);
     ctor @BytecodeOnly public ComposeViewContext(android.view.View!, androidx.compose.runtime.CompositionContext!, androidx.lifecycle.LifecycleOwner!, androidx.savedstate.SavedStateRegistryOwner!, androidx.lifecycle.ViewModelStoreOwner!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    method public androidx.compose.ui.platform.ComposeViewContext copy(optional android.view.View view, optional androidx.compose.runtime.CompositionContext compositionContext, optional androidx.lifecycle.LifecycleOwner lifecycleOwner, optional androidx.savedstate.SavedStateRegistryOwner savedStateRegistryOwner, optional androidx.lifecycle.ViewModelStoreOwner? viewModelStoreOwner);
+    method public androidx.compose.ui.platform.ComposeViewContext copy(optional android.view.View view, optional androidx.compose.runtime.CompositionContext? compositionContext, optional androidx.lifecycle.LifecycleOwner? lifecycleOwner, optional androidx.savedstate.SavedStateRegistryOwner? savedStateRegistryOwner, optional androidx.lifecycle.ViewModelStoreOwner? viewModelStoreOwner);
     method @BytecodeOnly public static androidx.compose.ui.platform.ComposeViewContext! copy$default(androidx.compose.ui.platform.ComposeViewContext!, android.view.View!, androidx.compose.runtime.CompositionContext!, androidx.lifecycle.LifecycleOwner!, androidx.savedstate.SavedStateRegistryOwner!, androidx.lifecycle.ViewModelStoreOwner!, int, Object!);
   }
 
   public final class ComposeView_androidKt {
-    method public static void disableWindowInsetsRulers(androidx.compose.ui.platform.ComposeView.Companion);
+    method @Deprecated public static void disableWindowInsetsRulers(androidx.compose.ui.platform.ComposeView.Companion);
     method public static androidx.compose.ui.platform.ComposeViewContext? findViewTreeComposeViewContext(android.view.View);
   }
 
@@ -4195,6 +4592,8 @@ package androidx.compose.ui.platform {
     method @InaccessibleFromKotlin public static androidx.compose.runtime.CompositionLocal<androidx.compose.ui.text.intl.LocaleList> getLocalLocaleList();
     method @InaccessibleFromKotlin public static androidx.compose.runtime.CompositionLocal<java.lang.Boolean> getLocalScrollCaptureInProgress();
     method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.SoftwareKeyboardController?> getLocalSoftwareKeyboardController();
+    method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.SoundEffect> getLocalSoundEffect();
+    method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.TaskDispatchers> getLocalTaskDispatchers();
     method @InaccessibleFromKotlin @Deprecated public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.text.input.TextInputService?> getLocalTextInputService();
     method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.TextToolbar> getLocalTextToolbar();
     method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.UriHandler> getLocalUriHandler();
@@ -4218,11 +4617,16 @@ package androidx.compose.ui.platform {
     property public static androidx.compose.runtime.CompositionLocal<androidx.compose.ui.text.intl.LocaleList> LocalLocaleList;
     property public static androidx.compose.runtime.CompositionLocal<java.lang.Boolean> LocalScrollCaptureInProgress;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.SoftwareKeyboardController?> LocalSoftwareKeyboardController;
+    property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.SoundEffect> LocalSoundEffect;
+    property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.TaskDispatchers> LocalTaskDispatchers;
     property @Deprecated public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.text.input.TextInputService?> LocalTextInputService;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.TextToolbar> LocalTextToolbar;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.UriHandler> LocalUriHandler;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.ViewConfiguration> LocalViewConfiguration;
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.platform.WindowInfo> LocalWindowInfo;
+  }
+
+  @SuppressCompatibility @kotlin.RequiresOptIn(message="This API is experimental and intended for Compose hosting integrations. It may change or be removed in future releases.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY, kotlin.annotation.AnnotationTarget.TYPEALIAS}) public @interface ExperimentalComposeUiHostApi {
   }
 
   @kotlin.jvm.JvmDefaultWithCompatibility public interface InfiniteAnimationPolicy extends kotlin.coroutines.CoroutineContext.Element {
@@ -4258,7 +4662,7 @@ package androidx.compose.ui.platform {
     method public static inline kotlin.jvm.functions.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> debugInspectorInfo(kotlin.jvm.functions.Function1<? super androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> definitions);
     method @InaccessibleFromKotlin public static kotlin.jvm.functions.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> getNoInspectorInfo();
     method @Deprecated public static inline androidx.compose.ui.Modifier inspectable(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> inspectorInfo, kotlin.jvm.functions.Function1<? super androidx.compose.ui.Modifier,? extends androidx.compose.ui.Modifier> factory);
-    method @kotlin.PublishedApi internal static androidx.compose.ui.Modifier inspectableWrapper(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> inspectorInfo, androidx.compose.ui.Modifier wrapped);
+    method @BytecodeOnly @kotlin.PublishedApi internal static androidx.compose.ui.Modifier inspectableWrapper(androidx.compose.ui.Modifier, kotlin.jvm.functions.Function1<? super androidx.compose.ui.platform.InspectorInfo!,kotlin.Unit!>, androidx.compose.ui.Modifier);
     method @InaccessibleFromKotlin public static boolean isDebugInspectorInfoEnabled();
     method @InaccessibleFromKotlin public static void setDebugInspectorInfoEnabled(boolean);
     property public static kotlin.jvm.functions.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit> NoInspectorInfo;
@@ -4298,7 +4702,7 @@ package androidx.compose.ui.platform {
     method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.input.nestedscroll.NestedScrollConnection rememberNestedScrollInteropConnection(android.view.View?, androidx.compose.runtime.Composer?, int, int);
   }
 
-  @SuppressCompatibility @androidx.compose.ui.ExperimentalComposeUiApi public fun interface PlatformTextInputInterceptor {
+  public fun interface PlatformTextInputInterceptor {
     method public suspend Object? interceptStartInputMethod(androidx.compose.ui.platform.PlatformTextInputMethodRequest request, androidx.compose.ui.platform.PlatformTextInputSession nextHandler, kotlin.coroutines.Continuation<? extends java.lang.Object?>);
   }
 
@@ -4310,8 +4714,8 @@ package androidx.compose.ui.platform {
   }
 
   public final class PlatformTextInputModifierNodeKt {
-    method @KotlinOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalComposeUiApi public static void InterceptPlatformTextInput(androidx.compose.ui.platform.PlatformTextInputInterceptor interceptor, kotlin.jvm.functions.Function0<kotlin.Unit> content);
-    method @BytecodeOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.ui.ExperimentalComposeUiApi public static void InterceptPlatformTextInput(androidx.compose.ui.platform.PlatformTextInputInterceptor, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static void InterceptPlatformTextInput(androidx.compose.ui.platform.PlatformTextInputInterceptor interceptor, kotlin.jvm.functions.Function0<kotlin.Unit> content);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void InterceptPlatformTextInput(androidx.compose.ui.platform.PlatformTextInputInterceptor, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
     method public static suspend Object? establishTextInputSession(androidx.compose.ui.platform.PlatformTextInputModifierNode, kotlin.jvm.functions.Function2<? super androidx.compose.ui.platform.PlatformTextInputSessionScope,? super kotlin.coroutines.Continuation<? extends java.lang.Object?>,? extends java.lang.Object?> block, kotlin.coroutines.Continuation<? extends java.lang.Object?>);
   }
 
@@ -4324,9 +4728,35 @@ package androidx.compose.ui.platform {
   public interface PlatformTextInputSessionScope extends androidx.compose.ui.platform.PlatformTextInputSession kotlinx.coroutines.CoroutineScope {
   }
 
+  @SuppressCompatibility public final class ScrollCaptureInProgress_androidKt {
+    method @InaccessibleFromKotlin @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean isComposeScrollCaptureInProgress(android.view.View);
+    method @InaccessibleFromKotlin @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static void setComposeScrollCaptureInProgress(android.view.View, boolean);
+    property @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean android.view.View.isComposeScrollCaptureInProgress;
+  }
+
   @androidx.compose.runtime.Stable public interface SoftwareKeyboardController {
     method public void hide();
     method public void show();
+  }
+
+  public interface SoundEffect {
+    method public void playClickSound();
+  }
+
+  public final class SoundEffectOnInteraction_androidKt {
+    method @KotlinOnly @androidx.compose.runtime.Composable public static void SoundEffectOnInteraction(boolean enabled, kotlin.jvm.functions.Function0<kotlin.Unit> content);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SoundEffectOnInteraction(boolean, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+  }
+
+  public final class Synchronization_androidKt {
+    method @BytecodeOnly @kotlin.PublishedApi internal static <R> R synchronized(Object, kotlin.jvm.functions.Function0<? extends R>);
+  }
+
+  @androidx.compose.runtime.Stable public interface TaskDispatchers {
+    method @InaccessibleFromKotlin public kotlinx.coroutines.CoroutineDispatcher getDefault();
+    method @InaccessibleFromKotlin public kotlinx.coroutines.CoroutineDispatcher getIO();
+    property public abstract kotlinx.coroutines.CoroutineDispatcher Default;
+    property public abstract kotlinx.coroutines.CoroutineDispatcher IO;
   }
 
   public final class TestTagKt {
@@ -4346,6 +4776,14 @@ package androidx.compose.ui.platform {
   public enum TextToolbarStatus {
     enum_constant public static final androidx.compose.ui.platform.TextToolbarStatus Hidden;
     enum_constant public static final androidx.compose.ui.platform.TextToolbarStatus Shown;
+  }
+
+  public interface UiDispatcherTracer {
+    method public void beginSection(String name, androidx.collection.LongList flowIds);
+    method public void counter(String name, long value);
+    method public void endSection();
+    method public void instant(String name, androidx.collection.LongList flowIds);
+    method public boolean isEnabled();
   }
 
   public interface UriHandler {
@@ -4468,8 +4906,8 @@ package androidx.compose.ui.platform {
   }
 
   @SuppressCompatibility @androidx.compose.ui.InternalComposeUiApi public final class WindowRecomposerPolicy {
-    method @kotlin.PublishedApi internal boolean compareAndSetFactory(androidx.compose.ui.platform.WindowRecomposerFactory expected, androidx.compose.ui.platform.WindowRecomposerFactory factory);
-    method @kotlin.PublishedApi internal androidx.compose.ui.platform.WindowRecomposerFactory getAndSetFactory(androidx.compose.ui.platform.WindowRecomposerFactory factory);
+    method @BytecodeOnly @kotlin.PublishedApi internal boolean compareAndSetFactory(androidx.compose.ui.platform.WindowRecomposerFactory, androidx.compose.ui.platform.WindowRecomposerFactory);
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.ui.platform.WindowRecomposerFactory getAndSetFactory(androidx.compose.ui.platform.WindowRecomposerFactory);
     method public void setFactory(androidx.compose.ui.platform.WindowRecomposerFactory factory);
     method public inline <R> R withFactory(androidx.compose.ui.platform.WindowRecomposerFactory factory, kotlin.jvm.functions.Function0<? extends R> block);
     field public static final androidx.compose.ui.platform.WindowRecomposerPolicy INSTANCE;
@@ -4484,7 +4922,7 @@ package androidx.compose.ui.platform {
     property public static androidx.compose.runtime.CompositionContext? android.view.View.compositionContext;
   }
 
-  public typealias NativeClipboard = android.content.ClipboardManager;
+  @Deprecated public typealias NativeClipboard = android.content.ClipboardManager;
 
 }
 
@@ -4591,6 +5029,14 @@ package androidx.compose.ui.semantics {
     property public int rowSpan;
   }
 
+  @RequiresApi(34) public final class CredentialRequestData {
+    ctor public CredentialRequestData(android.credentials.GetCredentialRequest request, android.os.OutcomeReceiver<android.credentials.GetCredentialResponse,android.credentials.GetCredentialException> callback);
+    method @InaccessibleFromKotlin public android.os.OutcomeReceiver<android.credentials.GetCredentialResponse,android.credentials.GetCredentialException> getCallback();
+    method @InaccessibleFromKotlin public android.credentials.GetCredentialRequest getRequest();
+    property public android.os.OutcomeReceiver<android.credentials.GetCredentialResponse,android.credentials.GetCredentialException> callback;
+    property public android.credentials.GetCredentialRequest request;
+  }
+
   public final class CustomAccessibilityAction {
     ctor public CustomAccessibilityAction(String label, kotlin.jvm.functions.Function0<java.lang.Boolean> action);
     method @InaccessibleFromKotlin public kotlin.jvm.functions.Function0<java.lang.Boolean> getAction();
@@ -4601,10 +5047,14 @@ package androidx.compose.ui.semantics {
 
   public final class InputTextSuggestionState {
     ctor public InputTextSuggestionState();
-    ctor public InputTextSuggestionState(optional boolean isCommittedByInputMethodEditor);
-    ctor @BytecodeOnly public InputTextSuggestionState(boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public InputTextSuggestionState(boolean);
+    ctor public InputTextSuggestionState(optional boolean isCommittedByInputMethodEditor, optional boolean isTransliterationSuggestionSelected);
+    ctor @BytecodeOnly public InputTextSuggestionState(boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public InputTextSuggestionState(boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     method @InaccessibleFromKotlin public boolean isCommittedByInputMethodEditor();
+    method @InaccessibleFromKotlin public boolean isTransliterationSuggestionSelected();
     property public boolean isCommittedByInputMethodEditor;
+    property public boolean isTransliterationSuggestionSelected;
   }
 
   @androidx.compose.runtime.Immutable @kotlin.jvm.JvmInline public final value class LiveRegionMode {
@@ -4739,11 +5189,14 @@ package androidx.compose.ui.semantics {
     field public static final androidx.compose.ui.semantics.SemanticsActions INSTANCE;
   }
 
-  public final class SemanticsConfiguration implements java.lang.Iterable<java.util.Map.Entry<? extends androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,? extends java.lang.Object?>> kotlin.jvm.internal.markers.KMappedMarker androidx.compose.ui.semantics.SemanticsPropertyReceiver {
+  public final class SemanticsConfiguration implements java.lang.Iterable<java.util.Map.Entry<? extends androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,? extends java.lang.Object?>> kotlin.jvm.internal.markers.KMappedMarker androidx.compose.ui.semantics.SemanticsPropertyProvider androidx.compose.ui.semantics.SemanticsPropertyReceiver {
     ctor public SemanticsConfiguration();
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean anyProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,java.lang.Boolean> predicate);
     method public operator <T> boolean contains(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
     method public androidx.compose.ui.semantics.SemanticsConfiguration copy();
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public void forEachProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,kotlin.Unit> action);
     method public operator <T> T get(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public java.util.Set<androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>> getAccessibilityExtraKeys();
     method public <T> T getOrElse(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, kotlin.jvm.functions.Function0<? extends T> defaultValue);
     method public <T> T? getOrElseNullable(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, kotlin.jvm.functions.Function0<? extends T?> defaultValue);
     method @InaccessibleFromKotlin public boolean isClearingSemantics();
@@ -4752,12 +5205,15 @@ package androidx.compose.ui.semantics {
     method public <T> void set(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, T value);
     method @InaccessibleFromKotlin public void setClearingSemantics(boolean);
     method @InaccessibleFromKotlin public void setMergingSemanticsOfDescendants(boolean);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public java.util.Set<androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>> accessibilityExtraKeys;
     property public boolean isClearingSemantics;
     property public boolean isMergingSemanticsOfDescendants;
   }
 
   public final class SemanticsConfigurationKt {
     method public static <T> T? getOrNull(androidx.compose.ui.semantics.SemanticsConfiguration, androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static <T> T? getOrNull(androidx.compose.ui.semantics.SemanticsPropertyProvider, androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean hasKeysMissingFrom(androidx.compose.ui.semantics.SemanticsPropertyProvider, androidx.compose.ui.semantics.SemanticsPropertyProvider other);
   }
 
   @kotlin.jvm.JvmDefaultWithCompatibility public interface SemanticsModifier extends androidx.compose.ui.Modifier.Element {
@@ -4774,6 +5230,14 @@ package androidx.compose.ui.semantics {
   }
 
   public final class SemanticsNode {
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean anyMergedProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,java.lang.Boolean> predicate);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public void calculateBoundsInParent(androidx.compose.ui.geometry.MutableRect rect);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean calculateShapeBoundsInRoot(androidx.compose.ui.geometry.MutableRect rect);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public void collectAccessibilityChildren(java.util.List<androidx.compose.ui.semantics.SemanticsNode> outChildren);
+    method public float computeEffectiveAlpha();
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public void forEachAccessibilityChild(kotlin.jvm.functions.Function1<? super androidx.compose.ui.semantics.SemanticsNode,kotlin.Unit> block);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public void forEachMergedProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,kotlin.Unit> action);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.layout.LayoutInfo? forEachSemanticsAncestor(kotlin.jvm.functions.Function2<? super androidx.compose.ui.layout.LayoutInfo,? super androidx.compose.ui.semantics.SemanticsPropertyProvider,java.lang.Boolean> block);
     method public int getAlignmentLinePosition(androidx.compose.ui.layout.AlignmentLine alignmentLine);
     method @InaccessibleFromKotlin public androidx.compose.ui.geometry.Rect getBoundsInRoot();
     method @InaccessibleFromKotlin public androidx.compose.ui.geometry.Rect getBoundsInWindow();
@@ -4781,6 +5245,8 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsConfiguration getConfig();
     method @InaccessibleFromKotlin public int getId();
     method @InaccessibleFromKotlin public androidx.compose.ui.layout.LayoutInfo getLayoutInfo();
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.semantics.SemanticsPropertyProvider getMergedConfig();
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public <T> T? getMergedOrNull(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
     method @InaccessibleFromKotlin public boolean getMergingEnabled();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsNode? getParent();
     method @BytecodeOnly public long getPositionInRoot-F1C5BW0();
@@ -4789,14 +5255,19 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public androidx.compose.ui.node.RootForTest? getRoot();
     method @BytecodeOnly public long getSize-YbymL2g();
     method @InaccessibleFromKotlin public androidx.compose.ui.geometry.Rect getTouchBoundsInRoot();
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.semantics.SemanticsPropertyProvider getUnmergedConfig();
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean hasAccessibilityChild();
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean isMergingSemanticsOfDescendants();
     method @InaccessibleFromKotlin public boolean isRoot();
     property public androidx.compose.ui.geometry.Rect boundsInRoot;
     property public androidx.compose.ui.geometry.Rect boundsInWindow;
     property public java.util.List<androidx.compose.ui.semantics.SemanticsNode> children;
     property public androidx.compose.ui.semantics.SemanticsConfiguration config;
     property public int id;
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public boolean isMergingSemanticsOfDescendants;
     property public boolean isRoot;
     property public androidx.compose.ui.layout.LayoutInfo layoutInfo;
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.semantics.SemanticsPropertyProvider mergedConfig;
     property public boolean mergingEnabled;
     property public androidx.compose.ui.semantics.SemanticsNode? parent;
     property public androidx.compose.ui.geometry.Offset positionInRoot;
@@ -4805,22 +5276,38 @@ package androidx.compose.ui.semantics {
     property public androidx.compose.ui.node.RootForTest? root;
     property public androidx.compose.ui.unit.IntSize size;
     property public androidx.compose.ui.geometry.Rect touchBoundsInRoot;
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.semantics.SemanticsPropertyProvider unmergedConfig;
+  }
+
+  @SuppressCompatibility public final class SemanticsNodeKt {
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static androidx.compose.ui.semantics.SemanticsPropertyProvider? getSemanticsConfiguration(androidx.compose.ui.layout.LayoutInfo);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static androidx.compose.ui.semantics.SemanticsPropertyProvider? androidx.compose.ui.layout.LayoutInfo.semanticsConfiguration;
   }
 
   public final class SemanticsOwner {
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public operator androidx.compose.ui.semantics.SemanticsNode? get(int semanticsId);
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.layout.LayoutInfo? getLayoutInfo(int semanticsId);
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsNode getRootSemanticsNode();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsNode getUnmergedRootSemanticsNode();
+    method @KotlinOnly @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.layout.LayoutInfo? hitTest(androidx.compose.ui.geometry.Offset position, kotlin.jvm.functions.Function1<androidx.compose.ui.layout.LayoutInfo,java.lang.Boolean> onHit);
+    method @BytecodeOnly @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public androidx.compose.ui.layout.LayoutInfo? hitTest-3MmeM6k(long, kotlin.jvm.functions.Function1<? super androidx.compose.ui.layout.LayoutInfo!,java.lang.Boolean!>);
     property public androidx.compose.ui.semantics.SemanticsNode rootSemanticsNode;
     property public androidx.compose.ui.semantics.SemanticsNode unmergedRootSemanticsNode;
   }
 
   public final class SemanticsOwnerKt {
+    method @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static void forEachUncoveredSemanticsNode(androidx.compose.ui.semantics.SemanticsOwner, androidx.compose.ui.semantics.UncoveredSemanticsNodeVisitor visitor);
     method @BytecodeOnly @Deprecated public static java.util.List! getAllSemanticsNodes(androidx.compose.ui.semantics.SemanticsOwner!, boolean);
     method public static java.util.List<androidx.compose.ui.semantics.SemanticsNode> getAllSemanticsNodes(androidx.compose.ui.semantics.SemanticsOwner, boolean mergingEnabled, optional boolean skipDeactivatedNodes);
     method @BytecodeOnly public static java.util.List! getAllSemanticsNodes$default(androidx.compose.ui.semantics.SemanticsOwner!, boolean, boolean, int, Object!);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean isHidden(androidx.compose.ui.semantics.SemanticsNode);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean isImportantForAccessibility(androidx.compose.ui.semantics.SemanticsNode);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean androidx.compose.ui.semantics.SemanticsNode.isHidden;
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean androidx.compose.ui.semantics.SemanticsNode.isImportantForAccessibility;
   }
 
   public final class SemanticsProperties {
+    method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.graphics.ColorProducer> getBackgroundColor();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CollectionInfo> getCollectionInfo();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CollectionItemInfo> getCollectionItemInfo();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.autofill.ContentDataType> getContentDataType();
@@ -4833,6 +5320,7 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getFocused();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> getHeading();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> getHideFromAccessibility();
+    method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.String> getHintText();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange> getHorizontalScrollAxisRange();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.text.input.ImeAction> getImeAction();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.jvm.functions.Function1<java.lang.Object,java.lang.Integer>> getIndexForKey();
@@ -4842,6 +5330,7 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin @Deprecated public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getIsContainer();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> getIsDialog();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getIsEditable();
+    method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getIsPasswordObfuscated();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> getIsPopup();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getIsSensitiveData();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getIsShowingTextSubstitution();
@@ -4866,6 +5355,7 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.state.ToggleableState> getToggleableState();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Float> getTraversalIndex();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange> getVerticalScrollAxisRange();
+    property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.graphics.ColorProducer> BackgroundColor;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CollectionInfo> CollectionInfo;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CollectionItemInfo> CollectionItemInfo;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.autofill.ContentDataType> ContentDataType;
@@ -4878,6 +5368,7 @@ package androidx.compose.ui.semantics {
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> Focused;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> Heading;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> HideFromAccessibility;
+    property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.String> HintText;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange> HorizontalScrollAxisRange;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.text.input.ImeAction> ImeAction;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.jvm.functions.Function1<java.lang.Object,java.lang.Integer>> IndexForKey;
@@ -4887,6 +5378,7 @@ package androidx.compose.ui.semantics {
     property @Deprecated public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> IsContainer;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> IsDialog;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> IsEditable;
+    property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> IsPasswordObfuscated;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<kotlin.Unit> IsPopup;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> IsSensitiveData;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> IsShowingTextSubstitution;
@@ -4916,8 +5408,10 @@ package androidx.compose.ui.semantics {
 
   public final class SemanticsPropertiesAndroid {
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.String> getAccessibilityClassName();
+    method @InaccessibleFromKotlin @RequiresApi(34) public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CredentialRequestData> getCredentialRequest();
     method @InaccessibleFromKotlin public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> getTestTagsAsResourceId();
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.String> AccessibilityClassName;
+    property @RequiresApi(34) public androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.CredentialRequestData> CredentialRequest;
     property public androidx.compose.ui.semantics.SemanticsPropertyKey<java.lang.Boolean> TestTagsAsResourceId;
     field public static final androidx.compose.ui.semantics.SemanticsPropertiesAndroid INSTANCE;
   }
@@ -4938,6 +5432,7 @@ package androidx.compose.ui.semantics {
     method public static void error(androidx.compose.ui.semantics.SemanticsPropertyReceiver, String description);
     method public static void expand(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function0<java.lang.Boolean>? action);
     method @BytecodeOnly public static void expand$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function0!, int, Object!);
+    method @InaccessibleFromKotlin public static androidx.compose.ui.graphics.ColorProducer getBackgroundColor(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.semantics.CollectionInfo getCollectionInfo(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.semantics.CollectionItemInfo getCollectionItemInfo(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.autofill.ContentDataType getContentDataType(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
@@ -4947,6 +5442,7 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public static androidx.compose.ui.text.AnnotatedString getEditableText(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.autofill.FillableData getFillableData(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static boolean getFocused(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
+    method @InaccessibleFromKotlin public static String getHintText(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.semantics.ScrollAxisRange getHorizontalScrollAxisRange(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @BytecodeOnly @Deprecated public static int getImeAction(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static androidx.compose.ui.text.AnnotatedString getInputText(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
@@ -5001,7 +5497,9 @@ package androidx.compose.ui.semantics {
     method @BytecodeOnly public static void pageRight$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function0!, int, Object!);
     method public static void pageUp(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function0<java.lang.Boolean>? action);
     method @BytecodeOnly public static void pageUp$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function0!, int, Object!);
-    method public static void password(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
+    method @BytecodeOnly @Deprecated public static void password(androidx.compose.ui.semantics.SemanticsPropertyReceiver!);
+    method public static void password(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional boolean isPasswordObfuscated);
+    method @BytecodeOnly public static void password$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, boolean, int, Object!);
     method public static void pasteText(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function0<java.lang.Boolean>? action);
     method @BytecodeOnly public static void pasteText$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function0!, int, Object!);
     method @Deprecated public static void performImeAction(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function0<java.lang.Boolean>? action);
@@ -5015,6 +5513,7 @@ package androidx.compose.ui.semantics {
     method public static void scrollToIndex(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function1<? super java.lang.Integer,java.lang.Boolean> action);
     method @BytecodeOnly public static void scrollToIndex$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function1!, int, Object!);
     method public static void selectableGroup(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
+    method @InaccessibleFromKotlin public static void setBackgroundColor(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.graphics.ColorProducer);
     method @InaccessibleFromKotlin public static void setCollectionInfo(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.semantics.CollectionInfo);
     method @InaccessibleFromKotlin public static void setCollectionItemInfo(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.semantics.CollectionItemInfo);
     method @InaccessibleFromKotlin @Deprecated public static void setContainer(androidx.compose.ui.semantics.SemanticsPropertyReceiver, boolean);
@@ -5026,6 +5525,7 @@ package androidx.compose.ui.semantics {
     method @InaccessibleFromKotlin public static void setEditableText(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.text.AnnotatedString);
     method @InaccessibleFromKotlin public static void setFillableData(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.autofill.FillableData);
     method @InaccessibleFromKotlin public static void setFocused(androidx.compose.ui.semantics.SemanticsPropertyReceiver, boolean);
+    method @InaccessibleFromKotlin public static void setHintText(androidx.compose.ui.semantics.SemanticsPropertyReceiver, String);
     method @InaccessibleFromKotlin public static void setHorizontalScrollAxisRange(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.semantics.ScrollAxisRange);
     method @BytecodeOnly @Deprecated public static void setImeAction-4L7nppU(androidx.compose.ui.semantics.SemanticsPropertyReceiver, int);
     method @InaccessibleFromKotlin public static void setInputText(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.text.AnnotatedString);
@@ -5060,6 +5560,7 @@ package androidx.compose.ui.semantics {
     method public static void showTextSubstitution(androidx.compose.ui.semantics.SemanticsPropertyReceiver, optional String? label, kotlin.jvm.functions.Function1<? super java.lang.Boolean,java.lang.Boolean>? action);
     method @BytecodeOnly public static void showTextSubstitution$default(androidx.compose.ui.semantics.SemanticsPropertyReceiver!, String!, kotlin.jvm.functions.Function1!, int, Object!);
     method public static void textEntryKey(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
+    property public static androidx.compose.ui.graphics.ColorProducer androidx.compose.ui.semantics.SemanticsPropertyReceiver.backgroundColor;
     property public static androidx.compose.ui.semantics.CollectionInfo androidx.compose.ui.semantics.SemanticsPropertyReceiver.collectionInfo;
     property public static androidx.compose.ui.semantics.CollectionItemInfo androidx.compose.ui.semantics.SemanticsPropertyReceiver.collectionItemInfo;
     property public static androidx.compose.ui.autofill.ContentDataType androidx.compose.ui.semantics.SemanticsPropertyReceiver.contentDataType;
@@ -5069,6 +5570,7 @@ package androidx.compose.ui.semantics {
     property public static androidx.compose.ui.text.AnnotatedString androidx.compose.ui.semantics.SemanticsPropertyReceiver.editableText;
     property public static androidx.compose.ui.autofill.FillableData androidx.compose.ui.semantics.SemanticsPropertyReceiver.fillableData;
     property public static boolean androidx.compose.ui.semantics.SemanticsPropertyReceiver.focused;
+    property public static String androidx.compose.ui.semantics.SemanticsPropertyReceiver.hintText;
     property public static androidx.compose.ui.semantics.ScrollAxisRange androidx.compose.ui.semantics.SemanticsPropertyReceiver.horizontalScrollAxisRange;
     property @Deprecated public static androidx.compose.ui.text.input.ImeAction androidx.compose.ui.semantics.SemanticsPropertyReceiver.imeAction;
     property public static androidx.compose.ui.text.AnnotatedString androidx.compose.ui.semantics.SemanticsPropertyReceiver.inputText;
@@ -5100,25 +5602,47 @@ package androidx.compose.ui.semantics {
     method public static <T> androidx.compose.ui.semantics.SemanticsPropertyKey<T> SemanticsPropertyKey(String name, String accessibilityExtraKey, optional kotlin.jvm.functions.Function2<? super T?,? super T,? extends T?> mergePolicy);
     method @BytecodeOnly public static androidx.compose.ui.semantics.SemanticsPropertyKey! SemanticsPropertyKey$default(String!, String!, kotlin.jvm.functions.Function2!, int, Object!);
     method @InaccessibleFromKotlin public static String getAccessibilityClassName(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
+    method @InaccessibleFromKotlin @RequiresApi(34) public static androidx.compose.ui.semantics.CredentialRequestData getCredentialRequest(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static boolean getTestTagsAsResourceId(androidx.compose.ui.semantics.SemanticsPropertyReceiver);
     method @InaccessibleFromKotlin public static void setAccessibilityClassName(androidx.compose.ui.semantics.SemanticsPropertyReceiver, String);
+    method @InaccessibleFromKotlin @RequiresApi(34) public static void setCredentialRequest(androidx.compose.ui.semantics.SemanticsPropertyReceiver, androidx.compose.ui.semantics.CredentialRequestData);
     method @InaccessibleFromKotlin public static void setTestTagsAsResourceId(androidx.compose.ui.semantics.SemanticsPropertyReceiver, boolean);
     property public static String androidx.compose.ui.semantics.SemanticsPropertyReceiver.accessibilityClassName;
+    property @RequiresApi(34) public static androidx.compose.ui.semantics.CredentialRequestData androidx.compose.ui.semantics.SemanticsPropertyReceiver.credentialRequest;
     property public static boolean androidx.compose.ui.semantics.SemanticsPropertyReceiver.testTagsAsResourceId;
   }
 
   public final class SemanticsPropertyKey<T> {
     ctor @BytecodeOnly public SemanticsPropertyKey(String!, kotlin.jvm.functions.Function2!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor public SemanticsPropertyKey(String name, optional kotlin.jvm.functions.Function2<? super T?,? super T,? extends T?> mergePolicy);
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public String? getAccessibilityExtraKey();
     method @InaccessibleFromKotlin public String getName();
     method public operator T getValue(androidx.compose.ui.semantics.SemanticsPropertyReceiver thisRef, kotlin.reflect.KProperty<? extends java.lang.Object?> property);
     method public T? merge(T? parentValue, T childValue);
     method public operator void setValue(androidx.compose.ui.semantics.SemanticsPropertyReceiver thisRef, kotlin.reflect.KProperty<? extends java.lang.Object?> property, T value);
+    property @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public String? accessibilityExtraKey;
     property public String name;
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public interface SemanticsPropertyProvider {
+    method public boolean anyProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,java.lang.Boolean> predicate);
+    method public operator <T> boolean contains(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
+    method public void forEachProperty(kotlin.jvm.functions.Function2<? super androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>,java.lang.Object?,kotlin.Unit> action);
+    method public operator <T> T get(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key);
+    method @InaccessibleFromKotlin public java.util.Set<androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>> getAccessibilityExtraKeys();
+    method public <T> T getOrElse(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, kotlin.jvm.functions.Function0<? extends T> defaultValue);
+    method public <T> T? getOrElseNullable(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, kotlin.jvm.functions.Function0<? extends T?> defaultValue);
+    method @InaccessibleFromKotlin public boolean isMergingSemanticsOfDescendants();
+    property public abstract java.util.Set<androidx.compose.ui.semantics.SemanticsPropertyKey<? extends java.lang.Object?>> accessibilityExtraKeys;
+    property public abstract boolean isMergingSemanticsOfDescendants;
   }
 
   public interface SemanticsPropertyReceiver {
     method public operator <T> void set(androidx.compose.ui.semantics.SemanticsPropertyKey<T> key, T value);
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public fun interface UncoveredSemanticsNodeVisitor {
+    method public void visit(androidx.compose.ui.semantics.SemanticsNode node, int left, int top, int right, int bottom, boolean isInMergingHiddenSubtree);
   }
 
 }
@@ -5212,25 +5736,36 @@ package androidx.compose.ui.window {
     ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean);
     ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!);
-    ctor public DialogProperties(optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional androidx.compose.ui.window.SecureFlagPolicy securePolicy, optional boolean usePlatformDefaultWidth, optional boolean decorFitsSystemWindows, optional String windowTitle, optional int windowType, optional android.os.IBinder? windowToken);
-    ctor @BytecodeOnly public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, android.os.IBinder!);
+    ctor @KotlinOnly public DialogProperties(optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional androidx.compose.ui.window.SecureFlagPolicy securePolicy, optional boolean usePlatformDefaultWidth, optional boolean decorFitsSystemWindows, optional String windowTitle, optional int windowType, optional android.os.IBinder? windowToken, optional androidx.compose.ui.unit.Dp blurBehindRadius, optional androidx.compose.ui.unit.Dp backgroundBlurRadius, optional float scrimAlpha, optional androidx.compose.ui.graphics.Shape? windowShape);
+    ctor @BytecodeOnly public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, android.os.IBinder!, float, float, float, androidx.compose.ui.graphics.Shape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, android.os.IBinder!, float, float, float, androidx.compose.ui.graphics.Shape!, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, String!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public DialogProperties(boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor public DialogProperties(optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional boolean usePlatformDefaultWidth);
     ctor @BytecodeOnly public DialogProperties(boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public float getBackgroundBlurRadius-D9Ej5fM();
+    method @BytecodeOnly public float getBlurBehindRadius-D9Ej5fM();
     method @InaccessibleFromKotlin public boolean getDecorFitsSystemWindows();
     method @InaccessibleFromKotlin public boolean getDismissOnBackPress();
     method @InaccessibleFromKotlin public boolean getDismissOnClickOutside();
+    method @InaccessibleFromKotlin public float getScrimAlpha();
     method @InaccessibleFromKotlin public androidx.compose.ui.window.SecureFlagPolicy getSecurePolicy();
     method @InaccessibleFromKotlin public boolean getUsePlatformDefaultWidth();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.Shape? getWindowShape();
     method @InaccessibleFromKotlin public String getWindowTitle();
     method @InaccessibleFromKotlin public android.os.IBinder? getWindowToken();
     method @InaccessibleFromKotlin public int getWindowType();
+    property public androidx.compose.ui.unit.Dp backgroundBlurRadius;
+    property public androidx.compose.ui.unit.Dp blurBehindRadius;
     property public boolean decorFitsSystemWindows;
     property public boolean dismissOnBackPress;
     property public boolean dismissOnClickOutside;
+    property public float scrimAlpha;
     property public androidx.compose.ui.window.SecureFlagPolicy securePolicy;
     property public boolean usePlatformDefaultWidth;
+    property public androidx.compose.ui.graphics.Shape? windowShape;
     property public String windowTitle;
     property public android.os.IBinder? windowToken;
     property public int windowType;
@@ -5249,8 +5784,11 @@ package androidx.compose.ui.window {
   @androidx.compose.runtime.Immutable public final class PopupProperties {
     ctor public PopupProperties(optional boolean focusable, optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional androidx.compose.ui.window.SecureFlagPolicy securePolicy, optional boolean excludeFromSystemGesture, optional boolean clippingEnabled);
     ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean);
-    ctor public PopupProperties(optional boolean focusable, optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional androidx.compose.ui.window.SecureFlagPolicy securePolicy, optional boolean excludeFromSystemGesture, optional boolean clippingEnabled, optional boolean usePlatformDefaultWidth, optional int windowType, optional android.os.IBinder? windowToken);
-    ctor @BytecodeOnly public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, android.os.IBinder!);
+    ctor @KotlinOnly public PopupProperties(optional boolean focusable, optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional androidx.compose.ui.window.SecureFlagPolicy securePolicy, optional boolean excludeFromSystemGesture, optional boolean clippingEnabled, optional boolean usePlatformDefaultWidth, optional int windowType, optional android.os.IBinder? windowToken, optional androidx.compose.ui.unit.Dp blurBehindRadius, optional float scrimAlpha);
+    ctor @BytecodeOnly public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, android.os.IBinder!, float, float, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, android.os.IBinder!, float, float, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly public PopupProperties(boolean, boolean, boolean, androidx.compose.ui.window.SecureFlagPolicy!, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, boolean);
@@ -5258,23 +5796,30 @@ package androidx.compose.ui.window {
     ctor @BytecodeOnly public PopupProperties(boolean, boolean, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public PopupProperties(boolean, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public PopupProperties(int, boolean, boolean, boolean, boolean, boolean);
-    ctor public PopupProperties(int flags, optional boolean inheritSecurePolicy, optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional boolean excludeFromSystemGesture, optional boolean usePlatformDefaultWidth, optional int windowType, optional android.os.IBinder? windowToken);
-    ctor @BytecodeOnly public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, android.os.IBinder!);
+    ctor @KotlinOnly public PopupProperties(int flags, optional boolean inheritSecurePolicy, optional boolean dismissOnBackPress, optional boolean dismissOnClickOutside, optional boolean excludeFromSystemGesture, optional boolean usePlatformDefaultWidth, optional int windowType, optional android.os.IBinder? windowToken, optional androidx.compose.ui.unit.Dp blurBehindRadius, optional float scrimAlpha);
+    ctor @BytecodeOnly public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, android.os.IBinder!, float, float, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, android.os.IBinder!, float, float, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, android.os.IBinder!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly @Deprecated public PopupProperties(int, boolean, boolean, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly public float getBlurBehindRadius-D9Ej5fM();
     method @InaccessibleFromKotlin public boolean getClippingEnabled();
     method @InaccessibleFromKotlin public boolean getDismissOnBackPress();
     method @InaccessibleFromKotlin public boolean getDismissOnClickOutside();
     method @InaccessibleFromKotlin public boolean getExcludeFromSystemGesture();
     method @InaccessibleFromKotlin public boolean getFocusable();
+    method @InaccessibleFromKotlin public float getScrimAlpha();
     method @InaccessibleFromKotlin public androidx.compose.ui.window.SecureFlagPolicy getSecurePolicy();
     method @InaccessibleFromKotlin public boolean getUsePlatformDefaultWidth();
     method @InaccessibleFromKotlin public android.os.IBinder? getWindowToken();
     method @InaccessibleFromKotlin public int getWindowType();
+    property public androidx.compose.ui.unit.Dp blurBehindRadius;
     property public boolean clippingEnabled;
     property public boolean dismissOnBackPress;
     property public boolean dismissOnClickOutside;
     property public boolean excludeFromSystemGesture;
     property public boolean focusable;
+    property public float scrimAlpha;
     property public androidx.compose.ui.window.SecureFlagPolicy securePolicy;
     property public boolean usePlatformDefaultWidth;
     property public android.os.IBinder? windowToken;

@@ -20,6 +20,7 @@ package androidx.ink.nativeloader.testing
 
 import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.NativePointerObserver
 import kotlin.jvm.JvmName
 import kotlinx.coroutines.CompletableDeferred
@@ -47,7 +48,10 @@ import kotlinx.coroutines.withTimeout
  *   cleanup logic is set up before allocation is attempted. (That cannot be observed with the
  *   `pointerFree` callback passed as a parameter to the `NativePointer` constructor, since that is
  *   not called if allocation fails.)
- * @param block The block to run.
+ * @param block The block to run. Expects that all NativePointer instances created within this block
+ *   are cleaned up when the block goes out of scope. Any lazy or cached initialization (including
+ *   loading of classes with static data members that are used inside the scope of the block) must
+ *   be done before the block is run.
  * @throws IllegalStateException if the block completed successfully but no pointers were allocated,
  *   or if the same pointer was allocated twice. Also if the same pointer was cleaned up twice or if
  *   a pointer was cleaned up without being allocated, though `NativePointer` should ensure these
@@ -56,12 +60,17 @@ import kotlinx.coroutines.withTimeout
  *   the timeout specified by [timeoutMillis].
  */
 @VisibleForTesting
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@Suppress("MissingJvmstatic") // No JvmOverloads because of Kotlin trailing lambda
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+@InkInternalOnlyApi
 public fun awaitNativePointerCleanupAfter(
     onCleanup: ((Long) -> Unit)? = null,
     timeoutMillis: Long = 1000L,
     block: () -> Unit,
 ) {
+    // Ensure that we start with a clean slate, since a previous test may have exercised the case
+    // where a NativePointer was still referenced until the conclusion of the test.
+    GarbageCollectorController.collect()
     val cleanupsMapMutex = Mutex()
     val cleanupsToAwait = mutableMapOf<Long, CompletableDeferred<Unit>>()
     observingNativePointers(
@@ -93,11 +102,6 @@ public fun awaitNativePointerCleanupAfter(
         }
     }
 }
-
-@VisibleForTesting
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun awaitNativePointerCleanupSupported(): Boolean =
-    GarbageCollectorController.canCollectSynchronously()
 
 internal fun observingNativePointers(
     onAlloc: (Long) -> Unit,

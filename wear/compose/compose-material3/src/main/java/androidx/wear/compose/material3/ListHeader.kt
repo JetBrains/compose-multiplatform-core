@@ -53,6 +53,10 @@ import androidx.wear.compose.material3.tokens.ListSubHeaderTokens
  * Example of a [ListHeader]:
  *
  * @sample androidx.wear.compose.material3.samples.ListHeaderSample
+ *
+ * ![ListHeaderSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_ListHeaderSample_CompositeImage.png)
+ *
  * @param modifier The modifier for the [ListHeader].
  * @param backgroundColor The background color to apply - typically Color.Transparent
  * @param contentColor The color to apply to content.
@@ -106,6 +110,10 @@ public fun ListHeader(
  * Example with use of [ListSubHeader]:
  *
  * @sample androidx.wear.compose.material3.samples.ListHeaderSample
+ *
+ * ![ListHeaderSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_ListHeaderSample_CompositeImage.png)
+ *
  * @param modifier The modifier for the [ListSubHeader].
  * @param backgroundColor The background color to apply - typically Color.Transparent
  * @param contentColor The color to apply to content.
@@ -186,7 +194,7 @@ public object ListHeaderDefaults {
      * @sample androidx.wear.compose.material3.samples.TransformingLazyColumnMinimumVerticalContentPaddingSample
      */
     public val minimumTopListContentPadding: Dp
-        @Composable get() = screenHeightFraction(SMALL_VERTICAL_CONTENT_PADDING_FRACTION)
+        @Composable get() = screenWidthFraction(SMALL_VERTICAL_CONTENT_PADDING_FRACTION)
 
     /**
      * The minimum bottom content padding for the list when a [ListHeader] is placed at the bottom.
@@ -198,7 +206,7 @@ public object ListHeaderDefaults {
      * padding values and its own contentPadding parameter.
      */
     public val minimumBottomListContentPadding: Dp
-        @Composable get() = screenHeightFraction(LARGE_VERTICAL_CONTENT_PADDING_FRACTION)
+        @Composable get() = screenWidthFraction(LARGE_VERTICAL_CONTENT_PADDING_FRACTION)
 
     /** The default color for ListHeader */
     public val contentColor: Color

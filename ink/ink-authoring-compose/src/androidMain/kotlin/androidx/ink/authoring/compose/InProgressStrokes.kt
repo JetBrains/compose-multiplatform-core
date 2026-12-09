@@ -16,16 +16,23 @@
 
 package androidx.ink.authoring.compose
 
+import android.graphics.Bitmap
+import androidx.annotation.AnyThread
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
+import androidx.ink.authoring.ExperimentalInkCustomShapeWorkflowApi
 import androidx.ink.authoring.InkShapeWorkflow
 import androidx.ink.brush.Brush
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.brush.TextureBitmapStore
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import androidx.ink.strokes.StrokePaintAnimationClock
 import java.util.concurrent.TimeUnit
 
 /**
@@ -110,6 +117,7 @@ import java.util.concurrent.TimeUnit
  *   thread, it may not be in the same UI thread run loop and lead to a flicker.
  */
 @Composable
+@OptIn(ExperimentalInkAnimationApi::class)
 public fun InProgressStrokes(
     defaultBrush: Brush?,
     nextBrush: () -> Brush? = { defaultBrush },
@@ -130,8 +138,64 @@ public fun InProgressStrokes(
     )
 }
 
+/**
+ * Displays in-progress ink strokes from pointer input, supporting animated brush paint textures.
+ *
+ * This experimental overload of [InProgressStrokes] accepts a [StrokePaintAnimationClock] to drive
+ * animated brush paints while strokes are in progress. See the non-experimental [InProgressStrokes]
+ * overload for full details on pointer handling, performance recommendations, and handoff behavior.
+ *
+ * @param defaultBrush [Brush] specification for new strokes, or `null` to draw nothing while
+ *   keeping internal rendering resources warm. Use [nextBrush] to vary the [Brush] per pointer.
+ *   Scale [Brush.epsilon] with the combined [pointerEventToWorldTransform] and
+ *   [strokeToWorldTransform] scaling factor to maintain a consistent screen size.
+ * @param nextBrush callback invoked at the start of each pointer to override [defaultBrush]
+ * @param pointerEventToWorldTransform invertible matrix converting
+ *   [androidx.compose.ui.input.pointer.PointerEvent] coordinates to world coordinates (defaults to
+ *   the identity matrix)
+ * @param strokeToWorldTransform invertible matrix converting stroke coordinates to world
+ *   coordinates (defaults to the identity matrix)
+ * @param maskPath area of this composable where in-progress strokes are not drawn, or `null` to
+ *   draw everywhere
+ * @param textureBitmapStore store that loads texture bitmaps referenced by [defaultBrush] or
+ *   [nextBrush]
+ * @param strokePaintAnimationClock thread-safe [StrokePaintAnimationClock] driving animated brush
+ *   paint textures while strokes are in progress. Defaults to
+ *   [StrokePaintAnimationClock.STOPPED_CLOCK], which leaves animated paint textures paused. Use the
+ *   same clock state for dry-stroke rendering (for example, via
+ *   [strokePaintAnimatorClockStateMillisAsState] and [CanvasStrokeRenderer]) to keep animations
+ *   synchronized across wet-to-dry handoff.
+ * @param onStrokesFinished callback invoked on the UI thread when all simultaneous in-progress
+ *   strokes finish; pass the strokes to a dry-layer composable in the same UI thread run loop to
+ *   avoid flicker
+ */
+@Composable
+@ExperimentalInkAnimationApi
+public fun InProgressStrokes(
+    defaultBrush: Brush?,
+    nextBrush: () -> Brush? = { defaultBrush },
+    pointerEventToWorldTransform: Matrix = IDENTITY_MATRIX,
+    strokeToWorldTransform: Matrix = IDENTITY_MATRIX,
+    maskPath: Path? = null,
+    textureBitmapStore: TextureBitmapStore = TextureBitmapStore { null },
+    strokePaintAnimationClock: StrokePaintAnimationClock = StrokePaintAnimationClock.STOPPED_CLOCK,
+    onStrokesFinished: (List<Stroke>) -> Unit,
+) {
+    // NOMUTANTS -- Tests need to use InProgressStrokesImpl for its onSyncAvailable parameter.
+    InProgressStrokesImpl(
+        nextBrush = nextBrush,
+        nextPointerEventToWorldTransform = { pointerEventToWorldTransform },
+        nextStrokeToWorldTransform = { strokeToWorldTransform },
+        maskPath = maskPath,
+        textureBitmapStore = textureBitmapStore,
+        strokePaintAnimationClock = strokePaintAnimationClock,
+        onStrokesFinished = onStrokesFinished,
+    )
+}
+
 @VisibleForTesting
 @Composable
+@OptIn(ExperimentalInkAnimationApi::class, InkInternalOnlyApi::class)
 internal fun InProgressStrokesImpl(
     nextBrush: () -> Brush?,
     nextPointerEventToWorldTransform: () -> Matrix = { IDENTITY_MATRIX },
@@ -139,18 +203,62 @@ internal fun InProgressStrokesImpl(
     maskPath: Path? = null,
     textureBitmapStore: TextureBitmapStore = TextureBitmapStore { null },
     onSyncAvailable: ((Long, TimeUnit) -> Unit) -> Unit = {},
+    strokePaintAnimationClock: StrokePaintAnimationClock = StrokePaintAnimationClock.STOPPED_CLOCK,
+    createCanvasStrokeRenderer: ((TextureBitmapStore) -> CanvasStrokeRenderer)? = null,
     onStrokesFinished: (List<Stroke>) -> Unit,
 ) {
-    @OptIn(ExperimentalCustomShapeWorkflowApi::class)
+    // InProgressShapesImpl only attaches customShapeWorkflow once in AndroidView.factory (and
+    // InProgressShapesView rejects changing it after eagerInit). Wrap the clock and texture store
+    // in
+    // thread-safe delegating holders so recompositions update them without recreating and
+    // discarding
+    // InkShapeWorkflow / CanvasStrokeRenderer instances.
+    val delegatingClock = remember {
+        DelegatingStrokePaintAnimationClock(strokePaintAnimationClock)
+    }
+    val delegatingTextureBitmapStore = remember { DelegatingTextureBitmapStore(textureBitmapStore) }
+    SideEffect {
+        delegatingClock.delegate = strokePaintAnimationClock
+        delegatingTextureBitmapStore.delegate = textureBitmapStore
+    }
+    @OptIn(ExperimentalInkCustomShapeWorkflowApi::class)
+    val workflow = remember {
+        if (createCanvasStrokeRenderer != null) {
+            InkShapeWorkflow.createWithCustomRendererFactory(delegatingClock) {
+                createCanvasStrokeRenderer.invoke(delegatingTextureBitmapStore)
+            }
+        } else {
+            InkShapeWorkflow(
+                strokePaintAnimationClock = delegatingClock,
+                textureBitmapStore = delegatingTextureBitmapStore,
+            )
+        }
+    }
+    @OptIn(ExperimentalInkCustomShapeWorkflowApi::class)
     InProgressShapesImpl(
-        customShapeWorkflow = InkShapeWorkflow { CanvasStrokeRenderer.create(textureBitmapStore) },
+        customShapeWorkflow = workflow,
         nextShapeSpec = nextBrush,
         nextPointerEventToWorldTransform = nextPointerEventToWorldTransform,
         nextShapeToWorldTransform = nextStrokeToWorldTransform,
         maskPath = maskPath,
         onSyncAvailable = onSyncAvailable,
+        strokePaintAnimationClock = strokePaintAnimationClock,
         onShapesCompleted = onStrokesFinished,
     )
 }
 
 private val IDENTITY_MATRIX = Matrix()
+
+@OptIn(ExperimentalInkAnimationApi::class)
+private class DelegatingStrokePaintAnimationClock(initialClock: StrokePaintAnimationClock) :
+    StrokePaintAnimationClock {
+    @Volatile var delegate: StrokePaintAnimationClock = initialClock
+
+    @AnyThread override fun getClockStateMillis(): Long = delegate.getClockStateMillis()
+}
+
+private class DelegatingTextureBitmapStore(initialStore: TextureBitmapStore) : TextureBitmapStore {
+    @Volatile var delegate: TextureBitmapStore = initialStore
+
+    override fun get(clientTextureId: String): Bitmap? = delegate[clientTextureId]
+}

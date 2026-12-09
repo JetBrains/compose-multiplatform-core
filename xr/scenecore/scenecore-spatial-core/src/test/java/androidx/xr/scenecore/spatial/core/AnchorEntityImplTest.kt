@@ -15,16 +15,16 @@
  */
 package androidx.xr.scenecore.spatial.core
 
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.os.IBinder
 import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.testing.TestLifecycleOwner
 import androidx.test.rule.GrantPermissionRule
 import androidx.xr.arcore.Anchor
-import androidx.xr.arcore.runtime.Anchor.PersistenceState
-import androidx.xr.arcore.runtime.ExportableAnchor
-import androidx.xr.arcore.runtime.TrackingState
-import androidx.xr.runtime.NodeHolder
+import androidx.xr.arcore.AnchorCreateSuccess
+import androidx.xr.arcore.testing.ArCoreTestRule
+import androidx.xr.runtime.Session
+import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.math.Matrix4
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
@@ -33,14 +33,17 @@ import androidx.xr.runtime.testing.math.assertPose
 import androidx.xr.runtime.testing.math.assertVector3
 import androidx.xr.scenecore.runtime.AnchorEntity
 import androidx.xr.scenecore.runtime.GltfFeature
+import androidx.xr.scenecore.runtime.NodeHolder
 import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.runtime.impl.PerceptionSpaceScenePoseImpl
-import androidx.xr.scenecore.testing.FakeGltfFeature.Companion.createWithMockFeature
 import androidx.xr.scenecore.testing.FakeScheduledExecutorService
+import com.android.extensions.xr.ShadowXrExtensions
+import com.android.extensions.xr.node.FakeCloseable
 import com.android.extensions.xr.node.Node
 import com.android.extensions.xr.node.NodeRepository
 import com.google.common.truth.Truth
-import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert
 import org.junit.Before
 import org.junit.Rule
@@ -49,17 +52,16 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Config.TARGET_SDK])
-@SuppressLint("NewApi") // TODO: b/413661481 - Remove this suppression prior to JXR stable release.
 class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
     override val xrExtensions = SpatialCoreXrExtensionsHolderProvider.extensionsLegacy
     private val anchorStateListener = mock<AnchorEntity.OnStateChangedListener>()
-    private val sharedAnchorToken: IBinder = mock<IBinder>()
     override val activity: Activity =
         Robolectric.buildActivity(Activity::class.java).create().start().get()
     override val fakeExecutor = FakeScheduledExecutorService()
@@ -68,6 +70,8 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
     @get:Rule
     val grantPermissionRule: GrantPermissionRule =
         GrantPermissionRule.grant("android.permission.SCENE_UNDERSTANDING")
+
+    @get:Rule val arCoreTestRule = ArCoreTestRule()
 
     private lateinit var activitySpace: ActivitySpaceImpl
 
@@ -82,8 +86,24 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
         )
     }
 
+    private lateinit var session: Session
+
+    private val testDispatcher = StandardTestDispatcher()
+
     @Before
     fun doBeforeEachTest() {
+        val activityController = Robolectric.buildActivity(Activity::class.java)
+        val activity = activityController.create().start().get()
+        session =
+            (runBlocking {
+                    Session.create(
+                        activity,
+                        testDispatcher,
+                        TestLifecycleOwner(Lifecycle.State.RESUMED),
+                    )
+                }
+                    as SessionCreateSuccess)
+                .session
         val taskNode = xrExtensions.createNode()
         activitySpace =
             ActivitySpaceImpl(
@@ -104,7 +124,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
      * anchor entity complies with all the expected behaviors of a system space entity.
      */
     override val systemSpaceEntityImpl: SystemSpaceEntityImpl
-        get() = createAnchorEntityWithRuntimeAnchor()
+        get() = createAnchorEntityWithArCoreAnchor()
 
     override val defaultFakeExecutor: FakeScheduledExecutorService
         get() = fakeExecutor
@@ -116,31 +136,17 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
     override val activitySpaceEntity: ActivitySpaceImpl
         get() = activitySpace
 
-    private fun createAnchorEntity(): AnchorEntityImpl {
-        val node = (xrExtensions).createNode()
-        val activityController = Robolectric.buildActivity(Activity::class.java)
-        val activity = activityController.create().start().get()
-        return AnchorEntityImpl.create(
-            activity,
-            node,
-            activitySpace,
-            xrExtensions,
-            sceneNodeRegistry,
-            fakeExecutor,
-        )
-    }
-
-    private val mockGltfFeature: GltfFeature = mock<GltfFeature>()
-
     private fun createGltfEntity(): GltfEntityImpl {
-        val nodeHolder = NodeHolder<Node>(xrExtensions.createNode(), Node::class.java)
+        val mockGltfFeature = mock<GltfFeature>()
         val activityController = Robolectric.buildActivity(Activity::class.java)
         val activity = activityController.create().start().get()
-        val fakeGltfFeature = createWithMockFeature(mockGltfFeature, nodeHolder)
+
+        val nodeHolder = NodeHolder<Node>(xrExtensions.createNode(), Node::class.java)
+        whenever(mockGltfFeature.getNodeHolder()).thenReturn(nodeHolder)
 
         return GltfEntityImpl(
             activity,
-            fakeGltfFeature,
+            mockGltfFeature,
             activitySpace,
             xrExtensions,
             sceneNodeRegistry,
@@ -148,7 +154,11 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
         )
     }
 
-    private fun createAnchorEntityWithRuntimeAnchor(): AnchorEntityImpl {
+    private fun createAnchorEntityWithArCoreAnchor(): AnchorEntityImpl {
+        return createAnchorEntityWithArCoreAnchorAndReturnBoth().first
+    }
+
+    private fun createAnchorEntityWithArCoreAnchorAndReturnBoth(): Pair<AnchorEntityImpl, Anchor> {
         val node = xrExtensions.createNode()
         val anchorEntity =
             AnchorEntityImpl.create(
@@ -159,17 +169,9 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
                 sceneNodeRegistry,
                 fakeExecutor,
             )
-        val runtimeAnchor =
-            FakeExportableAnchor(
-                NATIVE_POINTER,
-                sharedAnchorToken,
-                Pose.Identity,
-                TrackingState.TRACKING,
-                PersistenceState.NOT_PERSISTED,
-                null,
-            )
-        anchorEntity.setAnchor(Anchor(runtimeAnchor))
-        return anchorEntity
+        val anchor = (Anchor.create(session, Pose.Identity) as AnchorCreateSuccess).anchor
+        anchorEntity.setAnchor(anchor)
+        return Pair(anchorEntity, anchor)
     }
 
     private fun createUnanchoredAnchorEntity(): AnchorEntityImpl {
@@ -188,7 +190,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
     fun anchorEntityAddChildren_addsChildren() {
         val childEntity1 = createGltfEntity()
         val childEntity2 = createGltfEntity()
-        val parentEntity = createAnchorEntityWithRuntimeAnchor()
+        val parentEntity = createAnchorEntityWithArCoreAnchor()
 
         parentEntity.addChild(childEntity1)
 
@@ -203,7 +205,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun anchorEntitySetPose_throwsException() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose()
         Assert.assertThrows(UnsupportedOperationException::class.java) {
             anchorEntity.setPose(pose)
@@ -212,7 +214,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun anchorEntityGetPoseRelativeToParentSpace_throwsException() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         Assert.assertThrows(UnsupportedOperationException::class.java) {
             anchorEntity.getPose(Space.PARENT)
@@ -221,21 +223,21 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun anchorEntityGetPoseRelativeToActivitySpace_returnsActivitySpacePose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         assertPose(anchorEntity.getPose(Space.ACTIVITY), anchorEntity.activitySpacePose)
     }
 
     @Test
     fun anchorEntityGetPoseRelativeToRealWorldSpace_returnsPerceptionSpacePose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         assertPose(anchorEntity.getPose(Space.REAL_WORLD), anchorEntity.getPoseInPerceptionSpace())
     }
 
     @Test
     fun anchorEntitySetScale_throwsException() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val scale = Vector3(1f, 1f, 1f)
         Assert.assertThrows(UnsupportedOperationException::class.java) {
             anchorEntity.setScale(scale)
@@ -244,81 +246,94 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun anchorEntityGetScale_throwsException() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         Assert.assertThrows(UnsupportedOperationException::class.java) { anchorEntity.getScale() }
     }
 
     @Test
     fun anchorEntityGetWorldSpaceScale_returnsIdentityScale() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         assertVector3(anchorEntity.worldSpaceScale, Vector3(1f, 1f, 1f))
     }
 
     @Test
     fun anchorEntityGetActivitySpaceScale_returnsInverseOfActivitySpace() {
         val activitySpaceScale = 5f
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.fromScale(activitySpaceScale))
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
-        assertVector3(anchorEntity.activitySpaceScale, Vector3.One)
+        activitySpace =
+            ActivitySpaceImpl(
+                xrExtensions.createNode(),
+                activity,
+                xrExtensions,
+                sceneNodeRegistry,
+                { xrExtensions.getSpatialState(activity) },
+                fakeExecutor,
+                unscaledGravityAlignedActivitySpace = false,
+            )
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.fromScale(activitySpaceScale))
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
+        assertVector3(
+            anchorEntity.activitySpaceScale,
+            Vector3(1f / activitySpaceScale, 1f / activitySpaceScale, 1f / activitySpaceScale),
+        )
     }
 
     @Test
     fun getActivitySpacePose_unanchored_returnsIdentityPose() {
         val anchorEntity = createUnanchoredAnchorEntity()
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion(0f, 1f, 0f, 1f))
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.Identity)
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.Identity)
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
         assertPose(anchorEntity.activitySpacePose, Pose())
     }
 
     @Test
-    fun getActivitySpacePose_noActivitySpaceOpenXrReferenceSpacePose_returnsIdentityPose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+    fun getActivitySpacePose_noActivitySpacePlatformReferenceSpacePose_returnsIdentityPose() {
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion(0f, 1f, 0f, 1f))
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
         assertPose(anchorEntity.activitySpacePose, Pose())
     }
 
     @Test
-    fun getActivitySpacePose_noAnchorOpenXrReferenceSpacePose_returnsIdentityPose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+    fun getActivitySpacePose_noAnchorPlatformReferenceSpacePose_returnsIdentityPose() {
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion(0f, 1f, 0f, 1f))
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
-        // anchorEntity.setOpenXrReferenceSpacePose(..) is not called to set the underlying pose.
+        // anchorEntity.setPlatformReferenceSpacePose(..) is not called to set the underlying pose.
         assertPose(anchorEntity.activitySpacePose, Pose())
     }
 
     @Test
     fun getActivitySpacePose_whenAtSamePose_returnsIdentityPose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion(0f, 1f, 0f, 1f))
-        activitySpace.setOpenXrReferenceSpaceTransform(
+        activitySpace.setPlatformReferenceSpaceTransform(
             Matrix4.fromTrs(pose.translation, pose.rotation, Vector3(2f, 2f, 2f))
         )
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
         assertPose(anchorEntity.activitySpacePose, Pose())
     }
 
     @Test
     fun getActivitySpacePose_returnsDifferencePose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion(0f, 1f, 0f, 1f))
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.Identity)
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.Identity)
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
         assertPose(anchorEntity.activitySpacePose, pose)
     }
 
     @Test
     fun getActivitySpacePose_withScaledAndRotatedActivitySpace_returnsDifferencePose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val activitySpaceQuaternion = Quaternion.fromEulerAngles(Vector3(0f, 0f, 90f))
         val pose = Pose(Vector3(1f, 1f, 1f), Quaternion.Identity)
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
-        activitySpace.setOpenXrReferenceSpaceTransform(
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
+        activitySpace.setPlatformReferenceSpaceTransform(
             Matrix4.fromTrs(
                 Vector3(2f, 3f, 4f),
                 activitySpaceQuaternion,
@@ -335,10 +350,10 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun transformPoseTo_withActivitySpace_returnsTransformedPose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val pose = Pose(Vector3(1f, 2f, 3f), Quaternion.Identity)
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.Identity)
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.Identity)
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
         val anchorOffset =
             Pose(Vector3(10f, 0f, 0f), Quaternion.fromEulerAngles(Vector3(0f, 0f, 90f)))
@@ -352,15 +367,15 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun transformPoseTo_fromActivitySpaceChild_returnsAnchorSpacePose() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         val childEntity1 = createGltfEntity()
         val pose = Pose(Vector3(1f, 2f, 3f), Quaternion.Identity)
         val childPose = Pose(Vector3(-1f, -2f, -3f), Quaternion.Identity)
 
-        activitySpace.setOpenXrReferenceSpaceTransform(Matrix4.Identity)
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.Identity)
         activitySpace.addChild(childEntity1)
         childEntity1.setPose(childPose)
-        anchorEntity.setOpenXrReferenceSpaceTransform(Matrix4.fromPose(pose))
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromPose(pose))
 
         assertPose(
             activitySpace.transformPoseTo(Pose(), anchorEntity),
@@ -372,22 +387,10 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
     }
 
     @Test
-    @Suppress("DEPRECATION")
-    // TODO: b/494308962 remove references to arcore-testing Fakes
-    fun setAnchor_nonExportableAnchor_remainsUnanchored() {
-        val anchorEntity = createAnchorEntity()
-        anchorEntity.setOnStateChangedListener(anchorStateListener)
-        val runtimeAnchor = androidx.xr.arcore.testing.FakeRuntimeAnchor(Pose.Identity, true)
-        anchorEntity.setAnchor(Anchor(runtimeAnchor))
-        fakeExecutor.runAll()
-
-        verify(anchorStateListener, never()).onStateChanged(AnchorEntity.State.ERROR)
-        Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.UNANCHORED)
-    }
-
-    @Test
     fun disposeAnchor_detachesAnchor() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntityInfo = createAnchorEntityWithArCoreAnchorAndReturnBoth()
+        val anchorEntity = anchorEntityInfo.first
+        val anchor = anchorEntityInfo.second
         anchorEntity.setOnStateChangedListener(anchorStateListener)
         verify(anchorStateListener, never()).onStateChanged(AnchorEntity.State.ERROR)
         Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.ANCHORED)
@@ -397,7 +400,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
         val rootNode = activitySpace.getNode()
         Truth.assertThat(NodeRepository.getInstance().getParent(anchorNode)).isEqualTo(rootNode)
         Truth.assertThat(NodeRepository.getInstance().getAnchorId(anchorNode))
-            .isEqualTo(sharedAnchorToken)
+            .isEqualTo(anchor.anchorToken)
 
         // Dispose the entity and verify that the state was updated.
         anchorEntity.dispose()
@@ -410,7 +413,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun disposeAnchorTwice_callsCallbackOnce() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
         anchorEntity.setOnStateChangedListener(anchorStateListener)
         verify(anchorStateListener, never()).onStateChanged(AnchorEntity.State.ERROR)
 
@@ -427,7 +430,7 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun getScaleRelativeToParentSpace_throwsException() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         Assert.assertThrows(UnsupportedOperationException::class.java) {
             anchorEntity.getScale(Space.PARENT)
@@ -436,14 +439,14 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
 
     @Test
     fun getScaleRelativeToActivitySpace_returnsActivitySpaceScale() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         assertVector3(anchorEntity.getScale(Space.ACTIVITY), anchorEntity.activitySpaceScale)
     }
 
     @Test
     fun getScaleRelativeToRealWorldSpace_returnsVector3One() {
-        val anchorEntity = createAnchorEntityWithRuntimeAnchor()
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
 
         assertVector3(anchorEntity.getScale(Space.REAL_WORLD), Vector3(1f, 1f, 1f))
     }
@@ -458,38 +461,139 @@ class AnchorEntityImplTest : SystemSpaceEntityImplTest() {
         Truth.assertThat(NodeRepository.getInstance().getAnchorId(anchorEntity.getNode())).isNull()
         Truth.assertThat(NodeRepository.getInstance().getParent(anchorEntity.getNode())).isNull()
 
-        val runtimeAnchor =
-            FakeExportableAnchor(
-                NATIVE_POINTER,
-                sharedAnchorToken,
-                Pose.Identity,
-                TrackingState.TRACKING,
-                PersistenceState.NOT_PERSISTED,
-                null,
-            )
-        anchorEntity.setAnchor(Anchor(runtimeAnchor))
+        val anchor = (Anchor.create(session, Pose.Identity) as AnchorCreateSuccess).anchor
+        anchorEntity.setAnchor(anchor)
 
         Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.ANCHORED)
         Truth.assertThat(NodeRepository.getInstance().getAnchorId(anchorEntity.getNode()))
-            .isEqualTo(sharedAnchorToken)
+            .isEqualTo(anchor.anchorToken)
         Truth.assertThat(NodeRepository.getInstance().getParent(anchorEntity.getNode()))
             .isEqualTo(activitySpace.getNode())
     }
 
-    private class FakeExportableAnchor(
-        override val nativePointer: Long,
-        override val anchorToken: IBinder,
-        override val pose: Pose,
-        override val trackingState: TrackingState,
-        override val persistenceState: PersistenceState,
-        override val uuid: UUID?,
-    ) : ExportableAnchor {
-        override fun detach() {}
-
-        override fun persist() {}
+    private fun createAnchorWithNullToken(): Anchor {
+        val anchor = (Anchor.create(session, Pose.Identity) as AnchorCreateSuccess).anchor
+        // Anchor.anchorToken reads the token from the runtime anchor, so clear it there.
+        val runtimeAnchorField = Anchor::class.java.getDeclaredField("runtimeAnchor")
+        runtimeAnchorField.isAccessible = true
+        val runtimeAnchor = checkNotNull(runtimeAnchorField.get(anchor))
+        val tokenField =
+            generateSequence<Class<*>>(runtimeAnchor.javaClass) { it.superclass }
+                .flatMap { it.declaredFields.asSequence() }
+                .first { it.name == "anchorToken" }
+        tokenField.isAccessible = true
+        tokenField.set(runtimeAnchor, null)
+        return anchor
     }
 
-    companion object {
-        private const val NATIVE_POINTER = 1234567890L
+    @Test
+    fun setAnchor_nullAnchorToken_updatesStateToErrorAndReturnsFalse() {
+        val anchorEntity = createUnanchoredAnchorEntity()
+        anchorEntity.setOnStateChangedListener(anchorStateListener)
+        verify(anchorStateListener, never()).onStateChanged(AnchorEntity.State.ERROR)
+
+        val anchor = createAnchorWithNullToken()
+        Truth.assertThat(anchor.anchorToken).isNull()
+
+        val result = anchorEntity.setAnchor(anchor)
+
+        Truth.assertThat(result).isFalse()
+        Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.ERROR)
+        verify(anchorStateListener).onStateChanged(AnchorEntity.State.ERROR)
+        Truth.assertThat(NodeRepository.getInstance().getAnchorId(anchorEntity.getNode())).isNull()
+        Truth.assertThat(NodeRepository.getInstance().getParent(anchorEntity.getNode())).isNull()
+    }
+
+    @Test
+    fun setAnchor_withKeyEntityChild_subscribesOnAnchoredAndUnsubscribesOnDispose() {
+        val runtimeSceneNodeRegistry = SceneNodeRegistry()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        val runtime =
+            SpatialSceneRuntime.create(
+                activity,
+                fakeExecutor,
+                xrExtensions,
+                runtimeSceneNodeRegistry,
+            )
+        try {
+            val anchorEntity = runtime.createAnchorEntity()
+            val childEntity = runtime.createEntity(Pose(), "child", anchorEntity)
+            runtime.keyEntity = childEntity
+
+            Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.UNANCHORED)
+            Truth.assertThat(runtime.keyEntityTransformCloseable).isNull()
+
+            val anchor = (Anchor.create(session, Pose.Identity) as AnchorCreateSuccess).anchor
+            Truth.assertThat(anchorEntity.setAnchor(anchor)).isTrue()
+
+            Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.ANCHORED)
+            val closeable = runtime.keyEntityTransformCloseable as FakeCloseable
+            Truth.assertThat(closeable.isClosed).isFalse()
+
+            anchorEntity.dispose()
+
+            Truth.assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.ERROR)
+            Truth.assertThat(closeable.isClosed).isTrue()
+            Truth.assertThat(runtime.keyEntityTransformCloseable).isNull()
+        } finally {
+            runtime.destroy()
+            ShadowXrExtensions.extract(xrExtensions).setApiVersion(1)
+        }
+    }
+
+    @Test
+    fun setPlatformReferenceSpaceTransform_ignoresScale() {
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromScale(3.3f))
+
+        assertVector3(anchorEntity.activitySpaceScale, Vector3.One)
+        assertVector3(anchorEntity.worldSpaceScale, Vector3.One)
+        assertVector3(anchorEntity.getScale(Space.ACTIVITY), Vector3.One)
+        assertVector3(anchorEntity.getScale(Space.REAL_WORLD), Vector3.One)
+    }
+
+    @Test
+    fun childEntitySetScale_withIntermediateAnchorTransformScale_preservesScale() {
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
+        val childEntity = createGltfEntity()
+        anchorEntity.addChild(childEntity)
+
+        // Simulate an intermediate NodeTransform update where AnchorNode temporarily inherits
+        // activitySpace.node's inverse scale before SpaceFlinger resolves the anchor token.
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromScale(0.326f))
+
+        val targetScale = Vector3(0.3f, 0.3f, 0.3f)
+        childEntity.setScale(targetScale, Space.REAL_WORLD)
+
+        assertVector3(childEntity.getScale(Space.PARENT), targetScale)
+        assertVector3(childEntity.getScale(Space.ACTIVITY), targetScale)
+        assertVector3(childEntity.getScale(Space.REAL_WORLD), targetScale)
+    }
+
+    @Test
+    fun childEntitySetScale_withScaledActivitySpace_dividesActivityScaleByActivitySpaceScale() {
+        activitySpace =
+            ActivitySpaceImpl(
+                xrExtensions.createNode(),
+                activity,
+                xrExtensions,
+                sceneNodeRegistry,
+                { xrExtensions.getSpatialState(activity) },
+                fakeExecutor,
+                unscaledGravityAlignedActivitySpace = false,
+            )
+        activitySpace.setPlatformReferenceSpaceTransform(Matrix4.fromScale(2f))
+        val anchorEntity = createAnchorEntityWithArCoreAnchor()
+        val childEntity = createGltfEntity()
+        anchorEntity.addChild(childEntity)
+
+        anchorEntity.setPlatformReferenceSpaceTransform(Matrix4.fromScale(0.326f))
+
+        val childScale = Vector3(0.5f, 0.5f, 0.5f)
+        childEntity.setScale(childScale, Space.REAL_WORLD)
+
+        assertVector3(childEntity.getScale(Space.PARENT), childScale)
+        assertVector3(childEntity.getScale(Space.REAL_WORLD), childScale)
+        assertVector3(childEntity.getScale(Space.ACTIVITY), Vector3(0.25f, 0.25f, 0.25f))
     }
 }

@@ -17,14 +17,13 @@
 package androidx.car.app.sample.showcase.common.screens.templatelayouts.sectioneditemtemplates
 
 import android.graphics.Color
-import androidx.annotation.OptIn
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
-import androidx.car.app.annotations.ExperimentalCarApi
 import androidx.car.app.annotations.RequiresCarApi
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.CarIconStyle
 import androidx.car.app.model.Chip
 import androidx.car.app.model.ChipSection
 import androidx.car.app.model.ChipStyle
@@ -32,6 +31,7 @@ import androidx.car.app.model.Header
 import androidx.car.app.model.Row
 import androidx.car.app.model.RowSection
 import androidx.car.app.model.SectionedItemTemplate
+import androidx.car.app.model.Shape
 import androidx.car.app.model.Template
 import androidx.car.app.sample.showcase.common.R
 import androidx.core.graphics.drawable.IconCompat
@@ -46,8 +46,7 @@ import androidx.core.graphics.drawable.IconCompat
  * * Setting a ChipStyle on the section using [ChipSection#setStyle], and overriding this style for
  *   a single chip using [Chip#setStyle] when the chip is selected
  */
-@OptIn(ExperimentalCarApi::class)
-@RequiresCarApi(8)
+@RequiresCarApi(9)
 class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
     private val mSectionStyle =
         ChipStyle.Builder()
@@ -66,11 +65,13 @@ class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
         ChipStyle.Builder()
             .setBackgroundColor(CarColor.createCustom(0xFFE8F5E9.toInt(), 0xFF1B5E20.toInt()))
             .setContentColor(CarColor.createCustom(0xFF1B5E20.toInt(), 0xFFE8F5E9.toInt()))
+            .setShape(Shape.CORNER_FULL)
             .build()
     private val mCustomContentColorSelectedStyle =
         ChipStyle.Builder()
             .setBackgroundColor(CarColor.createCustom(Color.GREEN, Color.GREEN))
             .setContentColor(CarColor.createCustom(Color.BLACK, Color.BLACK))
+            .setShape(Shape.CORNER_FULL)
             .build()
 
     private val mCustomUnselectedStyle =
@@ -112,10 +113,9 @@ class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
             DemoChip("Start icon only") { isSelected, onClick ->
                 Chip.Builder()
                     .setStartIcon(
-                        CarIcon.Builder(
-                                IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
-                            )
-                            .build()
+                        CarIcon.createTintedIcon(
+                            IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
+                        )
                     )
                     .setSelected(isSelected)
                     .setOnClickListener(onClick)
@@ -132,10 +132,9 @@ class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
                 Chip.Builder()
                     .setTitle("Start + Text")
                     .setStartIcon(
-                        CarIcon.Builder(
-                                IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
-                            )
-                            .build()
+                        CarIcon.createTintedIcon(
+                            IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
+                        )
                     )
                     .setSelected(isSelected)
                     .setOnClickListener(onClick)
@@ -168,10 +167,9 @@ class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
                 Chip.Builder()
                     .setTitle("Custom1")
                     .setStartIcon(
-                        CarIcon.Builder(
-                                IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
-                            )
-                            .build()
+                        CarIcon.createTintedIcon(
+                            IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
+                        )
                     )
                     .setEndIcon(CarIcon.ALERT)
                     .setSelected(isSelected)
@@ -199,9 +197,11 @@ class ChipDemoScreen(carContext: CarContext) : Screen(carContext) {
                     .setTitle("Custom2")
                     .setStartIcon(
                         CarIcon.Builder(
-                                IconCompat.createWithResource(carContext, R.drawable.ic_face_24px)
+                                IconCompat.createWithResource(carContext, R.drawable.ic_face_24px),
+                                CarIconStyle.Builder(CarIconStyle.TINTED)
+                                    .setTint(customCurrentIconColor)
+                                    .build(),
                             )
-                            .setTint(customCurrentIconColor)
                             .build()
                     )
                     .setSelected(isSelected)

@@ -30,6 +30,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -43,9 +44,8 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
-@Suppress("DEPRECATION")
+@OptIn(ExperimentalCoroutinesApi::class)
 class GeospatialTest {
 
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
@@ -57,7 +57,7 @@ class GeospatialTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -67,10 +67,13 @@ class GeospatialTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
-        session.configure(Config(geospatial = GeospatialMode.VPS_AND_GPS))
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
+        session.configure(Config.Builder().setGeospatial(GeospatialMode.SPATIAL).build())
 
-        arCoreTestRule.geospatial.state = GeospatialState.NOT_RUNNING
+        arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.NOT_RUNNING
     }
 
     @Test
@@ -86,83 +89,231 @@ class GeospatialTest {
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.NOT_RUNNING)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.NOT_RUNNING)
+        }
+
+    @Test
+    fun getInstance_initialStateHasCorrectOwner() =
+        runTest(testDispatcher) {
+            val underTest = Geospatial.getInstance(session)
+
+            assertThat(underTest.state.value.owner).isEqualTo(underTest)
+        }
+
+    @Test
+    fun getInstance_initialStateHasDefaultGeospatialValues() =
+        runTest(testDispatcher) {
+            val underTest = Geospatial.getInstance(session)
+
+            assertThat(underTest.state.value.geospatialPose).isEqualTo(GeospatialPose())
+            assertThat(underTest.state.value.horizontalAccuracy).isEqualTo(0.0)
+            assertThat(underTest.state.value.verticalAccuracy).isEqualTo(0.0)
+            assertThat(underTest.state.value.orientationYawAccuracy).isEqualTo(0.0)
+        }
+
+    @Test
+    fun state_equalsAndHashCode_differentiatesAllProperties() =
+        runTest(testDispatcher) {
+            val underTest = Geospatial.getInstance(session)
+            val pose1 = GeospatialPose(1.0, 2.0, 3.0, Quaternion(1f, 2f, 3f, 4f))
+            val pose2 = GeospatialPose(4.0, 5.0, 6.0, Quaternion(0f, 0f, 0f, 1f))
+            val baseState =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose1,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val identicalState =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose1,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val differentTrackingState =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.PAUSED,
+                    pose1,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val differentPose =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose2,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val differentHorizontalAccuracy =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose1,
+                    horizontalAccuracy = 9.9,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val differentVerticalAccuracy =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose1,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 9.9,
+                    orientationYawAccuracy = 3.0,
+                    owner = underTest,
+                )
+            val differentYawAccuracy =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    pose1,
+                    horizontalAccuracy = 1.0,
+                    verticalAccuracy = 2.0,
+                    orientationYawAccuracy = 9.9,
+                    owner = underTest,
+                )
+
+            assertThat(baseState).isEqualTo(identicalState)
+            assertThat(baseState.hashCode()).isEqualTo(identicalState.hashCode())
+            assertThat(baseState).isNotEqualTo(differentTrackingState)
+            assertThat(baseState).isNotEqualTo(differentPose)
+            assertThat(baseState).isNotEqualTo(differentHorizontalAccuracy)
+            assertThat(baseState).isNotEqualTo(differentVerticalAccuracy)
+            assertThat(baseState).isNotEqualTo(differentYawAccuracy)
         }
 
     @Test
     fun update_stateMatchesDeviceState_whenRunning() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            val expectedPose = GeospatialPose(1.0, 2.0, 3.0, Quaternion(1f, 2f, 3f, 4f))
+            arCoreTestRule.geospatialTester.expectedGeospatialPose = expectedPose
+            arCoreTestRule.geospatialTester.expectedHorizontalAccuracy = 1.2
+            arCoreTestRule.geospatialTester.expectedVerticalAccuracy = 3.4
+            arCoreTestRule.geospatialTester.expectedOrientationYawAccuracy = 5.6
+
             advanceUntilIdle()
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.RUNNING)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.RUNNING)
+            assertThat(underTest.state.value.geospatialPose).isEqualTo(expectedPose)
+            assertThat(underTest.state.value.horizontalAccuracy).isEqualTo(1.2)
+            assertThat(underTest.state.value.verticalAccuracy).isEqualTo(3.4)
+            assertThat(underTest.state.value.orientationYawAccuracy).isEqualTo(5.6)
+        }
+
+    @Test
+    fun state_toString_containsAllProperties() =
+        runTest(testDispatcher) {
+            val underTest = Geospatial.getInstance(session)
+            val expectedPose = GeospatialPose(1.0, 2.0, 3.0, Quaternion(1f, 2f, 3f, 4f))
+            val state =
+                Geospatial.State(
+                    Geospatial.GeospatialTrackingState.RUNNING,
+                    expectedPose,
+                    horizontalAccuracy = 1.2,
+                    verticalAccuracy = 3.4,
+                    orientationYawAccuracy = 5.6,
+                    owner = underTest,
+                )
+
+            assertThat(state.toString())
+                .isEqualTo(
+                    "State(" +
+                        "geospatialTrackingState=RUNNING, " +
+                        "geospatialPose=$expectedPose, " +
+                        "horizontalAccuracy=1.2, " +
+                        "verticalAccuracy=3.4, " +
+                        "orientationYawAccuracy=5.6" +
+                        ")"
+                )
         }
 
     @Test
     fun update_stateMatchesDeviceState_whenPaused() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.PAUSED
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.PAUSED
             advanceUntilIdle()
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.PAUSED)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.PAUSED)
         }
 
     @Test
     fun update_stateMatchesDeviceState_whenInternalError() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.ERROR_INTERNAL
+            arCoreTestRule.geospatialTester.state =
+                Geospatial.GeospatialTrackingState.ERROR_INTERNAL
             advanceUntilIdle()
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.ERROR_INTERNAL)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.ERROR_INTERNAL)
         }
 
     @Test
     fun update_stateMatchesDeviceState_whenNotAuthorized() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.ERROR_NOT_AUTHORIZED
+            arCoreTestRule.geospatialTester.state =
+                Geospatial.GeospatialTrackingState.ERROR_NOT_AUTHORIZED
             advanceUntilIdle()
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.ERROR_NOT_AUTHORIZED)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.ERROR_NOT_AUTHORIZED)
         }
 
     @Test
     fun update_stateMatchesDeviceState_whenResourcesExhausted() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.ERROR_RESOURCE_EXHAUSTED
+            arCoreTestRule.geospatialTester.state =
+                Geospatial.GeospatialTrackingState.ERROR_RESOURCE_EXHAUSTED
             advanceUntilIdle()
 
-            assertThat(underTest.state.value).isEqualTo(GeospatialState.ERROR_RESOURCE_EXHAUSTED)
+            assertThat(underTest.state.value.geospatialTrackingState)
+                .isEqualTo(Geospatial.GeospatialTrackingState.ERROR_RESOURCE_EXHAUSTED)
         }
 
     @Test
     fun createGeospatialPoseFromPose_success_returnsSuccessResult() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             val result = underTest.createGeospatialPoseFromPose(Pose(Vector3(), Quaternion()))
             check(result is CreateGeospatialPoseFromPoseSuccess)
 
-            assertThat(result.pose).isEqualTo(arCoreTestRule.geospatial.expectedGeospatialPose)
+            assertThat(result.pose)
+                .isEqualTo(arCoreTestRule.geospatialTester.expectedGeospatialPose)
             assertThat(result.horizontalAccuracy)
-                .isEqualTo(arCoreTestRule.geospatial.expectedHorizontalAccuracy)
+                .isEqualTo(arCoreTestRule.geospatialTester.expectedHorizontalAccuracy)
             assertThat(result.verticalAccuracy)
-                .isEqualTo(arCoreTestRule.geospatial.expectedVerticalAccuracy)
+                .isEqualTo(arCoreTestRule.geospatialTester.expectedVerticalAccuracy)
             assertThat(result.orientationYawAccuracy)
-                .isEqualTo(arCoreTestRule.geospatial.expectedOrientationYawAccuracy)
+                .isEqualTo(arCoreTestRule.geospatialTester.expectedOrientationYawAccuracy)
         }
 
     @Test
     fun createGeospatialPoseFromPose_notTracking_returnsNotTrackingResult() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            check(underTest.state.value == GeospatialState.NOT_RUNNING)
+            check(
+                underTest.state.value.geospatialTrackingState ==
+                    Geospatial.GeospatialTrackingState.NOT_RUNNING
+            )
 
             val result = underTest.createGeospatialPoseFromPose(Pose(Vector3(), Quaternion()))
 
@@ -173,20 +324,23 @@ class GeospatialTest {
     fun createPoseFromGeospatialPose_success_returnsSuccessResult() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             val result = underTest.createPoseFromGeospatialPose(GeospatialPose())
             check(result is CreatePoseFromGeospatialPoseSuccess)
 
-            assertThat(result.pose).isEqualTo(arCoreTestRule.geospatial.expectedPose)
+            assertThat(result.pose).isEqualTo(arCoreTestRule.geospatialTester.expectedPose)
         }
 
     @Test
     fun createPoseFromGeospatialPose_notTracking_returnsNotTrackingResult() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            check(underTest.state.value == GeospatialState.NOT_RUNNING)
+            check(
+                underTest.state.value.geospatialTrackingState ==
+                    Geospatial.GeospatialTrackingState.NOT_RUNNING
+            )
 
             val result = underTest.createPoseFromGeospatialPose(GeospatialPose())
 
@@ -197,15 +351,15 @@ class GeospatialTest {
     fun createAnchor_success_returnsSuccessResultWithAnchor() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedAnchorPose = Pose()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedAnchorPose = Pose()
             advanceUntilIdle()
 
             val latitude = 10.0
             val longitude = 20.0
             val altitude = 30.0
             val eastUpSouthQuaternion: Quaternion = Quaternion.Identity
-            check(latitude in arCoreTestRule.geospatial.allowedAnchorLatitudeRange)
+            check(latitude in arCoreTestRule.geospatialTester.allowedAnchorLatitudeRange)
 
             val result =
                 underTest.createAnchor(latitude, longitude, altitude, eastUpSouthQuaternion)
@@ -220,7 +374,7 @@ class GeospatialTest {
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
             arCoreTestRule.anchorResourceLimit = 6
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             repeat(arCoreTestRule.anchorResourceLimit) {
@@ -236,7 +390,7 @@ class GeospatialTest {
     fun createAnchor_invalidLatitude_throwsIllegalArgumentException() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             val latitude = 99999.0
@@ -244,7 +398,8 @@ class GeospatialTest {
             val altitude = 30.0
             val eastUpSouthQuaternion: Quaternion = Quaternion.Identity
 
-            assertThat(latitude in arCoreTestRule.geospatial.allowedAnchorLatitudeRange).isFalse()
+            assertThat(latitude in arCoreTestRule.geospatialTester.allowedAnchorLatitudeRange)
+                .isFalse()
 
             assertFailsWith<IllegalArgumentException> {
                 underTest.createAnchor(latitude, longitude, altitude, eastUpSouthQuaternion)
@@ -255,7 +410,7 @@ class GeospatialTest {
     fun createPoseFromGeospatialPose_withVpsDisabled_throwsIllegalStateException() {
         val underTest = Geospatial.getInstance(session)
 
-        session.configure(Config(geospatial = GeospatialMode.DISABLED))
+        session.configure(Config.Builder().setGeospatial(GeospatialMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> {
             underTest.createPoseFromGeospatialPose(
@@ -268,8 +423,8 @@ class GeospatialTest {
     fun createAnchorOnSurface_success_returnsSuccessResultWithAnchor() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.apply {
-                state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.apply {
+                state = Geospatial.GeospatialTrackingState.RUNNING
                 expectedAnchorPose = Pose()
             }
             advanceUntilIdle()
@@ -278,7 +433,7 @@ class GeospatialTest {
             val longitude = 20.0
             val altitudeAboveSurface = 30.0
             val eastUpSouthQuaternion = Quaternion.Identity
-            check(latitude in arCoreTestRule.geospatial.allowedAnchorLatitudeRange)
+            check(latitude in arCoreTestRule.geospatialTester.allowedAnchorLatitudeRange)
 
             val result =
                 underTest.createAnchorOnSurface(
@@ -299,7 +454,7 @@ class GeospatialTest {
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
             arCoreTestRule.anchorResourceLimit = 6
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             repeat(arCoreTestRule.anchorResourceLimit) {
@@ -328,7 +483,8 @@ class GeospatialTest {
     fun createAnchorOnSurface_notAuthorized_throwsAnchorNotAuthorizedException() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.ERROR_NOT_AUTHORIZED
+            arCoreTestRule.geospatialTester.state =
+                Geospatial.GeospatialTrackingState.ERROR_NOT_AUTHORIZED
             advanceUntilIdle()
 
             assertFailsWith<AnchorNotAuthorizedException> {
@@ -346,14 +502,14 @@ class GeospatialTest {
     fun createAnchorOnSurface_unsupportedLocation_throwsIllegalArgumentException() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
             advanceUntilIdle()
 
             val latitude = 10.0
             val longitude = 20.0
             val altitudeAboveSurface = -30.0
             val eastUpSouthQuaternion: Quaternion = Quaternion.Identity
-            check(latitude in arCoreTestRule.geospatial.allowedAnchorLatitudeRange)
+            check(latitude in arCoreTestRule.geospatialTester.allowedAnchorLatitudeRange)
 
             assertFailsWith<IllegalArgumentException> {
                 underTest.createAnchorOnSurface(
@@ -370,8 +526,8 @@ class GeospatialTest {
     fun createAnchorOnSurface_invalidLatitude_throwsIllegalArgumentException() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedAnchorPose = Pose()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedAnchorPose = Pose()
             advanceUntilIdle()
 
             val latitude = 99999.0
@@ -379,7 +535,8 @@ class GeospatialTest {
             val altitude = 30.0
             val eastUpSouthQuaternion: Quaternion = Quaternion.Identity
 
-            assertThat(latitude in arCoreTestRule.geospatial.allowedAnchorLatitudeRange).isFalse()
+            assertThat(latitude in arCoreTestRule.geospatialTester.allowedAnchorLatitudeRange)
+                .isFalse()
 
             assertFailsWith<IllegalArgumentException> {
                 underTest.createAnchorOnSurface(
@@ -396,8 +553,8 @@ class GeospatialTest {
     fun checkVpsAvailability_vpsUnavailable_returnsVpsAvailabilityUnavailable() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityUnavailable()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityUnavailable()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)
@@ -408,8 +565,8 @@ class GeospatialTest {
     fun checkVpsAvailability_vpsAvailable_returnsVpsAvailabilityAvailable() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityAvailable()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityAvailable()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)
@@ -421,8 +578,8 @@ class GeospatialTest {
     fun checkVpsAvailability_errorInternal_returnsVpsAvailabilityErrorInternal() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityErrorInternal()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityErrorInternal()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)
@@ -433,8 +590,8 @@ class GeospatialTest {
     fun checkVpsAvailability_networkError_returnsVpsAvailabilityNetworkError() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityNetworkError()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityNetworkError()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)
@@ -445,8 +602,8 @@ class GeospatialTest {
     fun checkVpsAvailability_notAuthorized_returnsVpsAvailabilityNotAuthorized() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityNotAuthorized()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityNotAuthorized()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)
@@ -457,8 +614,8 @@ class GeospatialTest {
     fun checkVpsAvailability_resourcesExhausted_returnsVpsAvailabilityResourceExhausted() =
         runTest(testDispatcher) {
             val underTest = Geospatial.getInstance(session)
-            arCoreTestRule.geospatial.state = GeospatialState.RUNNING
-            arCoreTestRule.geospatial.expectedVpsResult = VpsAvailabilityResourceExhausted()
+            arCoreTestRule.geospatialTester.state = Geospatial.GeospatialTrackingState.RUNNING
+            arCoreTestRule.geospatialTester.expectedVpsResult = VpsAvailabilityResourceExhausted()
             advanceUntilIdle()
 
             val result = underTest.checkVpsAvailability(10.0, 20.0)

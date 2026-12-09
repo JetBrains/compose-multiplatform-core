@@ -17,47 +17,75 @@
 package androidx.wear.compose.remote.material3.samples
 
 import androidx.annotation.Sampled
-import androidx.compose.remote.creation.compose.action.Action
-import androidx.compose.remote.creation.compose.layout.RemoteAlignment
-import androidx.compose.remote.creation.compose.layout.RemoteBox
-import androidx.compose.remote.creation.compose.layout.RemoteComposable
+import androidx.compose.remote.creation.compose.action.hostAction
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
-import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
+import androidx.compose.remote.creation.compose.state.RemoteImageBitmap
+import androidx.compose.remote.creation.compose.state.createNamedRemoteImageBitmap
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.tooling.preview.RemotePreview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.wear.compose.remote.material3.RemoteCard
+import androidx.wear.compose.remote.material3.RemoteCardDefaults
 import androidx.wear.compose.remote.material3.RemoteOutlinedCard
 import androidx.wear.compose.remote.material3.RemoteText
+import androidx.wear.compose.remote.material3.previews.utils.RemoteComponentPreviewWrapper
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @Sampled
 @Composable
+@WearPreviewDevices
+@PreviewWrapper(RemoteComponentPreviewWrapper::class)
 fun RemoteCardSample() {
-    RemoteCard(onClick = Action.Empty) { RemoteText("This is a basic card".rs) }
+    RemoteCard(onClick = hostAction("open_card".rs), modifier = RemoteModifier.padding(16.rdp)) {
+        RemoteText("This is a basic card".rs)
+    }
 }
 
 @Sampled
 @Composable
-fun RemoteOutlinedCardSample() {
-    RemoteOutlinedCard(onClick = Action.Empty) { RemoteText("This is an outlined card".rs) }
+@WearPreviewDevices
+@PreviewWrapper(RemoteComponentPreviewWrapper::class)
+fun RemoteCardWithImageSample() {
+    val backgroundImage = remember {
+        RemoteImageBitmap.createNamedRemoteImageBitmap(
+            name = "backgroundImage",
+            defaultValue =
+                ImageBitmap(200, 200).also { bitmap ->
+                    val canvas = Canvas(bitmap)
+                    canvas.drawRect(
+                        Rect(0f, 0f, 200f, 200f),
+                        Paint().apply { color = Color(0xFF1A5276) },
+                    )
+                },
+        )
+    }
+    val containerPainter = RemoteCardDefaults.containerPainter(backgroundImage)
+    RemoteCard(
+        onClick = hostAction("open_card".rs),
+        containerPainter = containerPainter,
+        modifier = RemoteModifier.padding(16.rdp),
+    ) {
+        RemoteText("Card with image".rs)
+    }
 }
 
+@Sampled
+@Composable
 @WearPreviewDevices
-@Composable
-fun RemoteCardSamplePreview() = RemotePreview { Container { RemoteCardSample() } }
-
-@WearPreviewDevices
-@Composable
-fun RemoteOutlinedCardSamplePreview() = RemotePreview { Container { RemoteOutlinedCardSample() } }
-
-@Composable
-@RemoteComposable
-private fun Container(
-    modifier: RemoteModifier = RemoteModifier.fillMaxSize().padding(16.rdp),
-    content: @Composable @RemoteComposable () -> Unit,
-) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+@PreviewWrapper(RemoteComponentPreviewWrapper::class)
+fun RemoteOutlinedCardSample() {
+    RemoteOutlinedCard(
+        onClick = hostAction("open_card".rs),
+        modifier = RemoteModifier.padding(16.rdp),
+    ) {
+        RemoteText("This is an outlined card".rs)
+    }
 }

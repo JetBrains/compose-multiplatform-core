@@ -154,13 +154,6 @@ public interface VendorExtender {
     }
 
     /**
-     * Returns if reporting night mode indicator is supported or not.
-     */
-    default boolean isNightModeIndicatorAvailable() {
-        return false;
-    }
-
-    /**
      * Creates a {@link SessionProcessor} that is responsible for (1) determining the stream
      * configuration based on given output surfaces (2) Requesting OEM implementation to start
      * repeating request and performing a still image capture.
@@ -180,6 +173,25 @@ public interface VendorExtender {
     default @NonNull List<Pair<CameraCharacteristics.Key, Object>>
             getAvailableCharacteristicsKeyValues() {
         return Collections.emptyList();
+    }
+
+    /**
+     * Returns the extension-specific zoom ratio range, or {@code null} if not specified.
+     *
+     * <p>It must be called after init() is called.
+     */
+    default @Nullable Range<Float> getExtensionZoomRange() {
+        return null;
+    }
+
+    /**
+     * Returns the extension-specific available video stabilization modes, or {@code null} if not
+     * specified.
+     *
+     * <p>It must be called after init() is called.
+     */
+    default int @Nullable [] getExtensionAvailableStabilizationModes() {
+        return null;
     }
 
 }

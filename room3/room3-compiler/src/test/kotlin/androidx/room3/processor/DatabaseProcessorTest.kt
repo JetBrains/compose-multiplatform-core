@@ -134,7 +134,7 @@ class DatabaseProcessorTest {
                     @Query("SELECT * FROM user where uid = :uid")
                     public User loadOne(int uid);
 
-                    @TypeConverters(Converter.class)
+                    @ColumnTypeConverters(Converter.class)
                     @Query("SELECT * FROM user where uid = :uid")
                     public User loadWithConverter(int uid);
 
@@ -144,12 +144,12 @@ class DatabaseProcessorTest {
                     @Query("SELECT * FROM user")
                     public java.util.List<DataClass> loadAllDataClasses();
 
-                    @TypeConverters(Converter.class)
+                    @ColumnTypeConverters(Converter.class)
                     @Query("SELECT * FROM user where uid = :uid")
                     public DataClass loadDataClassWithConverter(int uid);
 
                     public static class Converter {
-                        @TypeConverter
+                        @ColumnTypeConverter
                         public static java.util.Date foo(Long input) {return null;}
                     }
 
@@ -912,12 +912,12 @@ class DatabaseProcessorTest {
                         @Query("SELECT * FROM user where uid = :uid")
                         public User loadOne(int uid);
 
-                        @TypeConverters(Converter.class)
+                        @ColumnTypeConverters(Converter.class)
                         @Query("SELECT * FROM user where uid = :uid")
                         public User loadWithConverter(int uid);
                     }
                     public static class Converter {
-                        @TypeConverter
+                        @ColumnTypeConverter
                         public static java.util.Date foo(Long input) {return null;}
                     }
                 }
@@ -1653,6 +1653,76 @@ class DatabaseProcessorTest {
         }
     }
 
+    @Test
+    fun nonConstColumnDefaultValue() {
+        val source =
+            Source.kotlin(
+                "MyDb.kt",
+                """
+                package foo.bar
+                import androidx.room3.*
+                enum class LogoDisplayMode { FLOAT }
+                @Entity
+                data class Song(
+                    @PrimaryKey val id: Int,
+                    @ColumnInfo(defaultValue = "'${'$'}{LogoDisplayMode.FLOAT}'")
+                    val logoDisplayMode: LogoDisplayMode = LogoDisplayMode.FLOAT,
+                )
+                @Database(entities = [Song::class], version = 1, exportSchema = false)
+                abstract class MyDb : RoomDatabase()
+                """
+                    .trimIndent(),
+            )
+        runKspProcessorTest(
+            sources = listOf(source),
+            symbolProcessorProviders = listOf(RoomProcessor.Provider()),
+        ) { result ->
+            result.hasErrorCount(2)
+            result
+                .hasErrorContaining(
+                    "Element 'logoDisplayMode' references a type that is not present"
+                )
+                .onLine(8)
+            result.hasErrorContaining("RoomProcessor was unable to process 'foo.bar.MyDb'")
+        }
+    }
+
+    @Test
+    fun nonConstInheritedColumnDefaultValue() {
+        val source =
+            Source.kotlin(
+                "MyDb.kt",
+                """
+                package foo.bar
+                import androidx.room3.*
+                enum class LogoDisplayMode { FLOAT }
+                abstract class BaseSong {
+                    @ColumnInfo(defaultValue = "'${'$'}{LogoDisplayMode.FLOAT}'")
+                    val logoDisplayMode: LogoDisplayMode = LogoDisplayMode.FLOAT
+                }
+                @Entity
+                data class Song(@PrimaryKey val id: Int) : BaseSong()
+                @Entity
+                data class Album(@PrimaryKey val id: Int) : BaseSong()
+                @Database(entities = [Song::class, Album::class], version = 1, exportSchema = false)
+                abstract class MyDb : RoomDatabase()
+                """
+                    .trimIndent(),
+            )
+        runKspProcessorTest(
+            sources = listOf(source),
+            symbolProcessorProviders = listOf(RoomProcessor.Provider()),
+        ) { result ->
+            result.hasErrorCount(2)
+            result
+                .hasErrorContaining(
+                    "Element 'logoDisplayMode' references a type that is not present"
+                )
+                .onLine(6)
+            result.hasErrorContaining("RoomProcessor was unable to process 'foo.bar.MyDb'")
+        }
+    }
+
     private fun resolveDatabaseViews(
         views: Map<String, Set<String>>,
         body: (List<DatabaseView>, XTestInvocation) -> Unit,
@@ -1665,26 +1735,25 @@ class DatabaseProcessorTest {
                     .first()
             val processor = DatabaseProcessor(invocation.context, database)
 
-            val list =
-                views.map { (viewName, names) ->
-                    DatabaseView(
-                        element = mock(XTypeElement::class.java),
-                        viewName = viewName,
-                        query =
-                            ParsedQuery(
-                                "",
-                                QueryType.SELECT,
-                                emptyList(),
-                                names.map { Table(it, it) }.toSet(),
-                                null,
-                                emptyList(),
-                            ),
-                        type = mock(XType::class.java),
-                        fields = emptyList(),
-                        embeddedProperties = emptyList(),
-                        constructor = null,
-                    )
-                }
+            val list = views.map { (viewName, names) ->
+                DatabaseView(
+                    element = mock(XTypeElement::class.java),
+                    viewName = viewName,
+                    query =
+                        ParsedQuery(
+                            "",
+                            QueryType.SELECT,
+                            emptyList(),
+                            names.map { Table(it, it) }.toSet(),
+                            null,
+                            emptyList(),
+                        ),
+                    type = mock(XType::class.java),
+                    fields = emptyList(),
+                    embeddedProperties = emptyList(),
+                    constructor = null,
+                )
+            }
             val resolvedViews = processor.resolveDatabaseViews(list)
             body(resolvedViews, invocation)
         }

@@ -34,6 +34,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.AnyThread
+import androidx.annotation.GuardedBy
 import androidx.annotation.Px
 import androidx.annotation.RequiresApi
 import androidx.annotation.UiThread
@@ -43,15 +44,14 @@ import androidx.core.graphics.withMatrix
 import androidx.graphics.CanvasBufferedRenderer
 import androidx.graphics.surface.SurfaceControlCompat
 import androidx.hardware.SyncFenceCompat
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkCustomShapeWorkflowApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InProgressShape
 import androidx.ink.authoring.InProgressShapeRenderer
 import androidx.ink.authoring.latency.LatencyData
 import androidx.ink.geometry.MutableBox
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -71,10 +71,12 @@ import kotlin.math.floor
  * @param callback How to render the desired content within the front buffer.
  * @param renderer Draws individual stroke objects using [Canvas].
  * @param uiThreadExecutor Replace the default for testing only.
+ * @param renderThreadExecutorFactory Replace the default for testing only.
+ * @param getSystemElapsedTimeNanos Replace the default for testing only.
  */
 @Suppress("ObsoleteSdkInt") // TODO(b/262911421): Should not need to suppress.
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkLatencyDataApi::class, ExperimentalInkCustomShapeWorkflowApi::class)
 internal class CanvasInProgressStrokesRenderHelperV33<
     ShapeSpecT : Any,
     InProgressShapeT : InProgressShape<ShapeSpecT, CompletedShapeT>,
@@ -87,15 +89,13 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             ScheduledExecutorImpl(looper.thread, Handler(looper))
         },
     private val renderThreadExecutorFactory: () -> ScheduledExecutor = {
-        HandlerThread(CanvasInProgressStrokesRenderHelperV33::class.java.simpleName + "_Render")
-            .let {
-                it.start()
-                ScheduledExecutorImpl(it, Handler(it.looper))
-            }
+        HandlerThread("CanvasInProgressStrokesRenderHelperV33_Render").let {
+            it.start()
+            ScheduledExecutorImpl(it, Handler(it.looper))
+        }
     },
+    private val getSystemElapsedTimeNanos: () -> Long = System::nanoTime,
 ) : InProgressStrokesRenderHelper<ShapeSpecT, InProgressShapeT, CompletedShapeT>() {
-
-    private var renderThreadExecutor: ScheduledExecutor = renderThreadExecutorFactory()
 
     override val contentsPreservedBetweenDraws = true
 
@@ -107,11 +107,30 @@ internal class CanvasInProgressStrokesRenderHelperV33<
 
     private val surfaceView =
         SurfaceView(mainView.context).apply {
-            setZOrderOnTop(true)
+            @Suppress("DEPRECATION") setZOrderOnTop(true)
             holder.setFormat(PixelFormat.TRANSLUCENT)
         }
 
     private var currentViewport: Viewport? = null
+
+    /**
+     * Serializes updates to [handoffsPausedByViewport] with
+     * [InProgressStrokesRenderHelper.Callback.pauseStrokeCohortHandoffs] and
+     * [InProgressStrokesRenderHelper.Callback.resumeStrokeCohortHandoffs] so a delayed
+     * render-thread resume from an older [Viewport] cannot run after a newer [Viewport] has paused
+     * handoffs.
+     */
+    private val handoffPauseLock = Any()
+
+    /**
+     * The [Viewport] that currently holds a handoff pause via
+     * [InProgressStrokesRenderHelper.Callback.pauseStrokeCohortHandoffs], or `null` if handoffs are
+     * not paused by this render helper.
+     */
+    @GuardedBy("handoffPauseLock") private var handoffsPausedByViewport: Viewport? = null
+
+    private val renderThreadExecutorProvider =
+        RenderThreadExecutorProvider(renderThreadExecutorFactory)
 
     /** Counts deferred calls to [requestDraw]. */
     private val deferredDrawCalls = AtomicInteger(0)
@@ -124,19 +143,23 @@ internal class CanvasInProgressStrokesRenderHelperV33<
         object : View.OnAttachStateChangeListener {
             @UiThread
             override fun onViewAttachedToWindow(v: View) {
-                addAndInitSurfaceView()
-                // To make the logic simpler, first thread is created on init, even though
-                // recreation
-                // happens on attach.
-                if (renderThreadExecutor.isShutdown) {
-                    renderThreadExecutor = renderThreadExecutorFactory()
-                }
+                renderThreadExecutorProvider.acquire()
+                mainView.addView(
+                    surfaceView,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                surfaceView.holder.addCallback(surfaceListener)
             }
 
             @UiThread
             override fun onViewDetachedFromWindow(v: View) {
+                onViewHiddenOrNoBounds()
+                surfaceView.holder.removeCallback(surfaceListener)
                 mainView.removeView(surfaceView)
-                renderThreadExecutor.shutdown()
+                renderThreadExecutorProvider.release()
             }
         }
 
@@ -191,22 +214,24 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             "CanvasInProgressStrokesRenderHelperV33 requires Android T+."
         }
         if (mainView.isAttachedToWindow) {
-            addAndInitSurfaceView()
+            viewListener.onViewAttachedToWindow(mainView)
         }
         mainView.addOnAttachStateChangeListener(viewListener)
     }
 
     @WorkerThread
     override fun assertOnRenderThread() {
-        check(renderThreadExecutor.onThread()) {
-            "Should be running on render thread, but actually running on ${Thread.currentThread()}."
-        }
+        currentViewport?.assertOnRenderThread()
     }
 
+    @VisibleForTesting
     @UiThread
     override fun executeOnRenderThread(runnable: Runnable) {
         assertOnUiThread()
-        renderThreadExecutor.execute(runnable)
+        // Since this function is test-only, hard crash when there's not a currentViewport rather
+        // than
+        // implement some sort of queueing mechanism.
+        checkNotNull(currentViewport).executeOnRenderThread(runnable)
     }
 
     @UiThread
@@ -234,24 +259,40 @@ internal class CanvasInProgressStrokesRenderHelperV33<
 
     @UiThread
     override fun requestStrokeCohortHandoffToHwui(cohort: List<FinishedStroke<CompletedShapeT>>) {
-        currentViewport?.requestHandoff(cohort)
+        assertOnUiThread()
+        currentViewport?.requestHandoff(cohort) ?: handOffImmediately(cohort)
+    }
+
+    @UiThread
+    private fun handOffImmediately(cohort: List<FinishedStroke<CompletedShapeT>>) {
+        assertOnUiThread()
+        callback.onStrokeCohortHandoffToHwui(cohort)
+        callback.onStrokeCohortHandoffToHwuiComplete()
+    }
+
+    @UiThread
+    private fun pauseHandoffsForViewport(viewport: Viewport) {
+        assertOnUiThread()
+        synchronized(handoffPauseLock) {
+            handoffsPausedByViewport = viewport
+            callback.pauseStrokeCohortHandoffs()
+        }
+    }
+
+    @AnyThread
+    private fun resumeHandoffsIfPausedBy(viewport: Viewport) {
+        synchronized(handoffPauseLock) {
+            if (handoffsPausedByViewport === viewport) {
+                handoffsPausedByViewport = null
+                callback.resumeStrokeCohortHandoffs()
+                countDownAfterHandoffsResumedTestLatch?.countDown()
+            }
+        }
     }
 
     @WorkerThread
     override fun startCohort() {
         // Nothing to be done here, we've swapped in the already-cleared inactive buffer already.
-    }
-
-    @UiThread
-    private fun addAndInitSurfaceView() {
-        mainView.addView(
-            surfaceView,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        surfaceView.holder.addCallback(surfaceListener)
     }
 
     @UiThread
@@ -272,8 +313,10 @@ internal class CanvasInProgressStrokesRenderHelperV33<
     @UiThread
     private fun onViewHiddenOrNoBounds() {
         assertOnUiThread()
-        currentViewport?.discard()
+        val oldViewport = currentViewport ?: return
         currentViewport = null
+        oldViewport.discard()
+        resumeHandoffsIfPausedBy(oldViewport)
     }
 
     private fun getNewBoundsIfChanged(oldBounds: Bounds?, newWidth: Int, newHeight: Int): Bounds? {
@@ -292,27 +335,15 @@ internal class CanvasInProgressStrokesRenderHelperV33<
 
     private inner class Viewport(val bounds: Bounds) {
 
+        private val renderThreadExecutor = renderThreadExecutorProvider.acquire()
+
         /**
          * When a [Viewport] is no longer valid (e.g. when the [Bounds] change), this will be set to
          * `true`, so that any in-flight callbacks don't execute on this now-invalid object.
          */
         private val discarded = AtomicBoolean(false)
 
-        private val buffersState =
-            object {
-                private val stateInternal = AtomicReference<BuffersState?>()
-
-                @AnyThread
-                fun checkAndSet(expectedValue: BuffersState?, newValue: BuffersState?) {
-                    check(stateInternal.compareAndSet(expectedValue, newValue)) {
-                        "buffersState: expected $expectedValue, but current value is ${stateInternal.get()}"
-                    }
-                }
-
-                @AnyThread fun getAndClear(): BuffersState? = stateInternal.getAndSet(null)
-
-                @AnyThread fun get(): BuffersState? = stateInternal.get()
-            }
+        private val buffersState = AtomicReference<BuffersState?>()
 
         /**
          * The next value to pass to [SurfaceControlCompat.Transaction.setLayer]. This increases
@@ -353,75 +384,91 @@ internal class CanvasInProgressStrokesRenderHelperV33<
 
         init {
             assertOnUiThread()
-            val initialState =
-                BuffersState(
-                    active = createBufferData(bufferNumber = 1),
-                    inactive = createBufferData(bufferNumber = 2),
-                    inactiveIsReady = false,
-                )
-            val active = initialState.active
-            callback.pauseStrokeCohortHandoffs()
-            active.renderer
-                .obtainRenderRequest()
-                .preserveContents(true)
-                .setTransformFromBounds(bounds)
-                .drawAsync(renderThreadExecutor) { renderResult ->
-                    // This must be done before the check for discarded. That ensures that if the
-                    // check below
-                    // returns false, a subequent call to discard() will be able to clean up the
-                    // state. (If
-                    // the check below returns true, we ensure it's cleaned up here.)
-                    buffersState.checkAndSet(expectedValue = null, initialState)
-                    if (discarded.get()) {
-                        // If we're in this block, discard() has definitely started and maybe
-                        // (probably)
-                        // finished. But we still have to consider the interleaving where discard()
-                        // is just
-                        // beyond setting discarded to true but has not yet kicked off the cleanup
-                        // by setting
-                        // buffersState to null. So whichever place gets to that first does the
-                        // cleanup.
-                        buffersState.getAndClear()?.cleanup()
-                        return@drawAsync
-                    }
-                    SurfaceControlCompat.Transaction()
-                        .setAndShow(active, renderResult.hardwareBuffer, renderResult.fence)
-                        .addTransactionCommittedListener(
-                            renderThreadExecutor,
-                            object : SurfaceControlCompat.TransactionCommittedListener {
-                                override fun onTransactionCommitted() {
-                                    if (discarded.get()) return
-                                    // Some draws might have been interrupted by buffersState not
-                                    // being set yet, so
-                                    // give a chance to kick off if pending. That state is managed
-                                    // by the render
-                                    // thread.
-                                    if (deferredDrawCalls.getAndDecrementIfPositive() > 0) {
-                                        // Just kick off one, it will chain another if needed.
-                                        handleDraw()
-                                    }
-                                    // This clears the inactive buffer to transparent and moves it
-                                    // on screen on top of
-                                    // the active buffer, ready for a seamless handoff. The same
-                                    // logic is used here
-                                    // for initial setup as is used when a handoff happens and the
-                                    // new inactive buffer
-                                    // (the previous active buffer) is made ready for use again.
-                                    onInactiveBufferHidden()
-                                }
-                            },
-                        )
-                        .addTransactionCommittedListener(
-                            uiThreadExecutor,
-                            object : SurfaceControlCompat.TransactionCommittedListener {
-                                override fun onTransactionCommitted() {
-                                    if (discarded.get()) return
-                                    mainView.invalidate()
-                                }
-                            },
-                        )
-                        .commit()
+            pauseHandoffsForViewport(this)
+            renderThreadExecutor.execute {
+                assertOnRenderThread()
+                if (discarded.get()) {
+                    // null because BuffersState has not been initialized yet.
+                    cleanupRendererState(null)
+                    return@execute
                 }
+                val initialState =
+                    BuffersState(
+                        active = createBufferData(bufferNumber = 1),
+                        inactive = createBufferData(bufferNumber = 2),
+                        inactiveIsReady = false,
+                    )
+                if (discarded.get()) {
+                    cleanupRendererState(initialState)
+                    return@execute
+                }
+                val active = initialState.active
+                active.renderer
+                    .obtainRenderRequest()
+                    .preserveContents(true)
+                    .setTransformFromBounds(bounds)
+                    .drawAsyncAndCloseFenceWrapper(renderThreadExecutor) { renderResult ->
+                        // This must be done before the check for discarded. That ensures that if
+                        // the check
+                        // below returns false, a subequent call to discard() will be able to clean
+                        // up the
+                        // state. (If the check below returns true, we ensure it's cleaned up here.)
+                        check(buffersState.getAndSet(initialState) == null) {
+                            "BuffersState was not null when initializing the first viewport."
+                        }
+                        if (discarded.get()) {
+                            // If we're in this block, discard() has definitely started and maybe
+                            // (probably)
+                            // finished. But we still have to consider the interleaving where
+                            // discard() is just
+                            // beyond setting discarded to true but has not yet kicked off the
+                            // cleanup by setting
+                            // buffersState to null. So whichever place gets to that first does the
+                            // cleanup.
+                            buffersState.getAndSet(null)?.let { cleanupRendererState(it) }
+                            return@drawAsyncAndCloseFenceWrapper
+                        }
+                        commitTransaction {
+                            setAndShow(active, renderResult.hardwareBuffer, renderResult.fence)
+                                .addTransactionCommittedListener(
+                                    renderThreadExecutor,
+                                    object : SurfaceControlCompat.TransactionCommittedListener {
+                                        override fun onTransactionCommitted() {
+                                            if (discarded.get()) return
+                                            // Some draws might have been interrupted by
+                                            // buffersState not being set yet,
+                                            // so give a chance to kick off if pending. That state
+                                            // is managed by the
+                                            // render thread.
+                                            if (deferredDrawCalls.getAndDecrementIfPositive() > 0) {
+                                                // Just kick off one, it will chain another if
+                                                // needed.
+                                                handleDraw()
+                                            }
+                                            // This clears the inactive buffer to transparent and
+                                            // moves it on screen on
+                                            // top of the active buffer, ready for a seamless
+                                            // handoff. The same logic is
+                                            // used here for initial setup as is used when a handoff
+                                            // happens and the new
+                                            // inactive buffer (the previous active buffer) is made
+                                            // ready for use again.
+                                            onInactiveBufferHidden()
+                                        }
+                                    },
+                                )
+                                .addTransactionCommittedListener(
+                                    uiThreadExecutor,
+                                    object : SurfaceControlCompat.TransactionCommittedListener {
+                                        override fun onTransactionCommitted() {
+                                            if (discarded.get()) return
+                                            mainView.invalidate()
+                                        }
+                                    },
+                                )
+                        }
+                    }
+            }
         }
 
         // This runnable is used per-frame (not just per-handoff), so caching to avoid allocation of
@@ -459,7 +506,7 @@ internal class CanvasInProgressStrokesRenderHelperV33<
         }
 
         private fun createDebugName(bufferNumber: Int) =
-            "$bufferNumber-${CanvasInProgressStrokesRenderHelperV33::class.java.simpleName}"
+            "$bufferNumber-CanvasInProgressStrokesRenderHelperV33"
 
         private fun createRenderNode(name: String): RenderNode =
             RenderNode(name).apply {
@@ -467,27 +514,12 @@ internal class CanvasInProgressStrokesRenderHelperV33<
                 setPosition(0, 0, bounds.mainViewWidth, bounds.mainViewHeight)
             }
 
-        private fun createRenderer(): CanvasBufferedRenderer {
-            val usageFlags =
-                if (
-                    HardwareBuffer.isSupported(
-                        1,
-                        1,
-                        HardwareBuffer.RGBA_8888,
-                        1,
-                        DESIRED_USAGE_FLAGS,
-                    )
-                ) {
-                    DESIRED_USAGE_FLAGS
-                } else {
-                    ALTERNATE_USAGE_FLAGS
-                }
-            return CanvasBufferedRenderer.Builder(bounds.bufferWidth, bounds.bufferHeight)
+        private fun createRenderer(): CanvasBufferedRenderer =
+            CanvasBufferedRenderer.Builder(bounds.bufferWidth, bounds.bufferHeight)
                 .setMaxBuffers(1)
                 .setBufferFormat(HardwareBuffer.RGBA_8888)
-                .setUsageFlags(usageFlags)
+                .setUsageFlags(USAGE_FLAGS)
                 .build()
-        }
 
         private fun SurfaceControlCompat.Transaction.setAndShow(
             bufferData: BufferData,
@@ -505,7 +537,7 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             setLayer(sc, nextBufferLayer.getAndIncrement())
             setFrameRate(
                 sc,
-                1000F,
+                720F,
                 SurfaceControlCompat.FRAME_RATE_COMPATIBILITY_DEFAULT,
                 SurfaceControlCompat.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
             )
@@ -527,6 +559,18 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             apply {
                 bounds.rendererTransform?.let { setBufferTransform(it) }
             }
+
+        fun assertOnRenderThread() {
+            check(renderThreadExecutor.onThread()) {
+                "Should be running on render thread, but actually running on ${Thread.currentThread()}."
+            }
+        }
+
+        @UiThread
+        fun executeOnRenderThread(runnable: Runnable) {
+            assertOnUiThread()
+            renderThreadExecutor.execute(runnable)
+        }
 
         /* Dispatches a draw request to the render thread. */
         @UiThread
@@ -555,7 +599,11 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             val originalSaveCount = frontBufferCanvas.saveCount
 
             renderThreadState.frontBufferCanvas = frontBufferCanvas
-            callback.onDraw()
+            // Front-buffered renders run asynchronously between VSyncs, so use the current system
+            // time.
+            // Any future frame-time or presentation-time heuristic for front-buffered draws can be
+            // computed here on the render thread.
+            callback.onDraw(getSystemElapsedTimeNanos())
             renderThreadState.frontBufferCanvas = null
 
             callback.onDrawComplete()
@@ -573,7 +621,10 @@ internal class CanvasInProgressStrokesRenderHelperV33<
                 .obtainRenderRequest()
                 .preserveContents(true)
                 .setTransformFromBounds(bounds)
-                .drawAsync(renderThreadExecutor, frontBufferIncrementalRenderCallback)
+                .drawAsyncAndCloseFenceWrapper(
+                    renderThreadExecutor,
+                    frontBufferIncrementalRenderCallback,
+                )
         }
 
         @WorkerThread
@@ -598,15 +649,14 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             // flicker.
             if (renderThreadState.drawingTo == activeBuffer) {
                 val sc = activeBuffer.surfaceControl
-                SurfaceControlCompat.Transaction()
+                commitTransaction {
                     // For an incremental render like this, don't wait on a fence to show the buffer
                     // - get it
                     // in place for the display to read from it as soon as possible, so the render
                     // races the
                     // scanline.
-                    .setBuffer(sc, hardwareBuffer, fence = null)
-                    .setTransformFromBounds(sc, bounds)
-                    .commit()
+                    setBuffer(sc, hardwareBuffer, fence = null).setTransformFromBounds(sc, bounds)
+                }
             }
             callback.setCustomLatencyDataField(finishesDrawCallsSetter)
             callback.handOffAllLatencyData()
@@ -728,18 +778,22 @@ internal class CanvasInProgressStrokesRenderHelperV33<
         @UiThread
         fun requestHandoff(cohort: List<FinishedStroke<CompletedShapeT>>) {
             assertOnUiThread()
-            val state = buffersState.get() ?: return
+            val state = buffersState.get()
+            val rootSurfaceControl = mainView.rootSurfaceControl
+            if (state == null || rootSurfaceControl == null) {
+                handOffImmediately(cohort)
+                return
+            }
             check(state.inactiveIsReady) {
                 "Handoffs should be paused until the inactive buffer is ready again."
             }
 
-            val rootSurfaceControl = checkNotNull(mainView.rootSurfaceControl)
             // Pause handoffs until the current buffer is fully off screen and cleared, because if
             // the
             // contents of the next buffer also need to be handed off then there will be no buffer
             // to
             // draw new inputs.
-            callback.pauseStrokeCohortHandoffs()
+            pauseHandoffsForViewport(this)
 
             // The inactive buffer can't be cleared immediately in addTransactionCommittedListener
             // because
@@ -763,6 +817,10 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             // Android offered a callback/fence to indicate when a particular transaction has been
             // presented to the display, then this delay could be based on that for tighter timing.
             val sc = state.active.surfaceControl
+            // Do not close this transaction immediately after commitTransactionOnDraw: on Android
+            // 13
+            // (API 33), ViewRootImpl.applyTransactionOnDraw captures the Transaction for an async
+            // render-thread callback, so closing it early causes a native null-pointer crash.
             SurfaceControlCompat.Transaction()
                 .setVisibility(sc, false)
                 .setBuffer(sc, null)
@@ -790,7 +848,17 @@ internal class CanvasInProgressStrokesRenderHelperV33<
                     inactive = state.active,
                     inactiveIsReady = false,
                 )
-            buffersState.checkAndSet(state, newState)
+            // The buffers state should not change between where it is retrieved above and here.
+            // Exactly
+            // one handoff gets triggered here and further handoffs are blocked until the inactive
+            // buffer
+            // is ready again, so this can't be interrupted by the callback posted by
+            // onInactiveBufferHidden. And it can't be interrupted by a discard() call, as that's
+            // also on
+            // the UI thread.
+            check(buffersState.getAndSet(newState) == state) {
+                "Buffers state should not change during a handoff on the UI thread."
+            }
             mainView.invalidate()
             callback.onStrokeCohortHandoffToHwui(cohort)
             callback.onStrokeCohortHandoffToHwuiComplete()
@@ -818,35 +886,50 @@ internal class CanvasInProgressStrokesRenderHelperV33<
                 .obtainRenderRequest()
                 .preserveContents(true) // Clearing manually above.
                 .setTransformFromBounds(bounds)
-                .drawAsync(renderThreadExecutor) { renderResult ->
-                    if (discarded.get()) return@drawAsync
+                .drawAsyncAndCloseFenceWrapper(renderThreadExecutor) { renderResult ->
+                    if (discarded.get()) return@drawAsyncAndCloseFenceWrapper
                     // Passing renderResult.fence to setBuffer in this transaction makes sure the
                     // inactive
                     // buffer can't show again until the clear operation has fully completed. If it
-                    // shows too
-                    // soon when it still has content, there would be a partial or complete
+                    // shows
+                    // too soon when it still has content, there would be a partial or complete
                     // double-draw
                     // flicker.
-                    SurfaceControlCompat.Transaction()
-                        .setAndShow(state.inactive, renderResult.hardwareBuffer, renderResult.fence)
-                        .addTransactionCommittedListener(
-                            renderThreadExecutor,
-                            object : SurfaceControlCompat.TransactionCommittedListener {
-                                override fun onTransactionCommitted() {
-                                    if (discarded.get()) return
-                                    val newState =
-                                        BuffersState(
-                                            active = state.active,
-                                            inactive = state.inactive,
-                                            inactiveIsReady = true,
-                                        )
-                                    buffersState.checkAndSet(state, newState)
-                                    callback.resumeStrokeCohortHandoffs()
-                                    countDownAfterHandoffsResumedTestLatch?.countDown()
-                                }
-                            },
-                        )
-                        .commit()
+                    commitTransaction {
+                        setAndShow(state.inactive, renderResult.hardwareBuffer, renderResult.fence)
+                            .addTransactionCommittedListener(
+                                renderThreadExecutor,
+                                object : SurfaceControlCompat.TransactionCommittedListener {
+                                    override fun onTransactionCommitted() {
+                                        if (discarded.get()) return
+                                        val newState =
+                                            BuffersState(
+                                                active = state.active,
+                                                inactive = state.inactive,
+                                                inactiveIsReady = true,
+                                            )
+                                        // There's a very narrow window where there could be an
+                                        // interleaving of:
+                                        // * discarded.get() above
+                                        // * discarded.getAndSet(true) in discard()
+                                        // * buffersState.getAndSet(null) in discard()
+                                        // * buffersState.compareAndSet below
+                                        // So if the state is not as expected, double-check
+                                        // discarded.get(), return
+                                        // early if discarded, and only throw if that's not the
+                                        // case.
+                                        if (!buffersState.compareAndSet(state, newState)) {
+                                            check(discarded.get()) {
+                                                "Buffers state should not change during a handoff on the render thread " +
+                                                    "unless the view is discarded."
+                                            }
+                                            return
+                                        }
+                                        resumeHandoffsIfPausedBy(this@Viewport)
+                                    }
+                                },
+                            )
+                    }
                 }
         }
 
@@ -854,20 +937,64 @@ internal class CanvasInProgressStrokesRenderHelperV33<
         fun discard() {
             assertOnUiThread()
             if (discarded.getAndSet(true)) return
-            val state = buffersState.getAndClear() ?: return
-            SurfaceControlCompat.Transaction()
-                .unsetAndHide(state.active)
-                .unsetAndHide(state.inactive)
-                .addTransactionCommittedListener(
-                    renderThreadExecutor,
-                    object : SurfaceControlCompat.TransactionCommittedListener {
-                        override fun onTransactionCommitted() {
-                            state.cleanup()
-                            mainView.postInvalidate()
-                        }
-                    },
-                )
-                .commit()
+            val state = buffersState.getAndSet(null) ?: return
+            // Don't call state.cleanup() right away, as its layers should be hidden first. And
+            // don't shut
+            // down renderThreadExecutor until the state is cleaned up, otherwise the callback that
+            // cleans
+            // up the state won't be able to run.
+            commitTransaction {
+                unsetAndHide(state.active)
+                    .unsetAndHide(state.inactive)
+                    .addTransactionCommittedListener(
+                        renderThreadExecutor,
+                        object : SurfaceControlCompat.TransactionCommittedListener {
+                            override fun onTransactionCommitted() {
+                                cleanupRendererState(state)
+                                mainView.postInvalidate()
+                            }
+                        },
+                    )
+            }
+        }
+
+        @WorkerThread
+        private fun cleanupRendererState(buffersState: BuffersState?) {
+            buffersState?.cleanup()
+            renderThreadExecutorProvider.release()
+        }
+
+        /**
+         * Calls [CanvasBufferedRenderer.RenderRequest.drawAsync] and closes
+         * [CanvasBufferedRenderer.RenderResult.fence] once [callback] finishes (including on early
+         * return or exception).
+         *
+         * Closing the Java [SyncFenceCompat] wrapper after passing it to
+         * [SurfaceControlCompat.Transaction.setBuffer] is safe because the framework's native
+         * `setBuffer` implementation acquires its own strong reference to the underlying `Fence`.
+         */
+        private fun CanvasBufferedRenderer.RenderRequest.drawAsyncAndCloseFenceWrapper(
+            executor: Executor,
+            callback: (CanvasBufferedRenderer.RenderResult) -> Unit,
+        ) {
+            drawAsync(executor) { renderResult ->
+                try {
+                    callback(renderResult)
+                } finally {
+                    renderResult.fence?.close()
+                }
+            }
+        }
+
+        private inline fun commitTransaction(
+            block: SurfaceControlCompat.Transaction.() -> SurfaceControlCompat.Transaction
+        ) {
+            val transaction = SurfaceControlCompat.Transaction()
+            try {
+                transaction.block().commit()
+            } finally {
+                transaction.close()
+            }
         }
 
         private fun SurfaceControlCompat.Transaction.unsetAndHide(
@@ -893,7 +1020,7 @@ internal class CanvasInProgressStrokesRenderHelperV33<
      * [Bounds] continue to be the same, and discarded when the [Bounds] change.
      */
     @VisibleForTesting
-    internal data class Bounds(
+    internal class Bounds(
         /** The width of [mainView]. */
         val mainViewWidth: Int,
         /** The height of [mainView]. */
@@ -1012,6 +1139,37 @@ internal class CanvasInProgressStrokesRenderHelperV33<
         }
     }
 
+    private class RenderThreadExecutorProvider(
+        private val renderThreadExecutorFactory: () -> ScheduledExecutor
+    ) {
+        private var renderThreadExecutor: ScheduledExecutor? = null
+        /**
+         * The number of holders of the render thread: The [mainView] while it is attached to the
+         * window, plus any [Viewport] that is not yet cleaned up.
+         */
+        private var renderThreadHolders = 0
+
+        @AnyThread
+        fun acquire(): ScheduledExecutor =
+            synchronized(this) {
+                renderThreadHolders++
+                renderThreadExecutor
+                    ?: renderThreadExecutorFactory().also { renderThreadExecutor = it }
+            }
+
+        @AnyThread
+        fun release() {
+            synchronized(this) {
+                    check(renderThreadHolders > 0)
+                    renderThreadHolders--
+                    renderThreadExecutor
+                        .takeIf { renderThreadHolders == 0 }
+                        ?.also { renderThreadExecutor = null }
+                }
+                ?.shutdown()
+        }
+    }
+
     /**
      * Like [java.util.concurrent.ScheduledExecutorService], but a reduced interface that is easier
      * to implement and fake.
@@ -1041,25 +1199,19 @@ internal class CanvasInProgressStrokesRenderHelperV33<
             check(thread != Looper.getMainLooper().thread)
             stopped.getAndSet(true)
             // Quitting the looper will also cause the thread to exit.
-            handler.looper.quit()
+            handler.looper.quitSafely()
         }
 
         override fun onThread() = Thread.currentThread() == thread
 
         override fun execute(command: Runnable) {
-            if (isShutdown) return
-            check(thread.isAlive)
-            if (!handler.post(command)) {
-                throw RejectedExecutionException("$handler is shutting down")
-            }
+            // If the thread is already shut down, we drop the command.
+            handler.post(command)
         }
 
         override fun executeDelayed(command: Runnable, delayTime: Long, delayTimeUnit: TimeUnit) {
-            if (isShutdown) return
-            check(thread.isAlive)
-            if (!handler.postDelayed(command, delayTimeUnit.toMillis(delayTime))) {
-                throw RejectedExecutionException("$handler is shutting down")
-            }
+            // If the thread is already shut down, we drop the command.
+            handler.postDelayed(command, delayTimeUnit.toMillis(delayTime))
         }
     }
 
@@ -1083,6 +1235,31 @@ internal class CanvasInProgressStrokesRenderHelperV33<
          * certain devices like Samsung Galaxy Tab S6 Lite. See b/365131024 for more information.
          */
         const val ALTERNATE_USAGE_FLAGS = HardwareBuffer.USAGE_CPU_WRITE_OFTEN or BASE_USAGE_FLAGS
+
+        /**
+         * Evaluates whether [DESIRED_USAGE_FLAGS] are supported by the device hardware once on
+         * first use (on the render thread) rather than on every [CanvasBufferedRenderer] creation
+         * or during class initialization on the UI thread. Uses [LazyThreadSafetyMode.PUBLICATION]
+         * because [HardwareBuffer.isSupported] with constant arguments is idempotent and can be
+         * safely evaluated without synchronization locking if accessed from multiple render
+         * threads.
+         */
+        val USAGE_FLAGS by
+            lazy(LazyThreadSafetyMode.PUBLICATION) {
+                if (
+                    HardwareBuffer.isSupported(
+                        1,
+                        1,
+                        HardwareBuffer.RGBA_8888,
+                        1,
+                        DESIRED_USAGE_FLAGS,
+                    )
+                ) {
+                    DESIRED_USAGE_FLAGS
+                } else {
+                    ALTERNATE_USAGE_FLAGS
+                }
+            }
 
         /**
          * Number of pixels to widen the transformed region by, in order to better guarantee that no

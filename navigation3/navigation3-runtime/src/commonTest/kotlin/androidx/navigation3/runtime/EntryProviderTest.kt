@@ -86,12 +86,99 @@ class EntryProviderTest {
     fun entryProvider_noInitializers_getsInvalidEntry() {
         val provider = entryProvider<Any> {}
         try {
-            provider.invoke("something")
+            val _ = provider.invoke("something")
             fail("Expected `IllegalStateException` but no exception has been throw.")
         } catch (e: IllegalStateException) {
             assertThat(e).hasMessageThat().isEqualTo("Unknown screen something")
         }
     }
+
+    @Test
+    fun entryProvider_nestedMetadataWithLambda() {
+        // makes the lambda value stateful so that it is re-evaluated like in Android
+        val value = "First"
+        val provider = entryProvider {
+            entry<First>(metadata = { metadata { put(TestNavMetadataKey) { value } } }) {}
+        }
+
+        val entry1 = provider.invoke(First)
+        val metadata1 = entry1.metadata
+
+        val entry2 = provider.invoke(First)
+        val metadata2 = entry2.metadata
+
+        assertThat(entry1).isEqualTo(entry2)
+        assertThat(metadata1).isEqualTo(metadata2)
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun entryProvider_nestedMetadataWithLambda_dynamicLambdaReturnValue() {
+        // makes the lambda value stateful so that it is re-evaluated like in Android
+        var lambdaReturnValue = "start"
+        val provider = entryProvider {
+            entry<First>(
+                metadata = { metadata { put(TestNavMetadataKey) { lambdaReturnValue } } }
+            ) {}
+        }
+
+        val entry1 = provider.invoke(First)
+        val metadata1 = entry1.metadata
+        val value1 = (metadata1.entries.first().value as () -> String).invoke()
+
+        lambdaReturnValue = "end"
+
+        val entry2 = provider.invoke(First)
+        val metadata2 = entry2.metadata
+        val value2 = (metadata2.entries.first().value as () -> String).invoke()
+
+        assertThat(value1).isEqualTo("start")
+        assertThat(value2).isEqualTo("end")
+        assertThat(entry1).isEqualTo(entry2)
+        assertThat(metadata1).isEqualTo(metadata2)
+    }
+
+    @Test
+    fun entryProvider_prioritizeKeyInstance() {
+        val provider = entryProvider {
+            entry(MyKey("testArg"), "first") {}
+            entry<MyKey>(clazzContentKey = { "second" }) {}
+        }
+
+        val entry = provider.invoke(MyKey("testArg"))
+
+        assertThat(entry.contentKey).isEqualTo("first")
+    }
+
+    @Test
+    fun entryProviderScope_customSubclass_buildsEntries() {
+        class CustomEntryProviderScope<T : Any>(fallback: (T) -> NavEntry<T>) :
+            EntryProviderScope<T>(fallback) {
+            fun customEntry(key: T, contentKey: String) {
+                entry(key, contentKey = contentKey) {}
+            }
+        }
+
+        val provider =
+            CustomEntryProviderScope<String>(
+                    fallback = { key -> NavEntry(key, contentKey = "fallback_$key") {} }
+                )
+                .apply {
+                    entry("first", contentKey = "first_content") {}
+                    customEntry("second", contentKey = "second_content")
+                }
+                .build()
+
+        assertThat(provider.invoke("first").contentKey).isEqualTo("first_content")
+        assertThat(provider.invoke("second").contentKey).isEqualTo("second_content")
+        assertThat(provider.invoke("unknown").contentKey).isEqualTo("fallback_unknown")
+    }
 }
+
+private object TestNavMetadataKey : NavMetadataKey<() -> String>
+
+object First
+
+object Second
 
 data class MyKey(val name: String)

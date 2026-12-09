@@ -22,8 +22,11 @@ plugins {
 }
 
 androidXMultiplatform {
-    // Only supported on non-Android JVM for Linux on x86_64
+    // Only supported on non-Android JVM for Linux on x86_64/arm64 and Mac on
+    // arm64
     jvm()
+
+    ios()
 
     androidLibrary {
         namespace = "androidx.ink.strokes"
@@ -33,18 +36,19 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api(libs.androidx.annotation)
+            api("androidx.annotation:annotation:1.11.0")
+            implementation(project(":ink:ink-brush"))
+            implementation(project(":ink:ink-geometry"))
             implementation(project(":ink:ink-nativeloader"))
         }
 
-        jvmAndAndroidMain.dependencies {
-            implementation(project(":ink:ink-geometry"))
-            implementation(project(":ink:ink-brush"))
+        commonTest.dependencies {
+            implementation(libs.kotlinTest)
+            implementation(project(":kruth:kruth"))
         }
 
         jvmAndAndroidTest.dependencies {
             implementation(libs.junit)
-            implementation(libs.kotlinTest)
             implementation(libs.truth)
         }
 

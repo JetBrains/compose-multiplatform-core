@@ -18,6 +18,7 @@ package androidx.compose.remote.integration.demos.modifier
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
@@ -28,45 +29,54 @@ import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.rotate
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
+import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.integration.demos.common.RemoteDemo
+import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to RemoteComponentPreview
 @Composable
-fun RotateDemo() {
-    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
-            RemoteText("Rotate: 0f")
-            Content(RemoteModifier.rotate(0f.rf))
-
-            RemoteText("Rotate: 45f")
-            Content(RemoteModifier.rotate(45f.rf))
-
-            RemoteText("Rotate: 60f")
-            Content(RemoteModifier.rotate(60f.rf))
-
-            RemoteText("Rotate: 90f")
-            Content(RemoteModifier.rotate(90f.rf))
-
-            RemoteText("Rotate: -45f")
-            Content(RemoteModifier.rotate((-45f).rf))
-        }
+fun RotateDemo(onDocument: (CoreDocument) -> Unit = {}) {
+    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp), onDocument = onDocument) {
+        RotateDemoContent()
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@RemoteComponentPreview
+@Composable
+@RemoteComposable
+private fun RotateDemoContent() {
+    RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
+        RemoteText("Rotate: 0f".rs)
+        Content(RemoteModifier.rotate(0f.rf))
+
+        RemoteText("Rotate: 45f".rs)
+        Content(RemoteModifier.rotate(45f.rf))
+
+        RemoteText("Rotate: 60f".rs)
+        Content(RemoteModifier.rotate(60f.rf))
+
+        RemoteText("Rotate: 90f".rs)
+        Content(RemoteModifier.rotate(90f.rf))
+
+        RemoteText("Rotate: -45f".rs)
+        Content(RemoteModifier.rotate((-45f).rf))
+    }
+}
+
 @Composable
 @RemoteComposable
 private fun Content(testModifier: RemoteModifier) {
     RemoteBox(
-        modifier = RemoteModifier.size(100.rdp).background(Color.Red),
+        modifier = RemoteModifier.size(100.rdp).background(Color.Red.rc),
         contentAlignment = RemoteAlignment.Center,
     ) {
-        RemoteBox(modifier = testModifier.size(50.rdp).background(Color.Blue))
+        RemoteBox(modifier = testModifier.size(50.rdp).background(Color.Blue.rc))
     }
 }

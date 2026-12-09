@@ -13,14 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.xr.arcore.testing
 
 import androidx.activity.ComponentActivity
 import androidx.kruth.assertThat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.xr.arcore.PlaneLabel
+import androidx.xr.arcore.PlaneType
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import org.junit.Before
@@ -46,7 +48,7 @@ class ArCoreTestRuleTest {
 
         activityController.create().start().resume()
 
-        Session.create(activity, testDispatcher)
+        runBlocking { Session.create(context = activity, coroutineContext = testDispatcher) }
     }
 
     @Test
@@ -70,6 +72,11 @@ class ArCoreTestRuleTest {
     }
 
     @Test
+    fun init_qrCodes_isEmpty() {
+        assertThat(underTest.qrCodes.isEmpty())
+    }
+
+    @Test
     fun persistAnchorPose_addsToMapWithUUID() {
         val pose = Pose()
 
@@ -78,5 +85,14 @@ class ArCoreTestRuleTest {
         assertThat(underTest.persistedAnchorPoses.size).isEqualTo(1)
         assertThat(underTest.persistedAnchorPoses).containsKey(uuid)
         assertThat(underTest.persistedAnchorPoses[uuid]).isEqualTo(pose)
+    }
+
+    @Test
+    fun addTrackables_addsToPendingCollection() {
+        val testPlane = TestPlane(PlaneType.VERTICAL, PlaneLabel.WALL)
+
+        underTest.addTrackables(testPlane)
+
+        assertThat(underTest.pendingTrackables).containsExactly(testPlane)
     }
 }

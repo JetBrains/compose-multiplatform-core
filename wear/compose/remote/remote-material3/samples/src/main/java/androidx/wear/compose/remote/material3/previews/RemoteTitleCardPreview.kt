@@ -16,46 +16,65 @@
 
 package androidx.wear.compose.remote.material3.previews
 
-import androidx.compose.remote.creation.compose.action.Action
+import androidx.compose.remote.creation.compose.action.RemoteAction
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
+import androidx.compose.remote.creation.compose.state.RemoteImageBitmap
+import androidx.compose.remote.creation.compose.state.createNamedRemoteImageBitmap
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.Profile
-import androidx.compose.remote.tooling.preview.RemotePreview
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.wear.compose.remote.material3.RemoteCardDefaults
 import androidx.wear.compose.remote.material3.RemoteText
 import androidx.wear.compose.remote.material3.RemoteTitleCard
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
+import androidx.wear.compose.remote.material3.previews.utils.createImage
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @WearPreviewDevices
 @Composable
 fun RemoteTitleCardPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTitleCardDefault() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTitleCardDefault() } }
 
 @WearPreviewDevices
 @Composable
 fun RemoteTitleCardWithTitleSubtitlePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTitleCardWithTitleSubtitle() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTitleCardWithTitleSubtitle() } }
 
 @WearPreviewDevices
 @Composable
 fun RemoteTitleCardWithTitleTimePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTitleCardWithTitleTime() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTitleCardWithTitleTime() } }
+
+@WearPreviewDevices
+@Composable
+fun RemoteTitleCardWithBorderPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTitleCardWithBorder() } }
+
+@WearPreviewDevices
+@Composable
+fun RemoteTitleCardWithImagePreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTitleCardWithImage() } }
 
 @Composable
 @RemoteComposable
 fun RemoteTitleCardDefault() {
     RemoteTitleCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         title = { RemoteText("Card Title".rs) },
         time = { RemoteText("now".rs) },
         subtitle = { RemoteText("Card Subtitle".rs) },
@@ -68,7 +87,7 @@ fun RemoteTitleCardDefault() {
 @RemoteComposable
 fun RemoteTitleCardWithTitleSubtitle() {
     RemoteTitleCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         title = { RemoteText("Card Title".rs) },
         subtitle = { RemoteText("Card Subtitle".rs) },
     )
@@ -78,10 +97,58 @@ fun RemoteTitleCardWithTitleSubtitle() {
 @RemoteComposable
 fun RemoteTitleCardWithTitleTime() {
     RemoteTitleCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         title = { RemoteText("Card Title".rs) },
         time = { RemoteText("now".rs) },
     )
+}
+
+@Composable
+@RemoteComposable
+fun RemoteTitleCardWithTwoLineTitle() {
+    RemoteTitleCard(
+        onClick = RemoteAction.None,
+        title = { RemoteText("First Line Title\nSecond Line Title".rs) },
+        time = { RemoteText("now".rs) },
+        subtitle = { RemoteText("Card Subtitle".rs) },
+    ) {
+        RemoteText("This is a sample Title Card.".rs)
+    }
+}
+
+@Composable
+@RemoteComposable
+fun RemoteTitleCardWithImage() {
+    val backgroundImage = remember {
+        RemoteImageBitmap.createNamedRemoteImageBitmap(
+            name = "backgroundImage",
+            defaultValue = createImage(200, 200).asImageBitmap(),
+        )
+    }
+    val containerPainter = RemoteCardDefaults.containerPainter(backgroundImage)
+    RemoteTitleCard(
+        onClick = RemoteAction.None,
+        containerPainter = containerPainter,
+        title = { RemoteText("Card Title".rs) },
+        time = { RemoteText("now".rs) },
+        subtitle = { RemoteText("Card Subtitle".rs) },
+    ) {
+        RemoteText("This is a sample Title Card with image.".rs)
+    }
+}
+
+@Composable
+@RemoteComposable
+fun RemoteTitleCardWithBorder() {
+    RemoteTitleCard(
+        onClick = RemoteAction.None,
+        title = { RemoteText("Card Title".rs) },
+        time = { RemoteText("now".rs) },
+        subtitle = { RemoteText("Card Subtitle".rs) },
+        border = RemoteCardDefaults.outlinedCardBorder(),
+    ) {
+        RemoteText("This is a sample Title Card with border.".rs)
+    }
 }
 
 @Composable
@@ -90,5 +157,5 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize().padding(16.rdp),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }

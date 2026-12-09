@@ -34,7 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.withoutVisualEffect
-import androidx.compose.material.Text
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -227,7 +227,7 @@ fun OverscrollWithDraggable_After() {
             // Wrap the original logic inside applyToScroll
             overscrollEffect.applyToScroll(deltaAsOffset, NestedScrollSource.UserInput, performDrag)
         } else {
-            performDrag(deltaAsOffset)
+            val _ = performDrag(deltaAsOffset)
         }
     }
 

@@ -16,7 +16,10 @@
 
 package androidx.wear.compose.remote.material3
 
+import androidx.compose.remote.creation.compose.text.RemoteFontFamily
 import androidx.compose.remote.creation.compose.text.RemoteTextStyle
+import androidx.compose.remote.creation.compose.text.toRemoteTextStyle
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontFamily
 import androidx.wear.compose.material3.Typography
 
@@ -44,9 +47,14 @@ import androidx.wear.compose.material3.Typography
  * take on more expressive properties at the larger display sizes. They give flexibility to expand
  * width axis with minimal localization and font scaling concerns.
  *
- * Arc text styles are used for curved text making up the signposting on the UI such as time text
- * and curved labels, a tailored font axis that specifically optimizes type along a curve.
+ * Arc text styles are used for curved text making up signposting on the UI such as [RemoteTimeText]
+ * and curved labels.
  *
+ * @property arcLarge ArcLarge is for curved arc headers and titles at the top or bottom of the
+ *   screen, such as confirmation overlays.
+ * @property arcMedium ArcMedium is for curved arc headers, page titles, and [RemoteTimeText] at the
+ *   top or bottom of the screen.
+ * @property arcSmall ArcSmall is for smaller curved arc text at the top or bottom of the screen.
  * @property displayLarge DisplayLarge is the largest headline. Displays are the largest text on the
  *   screen, reserved for short, important text or numerals.
  * @property displayMedium DisplayMedium is the second largest headline. Displays are the largest
@@ -68,17 +76,17 @@ import androidx.wear.compose.material3.Typography
  * @property bodyLarge BodyLarge is the largest body. Body texts are typically used for long-form
  *   writing as it works well for small text sizes. For longer sections of text, a serif or sans
  *   serif typeface is recommended.
- * @property bodyMedium BodyMedium is second largest body. Body texts are typically used for
+ * @property bodyMedium BodyMedium is the second largest body. Body texts are typically used for
  *   long-form writing as it works well for small text sizes. For longer sections of text, a serif
  *   or sans serif typeface is recommended.
- * @property bodySmall BodySmall is third largest body. Body texts are typically used for long-form
- *   writing as it works well for small text sizes. For longer sections of text, a serif or sans
- *   serif typeface is recommended.
+ * @property bodySmall BodySmall is the third largest body. Body texts are typically used for
+ *   long-form writing as it works well for small text sizes. For longer sections of text, a serif
+ *   or sans serif typeface is recommended.
  * @property bodyExtraSmall BodyExtraSmall is the smallest body. Body texts are typically used for
  *   long-form writing as it works well for small text sizes. For longer sections of text, a serif
  *   or sans serif typeface is recommended.
  * @property numeralExtraLarge NumeralExtraLarge is the largest role for digits. Numerals use
- *   tabular spacing by default. They highlight and express glanceable numbers that are limited to a
+ *   tabular spacing by default. They highlight and express glanceable numbers that are limited to
  *   two or three characters only, where no localization is required like the charging screen.
  * @property numeralLarge NumeralLarge is the second largest role for digits. Numerals use tabular
  *   spacing by default. They are large sized number strings that are limited to big displays of
@@ -93,7 +101,11 @@ import androidx.wear.compose.material3.Typography
  *   tabular spacing by default. They are for numbers that need to accommodate longer strings of
  *   digits, where no localization is required like in-workout metrics.
  */
+@Immutable
 public class RemoteTypography(
+    public val arcLarge: RemoteTextStyle,
+    public val arcMedium: RemoteTextStyle,
+    public val arcSmall: RemoteTextStyle,
     public val displayLarge: RemoteTextStyle,
     public val displayMedium: RemoteTextStyle,
     public val displaySmall: RemoteTextStyle,
@@ -113,8 +125,38 @@ public class RemoteTypography(
     public val numeralSmall: RemoteTextStyle,
     public val numeralExtraSmall: RemoteTextStyle,
 ) {
+    /**
+     * Creates a [RemoteTypography] with default token styles and an optional [defaultFontFamily].
+     *
+     * @param defaultFontFamily The default [RemoteFontFamily] applied to styles without an explicit
+     *   font family.
+     * @param arcLarge The large curved arc text style.
+     * @param arcMedium The medium curved arc text style, used by [RemoteTimeText].
+     * @param arcSmall The small curved arc text style.
+     * @param displayLarge The largest display headline style.
+     * @param displayMedium The medium display headline style.
+     * @param displaySmall The smallest display headline style.
+     * @param titleLarge The largest title style.
+     * @param titleMedium The medium title style.
+     * @param titleSmall The smallest title style.
+     * @param labelLarge The largest label style.
+     * @param labelMedium The medium label style.
+     * @param labelSmall The smallest label style.
+     * @param bodyLarge The largest body text style.
+     * @param bodyMedium The medium body text style.
+     * @param bodySmall The small body text style.
+     * @param bodyExtraSmall The smallest body text style.
+     * @param numeralExtraLarge The extra-large numeral style.
+     * @param numeralLarge The large numeral style.
+     * @param numeralMedium The medium numeral style.
+     * @param numeralSmall The small numeral style.
+     * @param numeralExtraSmall The extra-small numeral style.
+     */
     public constructor(
-        defaultFontFamily: FontFamily = FontFamily.Default,
+        defaultFontFamily: RemoteFontFamily = RemoteFontFamily.Default,
+        arcLarge: RemoteTextStyle = RemoteTypographyTokens.ArcLarge,
+        arcMedium: RemoteTextStyle = RemoteTypographyTokens.ArcMedium,
+        arcSmall: RemoteTextStyle = RemoteTypographyTokens.ArcSmall,
         displayLarge: RemoteTextStyle = RemoteTypographyTokens.DisplayLarge,
         displayMedium: RemoteTextStyle = RemoteTypographyTokens.DisplayMedium,
         displaySmall: RemoteTextStyle = RemoteTypographyTokens.DisplaySmall,
@@ -134,6 +176,9 @@ public class RemoteTypography(
         numeralSmall: RemoteTextStyle = RemoteTypographyTokens.NumeralSmall,
         numeralExtraSmall: RemoteTextStyle = RemoteTypographyTokens.NumeralExtraSmall,
     ) : this(
+        arcLarge = arcLarge.withDefaultFontFamily(defaultFontFamily),
+        arcMedium = arcMedium.withDefaultFontFamily(defaultFontFamily),
+        arcSmall = arcSmall.withDefaultFontFamily(defaultFontFamily),
         displayLarge = displayLarge.withDefaultFontFamily(defaultFontFamily),
         displayMedium = displayMedium.withDefaultFontFamily(defaultFontFamily),
         displaySmall = displaySmall.withDefaultFontFamily(defaultFontFamily),
@@ -154,32 +199,76 @@ public class RemoteTypography(
         numeralExtraSmall = numeralExtraSmall.withDefaultFontFamily(defaultFontFamily),
     )
 
-    /** Creates a copy of Wear Remote Compose [RemoteTypography] from Wear Compose [Typography]. */
-    public constructor(typography: Typography) : this() {
-        RemoteTypography(
-            displayLarge = RemoteTextStyle.fromTextStyle(typography.displayLarge),
-            displayMedium = RemoteTextStyle.fromTextStyle(typography.displayMedium),
-            displaySmall = RemoteTextStyle.fromTextStyle(typography.displaySmall),
-            titleLarge = RemoteTextStyle.fromTextStyle(typography.titleLarge),
-            titleMedium = RemoteTextStyle.fromTextStyle(typography.titleMedium),
-            titleSmall = RemoteTextStyle.fromTextStyle(typography.titleSmall),
-            labelLarge = RemoteTextStyle.fromTextStyle(typography.labelLarge),
-            labelMedium = RemoteTextStyle.fromTextStyle(typography.labelMedium),
-            labelSmall = RemoteTextStyle.fromTextStyle(typography.labelSmall),
-            bodyLarge = RemoteTextStyle.fromTextStyle(typography.bodyLarge),
-            bodyMedium = RemoteTextStyle.fromTextStyle(typography.bodyMedium),
-            bodySmall = RemoteTextStyle.fromTextStyle(typography.bodySmall),
-            bodyExtraSmall = RemoteTextStyle.fromTextStyle(typography.bodyExtraSmall),
-            numeralExtraLarge = RemoteTextStyle.fromTextStyle(typography.numeralExtraLarge),
-            numeralLarge = RemoteTextStyle.fromTextStyle(typography.numeralLarge),
-            numeralMedium = RemoteTextStyle.fromTextStyle(typography.numeralMedium),
-            numeralSmall = RemoteTextStyle.fromTextStyle(typography.numeralSmall),
-            numeralExtraSmall = RemoteTextStyle.fromTextStyle(typography.numeralExtraSmall),
-        )
-    }
+    /**
+     * Creates a copy of Wear Remote Compose [RemoteTypography] from Wear Compose [Typography].
+     *
+     * Font families that can't be represented remotely, such as app-bundled resource fonts, are
+     * dropped by the conversion. Use [defaultFontFamily] to map every style to a font available to
+     * the player instead, for example `RemoteFontFamily.Named("device:google-sans-flex")`.
+     *
+     * @param typography the Wear Compose [Typography] to convert.
+     * @param defaultFontFamily the [RemoteFontFamily] applied to every style. When
+     *   [RemoteFontFamily.Default], styles keep any font family that could be converted from
+     *   [typography].
+     */
+    public constructor(
+        typography: Typography,
+        defaultFontFamily: RemoteFontFamily,
+    ) : this(
+        defaultFontFamily = defaultFontFamily,
+        arcLarge = typography.arcLarge.toRemoteTextStyle(),
+        arcMedium = typography.arcMedium.toRemoteTextStyle(),
+        arcSmall = typography.arcSmall.toRemoteTextStyle(),
+        displayLarge = typography.displayLarge.toRemoteTextStyle(),
+        displayMedium = typography.displayMedium.toRemoteTextStyle(),
+        displaySmall = typography.displaySmall.toRemoteTextStyle(),
+        titleLarge = typography.titleLarge.toRemoteTextStyle(),
+        titleMedium = typography.titleMedium.toRemoteTextStyle(),
+        titleSmall = typography.titleSmall.toRemoteTextStyle(),
+        labelLarge = typography.labelLarge.toRemoteTextStyle(),
+        labelMedium = typography.labelMedium.toRemoteTextStyle(),
+        labelSmall = typography.labelSmall.toRemoteTextStyle(),
+        bodyLarge = typography.bodyLarge.toRemoteTextStyle(),
+        bodyMedium = typography.bodyMedium.toRemoteTextStyle(),
+        bodySmall = typography.bodySmall.toRemoteTextStyle(),
+        bodyExtraSmall = typography.bodyExtraSmall.toRemoteTextStyle(),
+        numeralExtraLarge = typography.numeralExtraLarge.toRemoteTextStyle(),
+        numeralLarge = typography.numeralLarge.toRemoteTextStyle(),
+        numeralMedium = typography.numeralMedium.toRemoteTextStyle(),
+        numeralSmall = typography.numeralSmall.toRemoteTextStyle(),
+        numeralExtraSmall = typography.numeralExtraSmall.toRemoteTextStyle(),
+    )
 
-    /** Returns a copy of this RemoteTypography, optionally overriding some of the values. */
+    /**
+     * Returns a copy of this [RemoteTypography], optionally overriding some of the values.
+     *
+     * @param arcLarge The large curved arc text style.
+     * @param arcMedium The medium curved arc text style, used by [RemoteTimeText].
+     * @param arcSmall The small curved arc text style.
+     * @param displayLarge The largest display headline style.
+     * @param displayMedium The medium display headline style.
+     * @param displaySmall The smallest display headline style.
+     * @param titleLarge The largest title style.
+     * @param titleMedium The medium title style.
+     * @param titleSmall The smallest title style.
+     * @param labelLarge The largest label style.
+     * @param labelMedium The medium label style.
+     * @param labelSmall The smallest label style.
+     * @param bodyLarge The largest body text style.
+     * @param bodyMedium The medium body text style.
+     * @param bodySmall The small body text style.
+     * @param bodyExtraSmall The smallest body text style.
+     * @param numeralExtraLarge The extra-large numeral style.
+     * @param numeralLarge The large numeral style.
+     * @param numeralMedium The medium numeral style.
+     * @param numeralSmall The small numeral style.
+     * @param numeralExtraSmall The extra-small numeral style.
+     * @return a copy of this [RemoteTypography] with the specified values overridden
+     */
     public fun copy(
+        arcLarge: RemoteTextStyle = this.arcLarge,
+        arcMedium: RemoteTextStyle = this.arcMedium,
+        arcSmall: RemoteTextStyle = this.arcSmall,
         displayLarge: RemoteTextStyle = this.displayLarge,
         displayMedium: RemoteTextStyle = this.displayMedium,
         displaySmall: RemoteTextStyle = this.displaySmall,
@@ -200,6 +289,9 @@ public class RemoteTypography(
         numeralExtraSmall: RemoteTextStyle = this.numeralExtraSmall,
     ): RemoteTypography =
         RemoteTypography(
+            arcLarge = arcLarge,
+            arcMedium = arcMedium,
+            arcSmall = arcSmall,
             displayLarge = displayLarge,
             displayMedium = displayMedium,
             displaySmall = displaySmall,
@@ -219,13 +311,92 @@ public class RemoteTypography(
             numeralSmall = numeralSmall,
             numeralExtraSmall = numeralExtraSmall,
         )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RemoteTypography) return false
+
+        if (arcLarge != other.arcLarge) return false
+        if (arcMedium != other.arcMedium) return false
+        if (arcSmall != other.arcSmall) return false
+        if (displayLarge != other.displayLarge) return false
+        if (displayMedium != other.displayMedium) return false
+        if (displaySmall != other.displaySmall) return false
+        if (titleLarge != other.titleLarge) return false
+        if (titleMedium != other.titleMedium) return false
+        if (titleSmall != other.titleSmall) return false
+        if (labelLarge != other.labelLarge) return false
+        if (labelMedium != other.labelMedium) return false
+        if (labelSmall != other.labelSmall) return false
+        if (bodyLarge != other.bodyLarge) return false
+        if (bodyMedium != other.bodyMedium) return false
+        if (bodySmall != other.bodySmall) return false
+        if (bodyExtraSmall != other.bodyExtraSmall) return false
+        if (numeralExtraLarge != other.numeralExtraLarge) return false
+        if (numeralLarge != other.numeralLarge) return false
+        if (numeralMedium != other.numeralMedium) return false
+        if (numeralSmall != other.numeralSmall) return false
+        if (numeralExtraSmall != other.numeralExtraSmall) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = arcLarge.hashCode()
+        result = 31 * result + arcMedium.hashCode()
+        result = 31 * result + arcSmall.hashCode()
+        result = 31 * result + displayLarge.hashCode()
+        result = 31 * result + displayMedium.hashCode()
+        result = 31 * result + displaySmall.hashCode()
+        result = 31 * result + titleLarge.hashCode()
+        result = 31 * result + titleMedium.hashCode()
+        result = 31 * result + titleSmall.hashCode()
+        result = 31 * result + labelLarge.hashCode()
+        result = 31 * result + labelMedium.hashCode()
+        result = 31 * result + labelSmall.hashCode()
+        result = 31 * result + bodyLarge.hashCode()
+        result = 31 * result + bodyMedium.hashCode()
+        result = 31 * result + bodySmall.hashCode()
+        result = 31 * result + bodyExtraSmall.hashCode()
+        result = 31 * result + numeralExtraLarge.hashCode()
+        result = 31 * result + numeralLarge.hashCode()
+        result = 31 * result + numeralMedium.hashCode()
+        result = 31 * result + numeralSmall.hashCode()
+        result = 31 * result + numeralExtraSmall.hashCode()
+        return result
+    }
+
+    override fun toString(): String {
+        return "RemoteTypography(" +
+            "arcLarge=$arcLarge, " +
+            "arcMedium=$arcMedium, " +
+            "arcSmall=$arcSmall, " +
+            "displayLarge=$displayLarge, " +
+            "displayMedium=$displayMedium, " +
+            "displaySmall=$displaySmall, " +
+            "titleLarge=$titleLarge, " +
+            "titleMedium=$titleMedium, " +
+            "titleSmall=$titleSmall, " +
+            "labelLarge=$labelLarge, " +
+            "labelMedium=$labelMedium, " +
+            "labelSmall=$labelSmall, " +
+            "bodyLarge=$bodyLarge, " +
+            "bodyMedium=$bodyMedium, " +
+            "bodySmall=$bodySmall, " +
+            "bodyExtraSmall=$bodyExtraSmall, " +
+            "numeralExtraLarge=$numeralExtraLarge, " +
+            "numeralLarge=$numeralLarge, " +
+            "numeralMedium=$numeralMedium, " +
+            "numeralSmall=$numeralSmall, " +
+            "numeralExtraSmall=$numeralExtraSmall)"
+    }
 }
 
 /**
  * @return [this] if there is a [FontFamily] defined, otherwise copies [this] with [default] as the
  *   [FontFamily].
  */
-private fun RemoteTextStyle.withDefaultFontFamily(default: FontFamily): RemoteTextStyle {
-    return if (default == FontFamily.Default && fontFamily != null) this
+private fun RemoteTextStyle.withDefaultFontFamily(default: RemoteFontFamily): RemoteTextStyle {
+    return if (default == RemoteFontFamily.Default && fontFamily != null) this
     else copy(fontFamily = default)
 }

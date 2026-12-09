@@ -15,14 +15,14 @@
  */
 package androidx.leanback.widget;
 
+import static androidx.leanback.widget.BaseGridView.FOCUS_SCROLL_ALIGNED;
+import static androidx.leanback.widget.BaseGridView.FOCUS_SCROLL_ALIGNED_AND_SNAP;
 import static androidx.recyclerview.widget.RecyclerView.HORIZONTAL;
 import static androidx.recyclerview.widget.RecyclerView.NO_ID;
 import static androidx.recyclerview.widget.RecyclerView.NO_POSITION;
 import static androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_DRAGGING;
 import static androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE;
 import static androidx.recyclerview.widget.RecyclerView.VERTICAL;
-import static androidx.leanback.widget.BaseGridView.FOCUS_SCROLL_ALIGNED;
-import static androidx.leanback.widget.BaseGridView.FOCUS_SCROLL_ALIGNED_AND_SNAP;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -240,7 +240,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                 if (getTargetPosition() >= 0) {
                     // if smooth scroller is stopped without target, immediately jumps
                     // to the target position.
-                    scrollToSelection(getTargetPosition(), 0, false, 0);
+                    scrollToSelection(getTargetPosition(), 0, false, 0, true);
                 }
                 return;
             }
@@ -420,7 +420,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
 
     BaseGridView mBaseGridView;
 
-    /**
+    /*
      * Note on conventions in the presence of RTL layout directions:
      * Many properties and method names reference entities related to the
      * beginnings and ends of things.  In the presence of RTL flows,
@@ -569,12 +569,24 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
     /** When it's handling MotionEvent.ACTION_SCROLL. */
     static final int PF_IN_MOTION_SCROLL = 1 << 21;
 
+    /** When it should keep layout unaligned. */
+    static final int PF_KEEP_UNALIGNED = 1 << 22;
+
+    /** When we have a pending alignment request from setSelection. */
+    static final int PF_PENDING_ALIGN = 1 << 23;
+
     /**
      * When it's during dragging or motion scroll, scrollDirectionPrimary() need adjust
      * mFocusPosition.
      */
     static final int PF_IN_DRAGGING_OR_MOTION_SCROLL = PF_IN_DRAGGING_AND_SETTLING
             | PF_IN_MOTION_SCROLL;
+
+    /**
+     * Delay after the last MotionEvent.ACTION_SCROLL before snapping a
+     * FOCUS_SCROLL_ALIGNED_AND_SNAP grid.
+     */
+    private static final long MOTION_SCROLL_SNAP_DELAY_MS = 150L;
 
     int mFlag = PF_LAYOUT_ENABLED
             | PF_FOCUS_OUT_SIDE_START | PF_FOCUS_OUT_SIDE_END
@@ -745,7 +757,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
     /**
      * Optional SpanSizeLookup retrieved from Adapter.
      */
-    private SpanSizeLookup mSpanSizeLookup;
+    private LeanbackSpanSizeLookup mSpanSizeLookup;
 
     public GridLayoutManager() {
         this(null);
@@ -817,6 +829,9 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
     }
 
     void setFocusScrollStrategy(int focusScrollStrategy) {
+        if (mFocusScrollStrategy != focusScrollStrategy) {
+            cancelMotionScrollSnap();
+        }
         mFocusScrollStrategy = focusScrollStrategy;
     }
 
@@ -1247,8 +1262,26 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         return mOrientation == HORIZONTAL ? sTempRect.width() : sTempRect.height();
     }
 
-    private int getViewCenter(View view) {
-        return (mOrientation == HORIZONTAL) ? getViewCenterX(view) : getViewCenterY(view);
+    /**
+     * Returns calculated offset in pixels for alignment key line.
+     * The value is calculated from {@link BaseGridView}'s window alignment settings. A default
+     * value is center of the {@link BaseGridView}.
+     *
+     * @return The calculated offset in pixels for alignment key line.
+     */
+    public int getWindowKeyLine() {
+        return mWindowAlignment.mainAxis().calculateKeyline();
+    }
+
+    /**
+     * Returns calculated center of the child view in the parent {@link BaseGridView}.
+     * The value is calculated from item alignment settings.  A default value is center of the child
+     * view.
+     *
+     * @return The calculated center of the child view in the parent {@link BaseGridView}.
+     */
+    public int getViewCenter(@NonNull View child) {
+        return (mOrientation == HORIZONTAL) ? getViewCenterX(child) : getViewCenterY(child);
     }
 
     private int getViewCenterSecondary(View view) {
@@ -1654,7 +1687,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
 
         final int spanSize = lp.mSpanSize;
         final int secondarySpec;
-        if (spanSize == SpanSizeLookup.FILL_ALL_SPANS_AND_PADDINGS) {
+        if (spanSize == LeanbackSpanSizeLookup.FILL_ALL_SPANS_AND_PADDINGS) {
             secondarySpec = MeasureSpec.makeMeasureSpec(mMaxSizeSecondary, MeasureSpec.EXACTLY);
         } else if (mRowSizeSecondaryRequested == ViewGroup.LayoutParams.WRAP_CONTENT) {
             secondarySpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
@@ -1848,7 +1881,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         int sizeSecondary = mOrientation == HORIZONTAL ? getDecoratedMeasuredHeightWithMargin(v)
                 : getDecoratedMeasuredWidthWithMargin(v);
         if (((LayoutParams) v.getLayoutParams()).mSpanSize
-                == SpanSizeLookup.FILL_ALL_SPANS_AND_PADDINGS) {
+                == LeanbackSpanSizeLookup.FILL_ALL_SPANS_AND_PADDINGS) {
             startSecondary = 0;
             sizeSecondary = mMaxSizeSecondary;
         } else if (((LayoutParams) v.getLayoutParams()).mSpanSize == 1) {
@@ -1957,7 +1990,8 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         if ((mFlag & PF_SLIDING) != 0) {
             mFlag &= ~PF_SLIDING;
             if (mFocusPosition >= 0) {
-                scrollToSelection(mFocusPosition, mSubFocusPosition, true, mPrimaryScrollExtra);
+                scrollToSelection(mFocusPosition, mSubFocusPosition, true, mPrimaryScrollExtra,
+                        true);
             } else {
                 mFlag &= ~PF_LAYOUT_EATEN_IN_SLIDING;
                 requestLayout();
@@ -2057,10 +2091,12 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
      * Fast layout when there is no structure change, adapter change, etc.
      * It will layout all views was layout requested or updated, until hit a view
      * with different size,  then it break and detachAndScrap all views after that.
+     * @return True if need align afterward, which happens if fastRelayout removed all children.
      */
-    private void fastRelayout() {
+    private boolean fastRelayout() {
+        boolean needAlign = false;
         boolean invalidateAfter = false;
-        final int childCount = getChildCount();
+        final int childCount = getChildCount(); // Always > 0 when layoutInit() returns true
         int position = mGrid.getFirstVisibleIndex();
         int index = 0;
         mFlag &= ~PF_FAST_RELAYOUT_UPDATED_SELECTED_POSITION;
@@ -2122,6 +2158,11 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                 detachAndScrapView(v, mRecycler);
             }
             mGrid.invalidateItemsAfter(position);
+            if (getChildCount() == 0) {
+                // If invalidate after removed all views, the newly added views are not aligned
+                // so we need align.
+                needAlign = true;
+            }
             if ((mFlag & PF_PRUNE_CHILD) != 0) {
                 // in regular prune child mode, we just append items up to edge limit
                 appendVisibleItems();
@@ -2142,6 +2183,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         }
         updateScrollLimits();
         updateSecondaryScrollLimits();
+        return needAlign;
     }
 
     @Override
@@ -2327,12 +2369,19 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
             return;
         }
 
+        final int childCountBefore = getChildCount();
+        int firstChildPos = NO_POSITION;
+        int firstChildOldMin = 0;
+        if (!state.didStructureChange() && childCountBefore > 0) {
+            View firstChild = getChildAt(0);
+            firstChildPos = getPosition(firstChild);
+            firstChildOldMin = getViewMin(firstChild);
+        }
         // save all view's row information before detach all views
         if (state.willRunPredictiveAnimations()) {
             updatePositionToRowMapInPostLayout();
         }
-        // check if we need align to mFocusPosition, this is usually true unless in smoothScrolling
-        final boolean scrollToFocus = !isSmoothScrolling();
+
         if (mFocusPosition != NO_POSITION && mFocusPositionOffset != Integer.MIN_VALUE) {
             mFocusPosition = mFocusPosition + mFocusPositionOffset;
             mSubFocusPosition = 0;
@@ -2354,12 +2403,38 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
             deltaSecondary = state.getRemainingScrollHorizontal();
             deltaPrimary = state.getRemainingScrollVertical();
         }
-        if (layoutInit()) {
+        boolean doFastRelayout = layoutInit();
+        if (doFastRelayout) {
             mFlag |= PF_FAST_RELAYOUT;
             // If grid view is empty, we will start from mFocusPosition
             mGrid.setStart(mFocusPosition);
             fastRelayout();
-        } else {
+        }
+        // Check if we need align to mFocusPosition.
+        // This is usually true unless in three special cases:
+        // 1. smoothScrolling
+        // 2. dragging and settling we are dealing it in a different way that we update
+        //    mFocusPosition during scrolling
+        // 3. In touch mode performed fastRelayout() that didn't require align.
+        boolean skipAlign = false;
+        boolean pendingAlign = false;
+        if ((mFlag & PF_PENDING_ALIGN) != 0) {
+            mFlag &= ~PF_PENDING_ALIGN;
+            pendingAlign = true;
+        } else if ((mFlag & PF_KEEP_UNALIGNED) != 0
+                && !state.didStructureChange()
+                && childCountBefore > 0) {
+            skipAlign = true;
+        } else if (mBaseGridView.isInTouchMode()
+                && mFocusScrollStrategy != BaseGridView.FOCUS_SCROLL_ALIGNED_AND_SNAP
+                && doFastRelayout) {
+            skipAlign = true;
+        }
+
+        boolean scrollToFocus = !isSmoothScrolling()
+                && (mFlag & PF_IN_DRAGGING_AND_SETTLING) == 0
+                && !skipAlign;
+        if (!doFastRelayout) {
             mFlag &= ~PF_FAST_RELAYOUT;
             // layoutInit() has detached all views, so start from scratch
             mFlag = (mFlag & ~PF_IN_LAYOUT_SEARCH_FOCUS)
@@ -2379,6 +2454,23 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                 }
             }
         }
+        // Restore the first child's offset if there is didStructureChange() is false.
+        // Note that if scrollToFocus is true, we will still align in the following do while loop.
+        if (firstChildPos != NO_POSITION) {
+            View firstChild = findViewByPosition(firstChildPos);
+            if (firstChild != null) {
+                int newMin = getViewMin(firstChild);
+                int shiftAmount = newMin - firstChildOldMin;
+                if (shiftAmount != 0) {
+                    offsetChildrenPrimary(-shiftAmount);
+                    updateScrollLimits();
+                }
+            }
+        }
+        // deltaPrimary and deltaSecondary holds the remaining scroll distance in ViewFlinger.
+        // In scrolling to a determined position, in case view size changed during layout pass,
+        // focusToViewInLayout() with deltaPrimary compensates the distance so that when scroll
+        // stops, it landed exactly aligned location for mFocusPosition.
         // multiple rounds: scrollToView of first round may drag first/last child into
         // "visible window" and we update scrollMin/scrollMax then run second scrollToView
         // we must do this for fastRelayout() for the append item case
@@ -2429,9 +2521,12 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
 
         // For fastRelayout, only dispatch event when focus position changes or selected item
         // being updated.
-        if ((mFlag & PF_FAST_RELAYOUT) != 0 && (mFocusPosition != savedFocusPos || mSubFocusPosition
-                != savedSubFocusPos || findViewByPosition(mFocusPosition) != savedFocusView
-                || (mFlag & PF_FAST_RELAYOUT_UPDATED_SELECTED_POSITION) != 0)) {
+        if (((mFlag & PF_FAST_RELAYOUT) != 0
+                && (mFocusPosition != savedFocusPos
+                || mSubFocusPosition != savedSubFocusPos
+                || findViewByPosition(mFocusPosition) != savedFocusView
+                || (mFlag & PF_FAST_RELAYOUT_UPDATED_SELECTED_POSITION) != 0))
+                || pendingAlign) {
             dispatchChildSelected();
         } else if ((mFlag & (PF_FAST_RELAYOUT | PF_IN_LAYOUT_SEARCH_FOCUS))
                 == PF_IN_LAYOUT_SEARCH_FOCUS) {
@@ -2515,6 +2610,24 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         return result;
     }
 
+    private int findBestAlignedChild() {
+        int childCount = getChildCount();
+        int minimalScrollValue = Integer.MAX_VALUE;
+        int minimalScrollViewIndex = -1;
+        for (int i = 0; i < childCount; i++) {
+            getScrollPosition(mBaseGridView.getChildAt(i), null, sTwoInts);
+            int scrollValue = sTwoInts[0];
+            if (scrollValue < 0) {
+                scrollValue = -scrollValue;
+            }
+            if (scrollValue < minimalScrollValue) {
+                minimalScrollValue = scrollValue;
+                minimalScrollViewIndex = i;
+            }
+        }
+        return minimalScrollViewIndex;
+    }
+
     // scroll in main direction may add/prune views
     private int scrollDirectionPrimary(int da) {
         // We apply the cap of maxScroll/minScroll to the delta, except for two cases:
@@ -2542,6 +2655,12 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         if (da == 0) {
             return 0;
         }
+        if ((mFlag & PF_IN_MOTION_SCROLL) != 0) {
+            mMotionScrollDelta += da;
+        }
+        if (mSnapHelper != null) {
+            mSnapHelper.applyDragDistance(da);
+        }
         offsetChildrenPrimary(-da);
         if ((mFlag & PF_STAGE_MASK) == PF_STAGE_LAYOUT) {
             updateScrollLimits();
@@ -2565,19 +2684,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         if (isInDraggingOrMotionScroll && mFocusPosition >= 0) {
             // In dragging or using mouse wheel scroll, we keep adjusting mFocusedPosition to the
             // view that is closest to the aligned center.
-            int minimalScrollValue = Integer.MAX_VALUE;
-            int minimalScrollViewIndex = -1;
-            for (int i = 0; i < childCount; i++) {
-                getScrollPosition(mBaseGridView.getChildAt(i), null, sTwoInts);
-                int scrollValue = sTwoInts[0];
-                if (scrollValue < 0) {
-                    scrollValue = -scrollValue;
-                }
-                if (scrollValue < minimalScrollValue) {
-                    minimalScrollValue = scrollValue;
-                    minimalScrollViewIndex = i;
-                }
-            }
+            final int minimalScrollViewIndex = findBestAlignedChild();
             if (minimalScrollViewIndex != -1) {
                 View view = mBaseGridView.getChildAt(minimalScrollViewIndex);
                 mFocusPosition = getAdapterPositionByView(view);
@@ -2596,10 +2703,12 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
             updateRowSecondarySizeRefresh();
         }
         if (isInDraggingOrMotionScroll && oldFocusPosition != mFocusPosition) {
-            // If it's in dragging, postpone dispatchChildSelectedAndPositioned until
-            // scroll state changed to idle.
-            if ((mFlag & PF_IN_DRAGGING_AND_SETTLING) != PF_IN_DRAGGING_AND_SETTLING) {
-                // Mouse wheel scroll doesn't snap.
+            // If it's in dragging or snapping motion scroll, postpone
+            // dispatchChildSelectedAndPositioned until settling finishes.
+            if ((mFlag & PF_IN_DRAGGING_AND_SETTLING) != PF_IN_DRAGGING_AND_SETTLING
+                    && !mMotionScrollSnapPending
+                    && mFocusScrollStrategy != FOCUS_SCROLL_ALIGNED_AND_SNAP) {
+                // Non-snapping mouse wheel scroll doesn't snap.
                 dispatchChildSelected();
                 dispatchChildSelectedAndPositioned();
             }
@@ -2610,15 +2719,96 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         return da;
     }
 
+    boolean mMotionScrollSnapPending;
+    int mMotionScrollDelta;
+    private final Runnable mMotionScrollSnapRunnable = this::onMotionScrollSnapTimeout;
+
+    boolean isSnapMotionScrollCandidate() {
+        return (mFlag & PF_IN_DRAGGING_AND_SETTLING) == 0
+                && mFocusScrollStrategy == FOCUS_SCROLL_ALIGNED_AND_SNAP
+                && isScrollEnabled()
+                && getChildCount() > 0;
+    }
+
+    int findBestAlignedFocusPosition() {
+        int bestAligned = findBestAlignedChild();
+        if (bestAligned != -1) {
+            return getAdapterPositionByView(mBaseGridView.getChildAt(bestAligned));
+        }
+        return mFocusPosition;
+    }
+
+    void startMotionScrollSnap(int startFocusPosition, int initialDelta) {
+        mMotionScrollSnapPending = true;
+        mFlag &= ~PF_KEEP_UNALIGNED;
+        if (mSnapHelper == null) {
+            mSnapHelper = new SnapHelper();
+        }
+        mSnapHelper.startDrag(startFocusPosition);
+        mSnapHelper.applyDragDistance(initialDelta);
+    }
+
+    void scheduleMotionScrollSnap() {
+        if (mMotionScrollSnapPending) {
+            mBaseGridView.removeCallbacks(mMotionScrollSnapRunnable);
+            mBaseGridView.postDelayed(mMotionScrollSnapRunnable, MOTION_SCROLL_SNAP_DELAY_MS);
+        }
+    }
+
+    private void onMotionScrollSnapTimeout() {
+        if (!mMotionScrollSnapPending) {
+            return;
+        }
+        mMotionScrollSnapPending = false;
+        if (mFocusScrollStrategy != FOCUS_SCROLL_ALIGNED_AND_SNAP
+                || mSnapHelper == null
+                || !mBaseGridView.isAttachedToWindow()
+                || getChildCount() == 0) {
+            return;
+        }
+        mFocusPosition = mSnapHelper.getAdjustedPositionInDragStop(this);
+        dispatchChildSelected();
+        dispatchChildSelectedAndPositioned();
+        mFlag &= ~PF_KEEP_UNALIGNED;
+        scrollToSelection(mFocusPosition, 0, true, 0, true);
+    }
+
+    private void startSnapDrag() {
+        int bestAligned = findBestAlignedChild();
+        if (bestAligned != -1) {
+            View bestChild = mBaseGridView.getChildAt(bestAligned);
+            mFocusPosition = getAdapterPositionByView(bestChild);
+        }
+        if (mSnapHelper == null) {
+            mSnapHelper = new SnapHelper();
+        }
+        mSnapHelper.startDrag(this);
+    }
+
+    private void cancelMotionScrollSnap() {
+        if (mMotionScrollSnapPending) {
+            mMotionScrollSnapPending = false;
+            mBaseGridView.removeCallbacks(mMotionScrollSnapRunnable);
+        }
+    }
+
+    @Override
+    public void onDetachedFromWindow(
+            @SuppressLint("InvalidNullabilityOverride") @NonNull RecyclerView view,
+            @SuppressLint("InvalidNullabilityOverride") RecyclerView.@NonNull Recycler recycler) {
+        cancelMotionScrollSnap();
+        super.onDetachedFromWindow(view, recycler);
+    }
+
     SnapHelper mSnapHelper;
     @Override
     public void onScrollStateChanged(int state) {
         if (state == SCROLL_STATE_DRAGGING) {
+            cancelMotionScrollSnap();
             mFlag |= PF_IN_DRAGGING_AND_SETTLING;
+            mFlag &= ~PF_KEEP_UNALIGNED;
             if (mFocusScrollStrategy == FOCUS_SCROLL_ALIGNED_AND_SNAP) {
-                if (mSnapHelper == null) {
-                    mSnapHelper = new SnapHelper();
-                }
+                startSnapDrag();
                 mSnapHelper.attachToRecyclerView(mBaseGridView);
                 // Fling stops by another DRAGGING.
                 mSnapHelper.mInFling = false;
@@ -2626,13 +2816,16 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         } else if (state == SCROLL_STATE_IDLE
                 && (mFlag & PF_IN_DRAGGING_AND_SETTLING) == PF_IN_DRAGGING_AND_SETTLING) {
             mFlag &= ~PF_IN_DRAGGING_AND_SETTLING;
+            if (mFocusScrollStrategy == FOCUS_SCROLL_ALIGNED_AND_SNAP) {
+                mFocusPosition = mSnapHelper.getAdjustedPositionInDragStop(this);
+            }
             dispatchChildSelected();
             dispatchChildSelectedAndPositioned();
             if (mFocusScrollStrategy == FOCUS_SCROLL_ALIGNED_AND_SNAP) {
                 // Fling stops naturally.
                 mSnapHelper.mInFling = false;
                 mSnapHelper.detachFromRecyclerView();
-                scrollToSelection(mFocusPosition, 0, true, 0);
+                scrollToSelection(mFocusPosition, 0, true, 0, true);
             }
         }
     }
@@ -2785,6 +2978,43 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         setSelection(position, 0, true, 0);
     }
 
+    void setSelectedPositionWithoutScroll(@NonNull View view) {
+        if (mMotionScrollSnapPending) {
+            // A pending motion scroll snap decides the selection once scrolling stops.
+            return;
+        }
+        int position = getPosition(view);
+        if (position < 0) {
+            return;
+        }
+        mFlag |= PF_KEEP_UNALIGNED;
+        mFlag &= ~PF_PENDING_ALIGN;
+        if (mFocusPosition == position) {
+            return;
+        }
+        if (!isSmoothScrolling()) {
+            mFocusPosition = position;
+            mSubFocusPosition = 0;
+            mFocusPositionOffset = Integer.MIN_VALUE;
+            if (hasFocus() && !view.hasFocus()) {
+                mFlag |= PF_IN_SELECTION;
+                view.requestFocus();
+                mFlag &= ~PF_IN_SELECTION;
+            }
+            dispatchChildSelected();
+            return;
+        }
+        // fallback to regular scroll to position.
+        setSelection(position, 0);
+    }
+
+    void setSelectedPositionToAlignedChild() {
+        int index = findBestAlignedChild();
+        if (index >= 0) {
+            setSelectedPositionWithoutScroll(mBaseGridView.getChildAt(index));
+        }
+    }
+
     void setSelection(int position,
             int primaryScrollExtra) {
         setSelection(position, 0, false, primaryScrollExtra);
@@ -2813,28 +3043,32 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
 
     void setSelection(int position, int subposition, boolean smooth,
             int primaryScrollExtra) {
+        cancelMotionScrollSnap();
+        boolean unaligned = (mFlag & PF_KEEP_UNALIGNED) != 0;
+        mFlag &= ~PF_KEEP_UNALIGNED;
         if ((mFocusPosition != position && position != NO_POSITION)
-                || subposition != mSubFocusPosition || primaryScrollExtra != mPrimaryScrollExtra) {
-            scrollToSelection(position, subposition, smooth, primaryScrollExtra);
+                || subposition != mSubFocusPosition || primaryScrollExtra != mPrimaryScrollExtra
+                || unaligned) {
+            scrollToSelection(position, subposition, smooth, primaryScrollExtra, true);
         }
     }
 
     void scrollToSelection(int position, int subposition,
-            boolean smooth, int primaryScrollExtra) {
+            boolean smooth, int primaryScrollExtra, boolean needAlignInNextLayout) {
         mPrimaryScrollExtra = primaryScrollExtra;
 
         View view = findViewByPosition(position);
+        final boolean targetViewAvailable = view != null
+                && getAdapterPositionByView(view) == position;
         // scrollToView() is based on Adapter position. Only call scrollToView() when item
         // is still valid and no layout is requested, otherwise defer to next layout pass.
         // If it is still in smoothScrolling, we should either update smoothScroller or initiate
         // a layout.
         final boolean notSmoothScrolling = !isSmoothScrolling();
-        if (notSmoothScrolling && !mBaseGridView.isLayoutRequested()
-                && view != null && getAdapterPositionByView(view) == position) {
+        if (notSmoothScrolling && !mBaseGridView.isLayoutRequested() && targetViewAvailable) {
             // Skip align in touch mode if the strategy is not "snap".  The use case is app setting
             // selection on a hovered card without triggering alignment scroll.
-            final boolean skipAlign = mBaseGridView.isInTouchMode()
-                    && mFocusScrollStrategy != FOCUS_SCROLL_ALIGNED_AND_SNAP;
+            final boolean skipAlign = (mFlag & PF_KEEP_UNALIGNED) != 0;
             if (skipAlign) {
                 mFocusPosition = position;
                 mSubFocusPosition = subposition;
@@ -2850,6 +3084,9 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                 mFocusPosition = position;
                 mSubFocusPosition = subposition;
                 mFocusPositionOffset = Integer.MIN_VALUE;
+                if (needAlignInNextLayout) {
+                    mFlag |= PF_PENDING_ALIGN;
+                }
                 return;
             }
             if (smooth && !mBaseGridView.isLayoutRequested()) {
@@ -2874,8 +3111,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                     skipSmoothScrollerOnStopInternal();
                     mBaseGridView.stopScroll();
                 }
-                if (!mBaseGridView.isLayoutRequested()
-                        && view != null && getAdapterPositionByView(view) == position) {
+                if (!mBaseGridView.isLayoutRequested() && targetViewAvailable) {
                     mFlag |= PF_IN_SELECTION;
                     scrollToView(view, smooth);
                     mFlag &= ~PF_IN_SELECTION;
@@ -2883,7 +3119,12 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
                     mFocusPosition = position;
                     mSubFocusPosition = subposition;
                     mFocusPositionOffset = Integer.MIN_VALUE;
-                    mFlag |= PF_FORCE_FULL_LAYOUT;
+                    if (!targetViewAvailable) {
+                        mFlag |= PF_FORCE_FULL_LAYOUT;
+                    }
+                    if (needAlignInNextLayout) {
+                        mFlag |= PF_PENDING_ALIGN;
+                    }
                     requestLayout();
                 }
             }
@@ -3111,6 +3352,17 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
         if (subindex != 0) {
             final LayoutParams lp = (LayoutParams) view.getLayoutParams();
             scrollPrimary += lp.getAlignMultiple()[subindex] - lp.getAlignMultiple()[0];
+            // The sub-position offset is added after WindowAlignment applied edge clamping to
+            // alignment 0, so the result can go past the scroll limits (e.g. focusing a later
+            // alignment of an item near the end). Clamp it to the known scroll range so it
+            // never scrolls past the min/max edge, including during a layout pass where
+            // scrollDirectionPrimary() does not clamp.
+            final WindowAlignment.Axis axis = mWindowAlignment.mainAxis();
+            if (scrollPrimary > 0 && !axis.isMaxUnknown()) {
+                scrollPrimary = Math.min(scrollPrimary, Math.max(0, axis.getMaxScroll()));
+            } else if (scrollPrimary < 0 && !axis.isMinUnknown()) {
+                scrollPrimary = Math.max(scrollPrimary, Math.min(0, axis.getMinScroll()));
+            }
         }
         return scrollPrimary;
     }
@@ -3267,7 +3519,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
             mFlag = (mFlag & ~PF_SCROLL_ENABLED) | (scrollEnabled ? PF_SCROLL_ENABLED : 0);
             if (((mFlag & PF_SCROLL_ENABLED) != 0) && mFocusPosition != NO_POSITION) {
                 scrollToSelection(mFocusPosition, mSubFocusPosition,
-                        true, mPrimaryScrollExtra);
+                        true, mPrimaryScrollExtra, false);
             }
         }
     }
@@ -3318,6 +3570,7 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
 
     @Override
     public @Nullable View onInterceptFocusSearch(@Nullable View focused, int direction) {
+        mFlag &= ~PF_KEEP_UNALIGNED;
         if ((mFlag & PF_FOCUS_SEARCH_DISABLED) != 0) {
             return focused;
         }
@@ -3678,8 +3931,8 @@ public final class GridLayoutManager extends RecyclerView.LayoutManager {
             mFacetProviderAdapter = null;
         }
         if (newAdapter instanceof FacetProvider) {
-            mSpanSizeLookup = (SpanSizeLookup) ((FacetProvider) newAdapter).getFacet(
-                            SpanSizeLookup.class);
+            mSpanSizeLookup = (LeanbackSpanSizeLookup) ((FacetProvider) newAdapter).getFacet(
+                            LeanbackSpanSizeLookup.class);
         } else {
             mSpanSizeLookup = null;
         }

@@ -17,7 +17,9 @@
 package androidx.pdf.view
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Configuration.ORIENTATION_UNDEFINED
@@ -41,7 +43,9 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewStructure
 import android.view.accessibility.AccessibilityManager
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.InputMethodManager
 import androidx.annotation.FloatRange
 import androidx.annotation.IntDef
@@ -58,10 +62,15 @@ import androidx.core.util.Pools
 import androidx.core.util.keyIterator
 import androidx.core.util.valueIterator
 import androidx.core.view.ViewCompat
+import androidx.pdf.BackgroundBitmapRelease
+import androidx.pdf.BackgroundBitmapReleasePolicy
+import androidx.pdf.ExperimentalPdfApi
+import androidx.pdf.Highlight
 import androidx.pdf.PdfDocument
 import androidx.pdf.PdfFeature
 import androidx.pdf.PdfPoint
 import androidx.pdf.R
+import androidx.pdf.autofill.PdfAutofillHandler
 import androidx.pdf.content.ExternalLink
 import androidx.pdf.event.PdfTrackingEvent
 import androidx.pdf.event.RequestFailureEvent
@@ -69,6 +78,8 @@ import androidx.pdf.exceptions.RequestFailedException
 import androidx.pdf.formfilling.FormFillingEditTextState
 import androidx.pdf.models.FormEditInfo
 import androidx.pdf.models.FormWidgetInfo
+import androidx.pdf.ocr.OcrContextRepository
+import androidx.pdf.ocr.OcrProvider
 import androidx.pdf.selection.ContextMenuComponent
 import androidx.pdf.selection.Selection
 import androidx.pdf.selection.SelectionActionModeCallback
@@ -82,9 +93,6 @@ import androidx.pdf.util.MathUtils
 import androidx.pdf.util.ZoomUtils
 import androidx.pdf.util.getDisplaySize
 import androidx.pdf.util.isImageSelectionAvailableInSdk
-import androidx.pdf.view.PdfView.Companion.GESTURE_STATE_IDLE
-import androidx.pdf.view.PdfView.Companion.GESTURE_STATE_INTERACTING
-import androidx.pdf.view.PdfView.Companion.GESTURE_STATE_SETTLING
 import androidx.pdf.view.fastscroll.FastScrollCalculator
 import androidx.pdf.view.fastscroll.FastScrollDrawer
 import androidx.pdf.view.fastscroll.FastScrollGestureDetector
@@ -93,6 +101,7 @@ import androidx.pdf.view.fastscroll.getDimensions
 import androidx.pdf.view.layout.PageLayoutManager
 import com.google.android.material.snackbar.Snackbar
 import java.util.LinkedList
+import java.util.Locale
 import java.util.Queue
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -294,13 +303,67 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
             selectionStateManager?.isImageSelectionEnabled = value
         }
 
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @OptIn(ExperimentalPdfApi::class) private var ocrProvider: OcrProvider? = null
+
     /**
-     * Used to determine whether a promotional tooltip for form-filling will be displayed or not
-     * when the user opens a PDF which is a form and form-filling is enabled.
+     * Sets the [OcrProvider] used for recognizing text in image-based PDF content.
+     *
+     * When set, it enables text selection within images by delegating OCR (Optical Character
+     * Recognition) processing to the provided engine.
+     *
+     * The caller retains ownership of the [OcrProvider] and is responsible for calling
+     * [OcrProvider.close] when it is no longer needed.
+     *
+     * @param ocrProvider the [OcrProvider] to use for text recognition
      */
-    public var isFormFillingTooltipEnabled: Boolean = false
+    @ExperimentalPdfApi
+    public fun setOcrProvider(ocrProvider: OcrProvider?) {
+        checkMainThread()
+        if (this@PdfView.ocrProvider == ocrProvider) return
+        this@PdfView.ocrProvider = ocrProvider
+        selectionStateManager?.ocrProvider = ocrProvider
+
+        val localPdfDocument = pdfDocument
+        val ocrContextRepository =
+            if (ocrProvider != null && localPdfDocument != null) {
+                OcrContextRepository(localPdfDocument, ocrProvider)
+            } else {
+                null
+            }
+        pageManager?.setOcrContextRepository(ocrContextRepository)
+    }
+
+    /**
+     * Controls whether [PdfView] releases its rendered page bitmaps when its window is no longer
+     * visible, e.g. when the app moves to the background, or retains them so content is shown
+     * immediately when the window becomes visible again.
+     *
+     * Defaults to [BackgroundBitmapRelease.NONE].
+     *
+     * @throws IllegalArgumentException if set to a value other than [BackgroundBitmapRelease]
+     *   defined constant.
+     */
+    @Suppress("ExperimentalPropertyAnnotation")
+    @ExperimentalPdfApi
+    @BackgroundBitmapReleasePolicy
+    public var backgroundBitmapRelease: Int = BackgroundBitmapRelease.NONE
+        set(value) {
+            require(value in VALID_BACKGROUND_BITMAP_RELEASES) {
+                "Invalid background bitmap release: $value"
+            }
+            field = value
+        }
+
+    private val backgroundBitmapController =
+        BackgroundBitmapController(
+            releaseBitmaps = { pageManager?.releaseBitmaps() },
+            restoreBitmaps = {
+                maybeUpdatePageVisibility()
+                invalidate()
+            },
+        )
+
+    private var registeredContext: Context? = null
 
     /**
      * The maximum scaling factor that can be applied to this View using the [zoom] property. This
@@ -698,6 +761,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     private var errorStateCollector: Job? = null
     private var formEditInfoCollector: Job? = null
     private var selectionMenuJob: Job? = null
+    private var hintTextCollector: Job? = null
 
     private var deferredScrollTarget: DeferredScrollTarget? = null
     private val onScrollDeferred: (DeferredScrollTarget) -> Unit = { deferredScrollTarget = it }
@@ -717,6 +781,17 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
             Snackbar.LENGTH_SHORT,
         )
     }
+
+    private val isAtLeftEdge: Boolean
+        get() = scrollX == 0
+
+    private val isAtRightEdge: Boolean
+        get() = scrollX == computeHorizontalScrollRange()
+
+    private var pdfAutofillHandler: PdfAutofillHandler? = null
+        get() {
+            return field ?: PdfAutofillHandler(this, ::pdfToViewPoint).also { field = it }
+        }
 
     /** Used to track is the first page is rendered. */
     private var isFirstPageRendered: Boolean = false
@@ -766,8 +841,15 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     public var fastScrollVisibility: FastScrollVisibility = FastScrollVisibility.AUTO_HIDE
         set(value) {
             field = value
-            if (value == FastScrollVisibility.ALWAYS_SHOW) fastScroller?.show { postInvalidate() }
-            else if (value == FastScrollVisibility.ALWAYS_HIDE) fastScroller?.hide()
+            fastScroller?.shouldAutoHide = (value == FastScrollVisibility.AUTO_HIDE)
+            if (
+                value == FastScrollVisibility.ALWAYS_SHOW || value == FastScrollVisibility.AUTO_HIDE
+            )
+                fastScroller?.show { postInvalidate() }
+            else {
+                fastScroller?.hide()
+                postInvalidate()
+            }
         }
 
     /**
@@ -888,6 +970,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         set(value) {
             field = value
             pageManager?.isAccessibilityEnabled = value
+            initAccessibility()
         }
 
     private var accessibilityManager: AccessibilityManager =
@@ -896,10 +979,10 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     internal val accessibilityStateChangeHandler =
         AccessibilityManager.AccessibilityStateChangeListener { isEnabled ->
             isAccessibilityEnabled = isEnabled
-            setAccessibility()
         }
-
-    private var selectionStateManager: SelectionStateManager? = null
+    @get:VisibleForTesting
+    @set:VisibleForTesting
+    internal var selectionStateManager: SelectionStateManager? = null
     private val selectionRenderer = SelectionRenderer(context)
 
     // True if the zoom was calculated before the layouting completed and needs to be recalculated
@@ -908,6 +991,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     /** Selects all text on the current selected page range asynchronously. */
     internal fun selectAllText() {
         if (pdfDocument?.isFeatureSupported(PdfFeature.TEXT_SELECTION) == true) {
+            selectionStateManager?.maybeHideActionMode()
             selectionStateManager?.selectAllText()
         }
     }
@@ -1126,12 +1210,12 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                 toViewCoord(
                     pageLocation.left + pdfPoint.x,
                     zoom,
-                    scroll = if (accountForScroll) scrollX else 0,
+                    scroll = if (accountForScroll) scrollX - paddingLeft else -paddingLeft,
                 ),
                 toViewCoord(
                     pageLocation.top + pdfPoint.y,
                     zoom,
-                    scroll = if (accountForScroll) scrollY else 0,
+                    scroll = if (accountForScroll) scrollY - paddingTop else -paddingTop,
                 ),
             )
         return ret
@@ -1276,8 +1360,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         handled = handled || maybeDragSelection(event)
         handled =
             handled ||
-                event?.let { gestureTracker.feed(it, parent, isContentAtHorizontalEdges()) }
-                    ?: false
+                event?.let { gestureTracker.feed(it, parent, isAtLeftEdge, isAtRightEdge) } ?: false
 
         if (!handled) {
             parent?.requestDisallowInterceptTouchEvent(false)
@@ -1304,14 +1387,6 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
 
     override fun addView(child: View?, index: Int, params: LayoutParams?) {
         throw UnsupportedOperationException("PdfView does not accept children.")
-    }
-
-    private fun isContentAtHorizontalEdges(): Boolean {
-        val leftContentEdgePx = -scrollX
-        val rightContentEdgePx =
-            toViewCoord(contentWidth, zoom, scrollX).toInt() - paddingRight - paddingLeft
-
-        return leftContentEdgePx == 0 || rightContentEdgePx == viewportWidth
     }
 
     private fun maybeShowFastScroller() {
@@ -1379,6 +1454,21 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         )
     }
 
+    internal fun isLinkAt(event: MotionEvent): Boolean {
+        val localPageLayoutManager = pageLayoutManager ?: return false
+        val touchPoint =
+            localPageLayoutManager.getPdfPointAt(
+                toContentX(event.x),
+                toContentY(event.y),
+                getVisibleAreaInContentCoords(),
+            ) ?: return false
+
+        val links = pageManager?.getPageLinks(touchPoint.pageNum) ?: return false
+
+        val allLinks = links.gotoLinks + links.externalLinks
+        return allLinks.any { link -> link.bounds.any { it.contains(touchPoint.x, touchPoint.y) } }
+    }
+
     private fun scrollAsYouSelect() {
         prevDragEvent?.let { event ->
             if (event.y > height * SCROLL_SELECTION_TOLERANCE_RATIO) {
@@ -1427,6 +1517,12 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        // When hosted in Compose lazy containers (e.g. HorizontalPager), prefetched views can be
+        // laid out at 0x0 before placement. Return early to wait for a positive width before
+        // adjusting zoom/scroll or clearing awaitingFirstLayout.
+        if (width <= 0) {
+            return
+        }
         if (pendingZoomRecalculation) {
             this.zoom = getFitToWidthZoom()
             pendingZoomRecalculation = false
@@ -1477,7 +1573,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
          *
          * For view init scenario, [getFitToWidthZoom] should be enough to fit to width.
          */
-        if (localOldWidth != null) {
+        if (localOldWidth != null && localOldWidth > 0 && width > 0) {
             // Either we're restoring or view size has changed; adjust zoom by factor of w / oldW.
             val factor = width.toFloat() / localOldWidth
             val resolvedZoom = zoomToRestore ?: zoom
@@ -1520,17 +1616,30 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         mainDispatcher = HandlerCompat.createAsync(handler.looper).asCoroutineDispatcher()
 
         accessibilityManager.addAccessibilityStateChangeListener(accessibilityStateChangeHandler)
+        formWidgetInteractionHandler?.interactionListener = pdfAutofillHandler?.interactionListener
+        registeredContext = context.applicationContext ?: context
+        registeredContext?.registerComponentCallbacks(backgroundBitmapController)
         // PageManager is being reset on onDetachToWindow we should make sure we set it back.
         maybeUpdatePageVisibility()
     }
 
+    @OptIn(ExperimentalPdfApi::class)
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility == VISIBLE) {
             startCollectingData()
+            if (backgroundBitmapRelease == BackgroundBitmapRelease.ALL) {
+                maybeUpdatePageVisibility()
+                invalidate()
+            }
         } else {
             stopCollectingData()
+            if (backgroundBitmapRelease == BackgroundBitmapRelease.ALL) {
+                pageManager?.releaseBitmaps()
+                invalidate()
+            }
         }
+        backgroundBitmapController.onWindowVisibilityChanged(isVisible = visibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
@@ -1539,9 +1648,13 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         onSelectionUiSignal(SelectionUiSignal.ToggleActionMode(show = false))
         awaitingFirstLayout = true
         pageManager?.cleanup()
+        registeredContext?.unregisterComponentCallbacks(backgroundBitmapController)
+        backgroundBitmapController.reset()
 
         pdfDocument?.removeOnPdfContentInvalidatedListener(onPdfContentInvalidatedListener)
         accessibilityManager.removeAccessibilityStateChangeListener(accessibilityStateChangeHandler)
+        pdfAutofillHandler = null
+        formWidgetInteractionHandler?.interactionListener = null
         removeCallbacks(showSelectionActionModeRunnable)
     }
 
@@ -1557,7 +1670,6 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
             state.contentCenterY = 0F
         }
         state.isFormFillingEnabled = isFormFillingEnabled
-        state.isFormFillingTooltipEnabled = isFormFillingTooltipEnabled
         if (isImageSelectionAvailableInSdk()) {
             state.isImageSelectionEnabled = isImageSelectionEnabled
         }
@@ -1568,9 +1680,12 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         state.paginationModel = pageLayoutManager?.paginationModel
         state.layoutStrategy = pageLayoutManager?.layoutStrategy
         state.pdfFormFillingState = pageLayoutManager?.pdfFormFillingState
-        state.selectionModel = selectionStateManager?.selectionModel?.value
+        val isChangingConfigurations = context.findActivity()?.isChangingConfigurations == true
+        state.selectionModel =
+            selectionStateManager?.selectionModel?.value?.let {
+                if (isChangingConfigurations) it else it.toPlaceholder()
+            }
         state.pdfFormFillingEditTextState = getFormFillingEditTextState()
-
         return state
     }
 
@@ -1612,6 +1727,25 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         val cappedX = x.coerceIn(0..computeHorizontalScrollRange())
         val cappedY = y.coerceIn(minVerticalScrollPosition..computeVerticalScrollRange())
         super.scrollTo(cappedX, cappedY)
+    }
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure?, flags: Int) {
+        super.onProvideAutofillVirtualStructure(structure, flags)
+
+        if (structure != null && isFormFillingEnabled) {
+            val state = pageLayoutManager?.pdfFormFillingState ?: return
+            pdfAutofillHandler?.onProvideVirtualStructure(structure, state, visiblePages)
+        }
+    }
+
+    override fun autofill(values: SparseArray<AutofillValue>) {
+        if (isFormFillingEnabled) {
+            pdfAutofillHandler?.applyAutofillValues(
+                values,
+                formFillingEditText,
+                formWidgetInteractionHandler,
+            )
+        }
     }
 
     /**
@@ -1680,6 +1814,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
      * We are not be able to restore our previous state if it pertains to a different document, or
      * if it is missing critical data like page layout information.
      */
+    @OptIn(ExperimentalPdfApi::class)
     private fun maybeRestoreState(): Boolean {
         val localStateToRestore = stateToRestore ?: return false
         val localPdfDocument = pdfDocument ?: return false
@@ -1699,7 +1834,6 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
             PageLayoutManager(
                     localPdfDocument,
                     backgroundScope,
-                    topPageMarginPx = context.getDimensions(R.dimen.top_page_margin),
                     pagesPerRow = pagesPerRow,
                     horizontalPageSpacingPx = horizontalPageSpacing.toFloat(),
                     verticalPageSpacingPx = verticalPageSpacing.toFloat(),
@@ -1721,6 +1855,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                 pageManager = pageManager,
                 initialSelection = localStateToRestore.selectionModel,
                 isImageSelectionEnabled = localStateToRestore.isImageSelectionEnabled,
+                ocrProvider = ocrProvider,
             )
 
         val positionToRestore =
@@ -1735,11 +1870,10 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         }
 
         isFormFillingEnabled = localStateToRestore.isFormFillingEnabled
-        isFormFillingTooltipEnabled = localStateToRestore.isFormFillingTooltipEnabled
         if (isImageSelectionAvailableInSdk()) {
             isImageSelectionEnabled = localStateToRestore.isImageSelectionEnabled
         }
-        setAccessibility()
+        initAccessibility()
 
         restoreFormFillingEditText()
 
@@ -1818,6 +1952,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                     }
                 }
         }
+
         selectionStateManager?.let { manager ->
             val selectionToJoin = selectionStateCollector?.apply { cancel() }
             selectionStateCollector =
@@ -1873,6 +2008,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         selectionStateCollector?.cancel()
         formEditInfoCollector?.cancel()
         errorStateCollector?.cancel()
+        hintTextCollector?.cancel()
     }
 
     private fun onSelectionUiSignal(signal: SelectionUiSignal) {
@@ -1905,17 +2041,14 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
             currentSelection !is ImageSelection && selectionActionModeCallback?.actionMode == null
         ) {
             val previousJob = selectionMenuJob
-            selectionMenuJob =
-                backgroundScope.launch {
-                    previousJob?.cancelAndJoin()
-                    val menuItems =
-                        selectionMenuManager.getSelectionMenuItems(localCurrentSelection)
-                    selectionActionModeCallback =
-                        SelectionActionModeCallback(this@PdfView, menuItems)
-                    withContext(mainDispatcher) {
-                        startActionMode(selectionActionModeCallback, ActionMode.TYPE_FLOATING)
-                    }
+            selectionMenuJob = backgroundScope.launch {
+                previousJob?.cancelAndJoin()
+                val menuItems = selectionMenuManager.getSelectionMenuItems(localCurrentSelection)
+                selectionActionModeCallback = SelectionActionModeCallback(this@PdfView, menuItems)
+                withContext(mainDispatcher) {
+                    startActionMode(selectionActionModeCallback, ActionMode.TYPE_FLOATING)
                 }
+            }
         }
     }
 
@@ -1967,6 +2100,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
     /** Start using the [PdfDocument] to present PDF content */
     // Display.width and height are deprecated in favor of WindowMetrics, but in this case we
     // actually want to use the size of the display and not the size of the window.
+    @OptIn(ExperimentalPdfApi::class)
     private fun onDocumentSet() {
         val localPdfDocument = pdfDocument ?: return
 
@@ -1986,12 +2120,14 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                 Point(maxBitmapDimensionPx, maxBitmapDimensionPx),
                 errorFlow,
                 isAccessibilityEnabled,
+                ocrProvider?.let { OcrContextRepository(localPdfDocument, it) },
             )
 
         formWidgetInteractionHandler =
             FormWidgetInteractionHandler(context, backgroundScope) { formFillingEditText ->
                 this.formFillingEditText = formFillingEditText
             }
+        formWidgetInteractionHandler?.interactionListener = pdfAutofillHandler?.interactionListener
 
         val mainExecutor = ContextCompat.getMainExecutor(context)
         localPdfDocument.addOnPdfContentInvalidatedListener(
@@ -2013,7 +2149,6 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                 PageLayoutManager(
                         localPdfDocument,
                         backgroundScope,
-                        topPageMarginPx = context.getDimensions(R.dimen.top_page_margin),
                         pagesPerRow = pagesPerRow,
                         horizontalPageSpacingPx = horizontalPageSpacing.toFloat(),
                         verticalPageSpacingPx = verticalPageSpacing.toFloat(),
@@ -2034,8 +2169,9 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                     pageLayoutManager = pageLayoutManager,
                     pageManager = pageManager,
                     isImageSelectionEnabled = isImageSelectionAvailable,
+                    ocrProvider = ocrProvider,
                 )
-            setAccessibility()
+            initAccessibility()
         }
 
         /* PageMetadataLoader must have been initialized either with the restored state
@@ -2344,7 +2480,13 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
      * and [.pageManager] are initialized, and sets it as the accessibility delegate for the view
      * using [ViewCompat.setAccessibilityDelegate].
      */
-    private fun setAccessibility() {
+    private fun initAccessibility() {
+        fastScrollVisibility =
+            if (isAccessibilityEnabled) {
+                FastScrollVisibility.ALWAYS_SHOW
+            } else {
+                FastScrollVisibility.AUTO_HIDE
+            }
         if (isAccessibilityEnabled && pageLayoutManager != null && pageManager != null) {
             pdfViewAccessibilityManager =
                 PdfViewAccessibilityManager(
@@ -2361,31 +2503,18 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         ViewCompat.setAccessibilityDelegate(this, pdfViewAccessibilityManager)
     }
 
-    internal fun commitFormFillingEditText() {
-        formFillingEditText?.let { formWidgetInteractionHandler?.finishTextEditing(it) }
+    @RestrictTo(RestrictTo.Scope.LIBRARY)
+    public fun updateFastScrollVisibility() {
+        fastScrollVisibility =
+            if (isAccessibilityEnabled) {
+                FastScrollVisibility.ALWAYS_SHOW
+            } else {
+                FastScrollVisibility.AUTO_HIDE
+            }
     }
 
-    private val shouldShowFormFillingTooltip: Boolean
-        get() = isFormFillingTooltipEnabled && isFormFillingEnabled && isPdfValidForm
-
-    private val isPdfValidForm: Boolean
-        get() = pdfDocument?.formType != PdfDocument.PDF_FORM_TYPE_NONE
-
-    private fun getFirstVisibleAndEditableFormWidget(): Pair<Int, FormWidgetInfo>? {
-        val localPageMetadataLoader = pageLayoutManager ?: return null
-        val visiblePageAreas = localPageMetadataLoader.visiblePageAreas
-
-        visiblePageAreas.keyIterator().forEach { pageNum ->
-            val editableFormWidgetsInPage =
-                pageManager?.pages[pageNum]?.formWidgetInfos?.filter { !it.isReadOnly }
-
-            editableFormWidgetsInPage?.forEach { widget ->
-                if (visiblePageAreas.get(pageNum).contains(widget.widgetRect.toRectF())) {
-                    return Pair(pageNum, widget)
-                }
-            }
-        }
-        return null
+    internal fun commitFormFillingEditText() {
+        formFillingEditText?.let { formWidgetInteractionHandler?.finishTextEditing(it) }
     }
 
     /** The height of the viewport, minus padding */
@@ -2599,6 +2728,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
 
         override fun onLongPress(e: MotionEvent) {
             super.onLongPress(e)
+            this@PdfView.requestFocus()
             val localPageLayoutManager = pageLayoutManager ?: return super.onLongPress(e)
             val touchPoint =
                 localPageLayoutManager.getPdfPointAt(
@@ -2673,6 +2803,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            this@PdfView.requestFocus()
             commitFormFillingEditText()
             selectionStateManager?.clearCurrentSelection()
             val localPageLayoutManager = pageLayoutManager ?: return super.onSingleTapConfirmed(e)
@@ -2757,18 +2888,26 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
         val externalLink = ExternalLink(uri)
         if (linkClickListener?.onLinkClicked(externalLink) == true) {
             return true
-        } else {
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, externalLink.uri)
-                context.startActivity(intent)
-                return true
-            } catch (_: Exception) {
-                return false
-            }
+        }
+
+        val scheme = externalLink.uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme !in DEFAULT_ALLOWED_LINK_SCHEMES) {
+            return false
+        }
+        return try {
+            val intent =
+                Intent(Intent.ACTION_VIEW, externalLink.uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     public companion object {
+        private val DEFAULT_ALLOWED_LINK_SCHEMES =
+            setOf("http", "https", "mailto", "tel", "sms", "smsto", "geo")
+
         /** The PdfView is not currently being affected by an outside input, e.g. user touch */
         public const val GESTURE_STATE_IDLE: Int = 0
 
@@ -2808,6 +2947,10 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
          * this alignment will have no effect.
          */
         public const val VERTICAL_ALIGNMENT_CENTER: Int = 1
+
+        @OptIn(ExperimentalPdfApi::class)
+        private val VALID_BACKGROUND_BITMAP_RELEASES =
+            setOf(BackgroundBitmapRelease.NONE, BackgroundBitmapRelease.ALL)
 
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public const val DEFAULT_INIT_ZOOM: Float = 1.0f
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -2862,6 +3005,13 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyle: Int = 0) :
                 "Property must be set on the main thread"
             }
         }
+
+        internal tailrec fun Context.findActivity(): Activity? =
+            when (this) {
+                is Activity -> this
+                is ContextWrapper -> baseContext.findActivity()
+                else -> null
+            }
 
         /**
          * Converts a one-dimensional coordinate in View space (scaled, offset by scroll position)

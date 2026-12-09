@@ -36,6 +36,7 @@ import android.media.CamcorderProfile.QUALITY_QHD
 import android.media.EncoderProfiles
 import android.media.MediaFormat.MIMETYPE_VIDEO_AV1
 import android.media.MediaFormat.MIMETYPE_VIDEO_AVC
+import android.media.MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
 import android.media.MediaFormat.MIMETYPE_VIDEO_HEVC
 import android.media.MediaFormat.MIMETYPE_VIDEO_VP8
 import android.media.MediaRecorder.OutputFormat.WEBM
@@ -67,10 +68,13 @@ import androidx.camera.core.RotationProvider
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.SurfaceRequest.TransformationInfo
 import androidx.camera.core.UseCase
+import androidx.camera.core.featuregroup.impl.ResolvedFeatureGroup
+import androidx.camera.core.impl.CameraControlInternal
 import androidx.camera.core.impl.CameraFactory
 import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.core.impl.EncoderProfilesProxy
 import androidx.camera.core.impl.ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE
+import androidx.camera.core.impl.ImageInputConfig
 import androidx.camera.core.impl.ImageOutputConfig
 import androidx.camera.core.impl.MutableOptionsBundle
 import androidx.camera.core.impl.MutableStateObservable
@@ -93,6 +97,8 @@ import androidx.camera.core.impl.utils.executor.CameraXExecutors.mainThreadExecu
 import androidx.camera.core.internal.CameraUseCaseAdapter
 import androidx.camera.core.internal.compat.quirk.SurfaceProcessingQuirk
 import androidx.camera.core.processing.DefaultSurfaceProcessor
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.testing.fakes.FakeAppConfig
 import androidx.camera.testing.fakes.FakeCamera
 import androidx.camera.testing.fakes.FakeCameraInfoInternal
@@ -500,6 +506,180 @@ class VideoCaptureTest {
             // Act.
             addAndAttachUseCases(videoCapture)
         }
+    }
+
+    @Test
+    fun addUseCases_dynamicRangeNotSupportedByVideoOutput_throwException() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(
+                        setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+                    )
+            )
+        val videoCapture =
+            createVideoCapture(videoOutput, dynamicRange = DynamicRange.DOLBY_VISION_10_BIT)
+
+        // Assert.
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                // Act.
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(exception.cause!!.message).contains("is not supported by the VideoOutput")
+    }
+
+    @Test
+    fun addUseCases_hdrUnspecifiedNotSupportedByVideoOutput_throwException() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(setOf(DynamicRange.SDR))
+            )
+        val videoCapture =
+            createVideoCapture(videoOutput, dynamicRange = DynamicRange.HDR_UNSPECIFIED_10_BIT)
+
+        // Assert.
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                // Act.
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun addUseCases_hdrOnlyMimeTypeWithDefaultDynamicRange_throwException() {
+        // Arrange: the video MIME type only supports Dolby Vision, and the default dynamic range
+        // (SDR) is requested.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                mediaSpec = createMediaSpec(videoMimeType = MIMETYPE_VIDEO_DOLBY_VISION),
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(
+                        setOf(DynamicRange.DOLBY_VISION_10_BIT)
+                    ),
+            )
+        val videoCapture = createVideoCapture(videoOutput)
+
+        // Assert.
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                // Act.
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(exception.cause!!.message).contains("is not supported by the VideoOutput")
+    }
+
+    @Test
+    fun addUseCases_dynamicRangeSupportedByMimeType_doesNotThrow() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                mediaSpec = createMediaSpec(videoMimeType = MIMETYPE_VIDEO_DOLBY_VISION),
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(
+                        setOf(DynamicRange.DOLBY_VISION_10_BIT)
+                    ),
+            )
+        val videoCapture =
+            createVideoCapture(videoOutput, dynamicRange = DynamicRange.DOLBY_VISION_10_BIT)
+
+        // Act & Assert: no exception.
+        addAndAttachUseCases(videoCapture)
+    }
+
+    @Test
+    fun addUseCases_resolutionSelectorSet_throwsWhenDynamicRangeNotSupportedByVideoOutput() {
+        // Arrange: the requested HDR10 is not supported by the VideoOutput. The quality-based
+        // resolution selection is skipped since a ResolutionSelector is set.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(
+                        setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+                    )
+            )
+        val videoCapture =
+            createVideoCapture(
+                videoOutput,
+                dynamicRange = DynamicRange.HDR10_10_BIT,
+                resolutionSelector = ResolutionSelector.Builder().build(),
+            )
+
+        // Assert.
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                // Act.
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(exception.cause!!.message).contains("is not supported by the VideoOutput")
+    }
+
+    @Test
+    fun addUseCases_videoOutputReportsNoDynamicRange_doesNotThrow() {
+        // Arrange: e.g. a custom VideoOutput that doesn't provide VideoCapabilities.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput(videoCapabilities = VideoCapabilities.EMPTY)
+        val videoCapture = createVideoCapture(videoOutput)
+
+        // Act & Assert: no exception.
+        addAndAttachUseCases(videoCapture)
+    }
+
+    @Test
+    fun addUseCases_setsSupportedDynamicRangesOfVideoOutput() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput =
+            createVideoOutput(
+                videoCapabilities =
+                    createVideoCapabilitiesWithDynamicRanges(
+                        setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+                    )
+            )
+        val videoCapture =
+            createVideoCapture(videoOutput, dynamicRange = DynamicRange.HDR_UNSPECIFIED_10_BIT)
+
+        // Act.
+        addAndAttachUseCases(videoCapture)
+
+        // Assert: an unspecified dynamic range can only be resolved within the dynamic ranges
+        // supported by the VideoOutput.
+        assertThat((videoCapture.currentConfig as ImageInputConfig).supportedDynamicRanges)
+            .containsExactly(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+    }
+
+    @Test
+    fun addUseCases_videoOutputReportsNoDynamicRange_supportedDynamicRangesNotSet() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput(videoCapabilities = VideoCapabilities.EMPTY)
+        val videoCapture = createVideoCapture(videoOutput)
+
+        // Act.
+        addAndAttachUseCases(videoCapture)
+
+        // Assert.
+        assertThat((videoCapture.currentConfig as ImageInputConfig).supportedDynamicRanges).isNull()
     }
 
     @Test
@@ -1074,6 +1254,20 @@ class VideoCaptureTest {
     }
 
     @Test
+    fun surfaceProcessingForceEnabled_nodeIsNeeded() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+
+        // Act.
+        val videoCapture = createVideoCapture(isSurfaceProcessingForceEnabled = true)
+        addAndAttachUseCases(videoCapture)
+
+        // Assert.
+        assertThat(videoCapture.isSurfaceProcessingEnabled()).isTrue()
+    }
+
+    @Test
     fun hasCameraSurfaceProcessingQuirk_withTrueFlag() {
         // Arrange.
         setupCamera()
@@ -1165,6 +1359,43 @@ class VideoCaptureTest {
 
         // Assert: the input stream should already be mirrored.
         assertThat(videoCapture.isSurfaceProcessingEnabled()).isFalse()
+    }
+
+    @Test
+    fun setMirrorMode_mirrorModeIsChanged() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoCapture = createVideoCapture(mirrorMode = MIRROR_MODE_OFF)
+        addAndAttachUseCases(videoCapture)
+        assertThat(videoCapture.mirrorMode).isEqualTo(MIRROR_MODE_OFF)
+        assertThat(videoCapture.isSurfaceProcessingEnabled()).isFalse()
+
+        // Act.
+        videoCapture.mirrorMode = MIRROR_MODE_ON
+
+        // Assert.
+        assertThat(videoCapture.mirrorMode).isEqualTo(MIRROR_MODE_ON)
+        assertThat(videoCapture.isSurfaceProcessingEnabled()).isTrue()
+    }
+
+    @Test
+    fun activeVideoCaptureMirrorModeChange_transitionsSourceStateToConfiguring() {
+        // Arrange.
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput()
+        val videoCapture = createVideoCapture(videoOutput = videoOutput)
+        addAndAttachUseCases(videoCapture)
+
+        // Clear any initial calls during setup
+        videoOutput.sourceStateCalls.clear()
+
+        // Act: change mirror mode dynamically
+        videoCapture.mirrorMode = MIRROR_MODE_ON
+
+        // Assert: verify that CONFIGURING was passed to onSourceStateChanged on the video output!
+        assertThat(videoOutput.sourceStateCalls).contains(VideoOutput.SourceState.CONFIGURING)
     }
 
     @Test
@@ -1401,6 +1632,22 @@ class VideoCaptureTest {
         testSurfaceRequestContainsExpected(
             requestedDynamicRange = DynamicRange.HDR_UNSPECIFIED_10_BIT,
             expectedDynamicRange = DynamicRange.HLG_10_BIT,
+            videoCapabilities =
+                createVideoCapabilitiesWithDynamicRanges(
+                    setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+                ),
+        )
+    }
+
+    @Test
+    fun suggestedStreamSpecHlgSmpte209450_isPropagatedToSurfaceRequest() {
+        testSurfaceRequestContainsExpected(
+            requestedDynamicRange = DynamicRange.HLG_10_BIT_SMPTE_2094_50,
+            expectedDynamicRange = DynamicRange.HLG_10_BIT_SMPTE_2094_50,
+            videoCapabilities =
+                createVideoCapabilitiesWithDynamicRanges(
+                    setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT_SMPTE_2094_50)
+                ),
         )
     }
 
@@ -1450,8 +1697,8 @@ class VideoCaptureTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         // Assert.
-        var videoContentDegrees: Int
-        var metadataDegrees: Int
+        val videoContentDegrees: Int
+        val metadataDegrees: Int
         cameraInfo.getRelativeRotation(initialTargetRotation, requireMirroring).let {
             if (videoCapture.isSurfaceProcessingEnabled()) {
                 // If effect is enabled, the rotation is applied on video content but not metadata.
@@ -1660,6 +1907,33 @@ class VideoCaptureTest {
     }
 
     @Test
+    @Config(sdk = [Config.TARGET_SDK])
+    fun adjustCropRect_skipsClampedSizeExceedingResolution() {
+        // The only width supported for height 1080 is 1920, which exceeds the 1912 resolution.
+        val videoEncoderInfo =
+            object :
+                FakeVideoEncoderInfo(
+                    widthAlignment = 16,
+                    heightAlignment = 16,
+                    supportedWidths = Range.create(16, 1920),
+                    supportedHeights = Range.create(16, 1080),
+                ) {
+                override fun getSupportedWidthsFor(height: Int): Range<Int> =
+                    if (height == 1080) Range.create(1920, 1920) else Range.create(16, 1920)
+
+                override fun getSupportedHeightsFor(width: Int): Range<Int> =
+                    if (width == 1920) Range.create(16, 1080) else Range.create(16, 1072)
+            }
+
+        testAdjustCropRectToValidSize(
+            resolution = Size(1912, 1080),
+            videoEncoderInfo = videoEncoderInfo,
+            cropRect = Rect(0, 0, 1912, 1080),
+            expectedCropRect = Rect(4, 4, 1908, 1076), // 1904x1072
+        )
+    }
+
+    @Test
     fun adjustCropRectAndRotation_withInProgressTransformationInfo() {
         // Arrange.
         val targetCropRect = Rect(0, 0, 1024, 768)
@@ -1692,6 +1966,36 @@ class VideoCaptureTest {
         assertThat(videoCapture.cropRect).isEqualTo(targetCropRect)
         assertThat(videoCapture.rotationDegrees)
             .isEqualTo(sourceRotationDegrees - targetRotationDegrees)
+    }
+
+    @Test
+    fun noAdjustCropRectAndRotation_withInProgressTransformationInfo_whenCameraHasNoTransform() {
+        // Arrange.
+        val inProgressCropRect = Rect(0, 0, 1024, 768)
+        val inProgressRotationDegrees = 90
+        var surfaceRequest: SurfaceRequest? = null
+        val videoOutput =
+            createVideoOutput(surfaceRequestListener = { request, _ -> surfaceRequest = request })
+        val videoCapture = createVideoCapture(videoOutput = videoOutput)
+        setupCamera(sensorRotation = 0, hasTransform = false)
+        createCameraUseCaseAdapter()
+        videoOutput.updateStreamInfo(
+            createStreamInfo(
+                transformationInfo =
+                    createTransformationInfo(
+                        cropRect = inProgressCropRect,
+                        rotationDegrees = inProgressRotationDegrees,
+                    )
+            )
+        )
+
+        // Act.
+        addAndAttachUseCases(videoCapture)
+
+        // Assert.
+        assertThat(surfaceRequest).isNotNull()
+        assertThat(videoCapture.cropRect).isNotEqualTo(inProgressCropRect)
+        assertThat(videoCapture.node).isNull()
     }
 
     private fun testAdjustCropRectToValidSize(
@@ -2250,6 +2554,7 @@ class VideoCaptureTest {
         expectedFrameRate: Range<Int> = SurfaceRequest.FRAME_RATE_RANGE_UNSPECIFIED,
         requestedDynamicRange: DynamicRange? = null,
         expectedDynamicRange: DynamicRange? = null,
+        videoCapabilities: VideoCapabilities = CAMERA_0_VIDEO_CAPABILITIES,
     ) {
         // Arrange.
         setupCamera()
@@ -2262,7 +2567,10 @@ class VideoCaptureTest {
         )
         var surfaceRequest: SurfaceRequest? = null
         val videoOutput =
-            createVideoOutput(surfaceRequestListener = { request, _ -> surfaceRequest = request })
+            createVideoOutput(
+                videoCapabilities = videoCapabilities,
+                surfaceRequestListener = { request, _ -> surfaceRequest = request },
+            )
         val videoCapture =
             createVideoCapture(
                 videoOutput,
@@ -2297,6 +2605,248 @@ class VideoCaptureTest {
         expectedDynamicRange?.let {
             assertThat(surfaceRequest!!.dynamicRange).isEqualTo(expectedDynamicRange)
         }
+    }
+
+    @Test
+    fun customVideoOutput_withDefaultMediaSpec_bindsSuccessfully() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        var requestedSurfaceRequest: SurfaceRequest? = null
+        val videoOutput = createCustomVideoOutput { surfaceRequest ->
+            requestedSurfaceRequest = surfaceRequest
+        }
+
+        val videoCapture = createVideoCapture(videoOutput = videoOutput)
+
+        addAndAttachUseCases(videoCapture)
+
+        assertThat(requestedSurfaceRequest).isNotNull()
+    }
+
+    @Test
+    fun customVideoOutput_rotationDegreesNotZero_doesNotRequireSurfaceProcessing() {
+        setupCamera(sensorRotation = 90)
+        createCameraUseCaseAdapter()
+        var requestedSurfaceRequest: SurfaceRequest? = null
+        val videoOutput = createCustomVideoOutput { surfaceRequest ->
+            requestedSurfaceRequest = surfaceRequest
+        }
+
+        val videoCapture = createVideoCapture(videoOutput = videoOutput)
+
+        addAndAttachUseCases(videoCapture)
+
+        assertThat(requestedSurfaceRequest).isNotNull()
+        assertThat(videoCapture.isSurfaceProcessingEnabled()).isFalse()
+    }
+
+    @Test
+    fun customVideoOutput_setResolutionSelector_selectsExpectedResolution() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        var requestedSurfaceRequest: SurfaceRequest? = null
+        val videoOutput = createCustomVideoOutput { surfaceRequest ->
+            requestedSurfaceRequest = surfaceRequest
+        }
+        val resolutionSelector =
+            ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        RESOLUTION_1080P,
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    )
+                )
+                .build()
+
+        val videoCapture =
+            createVideoCapture(videoOutput = videoOutput, resolutionSelector = resolutionSelector)
+
+        setSuggestedStreamSpec(RESOLUTION_1080P)
+        addAndAttachUseCases(videoCapture)
+
+        assertThat(requestedSurfaceRequest).isNotNull()
+        assertThat(requestedSurfaceRequest!!.resolution).isEqualTo(RESOLUTION_1080P)
+    }
+
+    @Test
+    fun customQualitySelector_andResolutionSelector_throwsException() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val mediaSpec = createMediaSpec(qualitySelector = QualitySelector.from(HD))
+        val videoOutput = createVideoOutput(mediaSpec = mediaSpec)
+        val resolutionSelector =
+            ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        RESOLUTION_1080P,
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    )
+                )
+                .build()
+
+        val videoCapture =
+            createVideoCapture(videoOutput = videoOutput, resolutionSelector = resolutionSelector)
+
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun customQualitySelector_andCustomOrderedResolutions_throwsException() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val mediaSpec = createMediaSpec(qualitySelector = QualitySelector.from(HD))
+        val videoOutput = createVideoOutput(mediaSpec = mediaSpec)
+        val videoCapture =
+            createVideoCapture(
+                videoOutput = videoOutput,
+                customOrderedResolutions = listOf(RESOLUTION_1080P),
+            )
+
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                addAndAttachUseCases(videoCapture)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun featureGroupQualitySelector_andResolutionSelector_throwsException() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val resolutionSelector =
+            ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        RESOLUTION_1080P,
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    )
+                )
+                .build()
+
+        val videoCapture = createVideoCapture(resolutionSelector = resolutionSelector)
+        val featureGroup = ResolvedFeatureGroup(setOf(GroupableFeatures.UHD_RECORDING))
+
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                addAndAttachUseCases(videoCapture, featureGroup = featureGroup)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun featureGroupQualitySelector_andCustomOrderedResolutions_throwsException() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoCapture = createVideoCapture(customOrderedResolutions = listOf(RESOLUTION_1080P))
+        val featureGroup = ResolvedFeatureGroup(setOf(GroupableFeatures.UHD_RECORDING))
+
+        val exception =
+            assertThrows(CameraUseCaseAdapter.CameraException::class.java) {
+                addAndAttachUseCases(videoCapture, featureGroup = featureGroup)
+            }
+        assertThat(exception.cause).isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun updateVideoUsage_whenRecordingStartedPausedResumedStopped() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput()
+        val videoCapture = createVideoCapture(videoOutput)
+        addAndAttachUseCases(videoCapture)
+        val cameraControl = cameraUseCaseAdapter.cameraControl as CameraControlInternal
+
+        // Act 1 - isRecording is true after start.
+        videoOutput.updateIsSourceStreamRequired(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isTrue()
+
+        // Act 2 - isRecording is false after pause.
+        videoOutput.updateIsSourceStreamRequired(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isFalse()
+
+        // Act 3 - isRecording is true after resume.
+        videoOutput.updateIsSourceStreamRequired(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isTrue()
+
+        // Act 4 - isRecording is false after stop.
+        videoOutput.updateIsSourceStreamRequired(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isFalse()
+    }
+
+    @Test
+    fun updateVideoUsage_whenUnboundBeforeCompletingAndStartNewAfterRebind() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput()
+        val videoCapture = createVideoCapture(videoOutput)
+        addAndAttachUseCases(videoCapture)
+        val cameraControl = cameraUseCaseAdapter.cameraControl as CameraControlInternal
+
+        videoOutput.updateIsSourceStreamRequired(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isTrue()
+
+        // Act 1 - unbind before recording completes and check if isRecording is false.
+        detachAndRemoveUseCases(videoCapture)
+        assertThat(cameraControl.isInVideoUsage).isFalse()
+
+        // Act 2 - rebind and start new recording, check if isRecording is true now.
+        videoOutput.updateIsSourceStreamRequired(false)
+        addAndAttachUseCases(videoCapture)
+        videoOutput.updateIsSourceStreamRequired(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isTrue()
+    }
+
+    @Test
+    fun updateVideoUsage_whenLifecycleStoppedBeforeCompletingRecording() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val videoOutput = createVideoOutput()
+        val videoCapture = createVideoCapture(videoOutput)
+        addAndAttachUseCases(videoCapture)
+        val cameraControl = cameraUseCaseAdapter.cameraControl as CameraControlInternal
+
+        videoOutput.updateIsSourceStreamRequired(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isTrue()
+
+        // Act - lifecycle stopped (detachUseCases).
+        cameraUseCaseAdapter.detachUseCases()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertThat(cameraControl.isInVideoUsage).isFalse()
+    }
+
+    @Test
+    fun sessionConfigOutputConfig_propagatesPhysicalCameraId_forActiveAndInactiveStream() {
+        setupCamera()
+        createCameraUseCaseAdapter()
+        val physicalCameraId = "2"
+        val videoOutput =
+            createVideoOutput(streamInfo = createStreamInfo(streamState = StreamState.ACTIVE))
+        val videoCapture =
+            createVideoCapture(videoOutput = videoOutput).apply {
+                setPhysicalCameraId(physicalCameraId)
+            }
+
+        addAndAttachUseCases(videoCapture)
+
+        assertThat(videoCapture.sessionConfig.outputConfigs.single().physicalCameraId)
+            .isEqualTo(physicalCameraId)
+
+        videoOutput.updateStreamInfo(createStreamInfo(streamState = StreamState.INACTIVE))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(videoCapture.sessionConfig.outputConfigs.single().physicalCameraId)
+            .isEqualTo(physicalCameraId)
     }
 
     private fun assertCustomOrderedResolutions(
@@ -2346,6 +2896,15 @@ class VideoCaptureTest {
         )
     }
 
+    /** Creates [VideoCapabilities] that report [dynamicRanges] and delegate the rest. */
+    private fun createVideoCapabilitiesWithDynamicRanges(
+        dynamicRanges: Set<DynamicRange>,
+        delegate: VideoCapabilities = CAMERA_0_VIDEO_CAPABILITIES,
+    ): VideoCapabilities =
+        object : VideoCapabilities by delegate {
+            override fun getSupportedDynamicRanges(): Set<DynamicRange> = dynamicRanges
+        }
+
     private fun createVideoOutput(
         streamInfo: StreamInfo = createStreamInfo(),
         mediaSpec: MediaSpec? = createMediaSpec(),
@@ -2367,16 +2926,37 @@ class VideoCaptureTest {
             surfaceRequestListener.invoke(surfaceRequest, timebase)
         }
 
+    /**
+     * Creates a [VideoOutput] that only implements the public API, like an app's custom output.
+     *
+     * It reports a fake video encoder info since Robolectric doesn't have real codecs.
+     */
+    private fun createCustomVideoOutput(onSurfaceRequested: (SurfaceRequest) -> Unit): VideoOutput =
+        object : VideoOutput {
+            override fun onSurfaceRequested(request: SurfaceRequest) {
+                surfaceRequestsToRelease.add(request)
+                onSurfaceRequested(request)
+                request.willNotProvideSurface()
+            }
+
+            override fun getVideoEncoderInfoFinder(): VideoEncoderInfo.Finder =
+                VideoEncoderInfo.Finder { _ ->
+                    createVideoEncoderInfo()
+                }
+        }
+
     private fun createMediaSpec(
         outputFormat: Int? = null,
         qualitySelector: QualitySelector = DEFAULT_QUALITY_SELECTOR,
         @AspectRatio.Ratio aspectRatio: Int? = null,
+        videoMimeType: String? = null,
     ): MediaSpec {
         return MediaSpec.builder()
             .apply { outputFormat?.let { setOutputFormat(it) } }
             .configureVideo { config ->
                 config.setQualitySelector(qualitySelector)
                 aspectRatio?.let { config.setAspectRatio(it) }
+                videoMimeType?.let { config.setMimeType(it) }
             }
             .build()
     }
@@ -2389,11 +2969,20 @@ class VideoCaptureTest {
         val onVerifyConfigException: IllegalArgumentException? = null,
         val surfaceRequestCallback: (SurfaceRequest, Timebase) -> Unit,
     ) : VideoOutput {
+        val sourceStateCalls = mutableListOf<VideoOutput.SourceState>()
+
+        override fun onSourceStateChanged(sourceState: VideoOutput.SourceState) {
+            sourceStateCalls.add(sourceState)
+        }
+
         private val streamInfoObservable: MutableStateObservable<StreamInfo> =
             MutableStateObservable.withInitialState(streamInfo)
 
         private val mediaSpecObservable: MutableStateObservable<MediaSpec> =
             MutableStateObservable.withInitialState(mediaSpec)
+
+        private val isSourceStreamRequiredObservable: MutableStateObservable<Boolean> =
+            MutableStateObservable.withInitialState(false)
 
         override fun onValidateConfig() {
             onVerifyConfigException?.let { throw it }
@@ -2414,6 +3003,19 @@ class VideoCaptureTest {
         override fun getStreamInfo(): Observable<StreamInfo> = streamInfoObservable
 
         override fun getMediaSpec(): Observable<MediaSpec> = mediaSpecObservable
+
+        override fun isSourceStreamRequired(): Observable<Boolean> =
+            isSourceStreamRequiredObservable
+
+        fun updateIsSourceStreamRequired(isRequired: Boolean) {
+            isSourceStreamRequiredObservable.setState(isRequired)
+        }
+
+        /** The video encoder info finder, or `null` to use the default one. */
+        var customVideoEncoderInfoFinder: VideoEncoderInfo.Finder? = null
+
+        override fun getVideoEncoderInfoFinder(): VideoEncoderInfo.Finder =
+            customVideoEncoderInfoFinder ?: super.getVideoEncoderInfoFinder()
 
         override fun getMediaCapabilities(
             cameraInfo: CameraInfo,
@@ -2439,8 +3041,11 @@ class VideoCaptureTest {
         }
     }
 
-    private fun addAndAttachUseCases(vararg useCases: UseCase) {
-        cameraUseCaseAdapter.addUseCases(useCases.asList())
+    private fun addAndAttachUseCases(
+        vararg useCases: UseCase,
+        featureGroup: ResolvedFeatureGroup? = null,
+    ) {
+        cameraUseCaseAdapter.addUseCases(useCases.asList(), featureGroup)
         cameraUseCaseAdapter.attachUseCases()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -2467,8 +3072,20 @@ class VideoCaptureTest {
         dynamicRange: DynamicRange? = null,
         videoEncoderInfoFinder: VideoEncoderInfo.Finder? = null,
         customOrderedResolutions: List<Size>? = null,
-    ): VideoCapture<VideoOutput> =
-        VideoCapture.Builder(videoOutput ?: createVideoOutput())
+        resolutionSelector: ResolutionSelector? = null,
+        isSurfaceProcessingForceEnabled: Boolean = false,
+    ): VideoCapture<VideoOutput> {
+        val output = videoOutput ?: createVideoOutput()
+        // The video encoder info is provided by the video output, which owns the encoder.
+        if (output is TestVideoOutput) {
+            output.customVideoEncoderInfoFinder =
+                videoEncoderInfoFinder ?: VideoEncoderInfo.Finder { _ -> createVideoEncoderInfo() }
+        } else {
+            check(videoEncoderInfoFinder == null) {
+                "A video encoder info finder can only be set to a TestVideoOutput"
+            }
+        }
+        return VideoCapture.Builder(output)
             .setSessionOptionUnpacker { _, _, _ -> }
             .apply {
                 targetRotation?.let { setTargetRotation(it) }
@@ -2477,13 +3094,14 @@ class VideoCaptureTest {
                 sessionType?.let { mutableConfig.insertOption(OPTION_SESSION_TYPE, it) }
                 targetFrameRate?.let { setTargetFrameRate(it) }
                 dynamicRange?.let { setDynamicRange(it) }
-                setVideoEncoderInfoFinder(
-                    videoEncoderInfoFinder
-                        ?: VideoEncoderInfo.Finder { _ -> createVideoEncoderInfo() }
-                )
                 customOrderedResolutions?.let { setCustomOrderedResolutions(it) }
+                resolutionSelector?.let { setResolutionSelector(resolutionSelector) }
+                if (isSurfaceProcessingForceEnabled) {
+                    setSurfaceProcessingForceEnabled()
+                }
             }
             .build()
+    }
 
     private fun createFakeEffect(
         processor: FakeSurfaceProcessorInternal = createFakeSurfaceProcessor()
@@ -2576,7 +3194,7 @@ class VideoCaptureTest {
         val cameraXConfig =
             CameraXConfig.Builder.fromConfig(FakeAppConfig.create())
                 .setCameraFactoryProvider { _, _, _, _, _, _ -> cameraFactory }
-                .setDeviceSurfaceManagerProvider { _, _, _ -> surfaceManager }
+                .setDeviceSurfaceManagerProvider { _, _, _, _ -> surfaceManager }
                 .build()
         CameraXUtil.initialize(context, cameraXConfig).get()
     }

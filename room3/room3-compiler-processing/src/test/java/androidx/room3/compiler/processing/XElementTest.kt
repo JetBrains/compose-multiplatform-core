@@ -22,8 +22,8 @@ import androidx.room3.compiler.codegen.XTypeName
 import androidx.room3.compiler.codegen.asClassName
 import androidx.room3.compiler.processing.javac.JavacTypeElement
 import androidx.room3.compiler.processing.ksp.KspExecutableElement
-import androidx.room3.compiler.processing.ksp.KspFieldElement
 import androidx.room3.compiler.processing.ksp.KspFileMemberContainer
+import androidx.room3.compiler.processing.ksp.KspPropertyElement
 import androidx.room3.compiler.processing.ksp.synthetic.KspSyntheticFileMemberContainer
 import androidx.room3.compiler.processing.testcode.OtherAnnotation
 import androidx.room3.compiler.processing.util.Source
@@ -34,8 +34,10 @@ import androidx.room3.compiler.processing.util.getDeclaredField
 import androidx.room3.compiler.processing.util.getField
 import androidx.room3.compiler.processing.util.getMethodByJvmName
 import androidx.room3.compiler.processing.util.getParameter
+import androidx.room3.compiler.processing.util.getProperty
 import androidx.room3.compiler.processing.util.kspProcessingEnv
 import androidx.room3.compiler.processing.util.kspResolver
+import androidx.room3.compiler.processing.util.runKspTest
 import androidx.room3.compiler.processing.util.runProcessorTest
 import androidx.room3.compiler.processing.util.runProcessorTestWithoutKsp
 import com.google.devtools.ksp.KspExperimental
@@ -325,6 +327,10 @@ class XElementTest {
                 assertThat(method.hasAnnotation(Test::class)).isTrue()
                 assertThat(method.hasAnnotation(Override::class)).isFalse()
                 assertThat(method.hasAnnotationWithPackage("org.junit")).isTrue()
+            }
+            element.getProperty("testField").let { field ->
+                assertThat(field.hasAnnotation(OtherAnnotation::class)).isFalse()
+                assertThat(field.hasAnnotation(Test::class)).isFalse()
             }
             element.getField("testField").let { field ->
                 assertThat(field.hasAnnotation(OtherAnnotation::class)).isTrue()
@@ -916,7 +922,7 @@ class XElementTest {
                 methods.forEach { assertThat(it.enclosingElement).isEqualTo(enclosingElement) }
             }
 
-            companionObj.getDeclaredFields().let { fields ->
+            companionObj.getDeclaredFields().let { _ ->
                 assertThat(companionObj.getDeclaredFields()).isEmpty()
             }
 
@@ -1115,11 +1121,11 @@ class XElementTest {
                 it.getDeclaredField("p").let {
                     assertThat(it.closestMemberContainer.isFromJava()).isFalse()
                     assertThat(it.closestMemberContainer.isFromKotlin()).isTrue()
-                    it.setter!!.let {
+                    it.owner.setter!!.let {
                         assertThat(it.closestMemberContainer.isFromJava()).isFalse()
                         assertThat(it.closestMemberContainer.isFromKotlin()).isTrue()
                     }
-                    it.getter!!.let {
+                    it.owner.getter!!.let {
                         assertThat(it.closestMemberContainer.isFromJava()).isFalse()
                         assertThat(it.closestMemberContainer.isFromKotlin()).isTrue()
                     }
@@ -1345,7 +1351,7 @@ class XElementTest {
                     is KSFunctionDeclaration ->
                         KspExecutableElement.create(inv.kspProcessingEnv, declaration)
                     is KSPropertyDeclaration ->
-                        KspFieldElement.create(inv.kspProcessingEnv, declaration)
+                        KspPropertyElement.create(inv.kspProcessingEnv, declaration)
                     else -> null
                 }
             }
@@ -1356,6 +1362,85 @@ class XElementTest {
             isInstanceOf<KspSyntheticFileMemberContainer>()
         } else {
             isInstanceOf<KspFileMemberContainer>()
+        }
+    }
+
+    @Test
+    fun nonConstAnnotationArgFailsValidation() {
+        val kotlinSource =
+            Source.kotlin(
+                "test.MyClass.kt",
+                """
+                package test
+                enum class TestEnum { FOO }
+                annotation class MyAnnotation(
+                    val value: String = "[default]",
+                    val values: Array<String> = [],
+                )
+                annotation class OuterAnnotation(val items: Array<MyAnnotation>)
+                class ValidDefaults(@MyAnnotation val prop: String)
+                class DirectProp(@property:MyAnnotation("'${'$'}{TestEnum.FOO}'") val prop: String)
+                class FieldTarget(@field:MyAnnotation("'${'$'}{TestEnum.FOO}'") val prop: String)
+                class GetterTarget(@get:MyAnnotation("'${'$'}{TestEnum.FOO}'") val prop: String)
+                class SetterTarget(@set:MyAnnotation("'${'$'}{TestEnum.FOO}'") var prop: String)
+                class SetParamTarget(@setparam:MyAnnotation("'${'$'}{TestEnum.FOO}'") var prop: String)
+                class NestedArrayArg(
+                    @OuterAnnotation(items = [MyAnnotation("'${'$'}{TestEnum.FOO}'")]) val prop: String
+                )
+                class KotlinArrayArg(
+                    @MyAnnotation(values = ["ok", "'${'$'}{TestEnum.FOO}'"]) val prop: String
+                )
+                class ParamTarget {
+                    fun foo(@MyAnnotation("'${'$'}{TestEnum.FOO}'") arg: String) {}
+                }
+                """
+                    .trimIndent(),
+            )
+        val javaSource =
+            Source.java(
+                "test.JavaArrayArg",
+                """
+                package test;
+                public class JavaArrayArg {
+                    static final String NON_CONST = String.valueOf(1);
+                    @MyAnnotation(values = {"ok", NON_CONST})
+                    public String prop;
+                }
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(kotlinSource, javaSource)) { invocation ->
+            invocation.assertCompilationResult { compilationDidFail() }
+            val results =
+                listOf(
+                        "ValidDefaults",
+                        "DirectProp",
+                        "FieldTarget",
+                        "GetterTarget",
+                        "SetterTarget",
+                        "SetParamTarget",
+                        "NestedArrayArg",
+                        "KotlinArrayArg",
+                        "JavaArrayArg",
+                        "ParamTarget",
+                    )
+                    .associateWith {
+                        invocation.processingEnv.requireTypeElement("test.$it").validate()
+                    }
+            assertThat(results)
+                .containsExactly(
+                    "ValidDefaults" to true,
+                    "DirectProp" to false,
+                    "FieldTarget" to false,
+                    "GetterTarget" to false,
+                    "SetterTarget" to false,
+                    "SetParamTarget" to false,
+                    "NestedArrayArg" to false,
+                    // Kotlin's Analysis API drops non-constant array items before KSP sees them.
+                    "KotlinArrayArg" to true,
+                    "JavaArrayArg" to false,
+                    "ParamTarget" to false,
+                )
         }
     }
 

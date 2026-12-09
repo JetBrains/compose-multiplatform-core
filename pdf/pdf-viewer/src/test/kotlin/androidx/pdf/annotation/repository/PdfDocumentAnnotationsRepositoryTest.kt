@@ -20,8 +20,8 @@ import android.graphics.Point
 import android.os.DeadObjectException
 import android.os.RemoteException
 import androidx.pdf.FakePdfDocument
-import androidx.pdf.annotation.KeyedPdfAnnotation
-import androidx.pdf.annotation.models.TestPdfAnnotation
+import androidx.pdf.annotation.content.KeyedPdfAnnotation
+import androidx.pdf.annotation.content.TestPdfAnnotation
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -88,7 +88,7 @@ class PdfDocumentAnnotationsRepositoryTest {
 
         val result1 = repository.getAnnotationsForPage(0)
         val result2 = repository.getAnnotationsForPage(0)
-        val result3 = repository.getAnnotationsForPage(0)
+        repository.getAnnotationsForPage(0)
 
         assertThat(result1).isEqualTo(page0Annotations)
         assertThat(result2).isEqualTo(page0Annotations)

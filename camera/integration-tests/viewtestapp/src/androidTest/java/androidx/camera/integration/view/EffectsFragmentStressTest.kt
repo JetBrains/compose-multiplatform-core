@@ -18,6 +18,7 @@ package androidx.camera.integration.view
 
 import android.Manifest
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.Logger
 import androidx.camera.integration.view.TestUtil.assertPreviewStreamingState
@@ -29,12 +30,12 @@ import androidx.camera.testing.impl.LabTestRule
 import androidx.camera.testing.impl.RequireForegroundRule
 import androidx.camera.view.PreviewView
 import androidx.fragment.app.testing.FragmentScenario
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import java.util.concurrent.TimeUnit
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -48,23 +49,30 @@ class EffectsFragmentStressTest(
     private val implName: String,
     private val cameraConfig: CameraXConfig,
 ) {
-    @get:Rule val requireForegroundRule = RequireForegroundRule()
+    @get:Rule(order = 0) val labTest: LabTestRule = LabTestRule()
 
-    @get:Rule
+    @get:Rule(order = 1)
+    val postTestCameraAvailability =
+        CameraUtil.PostTestCameraAvailability(
+            listOf(CameraSelector.LENS_FACING_BACK, CameraSelector.LENS_FACING_FRONT)
+        )
+
+    @get:Rule(order = 2) val requireForegroundRule = RequireForegroundRule()
+
+    @get:Rule(order = 3)
     val useCameraRule =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             CameraControllerFragmentTest.testCameraRule,
             CameraUtil.PreTestCameraIdList(cameraConfig),
+            /* postTestCameraAvailability= */ null,
         )
 
-    @get:Rule
+    @get:Rule(order = 4)
     val grantPermissionRule: GrantPermissionRule =
         GrantPermissionRule.grant(
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
             Manifest.permission.RECORD_AUDIO,
         )
-
-    @get:Rule val labTest: LabTestRule = LabTestRule()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var cameraProvider: ProcessCameraProvider
@@ -77,6 +85,11 @@ class EffectsFragmentStressTest(
         cameraProvider =
             ProcessCameraProvider.getInstance(ApplicationProvider.getApplicationContext())[
                     10000, TimeUnit.MILLISECONDS]
+        requireForegroundRule.deferCleanup {
+            if (::cameraProvider.isInitialized) {
+                cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
+            }
+        }
         fragmentScenario =
             FragmentScenario.launchInContainer(
                 EffectsFragment::class.java,
@@ -85,17 +98,12 @@ class EffectsFragmentStressTest(
                 null,
             )
         fragment = fragmentScenario.getFragment()
+    }
 
-        requireForegroundRule.deferCleanup {
-            try {
-                if (::fragmentScenario.isInitialized) {
-                    fragmentScenario.moveToState(Lifecycle.State.DESTROYED)
-                }
-            } finally {
-                if (::cameraProvider.isInitialized) {
-                    cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
-                }
-            }
+    @After
+    fun tearDown() {
+        if (::fragmentScenario.isInitialized) {
+            fragmentScenario.close()
         }
     }
 

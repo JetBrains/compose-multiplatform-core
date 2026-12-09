@@ -18,6 +18,7 @@ package androidx.appsearch.localstorage;
 
 import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
 import androidx.appsearch.app.ExperimentalAppSearchApi;
 import androidx.appsearch.app.Features;
 
@@ -25,8 +26,8 @@ import org.jspecify.annotations.NonNull;
 
 /**
  * An implementation of {@link Features} available on the local backend.
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class FeaturesImpl implements Features {
 
@@ -59,6 +60,10 @@ public class FeaturesImpl implements Features {
             case Features.SCHEMA_EMBEDDING_PROPERTY_CONFIG:
                 // fall through
             case Features.SCHEMA_EMBEDDING_QUANTIZATION:
+                // fall through
+            case Features.SCHEMA_EMBEDDING_APPROXIMATE_NEAREST_NEIGHBOR:
+                // fall through
+            case Features.SCHEMA_EMBEDDING_PRE_QUANTIZED_DATA:
                 // fall through
             case Features.SEARCH_SPEC_GROUPING_TYPE_PER_SCHEMA:
                 // fall through
@@ -110,9 +115,17 @@ public class FeaturesImpl implements Features {
                 // fall through
             case Features.SET_SCHEMA_REQUEST_SET_WIPEOUT_ACCOUNT:
                 return true;
+            case Features.SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS:
+                // TODO(b/584870136): Enable this once attribution tags are persisted in the
+                //   visibility store and enforced.
+                return false;
             case Features.SCHEMA_STRING_PROPERTY_CONFIG_DELETE_PROPAGATION_TYPE_PROPAGATE_FROM:
                 // TODO(b/384947619): Enable this once the feature is rolled out to Nextfood in
                 //   platform.
+                return false;
+            case Features.GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES:
+                // TODO(b/568469783): Enable this (together with Flags#enableOfflineObservers)
+                //   once offline observers are ready.
                 return false;
             case Features.INDEXER_MOBILE_APPLICATIONS:
                 // The Apps Indexer is only available on platform storage and some versions of
@@ -122,6 +135,9 @@ public class FeaturesImpl implements Features {
                 return false;
             case Features.ISOLATED_STORAGE:
                 // Isolated storage is only supported for platform storage.
+                return false;
+            case Features.ENCRYPTED_BLOB:
+                // Encrypted blobs need isolated storage.
                 return false;
             case Features.SET_SCHEMA_REQUEST_SCHEMA_TYPE_DISPLAYED_BY_SYSTEM:
                 // READ_GLOBAL_APP_SEARCH_DATA permission is only supported in platform storage.

@@ -21,7 +21,8 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import androidx.annotation.RestrictTo
-import androidx.xr.runtime.NodeHolder
+import androidx.lifecycle.LifecycleOwner
+import androidx.xr.arcore.Trackable
 import androidx.xr.runtime.internal.JxrRuntime
 import androidx.xr.runtime.math.Pose
 import java.util.concurrent.Executor
@@ -160,12 +161,6 @@ public interface SceneRuntime : JxrRuntime {
      * @param parent Parent entity.
      */
     public fun createEntity(pose: Pose, name: String?, parent: Entity?): Entity
-
-    @Deprecated(message = "Use createEntity instead.")
-    public fun createGroupEntity(pose: Pose, name: String, parent: Entity?): Entity
-
-    /** A function to create a XR Runtime Entity. */
-    public fun createLoggingEntity(pose: Pose): LoggingEntity
 
     /**
      * A factory function to create a SubspaceNodeEntity.
@@ -340,18 +335,19 @@ public interface SceneRuntime : JxrRuntime {
     public fun setFullSpaceModeWithEnvironmentInherited(bundle: Bundle): Bundle
 
     /**
-     * Sets a preferred main panel aspect ratio for home space mode.
+     * Sets a preferred main panel aspect ratio for Home Space.
      *
-     * The ratio is only applied to the activity. If the activity launches another activity in the
-     * same task, the ratio is not applied to the new activity. Also, while the activity is in full
-     * space mode, the preference is temporarily removed.
+     * The ratio is only applied to the [Activity]. If the activity launches another activity in the
+     * same task, the ratio is not applied to the new activity. Also, while the activity is in Full
+     * Space, the preference is temporarily removed.
      *
-     * If the activity's current aspect ratio differs from the {@code preferredRatio}, the panel is
-     * automatically resized. This resizing preserves the panel's area. To avoid runtime resizing,
-     * consider specifying the desired aspect ratio in your {@code AndroidManifest.xml}. This
-     * ensures your activity launches with the preferred aspect ratio from the start.
+     * If the activity's current aspect ratio differs from the [preferredRatio], the panel is
+     * automatically resized. This resizing prioritizes preserving the panel's height while
+     * adjusting the width to match the new aspect ratio. To avoid runtime resizing, consider
+     * specifying the desired aspect ratio in your `AndroidManifest.xml`. This ensures your activity
+     * launches with the preferred aspect ratio from the start.
      *
-     * @param activity the activity to set the preference.
+     * @param activity the activity for which to set the preference.
      * @param preferredRatio the aspect ratio determined by taking the panel's width over its
      *   height. A value <= 0.0f means there are no preferences.
      */
@@ -426,6 +422,32 @@ public interface SceneRuntime : JxrRuntime {
     ): MovableComponent
 
     /**
+     * Creates a [TrackableComponent] that drives an entity's pose from an ARCore [Trackable].
+     *
+     * Use this to make an entity in your scene automatically follow a real-world object tracked by
+     * ARCore. For example, you could attach a virtual object to a person's hand by using a
+     * `Trackable` that represents hand tracking.
+     *
+     * The component starts tracking the [Trackable] as soon as it's created and attached to an
+     * entity. Its lifecycle is managed automatically. When the component is detached or the
+     * provided [LifecycleOwner] is destroyed, it will stop tracking.
+     *
+     * @param lifecycleOwner The [LifecycleOwner] that controls the lifecycle of this component.
+     *   When the lifecycle is destroyed, the component will stop tracking.
+     * @param trackable The ARCore [Trackable] to follow. This provides a stream of updates, such as
+     *   the position and orientation of a detected object.
+     * @param poseExtractor A function that extracts a [Pose] from the [Trackable]'s state. This
+     *   function is called for each update from the `trackable`. If it returns `null`, the entity's
+     *   pose is not updated for that frame.
+     * @return A new [TrackableComponent] instance ready to be attached to an entity.
+     */
+    public fun createTrackableComponent(
+        lifecycleOwner: LifecycleOwner,
+        trackable: Trackable<Trackable.State>,
+        poseExtractor: ((Any?) -> Pose?),
+    ): TrackableComponent
+
+    /**
      * Create an instance of [ResizableComponent]. This component allows the user to resize the
      * entity.
      *
@@ -437,6 +459,17 @@ public interface SceneRuntime : JxrRuntime {
         minimumSize: Dimensions,
         maximumSize: Dimensions,
     ): ResizableComponent
+
+    /**
+     * Create an instance of [RotatableComponent]. This component allows the user to rotate the
+     * entity by grabbing and dragging it.
+     *
+     * The rotation gesture is interpreted by the rendering runtime and the resulting rotation is
+     * applied to the entity by the component. Supported on [GltfEntity] and [MeshEntity].
+     *
+     * @return [RotatableComponent] instance.
+     */
+    public fun createRotatableComponent(): RotatableComponent
 
     /**
      * Create an instance of {@link PointerCaptureComponent}. This component allows the user to
@@ -550,4 +583,15 @@ public interface SceneRuntime : JxrRuntime {
     public fun createSoundEffectPoolComponent(
         soundEffectPool: SoundEffectPool
     ): SoundEffectPoolComponent
+
+    /**
+     * The default pixel density of a [PanelEntity], expressed in pixels per meter.
+     *
+     * This value represents the number of virtual pixels in a PanelEntity that correspond to one
+     * meter in the [ActivitySpace].
+     *
+     * This density is a static property of the user's device and does not change with user-level
+     * display preference overrides.
+     */
+    public val virtualPixelDensity: Float
 }

@@ -35,21 +35,26 @@ import androidx.annotation.WorkerThread
 import androidx.pdf.PdfDocument.BitmapSource
 import androidx.pdf.PdfDocument.DocumentClosedException
 import androidx.pdf.PdfDocument.PdfPageContent
-import androidx.pdf.annotation.KeyedPdfAnnotation
-import androidx.pdf.annotation.models.PdfObject
+import androidx.pdf.annotation.content.KeyedPdfAnnotation
+import androidx.pdf.annotation.content.KeyedPdfObject
+import androidx.pdf.annotation.content.PdfObject
 import androidx.pdf.annotation.processor.BatchPdfAnnotationsProcessor
 import androidx.pdf.content.PageMatchBounds
 import androidx.pdf.content.PageSelection
 import androidx.pdf.content.SelectionBoundary
 import androidx.pdf.models.FormEditInfo
 import androidx.pdf.models.FormWidgetInfo
+import androidx.pdf.models.PdfModelMapper.toContent
+import androidx.pdf.models.PdfModelMapper.toParcelable
 import androidx.pdf.service.PdfDocumentServiceImpl
 import androidx.pdf.service.connect.PdfServiceConnection
 import androidx.pdf.utils.areCorePdfApisAvailableInSdk
 import androidx.pdf.utils.isAnnotationsFeatureAvailable
 import androidx.pdf.utils.isFormFillingAvailable
 import androidx.pdf.utils.isGetTopObjectAvailable
+import androidx.pdf.utils.isSignatureFeatureAvailable
 import androidx.pdf.utils.toAndroidClass
+import androidx.pdf.utils.toBitmapConfig
 import androidx.pdf.utils.toContentClass
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
@@ -63,6 +68,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -90,7 +96,6 @@ import kotlinx.coroutines.withContext
  * @param pageCount The total number of pages in the document.
  * @param linearizationStatus Indicates the linearization status of the document.
  * @param formType The type of form present in the document.
- * @param isLinearized Indicates whether the document is linearized.
  * @constructor Creates a new [SandboxedPdfDocument] instance.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -104,11 +109,6 @@ public class SandboxedPdfDocument(
     override val linearizationStatus: Int,
     override val formType: Int,
     override val renderParams: RenderParams,
-    @Deprecated(
-        "Deprecated, Use linearizationStatus instead",
-        replaceWith = ReplaceWith("linearizationStatus"),
-    )
-    override val isLinearized: Boolean,
 ) : EditablePdfDocument {
 
     private val refCount = AtomicInteger(1)
@@ -152,7 +152,8 @@ public class SandboxedPdfDocument(
                     isFormFillingAvailable() &&
                         (pageInfoFlags and PdfDocument.PAGE_INFO_INCLUDE_FORM_WIDGET) != 0L
                 ) {
-                    document.getFormWidgetInfos(pageNumber).map { it.toContentClass() }
+                    document.getFormWidgetInfos(pageNumber)?.mapNotNull { it.toContentClass() }
+                        ?: emptyList()
                 } else {
                     emptyList()
                 }
@@ -267,17 +268,27 @@ public class SandboxedPdfDocument(
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
     override suspend fun getFormWidgetInfos(pageNum: Int, types: Long): List<FormWidgetInfo> {
         return withDocument { document ->
-            document.getFormWidgetInfosOfType(pageNum, getFormWidgetTypesArray(types)).map {
+            document.getFormWidgetInfosOfType(pageNum, getFormWidgetTypesArray(types))?.mapNotNull {
                 it.toContentClass()
-            }
+            } ?: emptyList()
         }
     }
 
+    @OptIn(ExperimentalPdfApi::class)
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 19)
     override suspend fun getTopPageObjectAtPosition(pageNum: Int, point: PointF): PdfObject? {
-        return withDocument { document ->
+        val parcelablePdfObject = withDocument { document ->
             document.getTopPageObjectAtPosition(pageNum, point, intArrayOf())
         }
+        return parcelablePdfObject?.toContent()
+    }
+
+    @OptIn(ExperimentalPdfApi::class)
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 18)
+    override suspend fun addPageObject(pageNum: Int, newObject: PdfObject): String {
+        val parcelableObject = newObject.toParcelable()
+
+        return withDocument { document -> document.addPageObject(pageNum, parcelableObject) }
     }
 
     override fun addOnPdfContentInvalidatedListener(
@@ -300,17 +311,21 @@ public class SandboxedPdfDocument(
 
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
     override suspend fun applyEdit(record: FormEditInfo) {
-        val dirtyAreas = withDocument { document ->
-            document.applyEdit(record.pageNumber, record.toAndroidClass())
-        }
+        val dirtyAreas: List<Rect> =
+            withDocument { document ->
+                document.applyEdit(record.pageNumber, record.toAndroidClass())
+            } ?: listOf()
         onPdfContentInvalidatedListeners.forEach { (executor, listener) ->
             executor.execute { listener.onPdfContentInvalidated(record.pageNumber, dirtyAreas) }
         }
     }
 
+    @OptIn(ExperimentalPdfApi::class)
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 18)
     override suspend fun applyEdits(editsDraft: EditsDraft): List<String> {
-        return batchPdfAnnotationsProcessor.process(editsDraft) { appliedBatchEdits ->
+        val parcelableOperations = editsDraft.operations.map { it.toParcelable() }
+
+        return batchPdfAnnotationsProcessor.process(parcelableOperations) { appliedBatchEdits ->
             appliedBatchEdits.forEach { appliedEdit ->
                 onEditsAppliedListenerEntries.forEach { entry ->
                     entry.executor.execute {
@@ -333,17 +348,66 @@ public class SandboxedPdfDocument(
     }
 
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 18)
-    override suspend fun getAnnotationsForPage(pageNum: Int): List<KeyedPdfAnnotation> =
-        getKeyedAnnotationsForPage(pageNum)
+    override suspend fun getAnnotationsForPage(pageNum: Int): List<KeyedPdfAnnotation> {
+        val firstBatch = withDocument { it.getPageAnnotations(pageNum) } ?: return emptyList()
+        if (firstBatch.totalBatchCount <= 1) {
+            return firstBatch.annotations.map { it.toContent() }
+        }
 
-    override fun addOnEditsAppliedListener(
+        return coroutineScope {
+            val firstAnnotations = firstBatch.annotations.map { it.toContent() }
+            val deferredRemainingBatches =
+                (1 until firstBatch.totalBatchCount).map { batchIndex ->
+                    async {
+                        withDocument { remote ->
+                            remote
+                                .getBatchedPageAnnotations(pageNum, batchIndex)
+                                ?.annotations
+                                ?.map { it.toContent() } ?: emptyList()
+                        }
+                    }
+                }
+
+            val remainingAnnotations = deferredRemainingBatches.awaitAll().flatten()
+            firstAnnotations + remainingAnnotations
+        }
+    }
+
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 18)
+    override suspend fun getPageObjects(pageNum: Int, types: Long): List<KeyedPdfObject> {
+        val firstBatch = withDocument { it.getPageObjects(pageNum, types) } ?: return emptyList()
+        if (firstBatch.totalBatchCount <= 1) {
+            return firstBatch.objects.map { it.toContent() }
+        }
+
+        return coroutineScope {
+            val firstObjects = firstBatch.objects.map { it.toContent() }
+            val deferredRemainingBatches =
+                (1 until firstBatch.totalBatchCount).map { batchIndex ->
+                    async {
+                        withDocument { remote ->
+                            remote.getBatchedPageObjects(pageNum, batchIndex, types)?.objects?.map {
+                                it.toContent()
+                            } ?: emptyList()
+                        }
+                    }
+                }
+
+            val remainingObjects = deferredRemainingBatches.awaitAll().flatten()
+            firstObjects + remainingObjects
+        }
+    }
+
+    @OptIn(ExperimentalPdfApi::class)
+    override fun addOnEditAppliedListener(
         executor: Executor,
-        listener: PdfDocument.OnEditsAppliedListener,
+        listener: PdfDocument.OnEditAppliedListener,
     ) {
         onEditsAppliedListenerEntries.add(OnEditsAppliedListenerEntry(executor, listener))
     }
 
-    override fun removeOnEditsAppliedListener(listener: PdfDocument.OnEditsAppliedListener) {
+    @OptIn(ExperimentalPdfApi::class)
+    override fun removeOnEditAppliedListener(listener: PdfDocument.OnEditAppliedListener) {
         for (onEditsAppliedListener in onEditsAppliedListenerEntries) {
             if (onEditsAppliedListener.listener == listener) {
                 onEditsAppliedListenerEntries.remove(onEditsAppliedListener)
@@ -361,6 +425,7 @@ public class SandboxedPdfDocument(
             PdfFeature.FORM_FILLING -> isFormFillingAvailable()
             PdfFeature.ANNOTATIONS -> isAnnotationsFeatureAvailable()
             PdfFeature.IMAGE_EXTRACTION -> isGetTopObjectAvailable()
+            PdfFeature.SIGNATURE_HANDLING -> isSignatureFeatureAvailable()
             else -> false
         }
     }
@@ -370,6 +435,10 @@ public class SandboxedPdfDocument(
         if (refCount.decrementAndGet() > 0) return
 
         isDocumentClosedExplicitly.set(true)
+
+        closeScope.cancel()
+        connection.pendingJobs.forEach { it.cancel() }
+        connection.pendingJobs.clear()
 
         connection.disconnect()
 
@@ -389,7 +458,6 @@ public class SandboxedPdfDocument(
          *
          * @param scaledPageSizePx The desired size of the bitmap in pixels.
          * @param tileRegion The optional region of the page to render (null for the entire page).
-         * @param renderParams The render params used to render contents on the bitmap.
          * @return The bitmap of the specified page or region.
          */
         override suspend fun getBitmap(scaledPageSizePx: Size, tileRegion: Rect?): Bitmap {
@@ -419,7 +487,7 @@ public class SandboxedPdfDocument(
         }
 
         private fun getDefaultBitmap(width: Int, height: Int): Bitmap {
-            val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val output = Bitmap.createBitmap(width, height, renderParams.toBitmapConfig())
             output.eraseColor(Color.WHITE)
             return output
         }
@@ -520,48 +588,25 @@ public class SandboxedPdfDocument(
         }
     }
 
-    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 18)
-    private suspend fun getKeyedAnnotationsForPage(pageNum: Int): List<KeyedPdfAnnotation> {
-        val firstBatch = withDocument { it.getPageAnnotations(pageNum) } ?: return emptyList()
-        if (firstBatch.totalBatchCount <= 1) {
-            return firstBatch.annotations
-        }
-
-        return coroutineScope {
-            val firstAnnotations = firstBatch.annotations
-            val deferredRemainingBatches =
-                (1 until firstBatch.totalBatchCount).map { batchIndex ->
-                    async {
-                        withDocument { remote ->
-                            remote.getBatchedPageAnnotations(pageNum, batchIndex).annotations
-                        }
-                    }
-                }
-
-            val remainingAnnotations = deferredRemainingBatches.awaitAll().flatten()
-            firstAnnotations + remainingAnnotations
-        }
-    }
-
     private fun getFormWidgetTypesArray(types: Long): IntArray {
         if (types == PdfDocument.FORM_WIDGET_INCLUDE_ALL_TYPES) return intArrayOf()
 
         return buildList {
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_TEXTFIELD_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_TEXTFIELD)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_PUSHBUTTON_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_PUSHBUTTON)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_RADIOBUTTON_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_RADIOBUTTON)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_CHECKBOX_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_CHECKBOX)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_COMBOBOX_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_COMBOBOX)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_LISTBOX_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_LISTBOX)
-                if (types and PdfDocument.FORM_WIDGET_INCLUDE_SIGNATURE_TYPE != 0L)
-                    add(FormWidgetInfo.WIDGET_TYPE_SIGNATURE)
-            }
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_TEXTFIELD_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_TEXTFIELD)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_PUSHBUTTON_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_PUSHBUTTON)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_RADIOBUTTON_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_RADIOBUTTON)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_CHECKBOX_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_CHECKBOX)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_COMBOBOX_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_COMBOBOX)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_LISTBOX_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_LISTBOX)
+            if (types and PdfDocument.FORM_WIDGET_INCLUDE_SIGNATURE_TYPE != 0L)
+                add(FormWidgetInfo.WIDGET_TYPE_SIGNATURE)
+        }
             .toIntArray()
     }
 
@@ -570,10 +615,9 @@ public class SandboxedPdfDocument(
         val listener: PdfDocument.OnPdfContentInvalidatedListener,
     )
 
-    private data class OnEditsAppliedListenerEntry(
-        val executor: Executor,
-        val listener: PdfDocument.OnEditsAppliedListener,
-    )
+    @OptIn(ExperimentalPdfApi::class)
+    private data class OnEditsAppliedListenerEntry
+    constructor(val executor: Executor, val listener: PdfDocument.OnEditAppliedListener)
 
     /**
      * Verifies that the document has not been explicitly closed.

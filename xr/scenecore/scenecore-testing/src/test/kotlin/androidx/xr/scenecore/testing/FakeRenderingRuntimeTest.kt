@@ -19,6 +19,7 @@
 package androidx.xr.scenecore.testing
 
 import android.app.Activity
+import android.net.Uri
 import androidx.kruth.assertThat
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Matrix3
@@ -48,7 +49,7 @@ class FakeRenderingRuntimeTest {
 
     @Before
     fun setUp() {
-        val activityController = Robolectric.buildActivity<Activity?>(Activity::class.java)
+        val activityController = Robolectric.buildActivity(Activity::class.java)
         val activity: Activity? = activityController.create().start().get()
 
         assertThat(activity).isNotNull()
@@ -89,21 +90,21 @@ class FakeRenderingRuntimeTest {
     fun setReflectionTexture_checkReturnedValue() {
         check(fakeRenderingRuntime.reflectionTexture == null)
 
-        val resource = FakeResource(0)
-        fakeRenderingRuntime.reflectionTexture = resource
+        val texture = FakeTexture()
+        fakeRenderingRuntime.reflectionTexture = texture
 
-        Truth.assertThat(renderingRuntime.borrowReflectionTexture()).isEqualTo(resource)
+        Truth.assertThat(renderingRuntime.borrowReflectionTexture()).isEqualTo(texture)
     }
 
     @Test
     fun destroyTexture_checkReflectionTexture() {
         check(fakeRenderingRuntime.reflectionTexture == null)
 
-        val resource = FakeResource(0)
-        fakeRenderingRuntime.reflectionTexture = resource
-        renderingRuntime.destroyTexture(resource)
+        val texture = FakeTexture()
+        fakeRenderingRuntime.reflectionTexture = texture
+        renderingRuntime.destroyTexture(texture)
 
-        Truth.assertThat(fakeRenderingRuntime.reflectionTexture).isNull()
+        Truth.assertThat(texture.isDestroyed).isTrue()
     }
 
     @Test
@@ -391,7 +392,7 @@ class FakeRenderingRuntimeTest {
     @Test
     fun createSurfaceEntity_returnsInitialValue() {
         val stereoMode = 0
-        val mediaBlendingMode = 0
+        val mediaBlendingMode = SurfaceEntity.MediaBlendingMode.OPAQUE
         val pose = Pose.Identity
         val canvasShape = SurfaceEntity.Shape.Sphere(1.0f)
         val contentSecurityLevel = 0
@@ -410,10 +411,7 @@ class FakeRenderingRuntimeTest {
 
         assertThat(surfaceEntity).isInstanceOf<FakeSurfaceEntity>()
         assertThat(surfaceEntity.stereoMode).isEqualTo(stereoMode)
-        // mediaBlendingMode is currently not a public property of SurfaceEntity so
-        // we need to cast the surfaceEntity to FakeSurfaceEntity to access it.
-        assertThat((surfaceEntity as FakeSurfaceEntity).mediaBlendingMode)
-            .isEqualTo(mediaBlendingMode)
+        assertThat(surfaceEntity.mediaBlendingMode).isEqualTo(mediaBlendingMode)
         assertThat(surfaceEntity.getPose()).isEqualTo(pose)
         assertThat(surfaceEntity.shape).isEqualTo(canvasShape)
         assertThat(surfaceEntity.parent).isEqualTo(parentEntity)
@@ -422,7 +420,7 @@ class FakeRenderingRuntimeTest {
     @Test
     fun createSurfaceEntity_returnSurfaceEntity() {
         val stereoMode = SurfaceEntity.StereoMode.SIDE_BY_SIDE
-        val mediaBlendingMode = SurfaceEntity.MediaBlendingMode.TRANSPARENT
+        val mediaBlendingMode = SurfaceEntity.MediaBlendingMode.OPAQUE
         val pose = Pose.Identity
         val canvasShape = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f))
         val contentSecurityLevel = SurfaceEntity.SurfaceProtection.NONE
@@ -442,14 +440,98 @@ class FakeRenderingRuntimeTest {
         assertThat(surfaceEntity).isNotNull()
 
         assertThat(surfaceEntity.stereoMode).isEqualTo(stereoMode)
-        // mediaBlendingMode is currently not a public property of SurfaceEntity so
-        // we need to cast the surfaceEntity to FakeSurfaceEntity to access it.
-        assertThat((surfaceEntity as FakeSurfaceEntity).mediaBlendingMode)
-            .isEqualTo(mediaBlendingMode)
+        assertThat(surfaceEntity.mediaBlendingMode).isEqualTo(mediaBlendingMode)
         assertThat(surfaceEntity.getPose()).isEqualTo(pose)
         assertThat(surfaceEntity.shape.dimensions).isEqualTo(canvasShape.dimensions)
         assertThat(surfaceEntity.parent).isEqualTo(sceneRuntime.activitySpace)
 
         surfaceEntity.dispose()
+    }
+
+    @Test
+    fun loadExrImageByAssetName_returnsExrImage() {
+        val assetName = "testAsset"
+
+        runBlocking {
+            val exrImage = renderingRuntime.loadExrImageByAssetName(assetName)
+
+            assertThat((exrImage as FakeExrImageResource).assetName).isEqualTo(assetName)
+        }
+    }
+
+    @Test
+    fun loadExrImageByByteArray_returnsExrImage() = runBlocking {
+        val assetData: ByteArray = byteArrayOf(100)
+        val assetKey = "testKey"
+
+        val exrImage =
+            renderingRuntime.loadExrImageByByteArray(assetData, assetKey) as FakeExrImageResource
+
+        assertThat(exrImage.assetData).isEqualTo(assetData)
+        assertThat(exrImage.assetKey).isEqualTo(assetKey)
+    }
+
+    @Test
+    fun loadExrImageByByteArray_withoutKey_returnsExrImageWithCopiedDataAndEmptyKey() =
+        runBlocking {
+            val assetData: ByteArray = byteArrayOf(1, 2, 3)
+
+            val exrImage =
+                renderingRuntime.loadExrImageByByteArray(assetData) as FakeExrImageResource
+            assetData.fill(0)
+
+            assertThat(exrImage.assetData).isEqualTo(byteArrayOf(1, 2, 3))
+            assertThat(exrImage.assetKey).isEmpty()
+        }
+
+    @Test
+    fun loadGltfByByteArray_withoutKey_returnsGltfModelWithCopiedDataAndEmptyKey() = runBlocking {
+        val assetData: ByteArray = byteArrayOf(1, 2, 3)
+
+        val gltfModel = renderingRuntime.loadGltfByByteArray(assetData) as FakeGltfModelResource
+        assetData.fill(0)
+
+        assertThat(gltfModel.assetData).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(gltfModel.assetKey).isEmpty()
+    }
+
+    @Test
+    fun loadTexture_returnsFakeTextureWithCorrectName() = runBlocking {
+        val textureName = "test_texture.png"
+        val texture = fakeRenderingRuntime.loadTexture(textureName)
+
+        assertThat(texture).isInstanceOf<FakeTexture>()
+        assertThat((texture as FakeTexture).assetName).isEqualTo(textureName)
+    }
+
+    @Test
+    fun loadTextureByUri_returnsFakeTextureWithUriAndEmptyName() = runBlocking {
+        val uri = Uri.parse("https://example.com/texture.png")
+
+        val texture = renderingRuntime.loadTextureByUri(uri)
+
+        assertThat(texture).isInstanceOf<FakeTexture>()
+        assertThat((texture as FakeTexture).uri).isEqualTo(uri)
+        assertThat(texture.assetName).isEmpty()
+    }
+
+    @Test
+    fun loadTextureByByteArray_returnsFakeTextureWithCopiedDataAndEmptyName() = runBlocking {
+        val assetData: ByteArray = byteArrayOf(1, 2, 3)
+
+        val texture = renderingRuntime.loadTextureByByteArray(assetData)
+        assetData.fill(0)
+
+        assertThat(texture).isInstanceOf<FakeTexture>()
+        assertThat((texture as FakeTexture).assetData).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(texture.assetName).isEmpty()
+    }
+
+    @Test
+    fun destroyTexture_marksTextureAsDestroyed() = runBlocking {
+        val texture = renderingRuntime.loadTexture("test.png") as FakeTexture
+        renderingRuntime.destroyTexture(texture)
+
+        assertThat(texture.isDestroyed).isTrue()
     }
 }

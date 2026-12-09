@@ -108,8 +108,9 @@ abstract class FunctionProcessorDelegate(
 }
 
 fun FunctionProcessorDelegate.returnsDeferredType(): Boolean {
-    val deferredTypes =
-        DEFERRED_TYPES.mapNotNull { context.processingEnv.findType(it.canonicalName) }
+    val deferredTypes = DEFERRED_TYPES.mapNotNull {
+        context.processingEnv.findType(it.canonicalName)
+    }
     val returnType = extractReturnType()
     return deferredTypes.any { deferredType ->
         deferredType.rawType.isAssignableFrom(returnType.rawType)
@@ -245,6 +246,8 @@ class SuspendFunctionProcessorDelegate(
 }
 
 internal data class ContinuationParamName(val paramName: String)
+
+internal data class QueryParameters(val parameters: List<QueryParameter>)
 
 // Indicator that the function is a suspend function.
 fun TypeAdapterExtras.hasContinuation() = getData(ContinuationParamName::class) != null

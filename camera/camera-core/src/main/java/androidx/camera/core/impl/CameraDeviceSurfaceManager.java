@@ -46,11 +46,13 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
          * @param context            the android context
          * @param cameraManager      the camera manager object used to query the camera information.
          * @param availableCameraIds current available camera ids.
+         * @param extraSupportedSurfaceCombinations extra supported surface combinations.
          * @return the factory instance
          * @throws InitializationException if it fails to create the factory
          */
         @NonNull CameraDeviceSurfaceManager newInstance(@NonNull Context context,
-                @Nullable Object cameraManager, @NonNull Set<String> availableCameraIds)
+                @Nullable Object cameraManager, @NonNull Set<String> availableCameraIds,
+                @Nullable String extraSupportedSurfaceCombinations)
                 throws InitializationException;
     }
 
@@ -75,6 +77,20 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
             @NonNull StreamUseCase streamUseCase);
 
     /**
+     * Transform to a SurfaceConfig object with cameraId, image format, size, and whether the
+     * surface targets maximum-resolution sensor pixel mode.
+     */
+    default @NonNull SurfaceConfig transformSurfaceConfig(
+            @CameraMode.Mode int cameraMode,
+            @NonNull String cameraId,
+            int imageFormat,
+            @NonNull Size size,
+            @NonNull StreamUseCase streamUseCase,
+            boolean isUltraHighResolution) {
+        return transformSurfaceConfig(cameraMode, cameraId, imageFormat, size, streamUseCase);
+    }
+
+    /**
      * Retrieves a map of suggested stream specifications for the given list of use cases.
      *
      * @param cameraMode                         the working camera mode.
@@ -91,14 +107,14 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
      * @param isFeatureComboInvocation           whether a code flow invoked through feature combo
      *                                           APIs (e.g. {@link
      *                                           SessionConfig#requiredFeatureGroup}).
-     * @param findMaxSupportedFrameRate          if {@code true}, the maximum supported frame
-     *                                           rate will be calculated and returned in
-     *                              {@link SurfaceStreamSpecQueryResult#getMaxSupportedFrameRate()}
+     * @param findSupportedFrameRateRanges       if {@code true}, the supported frame rate ranges
+     *                                           will be calculated and returned in
+     *                  {@link SurfaceStreamSpecQueryResult#getSupportedFrameRateRanges()}
      *                                           and the target frame rate settings in use cases
      *                                           will be ignored while calculating the stream spec.
      *                                           If {@code false}, the value of
-     *                               {@link SurfaceStreamSpecQueryResult#getMaxSupportedFrameRate()}
-     *                                           is undetermined.
+     *                  {@link SurfaceStreamSpecQueryResult#getSupportedFrameRateRanges()}
+     *                                           is {@code null}.
      * @return a {@link SurfaceStreamSpecQueryResult}.
      * @throws IllegalStateException    if not initialized
      * @throws IllegalArgumentException if {@code newUseCaseConfigs} is an empty list, if
@@ -114,5 +130,5 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
             @NonNull VideoStabilization videoStabilization,
             boolean hasVideoCapture,
             boolean isFeatureComboInvocation,
-            boolean findMaxSupportedFrameRate);
+            boolean findSupportedFrameRateRanges);
 }

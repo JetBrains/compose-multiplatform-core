@@ -16,21 +16,24 @@
 
 package androidx.compose.foundation.style
 
-import androidx.collection.IntObjectMap
-import androidx.collection.MutableIntObjectMap
-import androidx.collection.mutableIntObjectMapOf
+import androidx.collection.ScatterMap
+import androidx.collection.ScatterSet
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.platform.SynchronizedObject
 import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.compose.foundation.platform.synchronized
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+internal val DefaultSpringSpec = spring<Float>()
+
 /**
  * This is a class that is specifically made to handle animated transitions between [Style]
- * properties on a [StyleOuterNode] which are using the StyleScope::animate API.
+ * properties on a [StyleResolver] which are using the StyleScope::animate API.
  *
  * These animations are declarative in the sense that the developer is just specifying the styles
  * they want in specific states.The Style system is figuring out how to animate it from the current
@@ -45,41 +48,33 @@ internal class StyleAnimations {
         Unchanged,
         Changed,
         Inserted,
+        Interrupted,
         Removing,
     }
 
-    private inner class Entry(
-        var toSpec: AnimationSpec<Float>,
-        var fromSpec: AnimationSpec<Float>,
-    ) {
-        val animation = Animatable(0f)
+    internal inner class Entry(var spec: AnimationSpec<Float>, var start: Any?, var end: Any?) {
+        var animation = Animatable(0f)
         var state = EntryState.Inserted
-        var animatingIn: Boolean = true
         var job: Job? = null
 
-        fun animateIn(coroutineScope: CoroutineScope) {
-            animatingIn = true
+        fun animate(coroutineScope: CoroutineScope) {
             job?.cancel()
-            job = coroutineScope.launch { animation.animateTo(1f, animationSpec = toSpec) }
-        }
-
-        fun animateOut(coroutineScope: CoroutineScope) {
-            animatingIn = false
-            job?.cancel()
-            job =
-                coroutineScope.launch {
-                    try {
-                        animation.animateTo(0f, animationSpec = fromSpec)
-                    } finally {
-                        // When we finish animation, we call cleanup, which is what finally removes
-                        // this entry from the list of entries
-                        cleanupAnimations()
-                    }
+            job = coroutineScope.launch {
+                synchronized(lock) {
+                    if (state == EntryState.Interrupted) state = EntryState.Unchanged
                 }
+                try {
+                    val velocity = animation.velocity
+                    animation.snapTo(0f)
+                    animation.animateTo(1f, animationSpec = spec, initialVelocity = velocity)
+                } finally {
+                    cleanupAnimations()
+                }
+            }
         }
 
         fun interrupted(coroutineScope: CoroutineScope) {
-            if (animatingIn) animateIn(coroutineScope) else animateOut(coroutineScope)
+            animate(coroutineScope)
         }
 
         fun close() {
@@ -88,110 +83,118 @@ internal class StyleAnimations {
         }
     }
 
-    private var entries: MutableIntObjectMap<Entry> = mutableIntObjectMapOf()
-
-    fun phaseFlags(): Int {
-        var primitivesSet: Long = 0
-        var objectsSet: Int = 0
-        entries.forEach { it, _ ->
-            if (it < PrimitivePropertyCount) primitivesSet = primitivesSet.withId(it.toByte())
-            else objectsSet = objectsSet.withId(it)
-        }
-        return objectPhaseFlagsOf(objectsSet) or primitivePhaseFlagsOf(primitivesSet)
-    }
+    internal var entries = SnapshotStateMap<StyleProperty<*>, Entry>()
 
     fun isEmpty() = synchronized(lock) { entries.isEmpty() }
 
-    @Suppress("NOTHING_TO_INLINE") inline fun timeOf(propertyId: Byte) = timeOf(propertyId.toInt())
+    fun isNotEmpty() = synchronized(lock) { entries.isNotEmpty() }
 
-    fun timeOf(propertyId: Int): Float {
+    inline fun <T> animatedValueOrElse(property: StyleProperty<T>, defaultValue: () -> T): T =
         synchronized(lock) {
-            val entry = this.entries[propertyId] ?: return 0f
-            return entry.animation.value
+            val entry = this.entries[property] ?: return defaultValue()
+            val t = if (entry.state == EntryState.Interrupted) 0f else entry.animation.value
+            @Suppress("UNCHECKED_CAST") property.lerp(entry.start as T, entry.end as T, t)
         }
-    }
 
+    fun animating(property: StyleProperty<*>) = property in entries
+
+    /**
+     * Record all animations.
+     *
+     * @param animating the properties that have were defined to have an animation.
+     * @param changes the set of properties that have changed
+     * @param toSpecs the map of properties to the to animation specs. If a property is in
+     *   [animating] and not in this map then the spec is assumed to be [DefaultSpringSpec].
+     * @param fromSpecs the map of properties to from animation specs. If the property is in
+     *   [animating] an is not in this map then it is assumed to be the [toSpecs] value.
+     * @param previousFromSpecs the previous [fromSpecs].
+     * @return the set of animations that have been scheduled to be started or restarted.
+     */
     @Suppress("UNCHECKED_CAST")
     fun recordAnimations(
-        base: StyleProperties?,
-        target: StyleProperties?,
-        fromSpecs: IntObjectMap<AnimationSpec<Float>>?,
-        toSpecs: IntObjectMap<AnimationSpec<Float>>?,
-        node: StyleOuterNode,
+        animating: ScatterSet<StyleProperty<*>>,
+        changes: ScatterSet<StyleProperty<*>>,
+        toSpecs: ScatterMap<StyleProperty<*>, AnimationSpec<Float>>?,
+        fromSpecs: ScatterMap<StyleProperty<*>, AnimationSpec<Float>>?,
+        previousFromSpecs: ScatterMap<StyleProperty<*>, AnimationSpec<Float>>?,
+        startValues: StyleProperties,
+        endValues: StyleProperties,
+        node: StyleResolverNode,
     ) {
         synchronized(lock) {
             preRecordLocked()
-            if (base != null && target != null) {
-                // The color and brush properties form one logical property so if either base
-                // or target sets a brush the brush version must be animated. This fixes the
-                // bit sets to give priority to the brush over a color
-                val objectsSet = target.objectsSet or (base.objectsSet and BrushPropertiesMask)
-                val primitivesSet = removeColorForBrushProperties(target.primitivesSet, objectsSet)
-
+            if (animating.isNotEmpty()) {
                 // For all the target properties, record an animation
-                forEachSetPropertyId(primitivesSet, objectsSet) { id ->
-                    val fromSpec = fromSpecs?.get(id) ?: DefaultSpringSpec
-                    val toSpec = toSpecs?.get(id) ?: DefaultSpringSpec
-                    record(id, fromSpec, toSpec)
+                animating.forEach { property ->
+                    val spec =
+                        toSpecs?.get(property)
+                            ?: previousFromSpecs?.get(property)
+                            ?: fromSpecs?.get(property)
+                            ?: DefaultSpringSpec
+                    recordLocked(property, property in changes, spec, startValues, endValues)
                 }
             }
             postRecordLocked(node)
         }
     }
 
-    private fun record(id: Int, toSpec: AnimationSpec<Float>, fromSpec: AnimationSpec<Float>) {
-        synchronized(lock) {
-            @Suppress("UNCHECKED_CAST") val entry = entries[id]
-            if (entry != null) {
-                if (entry.toSpec != toSpec || entry.fromSpec != fromSpec) {
-                    entry.fromSpec = fromSpec
-                    entry.toSpec = toSpec
-                    entry.state = EntryState.Changed
-                } else {
-                    entry.state = EntryState.Unchanged
-                }
+    private fun recordLocked(
+        property: StyleProperty<*>,
+        changed: Boolean,
+        spec: AnimationSpec<Float>,
+        startValues: StyleProperties,
+        endValues: StyleProperties,
+    ): Boolean {
+        val entry = entries[property]
+        return if (entry != null) {
+            if (changed || entry.spec != spec) {
+                entry.spec = spec
+                entry.state = EntryState.Changed
+                @Suppress("UNCHECKED_CAST")
+                entry.start =
+                    animatedValueOrElse(property as StyleProperty<Any?>) { startValues[property] }
+                entry.end = endValues[property]
+                true
             } else {
-                entries[id] = Entry(toSpec, fromSpec)
+                entry.state = EntryState.Unchanged
+                false
             }
+        } else {
+            if (changed) entries[property] = Entry(spec, startValues[property], endValues[property])
+            true
         }
     }
 
     fun preRecordLocked() =
-        synchronized(lock) {
-            entries.forEach { _, entry ->
-                when (entry.state) {
-                    EntryState.Inserted,
-                    EntryState.Unchanged,
-                    EntryState.Changed -> entry.state = EntryState.Untouched
-                    else -> {}
-                }
+        entries.values.forEach { entry ->
+            when (entry.state) {
+                EntryState.Inserted,
+                EntryState.Unchanged,
+                EntryState.Changed -> entry.state = EntryState.Untouched
+                else -> {}
             }
         }
 
-    fun postRecordLocked(node: StyleOuterNode) =
-        synchronized(lock) {
-            entries.forEach { _, entry ->
-                when (entry.state) {
-                    EntryState.Inserted -> {
-                        entry.animateIn(node.animationScope)
-                    }
-
-                    EntryState.Untouched -> {
-                        entry.state = EntryState.Removing
-                        entry.animateOut(node.animationScope)
-                    }
-
-                    EntryState.Changed -> {
-                        entry.interrupted(node.animationScope)
-                    }
-                    else -> {}
+    fun postRecordLocked(node: StyleResolverNode) =
+        entries.values.forEach { entry ->
+            when (entry.state) {
+                EntryState.Inserted -> {
+                    entry.animate(node.animationScope)
                 }
+                EntryState.Untouched -> {
+                    entry.state = EntryState.Removing
+                }
+                EntryState.Changed -> {
+                    entry.state = EntryState.Interrupted
+                    entry.interrupted(node.animationScope)
+                }
+                else -> {}
             }
         }
 
     fun close() {
         synchronized(lock) {
-            entries.forEach { _, entry -> entry.close() }
+            entries.values.forEach { entry -> entry.close() }
             entries.clear()
         }
     }
@@ -202,35 +205,8 @@ internal class StyleAnimations {
      */
     private fun cleanupAnimations() =
         synchronized(lock) {
-            entries.removeIf { _, entry ->
-                entry.state == EntryState.Removing && !entry.animation.isRunning
+            entries.entries.removeAll { (_, entry) ->
+                entry.state != EntryState.Interrupted && !entry.animation.isRunning
             }
         }
-}
-
-private inline fun forEachBitOf(flags: Long, block: (value: Int) -> Unit) {
-    var current = flags
-    while (current != 0L) {
-        val index = current.countTrailingZeroBits()
-        block(index)
-        current = current xor (1L shl index)
-    }
-}
-
-private inline fun forEachBitOf(flags: Int, block: (value: Int) -> Unit) {
-    var current = flags
-    while (current != 0) {
-        val index = current.countTrailingZeroBits()
-        block(index)
-        current = current xor (1 shl index)
-    }
-}
-
-private inline fun forEachSetPropertyId(
-    primitivesSet: Long,
-    objectsSet: Int,
-    block: (id: Int) -> Unit,
-) {
-    forEachBitOf(primitivesSet, block)
-    forEachBitOf(objectsSet) { block(PrimitivePropertyCount + it) }
 }

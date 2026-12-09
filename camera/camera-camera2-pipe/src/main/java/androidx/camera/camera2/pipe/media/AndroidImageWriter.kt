@@ -25,12 +25,14 @@ import androidx.camera.camera2.pipe.InputStreamId
 import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.compat.Api29Compat
 import androidx.camera.camera2.pipe.core.Log
-import kotlin.reflect.KClass
+import androidx.camera.common.ImageWrapper
+import androidx.camera.common.unwrapAs
+import java.lang.Class
 import kotlinx.atomicfu.atomic
 
 /** Implements an [ImageWriterWrapper] using an [ImageWriter]. */
 public class AndroidImageWriter
-private constructor(
+internal constructor(
     private val imageWriter: ImageWriter,
     private val inputStreamId: InputStreamId,
 ) : ImageWriterWrapper, ImageWriter.OnImageReleasedListener {
@@ -40,27 +42,40 @@ private constructor(
     override val format: Int = imageWriter.format
 
     override fun queueInputImage(image: ImageWrapper): Boolean {
-        return try {
-            val unwrappedImage = image.unwrapAs(Image::class)
-            if (unwrappedImage == null) {
-                Log.warn { "Failed to unwrap image wrapper $image" }
-                return false
+        // Always close the ImageWrapper via use {} so wrapper-level accounting (such as
+        // TrackedOutputImage, ImageReaderImageSource, and MemoryEstimator) is released.
+        // On success, Android's ImageWriter.queueInputImage has already detached/closed an
+        // ImageReader-backed Image or invalidated a dequeued WriterSurfaceImage, so closing
+        // the underlying android.media.Image again is an idempotent no-op and does not
+        // release the buffer queued to ImageWriter.
+        return image.use {
+            try {
+                val unwrappedImage = image.unwrapAs<Image>()
+                if (unwrappedImage == null) {
+                    Log.warn { "Failed to unwrap image wrapper $image. Closing $image" }
+                    false
+                } else {
+                    imageWriter.queueInputImage(unwrappedImage)
+                    true
+                }
+            } catch (e: Throwable) {
+                Log.warn {
+                    "Failed to queue image to $this due to error ${e.message}. " +
+                        "Ignoring failure and closing $image"
+                }
+                false
             }
-            imageWriter.queueInputImage(unwrappedImage)
-            true
-        } catch (e: Throwable) {
-            Log.warn {
-                "Failed to queue image to $this due to error ${e.message}. " +
-                    "Ignoring failure and closing $image"
-            }
-            image.close()
-            false
         }
     }
 
     override fun dequeueInputImage(): ImageWrapper {
-        val image = imageWriter.dequeueInputImage()
-        return AndroidImage(image)
+        return try {
+            val image = imageWriter.dequeueInputImage()
+            AndroidImage(image)
+        } catch (e: IllegalStateException) {
+            Log.warn(e) { "Failed to dequeueImage from $this" }
+            throw e
+        }
     }
 
     override fun setOnImageReleasedListener(
@@ -76,9 +91,9 @@ private constructor(
     override fun close(): Unit = imageWriter.close()
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? =
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
         when (type) {
-            ImageWriter::class -> imageWriter as T?
+            ImageWriter::class.java -> imageWriter as T?
             else -> null
         }
 

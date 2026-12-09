@@ -51,27 +51,10 @@ constructor(
     override fun toString(): String {
         return "AppFunctionComponentsMetadata(dataTypes=$dataTypes)"
     }
-
-    /**
-     * Converts the [AppFunctionComponentsMetadata] to a [AppFunctionComponentsMetadataDocument].
-     *
-     * @return the [AppFunctionComponentsMetadataDocument] representation of the metadata.
-     */
-    internal fun toAppFunctionComponentsMetadataDocument(): AppFunctionComponentsMetadataDocument {
-        return AppFunctionComponentsMetadataDocument(
-            dataTypes =
-                dataTypes.map { (name, dataType) ->
-                    AppFunctionNamedDataTypeMetadataDocument(
-                        name = name,
-                        dataTypeMetadata = dataType.toAppFunctionDataTypeMetadataDocument(),
-                    )
-                }
-        )
-    }
 }
 
 /** Represents the persistent storage format of [AppFunctionComponentsMetadata]. */
-@Document
+@Document(name = AppFunctionComponentsMetadataDocument.SCHEMA_TYPE)
 internal data class AppFunctionComponentsMetadataDocument(
     @Document.Namespace val namespace: String = APP_FUNCTION_NAMESPACE,
     @Document.Id val id: String = APP_FUNCTION_ID_EMPTY,
@@ -85,4 +68,8 @@ internal data class AppFunctionComponentsMetadataDocument(
                     it.name to it.dataTypeMetadata.toAppFunctionDataTypeMetadata()
                 }
         )
+
+    companion object {
+        const val SCHEMA_TYPE = "AppFunctionComponentMetadataDocument"
+    }
 }

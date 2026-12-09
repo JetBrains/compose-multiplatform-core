@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import androidx.build.AndroidXConfig
 import androidx.build.ApkCopyHelperKt
 
 plugins {
@@ -25,23 +24,25 @@ plugins {
 
 android {
     namespace = "androidx.xr.compose.testapp"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk { version = release(34) }
     }
     buildTypes {
         release {
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            optimization {
+                enable = true
+            }
         }
     }
 }
 
+
 dependencies {
-    implementation(project(":compose:material3:material3"))
-    implementation(project(":datastore:datastore"))
-    implementation(project(":datastore:datastore-preferences"))
+    // Project dependencies
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.datastore:datastore:1.3.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation(project(":xr:compose:compose"))
     implementation(project(":xr:assets"))
     implementation(project(":xr:compose:material3:material3"))
@@ -52,26 +53,55 @@ dependencies {
     implementation(project(":xr:scenecore:scenecore-spatial-rendering"))
     implementation(project(":xr:arcore:arcore"))
 
-    implementation("androidx.annotation:annotation:1.9.1")
-    implementation("androidx.core:core-ktx:1.15.0")
+    // Compose projects (replacing binary references to fix conflicts)
+    implementation("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")
+    implementation("androidx.compose.runtime:runtime:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.fragment:fragment-compose:1.9.1")
+
+    // External dependencies (Binary)
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.1")
     implementation("androidx.media3:media3-exoplayer:1.6.0")
     implementation("androidx.media3:media3-ui:1.5.0")
-    implementation("androidx.compose.ui:ui:1.7.0")
-    implementation("androidx.compose.ui:ui-tooling-preview:1.7.0")
-    implementation("androidx.compose.runtime:runtime:1.8.0")
-    implementation("androidx.compose.foundation:foundation:1.7.5")
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
-    implementation("androidx.fragment:fragment-ktx:1.8.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+
     implementation(libs.kotlinSerializationCore)
     implementation(libs.kotlinSerializationJson)
     implementation(libs.kotlinCoroutinesGuava)
 
     compileOnly(libs.androidExtensionsXr)
+
+    // Test dependencies
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.13.0")
+    androidTestImplementation("androidx.compose.ui:ui-test:1.13.0")
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.testExtJunit)
+    androidTestImplementation(libs.testRules)
+    androidTestImplementation(libs.testRunner)
+    androidTestImplementation(libs.truth)
+    androidTestImplementation(project(":test:screenshot:screenshot"))
+    androidTestImplementation(project(":xr:testutils"))
+
+    androidTestImplementation("androidx.tracing:tracing:2.0.1")
+
+    androidTestUtil(libs.testOrchestrator)
 }
 
 // Making this APK available via Android Build so the QA team can
 // access it in a convenient manner.
 ApkCopyHelperKt.setupAppApkCopy(project, "release")
+
+androidx {
+    deviceTests {
+        maxShardCount = 1
+    }
+    additionalDeviceTestTags.add("xr_optin")
+}
+

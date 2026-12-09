@@ -24,6 +24,7 @@ import static androidx.compose.remote.core.documentation.DocumentedOperation.INT
 import static java.lang.Math.floor;
 
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.CoreDocument;
 import androidx.compose.remote.core.Operation;
 import androidx.compose.remote.core.Operations;
 import androidx.compose.remote.core.PaintContext;
@@ -50,6 +51,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -169,6 +171,7 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         if (TextStyle.PARAMETERS.isDefault(TextStyle.P_TEXT_ALIGN, mTextAlign)
                 && style.mTextAlign != null) {
             mTextAlign = style.mTextAlign;
+            mTextAlignValue = (short) (mTextAlign & 0xFFFF);
         }
         if (TextStyle.PARAMETERS.isDefault(TextStyle.P_OVERFLOW, mOverflow)
                 && style.mOverflow != null) {
@@ -242,6 +245,8 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         }
         if (Float.isNaN(mFontSize)) {
             context.listensTo(Utils.idFromNan(mFontSize), this);
+        } else if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP) {
+            context.listensTo(RemoteContext.ID_DENSITY, this);
         }
         if (Float.isNaN(mFontWeight)) {
             context.listensTo(Utils.idFromNan(mFontWeight), this);
@@ -263,8 +268,16 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
                 applyStyle((TextStyle) styleObj);
             }
         }
+        float prevFontSize = mFontSizeValue;
         mFontSizeValue =
                 Float.isNaN(mFontSize) ? context.getFloat(Utils.idFromNan(mFontSize)) : mFontSize;
+        if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP
+                && !Float.isNaN(mFontSize)) {
+            mFontSizeValue *= context.getDensity();
+        }
+        if (prevFontSize != mFontSizeValue && mComputedTextLayout != null) {
+            invalidateMeasure();
+        }
         mFontWeightValue =
                 Float.isNaN(mFontWeight)
                         ? context.getFloat(Utils.idFromNan(mFontWeight))
@@ -281,8 +294,15 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         }
 
         String cachedString = context.getText(mTextId);
-        if (cachedString != null && cachedString.equalsIgnoreCase(mCachedString) && mType != -1) {
-            if (mMeasureFontSize != mFontSizeValue || mMeasureFontWeight != mFontWeightValue) {
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
+        boolean sameText =
+                cachedString != null
+                        && (compositional
+                                ? cachedString.equals(mCachedString)
+                                : cachedString.equalsIgnoreCase(mCachedString));
+        if (sameText && mType != -1) {
+            if ((!mAutosize && mMeasureFontSize != mFontSizeValue)
+                    || mMeasureFontWeight != mFontWeightValue) {
                 invalidateMeasure();
             }
             return;
@@ -370,6 +390,7 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         mFontWeightValue = fontWeight;
         mFontFamilyId = fontFamilyId;
         mTextAlign = textAlign;
+        mTextAlignValue = (short) (mTextAlign & 0xFFFF);
         mOverflow = overflow;
         mMaxLines = maxLines;
         mLetterSpacing = letterSpacing;
@@ -479,22 +500,30 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         RemoteContext remoteContext = context.getContext();
         remoteContext.mLastComponent = this;
 
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
         context.save();
         context.translate(mX, mY);
         if (mGraphicsLayerModifier != null) {
+            if (compositional) {
+                mGraphicsLayerModifier.paint(context);
+            }
             context.startGraphicsLayer((int) getWidth(), (int) getHeight());
-            mCachedAttributes.clear();
-            mGraphicsLayerModifier.fillInAttributes(mCachedAttributes);
-            context.setGraphicsLayer(mCachedAttributes);
+            HashMap<Integer, Object> attributes = cachedAttributes();
+            attributes.clear();
+            mGraphicsLayerModifier.fillInAttributes(attributes);
+            context.setGraphicsLayer(attributes);
         }
         mComponentModifiers.paint(context);
-        float tx = mPaddingLeft;
-        float ty = mPaddingTop;
+        float[] contentFrame = resolveContentFrame(remoteContext);
+        float tx = contentFrame[0];
+        float ty = contentFrame[1];
+        float contentW = contentFrame[2];
+        float contentH = contentFrame[3];
         context.translate(tx, ty);
 
-        //////////////////////////////////////////////////////////
+        // -------------------------------------- //
         // Text content
-        //////////////////////////////////////////////////////////
+        // -------------------------------------- //
         context.savePaint();
         mPaint.reset();
         mPaint.setStyle(PaintBundle.STYLE_FILL);
@@ -513,45 +542,46 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         }
         context.replacePaint(mPaint);
         if (mCachedString == null) {
+            if (compositional) {
+                context.restorePaint();
+                if (mGraphicsLayerModifier != null) {
+                    context.endGraphicsLayer();
+                }
+                context.translate(-tx, -ty);
+                context.restore();
+                context.getContext().mLastComponent = prev;
+            }
             return;
         }
         int length = mCachedString.length();
-        if (mComputedTextLayout != null) {
-            if (mOverflow != OVERFLOW_VISIBLE) {
-                context.save();
-                context.clipRect(
-                        0f,
-                        0f,
-                        mWidth - mPaddingLeft - mPaddingRight,
-                        mHeight - mPaddingTop - mPaddingBottom);
-                context.translate(getScrollX(), getScrollY());
-                context.drawComplexText(mComputedTextLayout);
-                context.restore();
-            } else {
-                context.drawComplexText(mComputedTextLayout);
-            }
-        } else {
-            float px = mTextX;
-            switch (mTextAlignValue) {
-                case TEXT_ALIGN_CENTER:
-                    px = (mWidth - mPaddingLeft - mPaddingRight - mTextW) / 2f;
-                    break;
-                case TEXT_ALIGN_RIGHT:
-                case TEXT_ALIGN_END:
-                    px = (mWidth - mPaddingLeft - mPaddingRight - mTextW);
-                    break;
-                case TEXT_ALIGN_LEFT:
-                case TEXT_ALIGN_START:
-                default:
-            }
+        float px = 0f;
+        switch (mTextAlignValue) {
+            case TEXT_ALIGN_CENTER:
+                px = (contentW - mTextW) / 2f;
+                break;
+            case TEXT_ALIGN_RIGHT:
+            case TEXT_ALIGN_END:
+                px = contentW - mTextW;
+                break;
+            case TEXT_ALIGN_LEFT:
+            case TEXT_ALIGN_START:
+            default:
+                px = 0f;
+        }
 
-            if (mOverflow != OVERFLOW_VISIBLE || mTextW > (mWidth - mPaddingLeft - mPaddingRight)) {
+        if (mComputedTextLayout != null) {
+            context.save();
+            if (mOverflow != OVERFLOW_VISIBLE) {
+                context.clipRect(0f, 0f, contentW, contentH);
+            }
+            context.translate(getScrollX() + px, getScrollY());
+            context.drawComplexText(mComputedTextLayout);
+            context.restore();
+        } else {
+            px += mTextX;
+            if (mOverflow != OVERFLOW_VISIBLE || mTextW > contentW) {
                 context.save();
-                context.clipRect(
-                        0f,
-                        0f,
-                        mWidth - mPaddingLeft - mPaddingRight,
-                        mHeight - mPaddingTop - mPaddingBottom);
+                context.clipRect(0f, 0f, contentW, contentH);
                 context.translate(getScrollX(), getScrollY());
                 context.drawTextRun(mTextId, 0, length, 0, 0, px, mTextY, false);
                 context.restore();
@@ -573,7 +603,7 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
             context.drawLine(0f, mHeight, mWidth, 0f);
         }
         context.restorePaint();
-        //////////////////////////////////////////////////////////
+        // -------------------------------------- //
 
         if (mGraphicsLayerModifier != null) {
             context.endGraphicsLayer();
@@ -697,6 +727,9 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
             mCachedString = mNewString;
         }
         if (mCachedString == null) {
+            if (LayoutManager.isCompositionalMeasure(context)) {
+                context.restorePaint();
+            }
             return;
         }
 
@@ -735,9 +768,8 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
                     current += stepSize;
                 }
             }
-            mFontSizeValue = current;
             mMeasureFontSize = current;
-            mPaint.setTextSize(mFontSizeValue);
+            mPaint.setTextSize(mMeasureFontSize);
             context.replacePaint(mPaint);
             textLayout(context, maxWidth, maxHeight, bounds, true, false);
         } else {
@@ -808,19 +840,25 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
             context.getTextBounds(mTextId, 0, mCachedString.length(), flags, bounds);
             mBaseline = -bounds[1];
         }
-        if (forceComplex || (bounds[2] - bounds[1] > maxWidth && mMaxLines > 1 && maxWidth > 0f)) {
+        float measuredTextWidth =
+                LayoutManager.isCompositionalMeasure(context)
+                        ? bounds[2] - bounds[0]
+                        : bounds[2] - bounds[1];
+        if (forceComplex || (measuredTextWidth > maxWidth && mMaxLines > 1 && maxWidth > 0f)) {
             if (inAutosize) {
                 flags |= PaintContext.TEXT_MEASURE_AUTOSIZE;
             }
             boolean done = false;
             int maxLines = mMaxLines;
             while (!done) {
+                // Pass mTextAlignValue (masked with 0xFFFF) to exclude upper-bit flags packed into
+                // mTextAlign.
                 mComputedTextLayout =
                         context.layoutComplexText(
                                 mTextId,
                                 0,
                                 mCachedString.length(),
-                                mTextAlign,
+                                mTextAlignValue,
                                 mOverflow,
                                 maxLines,
                                 maxWidth,
@@ -865,6 +903,88 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         } else {
             mComputedTextLayout = null;
         }
+    }
+
+    @Override
+    public float computeInnerIntrinsicCompositional(
+            @NonNull PaintContext context,
+            boolean horizontal,
+            boolean isMax,
+            float crossAvailable) {
+        RemoteContext rc = context.getContext();
+        if (rc != null && (isDirty() || (mCachedString == null && mNewString == null))) {
+            updateVariables(rc);
+            markNotDirty();
+        }
+        if (mNewString != null && !mNewString.equals(mCachedString)) {
+            mCachedString = mNewString;
+        }
+        if (mCachedString == null) {
+            return 0f;
+        }
+        RcPlatformServices.ComputedTextLayout savedLayout = mComputedTextLayout;
+        float savedBaseline = mBaseline;
+        float[] bounds = new float[4];
+        context.savePaint();
+        mPaint.reset();
+        mPaint.setTextSize(mFontSizeValue);
+        mPaint.setTextStyle(mType == -1 ? 0 : mType, (int) mFontWeightValue, mFontStyle == 1);
+        if (mFontAxis != null && mFontAxis.length > 0) {
+            float[] values = new float[mFontAxis.length];
+            for (int i = 0; i < mFontAxis.length; i++) {
+                values[i] = mFontAxisValues[i];
+                if (Utils.isVariable(values[i]) && rc != null) {
+                    values[i] = rc.getFloat(Utils.idFromNan(values[i]));
+                }
+            }
+            mPaint.setTextAxis(mFontAxis, values);
+        }
+        mPaint.setColor(mColorValue);
+        context.replacePaint(mPaint);
+        if (horizontal && !isMax && mMaxLines > 1) {
+            float maxWordW = measureMaxWordWidth(context, bounds);
+            context.restorePaint();
+            mComputedTextLayout = savedLayout;
+            mBaseline = savedBaseline;
+            return maxWordW;
+        }
+        float maxW = horizontal ? Float.MAX_VALUE : crossAvailable;
+        float maxH = horizontal ? crossAvailable : Float.MAX_VALUE;
+        textLayout(context, maxW, maxH, bounds);
+        context.restorePaint();
+        mComputedTextLayout = savedLayout;
+        mBaseline = savedBaseline;
+        float result = horizontal ? (bounds[2] - bounds[0]) : (bounds[3] - bounds[1]);
+        return result > 0f && result <= Float.MAX_VALUE ? result : 0f;
+    }
+
+    /**
+     * Computes the widest whitespace-delimited word for {@code IntrinsicSize.Min} width on
+     * wrapping multi-line text, matching Compose's longest-unbreakable-word intrinsic width.
+     */
+    private float measureMaxWordWidth(
+            @NonNull PaintContext context, float @NonNull [] bounds) {
+        float maxWordW = 0f;
+        int len = mCachedString.length();
+        int i = 0;
+        int flags = PaintContext.TEXT_MEASURE_FONT_HEIGHT | PaintContext.TEXT_MEASURE_SPACES;
+        while (i < len) {
+            while (i < len && Character.isWhitespace(mCachedString.charAt(i))) {
+                i++;
+            }
+            int start = i;
+            while (i < len && !Character.isWhitespace(mCachedString.charAt(i))) {
+                i++;
+            }
+            if (i > start) {
+                context.getTextBounds(mTextId, start, i, flags, bounds);
+                float w = bounds[2] - bounds[0];
+                if (w > maxWordW && w <= Float.MAX_VALUE) {
+                    maxWordW = w;
+                }
+            }
+        }
+        return maxWordW;
     }
 
     @Override
@@ -1044,7 +1164,7 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
                                         intAttributes[0] =
                                                 ((LoomWireBuffer) buffer)
                                                         .getRemapContext()
-                                                        .resolveId(value);
+                                                        .declareId(value);
                                     } else {
                                         intAttributes[0] = value;
                                     }
@@ -1054,7 +1174,7 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
                                         intAttributes[1] =
                                                 ((LoomWireBuffer) buffer)
                                                         .getRemapContext()
-                                                        .resolveId(value);
+                                                        .declareId(value);
                                     } else {
                                         intAttributes[1] = value;
                                     }
@@ -1175,6 +1295,12 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
                             switch (id) {
                                 case TextStyle.P_FONT_AXIS:
                                     for (int axis : value) {
+                                        if (buffer instanceof LoomWireBuffer) {
+                                            axis =
+                                                    ((LoomWireBuffer) buffer)
+                                                            .getRemapContext()
+                                                            .resolveId(axis);
+                                        }
                                         fontAxisList.add(axis);
                                     }
                                     break;
@@ -1326,5 +1452,125 @@ public class CoreText extends LayoutManager implements VariableSupport, Accessib
         serializer.add("fontWeight", mFontWeight);
         serializer.add("fontFamilyId", mFontFamilyId);
         serializer.add("textAlign", mTextAlign);
+    }
+
+    /** Returns {@code mColorValue}. */
+    public int getColorValue() {
+        return mColorValue;
+    }
+
+    /** Returns the raw font size ({@code mFontSize}), preserving NaN-encoded variable IDs. */
+    public float getFontSize() {
+        return mFontSize;
+    }
+
+    /** Returns {@code mFontSizeValue}. */
+    public float getFontSizeValue() {
+        return mFontSizeValue;
+    }
+
+    /** Returns {@code mType}. */
+    public int getType() {
+        return mType;
+    }
+
+    /** Returns {@code mFontWeightValue}. */
+    public float getFontWeightValue() {
+        return mFontWeightValue;
+    }
+
+    /** Returns {@code mFontStyle}. */
+    public int getFontStyle() {
+        return mFontStyle;
+    }
+
+    /** Returns {@code mTextAlignValue}. */
+    public int getTextAlignValue() {
+        return mTextAlignValue;
+    }
+
+    /** Returns {@code mOverflow}. */
+    public int getOverflow() {
+        return mOverflow;
+    }
+
+    /** Returns {@code mMaxLines}. */
+    public int getMaxLines() {
+        return mMaxLines;
+    }
+
+    /** Returns {@code mLetterSpacing}. */
+    public float getLetterSpacing() {
+        return mLetterSpacing;
+    }
+
+    /** Returns {@code mLineHeightMultiplier}. */
+    public float getLineHeightMultiplier() {
+        return mLineHeightMultiplier;
+    }
+
+    /** Returns {@code mLineHeightAdd}. */
+    public float getLineHeightAdd() {
+        return mLineHeightAdd;
+    }
+
+    /** Returns {@code mUnderline}. */
+    public boolean getUnderline() {
+        return mUnderline;
+    }
+
+    /** Returns {@code mStrikethrough}. */
+    public boolean getStrikethrough() {
+        return mStrikethrough;
+    }
+
+    /** Returns {@code mFontAxis}. */
+    public int @Nullable [] getFontAxis() {
+        return mFontAxis;
+    }
+
+    /** Returns {@code mFontAxisValues}. */
+    public float @Nullable [] getFontAxisValues() {
+        return mFontAxisValues;
+    }
+
+    /** Returns {@code mAutosize}. */
+    public boolean getAutosize() {
+        return mAutosize;
+    }
+
+    /** Returns {@code mMinFontSize}. */
+    public float getMinFontSize() {
+        return mMinFontSize;
+    }
+
+    /** Returns {@code mMaxFontSize}. */
+    public float getMaxFontSize() {
+        return mMaxFontSize;
+    }
+
+    /** Returns {@code mLineBreakStrategy}. */
+    public int getLineBreakStrategy() {
+        return mLineBreakStrategy;
+    }
+
+    /** Returns {@code mHyphenationFrequency}. */
+    public int getHyphenationFrequency() {
+        return mHyphenationFrequency;
+    }
+
+    /** Returns {@code mJustificationMode}. */
+    public int getJustificationMode() {
+        return mJustificationMode;
+    }
+
+    /** Returns {@code mIsDynamicColorEnabled}. */
+    public boolean isDynamicColorEnabled() {
+        return mIsDynamicColorEnabled;
+    }
+
+    /** Returns {@code mColorId}. */
+    public int getColorId() {
+        return mColorId;
     }
 }

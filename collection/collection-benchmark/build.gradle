@@ -34,6 +34,9 @@ plugins {
 androidXMultiplatform {
     // HACK: We consume the artifacts from this target in :collection:collection-benchmark-android
     jvm()
+    androidLibrary {
+        namespace = "androidx.collection.benchmark.kmp"
+    }
 
     // XCFrameworkConfig must always be called AndroidXDarwinBenchmarks
     def xcf = new XCFrameworkConfig(project, "AndroidXDarwinBenchmarks")
@@ -41,7 +44,7 @@ androidXMultiplatform {
         binaries.framework {
             // The module name must be AndroidXDarwinBenchmarks for the discovery to work.
             baseName = "AndroidXDarwinBenchmarks"
-            export(project.project(":benchmark:benchmark-darwin"))
+            export(project.dependencyFactory.createProjectDependency(":benchmark:benchmark-darwin"))
             xcf.add(it)
         }
     }

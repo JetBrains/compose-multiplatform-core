@@ -19,8 +19,12 @@ package androidx.compose.ui.node
 
 import androidx.collection.IntObjectMap
 import androidx.collection.intObjectMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.retain.RetainedValuesStore
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.testutils.TestViewConfiguration
+import androidx.compose.ui.ComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.Autofill
@@ -42,9 +46,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.pointer.HitPathTracker
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIconService
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputFilter
 import androidx.compose.ui.input.pointer.PointerInputModifier
 import androidx.compose.ui.input.pointer.PointerType
@@ -56,6 +62,8 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.RootMeasurePolicy.measure
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.modifier.ModifierLocalManager
 import androidx.compose.ui.platform.AccessibilityManager
@@ -63,6 +71,7 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.PlatformTextInputSessionScope
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.platform.TaskDispatchers
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.WindowInfo
@@ -662,7 +671,7 @@ class LayoutNodeTest {
     fun testRemoveBeyondIndex() {
         val node = LayoutNode()
         node.insertAt(0, LayoutNode())
-        Assert.assertThrows(NullPointerException::class.java) { node.removeAt(1, 1) }
+        Assert.assertThrows(IndexOutOfBoundsException::class.java) { node.removeAt(1, 1) }
     }
 
     // LayoutNode should error when removing at count < 0
@@ -678,14 +687,14 @@ class LayoutNodeTest {
     fun testRemoveWithIndexBeyondSize() {
         val node = LayoutNode()
         node.insertAt(0, LayoutNode())
-        Assert.assertThrows(NullPointerException::class.java) { node.removeAt(0, 2) }
+        Assert.assertThrows(IndexOutOfBoundsException::class.java) { node.removeAt(0, 2) }
     }
 
     // LayoutNode should error when there aren't enough items
     @Test
     fun testRemoveWithIndexEqualToSize() {
         val node = LayoutNode()
-        Assert.assertThrows(NullPointerException::class.java) { node.removeAt(0, 1) }
+        Assert.assertThrows(IndexOutOfBoundsException::class.java) { node.removeAt(0, 1) }
     }
 
     // LayoutNode should allow removing two items
@@ -893,11 +902,10 @@ class LayoutNodeTest {
         parent.attach(MockOwner())
         val child = ZeroSizedLayoutNode()
         parent.insertAt(0, child)
-        child.modifier =
-            Modifier.graphicsLayer {
-                translationX = 5f
-                translationY = 2f
-            }
+        child.modifier = Modifier.graphicsLayer {
+            translationX = 5f
+            translationY = 2f
+        }
         parent.outerCoordinator.measure(listOf(parent.outerCoordinator), Constraints())
         child.outerCoordinator.measure(listOf(child.outerCoordinator), Constraints())
         parent.place(0, 0)
@@ -987,20 +995,18 @@ class LayoutNodeTest {
         parent.attach(MockOwner())
         val child1 = ZeroSizedLayoutNode()
         parent.insertAt(0, child1)
-        child1.modifier =
-            Modifier.graphicsLayer {
-                scaleX = 0.5f
-                scaleY = 0.25f
-                transformOrigin = TransformOrigin(0f, 0f)
-            }
+        child1.modifier = Modifier.graphicsLayer {
+            scaleX = 0.5f
+            scaleY = 0.25f
+            transformOrigin = TransformOrigin(0f, 0f)
+        }
         val child2 = ZeroSizedLayoutNode()
         parent.insertAt(0, child2)
-        child2.modifier =
-            Modifier.graphicsLayer {
-                scaleX = 5f
-                scaleY = 2f
-                transformOrigin = TransformOrigin(0f, 0f)
-            }
+        child2.modifier = Modifier.graphicsLayer {
+            scaleX = 5f
+            scaleY = 2f
+            transformOrigin = TransformOrigin(0f, 0f)
+        }
         parent.outerCoordinator.measure(listOf(parent.outerCoordinator), Constraints())
         child1.outerCoordinator.measure(listOf(child1.outerCoordinator), Constraints())
         child2.outerCoordinator.measure(listOf(child2.outerCoordinator), Constraints())
@@ -2329,6 +2335,1120 @@ class LayoutNodeTest {
 
     private fun ZeroSizedLayoutNode() = LayoutNode(0, 0, 0, 0)
 
+    @Test
+    fun deactivatedNode_removedFromMeasureAndLayoutDelegate() {
+        val root = LayoutNode()
+        val delegate = MeasureAndLayoutDelegate(root)
+        val owner =
+            object : MockOwner() {
+                override fun onLayoutNodeDeactivated(layoutNode: LayoutNode) {
+                    delegate.onNodeDeactivated(layoutNode)
+                }
+            }
+        root.attach(owner)
+        delegate.updateRootConstraints(Constraints.fixed(100, 100))
+        assertTrue(delegate.hasPendingMeasureOrLayout)
+
+        root.onDeactivate()
+
+        assertFalse(delegate.hasPendingMeasureOrLayout)
+    }
+
+    private fun createDelegateOwner(root: LayoutNode): Pair<MockOwner, MeasureAndLayoutDelegate> {
+        val delegate = MeasureAndLayoutDelegate(root)
+        val owner =
+            object : MockOwner() {
+                override fun onRequestMeasure(
+                    layoutNode: LayoutNode,
+                    affectsLookahead: Boolean,
+                    forceRequest: Boolean,
+                    scheduleMeasureAndLayout: Boolean,
+                ) {
+                    if (affectsLookahead) {
+                        delegate.requestLookaheadRemeasure(layoutNode, forceRequest)
+                    } else {
+                        delegate.requestRemeasure(layoutNode, forceRequest)
+                    }
+                }
+
+                override fun onRequestRelayout(
+                    layoutNode: LayoutNode,
+                    affectsLookahead: Boolean,
+                    forceRequest: Boolean,
+                ) {
+                    if (affectsLookahead) {
+                        delegate.requestLookaheadRelayout(layoutNode, forceRequest)
+                    } else {
+                        delegate.requestRelayout(layoutNode, forceRequest)
+                    }
+                }
+
+                override fun forceMeasureTheSubtree(
+                    layoutNode: LayoutNode,
+                    affectsLookahead: Boolean,
+                ) {
+                    delegate.forceMeasureTheSubtree(layoutNode, affectsLookahead)
+                }
+
+                override fun measureAndLayout(sendPointerUpdate: Boolean) {
+                    delegate.measureAndLayout()
+                }
+
+                override fun measureAndLayout(layoutNode: LayoutNode, constraints: Constraints) {
+                    delegate.measureAndLayout(layoutNode, constraints)
+                }
+
+                override fun onLayoutNodeDeactivated(layoutNode: LayoutNode) {
+                    delegate.onNodeDeactivated(layoutNode)
+                }
+            }
+        root.attach(owner)
+        delegate.updateRootConstraints(Constraints.fixed(200, 200))
+        return owner to delegate
+    }
+
+    private fun fixedSizePolicy(
+        width: Int = 50,
+        height: Int = 50,
+        onMeasure: (MeasureScope.(List<Measurable>, Constraints) -> Unit)? = null,
+    ) =
+        object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+            override fun MeasureScope.measure(
+                measurables: List<Measurable>,
+                constraints: Constraints,
+            ): MeasureResult {
+                onMeasure?.invoke(this, measurables, constraints)
+                val placeables = measurables.map { it.measure(constraints) }
+                return layout(width, height) { placeables.forEach { it.place(0, 0) } }
+            }
+        }
+
+    private fun wrappingPolicy(
+        onMeasure: (MeasureScope.(List<Measurable>, Constraints) -> Unit)? = null
+    ) =
+        object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+            override fun MeasureScope.measure(
+                measurables: List<Measurable>,
+                constraints: Constraints,
+            ): MeasureResult {
+                onMeasure?.invoke(this, measurables, constraints)
+                val placeables = measurables.map { it.measure(constraints) }
+                val w = placeables.maxOfOrNull { it.width } ?: 0
+                val h = placeables.maxOfOrNull { it.height } ?: 0
+                return layout(w, h) { placeables.forEach { it.place(0, 0) } }
+            }
+        }
+
+    /**
+     * Checks that `MeasureAndLayoutDelegate.forceMeasureTheSubtree` measures dirty nodes inside
+     * `branchA` without re-measuring a clean sibling subtree (`branchB`).
+     */
+    @Test
+    fun forceMeasureTheSubtree_measuresPendingGrandchildAndSkipsCleanSiblingSubtree() {
+        var leafAMeasureCount = 0
+        var leafBMeasureCount = 0
+        var forceMeasureBranchA = false
+        lateinit var branchA: LayoutNode
+        val root = LayoutNode()
+        root.measurePolicy =
+            object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                override fun MeasureScope.measure(
+                    measurables: List<Measurable>,
+                    constraints: Constraints,
+                ): MeasureResult {
+                    if (forceMeasureBranchA) {
+                        (root.owner as? MockOwner)?.let { _ -> }
+                    }
+                    val placeables = measurables.map { it.measure(constraints) }
+                    return layout(
+                        placeables.maxOfOrNull { it.width } ?: 0,
+                        placeables.maxOfOrNull { it.height } ?: 0,
+                    ) {
+                        placeables.forEach { it.place(0, 0) }
+                    }
+                }
+            }
+        branchA = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        val branchB = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        val leafA =
+            LayoutNode().apply {
+                measurePolicy = fixedSizePolicy { _, _ -> leafAMeasureCount++ }
+            }
+        val leafB =
+            LayoutNode().apply {
+                measurePolicy = fixedSizePolicy { _, _ -> leafBMeasureCount++ }
+            }
+        branchA.insertAt(0, leafA)
+        branchB.insertAt(0, leafB)
+        root.insertAt(0, branchA)
+        root.insertAt(1, branchB)
+
+        val (_, delegate) = createDelegateOwner(root)
+        root.measurePolicy =
+            object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                override fun MeasureScope.measure(
+                    measurables: List<Measurable>,
+                    constraints: Constraints,
+                ): MeasureResult {
+                    if (forceMeasureBranchA) {
+                        delegate.forceMeasureTheSubtree(branchA, affectsLookahead = false)
+                        assertEquals(2, leafAMeasureCount)
+                        assertEquals(1, leafBMeasureCount)
+                    }
+                    val placeables = measurables.map { it.measure(constraints) }
+                    return layout(
+                        placeables.maxOfOrNull { it.width } ?: 0,
+                        placeables.maxOfOrNull { it.height } ?: 0,
+                    ) {
+                        placeables.forEach { it.place(0, 0) }
+                    }
+                }
+            }
+        delegate.measureAndLayout()
+        assertEquals(1, leafAMeasureCount)
+        assertEquals(1, leafBMeasureCount)
+
+        forceMeasureBranchA = true
+        leafA.requestRemeasure()
+        root.requestRemeasure()
+        delegate.measureAndLayout()
+        assertEquals(2, leafAMeasureCount)
+        assertEquals(1, leafBMeasureCount)
+    }
+
+    /**
+     * Checks that after reparenting a child from `branchA` to `branchB`, `forceMeasureTheSubtree`
+     * stops measuring it under `branchA` and measures it under `branchB`.
+     */
+    @Test
+    fun forceMeasureTheSubtree_updatesAfterReparentingPendingSubtree() {
+        var childMeasureCount = 0
+        var runForceMeasure = false
+        val root = LayoutNode()
+        val branchA = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        val branchB = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        val child =
+            LayoutNode().apply {
+                measurePolicy = fixedSizePolicy { _, _ -> childMeasureCount++ }
+            }
+        branchA.insertAt(0, child)
+        root.insertAt(0, branchA)
+        root.insertAt(1, branchB)
+
+        val (_, delegate) = createDelegateOwner(root)
+        root.measurePolicy =
+            object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                override fun MeasureScope.measure(
+                    measurables: List<Measurable>,
+                    constraints: Constraints,
+                ): MeasureResult {
+                    if (runForceMeasure) {
+                        // Force-measuring branchA should no longer measure the removed child.
+                        delegate.forceMeasureTheSubtree(branchA, affectsLookahead = false)
+                        assertEquals(2, childMeasureCount)
+
+                        // Force-measuring branchB should measure the reparented pending child.
+                        delegate.forceMeasureTheSubtree(branchB, affectsLookahead = false)
+                        assertEquals(3, childMeasureCount)
+                    }
+                    val placeables = measurables.map { it.measure(constraints) }
+                    return layout(
+                        placeables.maxOfOrNull { it.width } ?: 0,
+                        placeables.maxOfOrNull { it.height } ?: 0,
+                    ) {
+                        placeables.forEach { it.place(0, 0) }
+                    }
+                }
+            }
+        delegate.measureAndLayout()
+        assertEquals(1, childMeasureCount)
+
+        branchA.removeAt(0, 1)
+        branchB.insertAt(0, child)
+        delegate.measureAndLayout()
+        assertEquals(2, childMeasureCount)
+
+        child.requestRemeasure()
+        runForceMeasure = true
+        root.requestRemeasure()
+        delegate.measureAndLayout()
+        assertEquals(3, childMeasureCount)
+    }
+
+    /**
+     * Checks that calling `requestRemeasure()` during a node's own placement block postpones the
+     * re-measure until the current pass finishes and executes it before `measureAndLayout()` ends.
+     */
+    @Test
+    fun requestRemeasureDuringPlacement_isPostponedAndExecutedAfterPass() {
+        var measureCount = 0
+        var requestedDuringPlacement = false
+        val root = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        lateinit var child: LayoutNode
+        child =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            measureCount++
+                            return layout(50, 50) {
+                                if (!requestedDuringPlacement) {
+                                    requestedDuringPlacement = true
+                                    child.requestRemeasure()
+                                }
+                            }
+                        }
+                    }
+            }
+        root.insertAt(0, child)
+
+        val (_, delegate) = createDelegateOwner(root)
+        delegate.measureAndLayout()
+
+        assertTrue(requestedDuringPlacement)
+        assertEquals(2, measureCount)
+        assertFalse(delegate.hasPendingMeasureOrLayout)
+    }
+
+    /**
+     * Checks that calling `requestLookaheadRemeasure()` during lookahead placement postpones the
+     * lookahead re-measure and completes it before `measureAndLayout()` returns.
+     */
+    @Test
+    fun requestLookaheadRemeasureDuringLayout_isPostponedAndExecuted() {
+        var lookaheadMeasureCount = 0
+        var requestedDuringLookaheadLayout = false
+        val root =
+            LayoutNode().apply {
+                isVirtualLookaheadRoot = true
+                measurePolicy = wrappingPolicy()
+            }
+        lateinit var child: LayoutNode
+        child =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            if (isLookingAhead) {
+                                lookaheadMeasureCount++
+                            }
+                            return layout(50, 50) {
+                                if (isLookingAhead && !requestedDuringLookaheadLayout) {
+                                    requestedDuringLookaheadLayout = true
+                                    child.requestLookaheadRemeasure()
+                                }
+                            }
+                        }
+                    }
+            }
+        root.insertAt(0, child)
+
+        val (_, delegate) = createDelegateOwner(root)
+        delegate.measureAndLayout()
+
+        assertTrue(requestedDuringLookaheadLayout)
+        assertEquals(2, lookaheadMeasureCount)
+        assertFalse(delegate.hasPendingMeasureOrLayout)
+    }
+
+    /**
+     * Checks that snapshot state reads in lookahead `measure` and main `measure` are tracked
+     * separately: changing main-only state does not re-run lookahead measure.
+     */
+    @Test
+    fun ownerSnapshotObserver_separateStateReadsInLookaheadAndMainMeasure() {
+        val lookaheadState = mutableIntStateOf(0)
+        val mainState = mutableIntStateOf(0)
+        var lookaheadMeasureCount = 0
+        var mainMeasureCount = 0
+
+        val root =
+            LayoutNode().apply {
+                isVirtualLookaheadRoot = true
+                measurePolicy = wrappingPolicy()
+            }
+        val child =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            if (isLookingAhead) {
+                                lookaheadMeasureCount++
+                                return layout(50 + lookaheadState.intValue, 50) {}
+                            } else {
+                                mainMeasureCount++
+                                return layout(50 + mainState.intValue, 50) {}
+                            }
+                        }
+                    }
+            }
+        root.insertAt(0, child)
+
+        val (owner, delegate) = createDelegateOwner(root)
+        owner.snapshotObserver.startObserving()
+        try {
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadMeasureCount)
+            assertEquals(1, mainMeasureCount)
+
+            Snapshot.withMutableSnapshot { mainState.intValue++ }
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadMeasureCount)
+            assertEquals(2, mainMeasureCount)
+
+            Snapshot.withMutableSnapshot { lookaheadState.intValue++ }
+            delegate.measureAndLayout()
+            assertEquals(2, lookaheadMeasureCount)
+            assertEquals(3, mainMeasureCount)
+        } finally {
+            owner.snapshotObserver.stopObserving()
+        }
+    }
+
+    /**
+     * Checks that snapshot state reads in lookahead placement and main placement are tracked
+     * separately and only re-run placement without re-measuring.
+     */
+    @Test
+    fun ownerSnapshotObserver_separateStateReadsInLookaheadAndMainPlacement() {
+        val lookaheadOffsetState = mutableIntStateOf(0)
+        val mainOffsetState = mutableIntStateOf(0)
+        var lookaheadMeasureCount = 0
+        var mainMeasureCount = 0
+        var lookaheadPlaceCount = 0
+        var mainPlaceCount = 0
+
+        val root =
+            LayoutNode().apply {
+                isVirtualLookaheadRoot = true
+                measurePolicy = wrappingPolicy()
+            }
+        val grandchild = LayoutNode().apply { measurePolicy = fixedSizePolicy(10, 10) }
+        val child =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            if (isLookingAhead) {
+                                lookaheadMeasureCount++
+                            } else {
+                                mainMeasureCount++
+                            }
+                            val p = measurables.first().measure(constraints)
+                            return layout(50, 50) {
+                                if (isLookingAhead) {
+                                    lookaheadPlaceCount++
+                                    p.place(lookaheadOffsetState.intValue, 0)
+                                } else {
+                                    mainPlaceCount++
+                                    p.place(mainOffsetState.intValue, 0)
+                                }
+                            }
+                        }
+                    }
+            }
+        child.insertAt(0, grandchild)
+        root.insertAt(0, child)
+
+        val (owner, delegate) = createDelegateOwner(root)
+        owner.snapshotObserver.startObserving()
+        try {
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadMeasureCount)
+            assertEquals(1, mainMeasureCount)
+            assertEquals(1, lookaheadPlaceCount)
+            assertEquals(1, mainPlaceCount)
+
+            Snapshot.withMutableSnapshot { mainOffsetState.intValue = 10 }
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadMeasureCount)
+            assertEquals(1, mainMeasureCount)
+            assertEquals(1, lookaheadPlaceCount)
+            assertEquals(2, mainPlaceCount)
+
+            Snapshot.withMutableSnapshot { lookaheadOffsetState.intValue = 15 }
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadMeasureCount)
+            assertEquals(1, mainMeasureCount)
+            assertEquals(2, lookaheadPlaceCount)
+            assertEquals(3, mainPlaceCount)
+        } finally {
+            owner.snapshotObserver.stopObserving()
+        }
+    }
+
+    /**
+     * Checks that changing state read in a `Modifier.layout`'s lookahead or main placement block
+     * only re-runs that pass's modifier placement without re-measuring the modifier.
+     */
+    @Test
+    fun ownerSnapshotObserver_layoutModifierPlacementStateReadInvalidatesOnlyLayout() {
+        val lookaheadOffsetState = mutableIntStateOf(0)
+        val mainOffsetState = mutableIntStateOf(0)
+        var lookaheadModifierMeasureCount = 0
+        var mainModifierMeasureCount = 0
+        var lookaheadModifierPlaceCount = 0
+        var mainModifierPlaceCount = 0
+
+        val root =
+            LayoutNode().apply {
+                isVirtualLookaheadRoot = true
+                measurePolicy = wrappingPolicy()
+            }
+        val child =
+            LayoutNode().apply {
+                modifier = Modifier.layout { measurable, constraints ->
+                    if (isLookingAhead) {
+                        lookaheadModifierMeasureCount++
+                    } else {
+                        mainModifierMeasureCount++
+                    }
+                    val p = measurable.measure(constraints)
+                    layout(p.width, p.height) {
+                        if (isLookingAhead) {
+                            lookaheadModifierPlaceCount++
+                            p.place(lookaheadOffsetState.intValue, 0)
+                        } else {
+                            mainModifierPlaceCount++
+                            p.place(mainOffsetState.intValue, 0)
+                        }
+                    }
+                }
+                measurePolicy = fixedSizePolicy(40, 40)
+            }
+        root.insertAt(0, child)
+
+        val (owner, delegate) = createDelegateOwner(root)
+        owner.snapshotObserver.startObserving()
+        try {
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadModifierMeasureCount)
+            assertEquals(1, mainModifierMeasureCount)
+            assertEquals(1, lookaheadModifierPlaceCount)
+            assertEquals(1, mainModifierPlaceCount)
+
+            Snapshot.withMutableSnapshot { mainOffsetState.intValue = 5 }
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadModifierMeasureCount)
+            assertEquals(1, mainModifierMeasureCount)
+            assertEquals(1, lookaheadModifierPlaceCount)
+            assertEquals(2, mainModifierPlaceCount)
+
+            Snapshot.withMutableSnapshot { lookaheadOffsetState.intValue = 8 }
+            delegate.measureAndLayout()
+            assertEquals(1, lookaheadModifierMeasureCount)
+            assertEquals(1, mainModifierMeasureCount)
+            assertEquals(2, lookaheadModifierPlaceCount)
+            assertEquals(3, mainModifierPlaceCount)
+        } finally {
+            owner.snapshotObserver.stopObserving()
+        }
+    }
+
+    /**
+     * Checks that `onPlaced` fires on every placement (even without a size change), whereas
+     * `onSizeChanged` only fires when the node's measured size actually changes.
+     */
+    @Test
+    fun onPlacedAndOnSizeChanged_calledOnRealPlacementAndSizeChange() {
+        var onPlacedCount = 0
+        var onSizeChangedCount = 0
+        var lastSize = IntSize.Zero
+        var childWidth = 50
+        var childHeight = 50
+
+        val root = LayoutNode().apply { measurePolicy = wrappingPolicy() }
+        val child =
+            LayoutNode().apply {
+                modifier =
+                    Modifier.onPlaced { onPlacedCount++ }
+                        .onSizeChanged {
+                            onSizeChangedCount++
+                            lastSize = it
+                        }
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult = layout(childWidth, childHeight) {}
+                    }
+            }
+        root.insertAt(0, child)
+
+        val (_, delegate) = createDelegateOwner(root)
+        delegate.measureAndLayout()
+        assertEquals(1, onPlacedCount)
+        assertEquals(1, onSizeChangedCount)
+        assertEquals(IntSize(50, 50), lastSize)
+
+        // Relayout only: onPlaced fires, onSizeChanged does not.
+        child.requestRelayout()
+        delegate.measureAndLayout()
+        assertEquals(2, onPlacedCount)
+        assertEquals(1, onSizeChangedCount)
+
+        // Size change: both fire.
+        childWidth = 80
+        childHeight = 60
+        child.requestRemeasure()
+        delegate.measureAndLayout()
+        assertEquals(3, onPlacedCount)
+        assertEquals(2, onSizeChangedCount)
+        assertEquals(IntSize(80, 60), lastSize)
+    }
+
+    /**
+     * Checks that changing only the main-pass constraints passed to a child does not re-run the
+     * child's lookahead measure pass.
+     */
+    @Test
+    fun lookaheadPass_notRerunWhenOnlyMainConstraintsChange() {
+        var mainChildMaxWidth = 100
+        var childLookaheadMeasureCount = 0
+        var childMainMeasureCount = 0
+
+        val root =
+            LayoutNode().apply {
+                isVirtualLookaheadRoot = true
+                measurePolicy = wrappingPolicy()
+            }
+        val child =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            if (isLookingAhead) {
+                                childLookaheadMeasureCount++
+                            } else {
+                                childMainMeasureCount++
+                            }
+                            return layout(constraints.maxWidth.coerceAtMost(150), 50) {}
+                        }
+                    }
+            }
+        val parent =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            val childConstraints =
+                                if (isLookingAhead) {
+                                    Constraints.fixed(100, 50)
+                                } else {
+                                    Constraints.fixed(mainChildMaxWidth, 50)
+                                }
+                            val p = measurables.first().measure(childConstraints)
+                            return layout(p.width, p.height) { p.place(0, 0) }
+                        }
+                    }
+            }
+        parent.insertAt(0, child)
+        root.insertAt(0, parent)
+
+        val (_, delegate) = createDelegateOwner(root)
+        delegate.measureAndLayout()
+        assertEquals(1, childLookaheadMeasureCount)
+        assertEquals(1, childMainMeasureCount)
+
+        mainChildMaxWidth = 120
+        parent.requestRemeasure()
+        delegate.measureAndLayout()
+        assertEquals(1, childLookaheadMeasureCount)
+        assertEquals(2, childMainMeasureCount)
+    }
+
+    /**
+     * Checks that `requestRelayout()` on an unplaced node does not schedule relayout work, while
+     * calling it after the node is placed schedules relayout normally.
+     */
+    @Test
+    fun requestRelayoutOnUnplacedNode_doesNotScheduleRelayout() {
+        var placeChild = false
+        val root =
+            LayoutNode().apply {
+                measurePolicy =
+                    object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                        override fun MeasureScope.measure(
+                            measurables: List<Measurable>,
+                            constraints: Constraints,
+                        ): MeasureResult {
+                            val p = measurables.first().measure(constraints)
+                            return layout(100, 100) {
+                                if (placeChild) {
+                                    p.place(0, 0)
+                                }
+                            }
+                        }
+                    }
+            }
+        val child = LayoutNode().apply { measurePolicy = fixedSizePolicy(40, 40) }
+        root.insertAt(0, child)
+
+        val (_, delegate) = createDelegateOwner(root)
+        delegate.measureAndLayout()
+        assertFalse(child.isPlaced)
+
+        child.requestRelayout()
+        assertFalse(delegate.hasPendingMeasureOrLayout)
+
+        placeChild = true
+        root.requestRelayout()
+        delegate.measureAndLayout()
+        assertTrue(child.isPlaced)
+
+        child.requestRelayout()
+        assertTrue(delegate.hasPendingMeasureOrLayout)
+        delegate.measureAndLayout()
+        assertFalse(delegate.hasPendingMeasureOrLayout)
+    }
+
+    @Test
+    fun requestAutofill_modifierNode_attachedAndDetached() {
+        val owner = MockOwner()
+        val node = LayoutNode()
+        val modifierNode = object : Modifier.Node() {}
+
+        assertFalse(modifierNode.isAttached)
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).isEmpty()
+
+        node.attach(owner)
+        node.modifier = NodeElement(modifierNode)
+        assertTrue(modifierNode.isAttached)
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+
+        node.modifier = Modifier
+        assertFalse(modifierNode.isAttached)
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+
+        node.modifier = NodeElement(modifierNode)
+        assertTrue(modifierNode.isAttached)
+        node.detach()
+        assertFalse(modifierNode.isAttached)
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+    }
+
+    @Test
+    fun requestAutofill_delegatingNode() {
+        val owner = MockOwner()
+        val node = LayoutNode()
+        val parent = object : DelegatingNode() {}
+        val child = parent.delegateUnprotected(object : Modifier.Node() {})
+
+        child.requestAutofill()
+        assertThat(owner.requestAutofillParams).isEmpty()
+
+        node.attach(owner)
+        node.modifier = NodeElement(parent)
+        assertTrue(child.isAttached)
+        child.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+
+        parent.undelegateUnprotected(child)
+        assertFalse(child.isAttached)
+        assertTrue(parent.isAttached)
+        child.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+
+        parent.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node, node)
+
+        parent.delegateUnprotected(child)
+        assertTrue(child.isAttached)
+        node.detach()
+        assertFalse(parent.isAttached)
+        assertFalse(child.isAttached)
+        child.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node, node)
+    }
+
+    @Test
+    fun requestAutofill_deactivatedAndReused() {
+        val owner = MockOwner()
+        val node = LayoutNode()
+        var resetCalled = false
+        var detachCalled = false
+        val modifierNode =
+            object : Modifier.Node() {
+                override fun onReset() {
+                    resetCalled = true
+                    assertTrue(isAttached)
+                    requestAutofill()
+                }
+
+                override fun onDetach() {
+                    detachCalled = true
+                    assertTrue(isAttached)
+                    requestAutofill()
+                }
+            }
+        node.attach(owner)
+        node.modifier = NodeElement(modifierNode)
+
+        node.onDeactivate()
+        assertTrue(resetCalled)
+        assertTrue(detachCalled)
+        assertFalse(modifierNode.isAttached)
+        assertThat(owner.requestAutofillParams).isEmpty()
+
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).isEmpty()
+
+        node.onReuse()
+        assertTrue(modifierNode.isAttached)
+        modifierNode.requestAutofill()
+        assertThat(owner.requestAutofillParams).containsExactly(node)
+    }
+
+    private fun Modifier.pointerInputElement(node: Modifier.Node): Modifier =
+        this then
+            object : ModifierNodeElement<Modifier.Node>() {
+                override fun create(): Modifier.Node = node
+
+                override fun update(node: Modifier.Node) {}
+
+                override fun hashCode(): Int = 0
+
+                override fun equals(other: Any?): Boolean = other === this
+            }
+
+    private fun createConditionalPlacementRoot(shouldPlace: () -> Boolean): LayoutNode =
+        LayoutNode().apply {
+            measurePolicy =
+                object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                    override fun MeasureScope.measure(
+                        measurables: List<Measurable>,
+                        constraints: Constraints,
+                    ): MeasureResult {
+                        val placeables = measurables.map { it.measure(constraints) }
+                        return layout(100, 100) {
+                            if (shouldPlace()) {
+                                placeables.forEach { it.place(0, 0) }
+                            }
+                        }
+                    }
+                }
+        }
+
+    private fun createFixedChild(modifier: Modifier): LayoutNode =
+        LayoutNode().apply {
+            this.modifier = modifier
+            measurePolicy =
+                object : LayoutNode.NoIntrinsicsMeasurePolicy("not supported") {
+                    override fun MeasureScope.measure(
+                        measurables: List<Measurable>,
+                        constraints: Constraints,
+                    ): MeasureResult = layout(100, 100) {}
+                }
+        }
+
+    private fun createCancelCountingPointerInputNode(onCancel: () -> Unit): Modifier.Node =
+        object : Modifier.Node(), PointerInputModifierNode {
+            override fun onPointerEvent(
+                pointerEvent: PointerEvent,
+                pass: PointerEventPass,
+                bounds: IntSize,
+            ) {}
+
+            override fun onCancelPointerInput() {
+                onCancel()
+            }
+        }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private inline fun withCancelPointerInputOnUnplaced(enabled: Boolean, block: () -> Unit) {
+        val previousFlag = ComposeUiFlags.isCancelPointerInputOnUnplacedEnabled
+        ComposeUiFlags.isCancelPointerInputOnUnplacedEnabled = enabled
+        try {
+            block()
+        } finally {
+            ComposeUiFlags.isCancelPointerInputOnUnplacedEnabled = previousFlag
+        }
+    }
+
+    @Test
+    fun pointerInputNode_cancelledAndPrunedWhenUnplaced() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var shouldPlaceChild = true
+            var cancelCount = 0
+            val pointerInputNode = createCancelCountingPointerInputNode { cancelCount++ }
+            val root = createConditionalPlacementRoot { shouldPlaceChild }
+            val child = createFixedChild(Modifier.pointerInputElement(pointerInputNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+            assertTrue(child.isPlaced)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            assertThat(hitResult).hasSize(1)
+
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+            assertEquals(1, hitPathTracker.root.children.size)
+            assertEquals(0, cancelCount)
+            assertNotNull(pointerInputNode.detachedListener)
+
+            // Unplace child during relayout
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+
+            assertFalse(child.isPlaced)
+            assertEquals(1, cancelCount)
+            assertNull(pointerInputNode.detachedListener)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+        }
+
+    @Test
+    fun delegatedPointerInputNode_cancelledAndPrunedWhenUnplaced() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var shouldPlaceChild = true
+            var cancelCount = 0
+            val delegatingNode =
+                object : DelegatingNode() {
+                    val pointerInputDelegate =
+                        delegate(createCancelCountingPointerInputNode { cancelCount++ })
+                }
+            val root = createConditionalPlacementRoot { shouldPlaceChild }
+            val child = createFixedChild(Modifier.pointerInputElement(delegatingNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+            assertTrue(child.isPlaced)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            assertThat(hitResult).hasSize(1)
+
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+            assertEquals(1, hitPathTracker.root.children.size)
+            assertEquals(0, cancelCount)
+            assertNotNull(delegatingNode.detachedListener)
+
+            // Unplace child during relayout
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+
+            assertFalse(child.isPlaced)
+            assertEquals(1, cancelCount)
+            assertNull(delegatingNode.detachedListener)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+        }
+
+    @Test
+    fun pointerInputNode_notCancelledWhenUnplacedWithFlagDisabled() =
+        withCancelPointerInputOnUnplaced(enabled = false) {
+            var shouldPlaceChild = true
+            var cancelCount = 0
+            val pointerInputNode = createCancelCountingPointerInputNode { cancelCount++ }
+            val root = createConditionalPlacementRoot { shouldPlaceChild }
+            val child = createFixedChild(Modifier.pointerInputElement(pointerInputNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+
+            assertFalse(child.isPlaced)
+            assertEquals(0, cancelCount)
+            assertEquals(1, hitPathTracker.root.children.size)
+        }
+
+    @Test
+    fun pointerInputNode_replacedAndRehit_cancelledAgainWhenUnplaced() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var shouldPlaceChild = true
+            var cancelCount = 0
+            val pointerInputNode = createCancelCountingPointerInputNode { cancelCount++ }
+            val root = createConditionalPlacementRoot { shouldPlaceChild }
+            val child = createFixedChild(Modifier.pointerInputElement(pointerInputNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+
+            // First unplace
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+            assertEquals(1, cancelCount)
+            assertNull(pointerInputNode.detachedListener)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+
+            // Re-place and hit again
+            shouldPlaceChild = true
+            root.markLayoutPending()
+            root.place(0, 0)
+            assertTrue(child.isPlaced)
+
+            val secondHitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), secondHitResult, PointerType.Touch)
+            assertThat(secondHitResult).hasSize(1)
+            hitPathTracker.addHitPath(PointerId(2L), secondHitResult)
+            assertNotNull(pointerInputNode.detachedListener)
+
+            // Second unplace should cancel again
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+            assertEquals(2, cancelCount)
+            assertNull(pointerInputNode.detachedListener)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+        }
+
+    @Test
+    fun pointerInputNode_detachedWhilePlaced_cancelledOnce() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var cancelCount = 0
+            val pointerInputNode = createCancelCountingPointerInputNode { cancelCount++ }
+            val root = createConditionalPlacementRoot { true }
+            val child = createFixedChild(Modifier.pointerInputElement(pointerInputNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+            assertTrue(child.isPlaced)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+
+            // Removing a placed child triggers onLayoutNodeDetach -> onUnplaced and
+            // runDetachLifecycle; cancel must only fire once.
+            root.removeAt(0, 1)
+
+            assertEquals(1, cancelCount)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+        }
+
+    @Test
+    fun pointerInputNode_multiCoordinatorChain_eachCancelledOnceWhenUnplaced() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var shouldPlaceChild = true
+            var outerCancelCount = 0
+            var innerCancelCount = 0
+            val outerNode = createCancelCountingPointerInputNode { outerCancelCount++ }
+            val innerNode = createCancelCountingPointerInputNode { innerCancelCount++ }
+            val root = createConditionalPlacementRoot { shouldPlaceChild }
+            val child =
+                createFixedChild(
+                    Modifier.pointerInputElement(outerNode)
+                        .layout { measurable, constraints ->
+                            val p = measurable.measure(constraints)
+                            layout(p.width, p.height) { p.place(0, 0) }
+                        }
+                        .then(Modifier.pointerInputElement(innerNode))
+                )
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            assertThat(hitResult).hasSize(2)
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+
+            assertEquals(1, outerCancelCount)
+            assertEquals(1, innerCancelCount)
+            assertNull(outerNode.detachedListener)
+            assertNull(innerNode.detachedListener)
+            assertTrue(hitPathTracker.root.children.isEmpty())
+        }
+
+    @Test
+    fun pointerInputNode_childUnplaced_parentRemainsInHitPathTracker() =
+        withCancelPointerInputOnUnplaced(enabled = true) {
+            var shouldPlaceChild = true
+            var parentCancelCount = 0
+            var childCancelCount = 0
+            val parentNode = createCancelCountingPointerInputNode { parentCancelCount++ }
+            val childNode = createCancelCountingPointerInputNode { childCancelCount++ }
+            val root = createConditionalPlacementRoot {
+                shouldPlaceChild
+            }
+                .apply {
+                    modifier = Modifier.pointerInputElement(parentNode)
+                }
+            val child = createFixedChild(Modifier.pointerInputElement(childNode))
+            root.insertAt(0, child)
+            root.attach(MockOwner(root = root))
+
+            root.remeasure(Constraints.fixed(100, 100))
+            root.place(0, 0)
+
+            val hitPathTracker = HitPathTracker(root.coordinates)
+            val hitResult = HitTestResult()
+            root.hitTest(Offset(50f, 50f), hitResult, PointerType.Touch)
+            assertThat(hitResult).hasSize(2)
+            hitPathTracker.addHitPath(PointerId(1L), hitResult)
+            assertEquals(1, hitPathTracker.root.children.size)
+            assertEquals(1, hitPathTracker.root.children[0].children.size)
+
+            shouldPlaceChild = false
+            root.markLayoutPending()
+            root.place(0, 0)
+
+            assertEquals(0, parentCancelCount)
+            assertEquals(1, childCancelCount)
+            assertNotNull(parentNode.detachedListener)
+            assertNull(childNode.detachedListener)
+            assertEquals(1, hitPathTracker.root.children.size)
+            assertTrue(hitPathTracker.root.children[0].children.isEmpty())
+        }
+
     private class PointerInputModifierImpl(override val pointerInputFilter: PointerInputFilter) :
         PointerInputModifier
 }
@@ -2343,7 +3463,7 @@ private class EmptyLayoutModifier : LayoutModifier {
     }
 }
 
-internal class MockOwner(
+internal open class MockOwner(
     private val position: IntOffset = IntOffset.Zero,
     override val root: LayoutNode = LayoutNode(),
     override val semanticsOwner: SemanticsOwner =
@@ -2354,6 +3474,7 @@ internal class MockOwner(
     val onRequestMeasureParams = mutableListOf<LayoutNode>()
     val onAttachParams = mutableListOf<LayoutNode>()
     val onDetachParams = mutableListOf<LayoutNode>()
+    val requestAutofillParams = mutableListOf<LayoutNode>()
     var layoutChangeCount = 0
 
     override val rootForTest: RootForTest
@@ -2413,6 +3534,9 @@ internal class MockOwner(
     override val windowInfo: WindowInfo
         get() = TODO("Not yet implemented")
 
+    override val taskDispatchers: TaskDispatchers
+        get() = TODO("Not yet implemented")
+
     override val rectManager: RectManager = RectManager()
 
     @Deprecated(
@@ -2432,7 +3556,7 @@ internal class MockOwner(
     override val localeList: LocaleList
         get() = TODO("Not yet implemented")
 
-    @InternalCoreApi override var showLayoutBounds: Boolean = false
+    override var showLayoutBounds: Boolean = false
     override val snapshotObserver = OwnerSnapshotObserver { it.invoke() }
     override val modifierLocalManager: ModifierLocalManager = ModifierLocalManager(this)
     override val dragAndDropManager: DragAndDropManager
@@ -2481,7 +3605,7 @@ internal class MockOwner(
         positionInWindow - position.toOffset()
 
     override fun requestAutofill(node: LayoutNode) {
-        TODO("Not yet implemented")
+        requestAutofillParams += node
     }
 
     override fun measureAndLayout(sendPointerUpdate: Boolean) {}

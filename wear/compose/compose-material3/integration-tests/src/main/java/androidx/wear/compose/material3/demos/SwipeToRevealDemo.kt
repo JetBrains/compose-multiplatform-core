@@ -19,6 +19,8 @@ package androidx.wear.compose.material3.demos
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,14 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.GestureInclusion
 import androidx.wear.compose.foundation.SwipeToDismissBoxState
 import androidx.wear.compose.foundation.edgeSwipeToDismiss
@@ -61,7 +63,10 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.RevealDirection
@@ -70,6 +75,7 @@ import androidx.wear.compose.material3.RevealDirection.Companion.RightToLeft
 import androidx.wear.compose.material3.RevealValue
 import androidx.wear.compose.material3.RevealValue.Companion.Covered
 import androidx.wear.compose.material3.SplitSwitchButton
+import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.SwipeToReveal
 import androidx.wear.compose.material3.SwipeToRevealDefaults
 import androidx.wear.compose.material3.Text
@@ -89,17 +95,20 @@ fun SwipeToRevealBothDirectionsNoPartialReveal() {
             SwipeToReveal(
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
                         text = { Text("Delete") },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         text = { Text("Undo Delete") },
                     )
@@ -129,6 +138,64 @@ fun SwipeToRevealBothDirectionsNoPartialReveal() {
 }
 
 @Composable
+fun SwipeToRevealWithCustomActionContentSpacing() {
+    ScalingLazyDemo {
+        item {
+            SwipeToReveal(
+                primaryAction = {
+                    PrimaryActionButton(
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
+                        },
+                        icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
+                        text = { Text("Delete") },
+                    )
+                },
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
+                },
+                undoPrimaryAction = {
+                    UndoActionButton(
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
+                        },
+                        text = { Text("Undo Delete") },
+                    )
+                },
+                secondaryAction = {
+                    SecondaryActionButton(
+                        onClick = {
+                            /* This block is called when the secondary action is executed. */
+                        },
+                        icon = { Icon(Icons.Outlined.MoreVert, contentDescription = "More") },
+                    )
+                },
+                revealDirection = Bidirectional,
+                hasPartiallyRevealedState = true,
+                actionContentSpacing = 12.dp,
+            ) {
+                Button(
+                    modifier =
+                        Modifier.fillMaxWidth().semantics {
+                            // Use custom actions to make the primary action accessible
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction("Delete") {
+                                        /* Add the primary action click handler here */
+                                        true
+                                    }
+                                )
+                        },
+                    onClick = {},
+                ) {
+                    Text("Custom Action Content Spacing", modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SwipeToRevealBothDirections() {
     val slcState = rememberScalingLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -148,31 +215,36 @@ fun SwipeToRevealBothDirections() {
                 revealState = revealState,
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
                         text = { Text("Delete") },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 secondaryAction = {
                     SecondaryActionButton(
-                        onClick = { /* This block is called when the secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the secondary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.MoreVert, contentDescription = "More") },
                     )
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         text = { Text("Undo Delete") },
                     )
                 },
                 undoSecondaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo secondary action is executed. */
                         },
                         text = { Text("Undo Secondary") },
                     )
@@ -383,7 +455,8 @@ fun SwipeToRevealInScalingLazyColumnDemo() {
                 onSwipePrimaryAction = primaryAction,
                 secondaryAction = {
                     SecondaryActionButton(
-                        onClick = { /* This block is called when the secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the secondary action is executed. */
                         },
                         icon = { Icon(Icons.Filled.MoreVert, contentDescription = "Duplicate") },
                     )
@@ -443,17 +516,20 @@ fun SwipeToRevealSingleButtonWithPartialReveal() {
                 revealState = revealState,
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
                         text = { Text("Delete") },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         text = { Text("Undo Delete") },
                     )
@@ -504,7 +580,8 @@ fun SwipeToRevealWithLongLabels() {
                 revealState = revealState,
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
                         text = {
@@ -512,18 +589,21 @@ fun SwipeToRevealWithLongLabels() {
                         },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 secondaryAction = {
                     SecondaryActionButton(
-                        onClick = { /* This block is called when the secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the secondary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Lock, contentDescription = "Lock") },
                     )
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         text = {
                             Text(
@@ -534,7 +614,8 @@ fun SwipeToRevealWithLongLabels() {
                 },
                 undoSecondaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo secondary action is executed. */
                         },
                         text = {
                             Text(
@@ -597,7 +678,8 @@ fun SwipeToRevealWithCustomIcons() {
                 revealState = revealState,
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = {
                             // Although this practice is not recommended, this demo deliberately
@@ -612,11 +694,13 @@ fun SwipeToRevealWithCustomIcons() {
                         text = { Text("Delete") },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 secondaryAction = {
                     SecondaryActionButton(
-                        onClick = { /* This block is called when the secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the secondary action is executed. */
                         },
                         icon = {
                             // Although this practice is not recommended, this demo deliberately
@@ -632,7 +716,8 @@ fun SwipeToRevealWithCustomIcons() {
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         icon = {
                             // Although this practice is not recommended, this demo deliberately
@@ -649,7 +734,8 @@ fun SwipeToRevealWithCustomIcons() {
                 },
                 undoSecondaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo secondary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo secondary action is executed. */
                         },
                         icon = {
                             // Although this practice is not recommended, this demo deliberately
@@ -718,17 +804,20 @@ fun SwipeToRevealWithEdgeSwipeToDismiss(swipeToDismissBoxState: SwipeToDismissBo
                 revealState = revealState,
                 primaryAction = {
                     PrimaryActionButton(
-                        onClick = { /* This block is called when the primary action is executed. */
+                        onClick = {
+                            /* This block is called when the primary action is executed. */
                         },
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
                         text = { Text("Delete") },
                     )
                 },
-                onSwipePrimaryAction = { /* This block is called when the full swipe gesture is performed. */
+                onSwipePrimaryAction = {
+                    /* This block is called when the full swipe gesture is performed. */
                 },
                 undoPrimaryAction = {
                     UndoActionButton(
-                        onClick = { /* This block is called when the undo primary action is executed. */
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
                         },
                         text = { Text("Undo Delete") },
                     )
@@ -795,17 +884,13 @@ fun SwipeToRevealWithTransformingLazyColumnDemo() {
                     )
                 },
                 onSwipePrimaryAction = { messages.remove(message) },
+                transformation = SurfaceTransformation(transformationSpec),
                 modifier =
                     Modifier.transformedHeight(this@items, transformationSpec)
                         .animateItem()
-                        .graphicsLayer {
-                            with(transformationSpec) {
-                                applyContainerTransformation(scrollProgress)
-                            }
-                            // Is needed to disable clipping.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            clip = false
-                        },
+                        .minimumVerticalContentPadding(
+                            ButtonDefaults.minimumVerticalListContentPadding
+                        ),
             ) {
                 Button(
                     {},
@@ -870,23 +955,17 @@ fun SwipeToRevealTwoActionsWithTransformingLazyColumnDemo(
                 onSwipePrimaryAction = { messages.remove(message) },
                 secondaryAction = {
                     SecondaryActionButton(
-                        onClick = {
-                            /* Add the secondary click handler here */
-                        },
+                        onClick = { /* Add the secondary click handler here */ },
                         icon = { Icon(Icons.Outlined.MoreVert, contentDescription = "More") },
                     )
                 },
+                transformation = SurfaceTransformation(transformationSpec),
                 modifier =
                     Modifier.transformedHeight(this@items, transformationSpec)
                         .animateItem()
-                        .graphicsLayer {
-                            with(transformationSpec) {
-                                applyContainerTransformation(scrollProgress)
-                            }
-                            // Is needed to disable clipping.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            clip = false
-                        },
+                        .minimumVerticalContentPadding(
+                            ButtonDefaults.minimumVerticalListContentPadding
+                        ),
             ) {
                 Button(
                     {},
@@ -906,6 +985,146 @@ fun SwipeToRevealTwoActionsWithTransformingLazyColumnDemo(
                     },
                 ) {
                     Text("Item number: $message")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SwipeToRevealCustomDragDemo() {
+    val transformationSpec = rememberTransformationSpec()
+    val tlcState = rememberTransformingLazyColumnState()
+    val coroutineScope = rememberCoroutineScope()
+    val revealState = rememberRevealState(initialValue = Covered)
+    val flingBehavior = SwipeToRevealDefaults.flingBehavior(revealState)
+
+    val density = LocalDensity.current
+
+    // A deliberate small drag distance that does not reach the positional threshold
+    // required to reveal the actions. If released with 0 velocity from this position,
+    // the component will just snap back to the Covered state.
+    val dragDistance = with(density) { -10.dp.toPx() }
+
+    // From the exact same -10.dp position:
+    // - lowVelocity: Crosses VelocityNearThreshold, snaps to RightRevealing.
+    // - highVelocity: Crosses VelocityRevealedThreshold, snaps directly to RightRevealed.
+    val lowVelocity = with(density) { -250.dp.toPx() }
+    val highVelocity = with(density) { -1000.dp.toPx() }
+
+    fun dragWithFling(distance: Float, velocity: Float) {
+        coroutineScope.launch {
+            revealState.drag {
+                val scrollScope =
+                    object : ScrollScope {
+                        override fun scrollBy(pixels: Float): Float {
+                            val start = revealState.offset
+                            if (start.isNaN()) return 0f
+
+                            dragTo(start + pixels)
+                            return revealState.offset - start
+                        }
+                    }
+                // Programmatically drag the component. This makes the drag distance visible before
+                // the release occurs.
+                scrollScope.scrollBy(distance)
+
+                // Perform the fling. The resulting snap position is determined entirely by the
+                // velocity provided here.
+                with(flingBehavior) {
+                    @Suppress("UNUSED_VARIABLE") val unused = scrollScope.performFling(velocity)
+                }
+            }
+        }
+    }
+
+    TransformingLazyColumn(
+        state = tlcState,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        modifier = Modifier.background(Color.Black),
+    ) {
+        item {
+            ListHeader(
+                transformation = SurfaceTransformation(transformationSpec),
+                modifier = Modifier.transformedHeight(this, transformationSpec).animateItem(),
+            ) {
+                Text("Custom drag with velocity")
+            }
+        }
+        item {
+            // SwipeToReveal is covered on scroll.
+            LaunchedEffect(tlcState.isScrollInProgress) {
+                if (tlcState.isScrollInProgress && revealState.currentValue != Covered) {
+                    coroutineScope.launch { revealState.animateTo(targetValue = Covered) }
+                }
+            }
+
+            SwipeToReveal(
+                revealState = revealState,
+                primaryAction = {
+                    PrimaryActionButton(
+                        onClick = {},
+                        icon = { Icon(Icons.Outlined.Delete, contentDescription = "Delete") },
+                        text = { Text("Delete") },
+                    )
+                },
+                onSwipePrimaryAction = {},
+                secondaryAction = {
+                    SecondaryActionButton(
+                        onClick = { /* Add the secondary click handler here */ },
+                        icon = { Icon(Icons.Outlined.MoreVert, contentDescription = "More") },
+                    )
+                },
+                undoPrimaryAction = {
+                    UndoActionButton(
+                        onClick = {
+                            /* This block is called when the undo primary action is executed. */
+                        },
+                        text = { Text("Undo Delete") },
+                    )
+                },
+                transformation = SurfaceTransformation(transformationSpec),
+                modifier =
+                    Modifier.transformedHeight(this@item, transformationSpec)
+                        .animateItem()
+                        .minimumVerticalContentPadding(
+                            ButtonDefaults.minimumVerticalListContentPadding
+                        ),
+            ) {
+                Button(
+                    {},
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics {
+                        // Use custom actions to make the primary and secondary actions accessible
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction("Delete") { true },
+                                CustomAccessibilityAction("More") { true },
+                            )
+                    },
+                ) {
+                    Text("SwipeToReveal")
+                }
+            }
+        }
+        item {
+            Box(contentAlignment = Alignment.Center) {
+                ButtonGroup(
+                    Modifier.fillMaxWidth(),
+                    transformation = SurfaceTransformation(transformationSpec),
+                ) {
+                    Button(onClick = { dragWithFling(dragDistance, 0f) }) {
+                        Text("No", fontSize = 11.sp)
+                    }
+
+                    // Low velocity
+                    Button(onClick = { dragWithFling(dragDistance, lowVelocity) }) {
+                        Text("Low", fontSize = 11.sp)
+                    }
+
+                    // High velocity
+                    Button(onClick = { dragWithFling(dragDistance, highVelocity) }) {
+                        Text("High", fontSize = 11.sp)
+                    }
                 }
             }
         }
@@ -967,17 +1186,13 @@ fun SwipeToRevealIconOnlyWithTransformingLazyColumnDemo() {
                     )
                 },
                 onSwipePrimaryAction = { messages.remove(message) },
+                transformation = SurfaceTransformation(transformationSpec),
                 modifier =
                     Modifier.transformedHeight(this@items, transformationSpec)
                         .animateItem()
-                        .graphicsLayer {
-                            with(transformationSpec) {
-                                applyContainerTransformation(scrollProgress)
-                            }
-                            // Is needed to disable clipping.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            clip = false
-                        },
+                        .minimumVerticalContentPadding(
+                            CardDefaults.minimumVerticalListContentPadding
+                        ),
                 revealState = revealState,
             ) {
                 TitleCard(
@@ -1076,17 +1291,13 @@ fun SwipeToRevealWithTransformingLazyColumnExpansionAndDeletionDemo() {
                     }
                     messages.remove(message)
                 },
+                transformation = SurfaceTransformation(transformationSpec),
                 modifier =
                     Modifier.transformedHeight(this@items, transformationSpec)
-                        .graphicsLayer {
-                            with(transformationSpec) {
-                                applyContainerTransformation(scrollProgress)
-                            }
-                            // Is needed to disable clipping.
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            clip = false
-                        }
-                        .animateItem(),
+                        .animateItem()
+                        .minimumVerticalContentPadding(
+                            CardDefaults.minimumVerticalListContentPadding
+                        ),
                 revealState = revealState,
             ) {
                 TitleCard(

@@ -57,7 +57,6 @@ import com.google.devtools.ksp.symbol.KSTypeReference
 import com.google.devtools.ksp.symbol.KSValueArgument
 import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Nullability
-import com.google.devtools.ksp.symbol.Variance
 
 internal class KspProcessingEnv(
     val delegate: SymbolProcessorEnvironment,
@@ -125,16 +124,16 @@ internal class KspProcessingEnv(
 
     override fun findGeneratedAnnotation() = kspResolver.findGeneratedAnnotation()
 
-    override fun createTypeArgument(type: XType, variance: XVariance): KspTypeArgument {
-        check(type is KspType)
-        return KspTypeArgument.create(this, type, variance)
-    }
+    override fun createTypeArgument(type: XType, variance: XVariance): KspTypeArgument =
+        KspTypeArgument.create(this, type, variance)
 
     override fun getDeclaredType(type: XTypeElement, vararg typeArguments: XTypeArgument) =
         kspResolver.getDeclaredType(type, *typeArguments)
 
     override fun getWildcardType(consumerSuper: XType?, producerExtends: XType?) =
         kspResolver.getWildcardType(consumerSuper, producerExtends)
+
+    override fun getArrayType(type: XType) = kspResolver.getArrayType(type)
 
     override fun getArrayType(typeArgument: XTypeArgument) = kspResolver.getArrayType(typeArgument)
 
@@ -160,7 +159,7 @@ internal class KspProcessingEnv(
     fun wrap(ksTypeArgument: KSTypeArgument): KspTypeArgument = kspResolver.wrap(ksTypeArgument)
 
     /**
-     * Wraps the given KSType into a KspType.
+     * Wraps the given [KSType] into a [KspType].
      *
      * Certain Kotlin types might be primitives in Java but such information cannot be derived just
      * by looking at the type itself. Instead, it is passed in an argument to this function and
@@ -169,7 +168,15 @@ internal class KspProcessingEnv(
     fun wrap(ksType: KSType, allowPrimitives: Boolean): KspType =
         kspResolver.wrap(ksType, allowPrimitives)
 
-    fun wrapDeclaration(declaration: KSDeclaration): KspElement =
+    /**
+     * Wraps the given [KSDeclaration] into a [KspElement], or returns `null` if the declaration
+     * does not represent an [XElement].
+     *
+     * In particular, [KSTypeAlias] declarations (both top-level and nested) do not have a
+     * corresponding [XElement] representation in XProcessing. Instead, references to these types
+     * get immediately expanded via `KSType.replaceTypeAliases()`.
+     */
+    fun wrapDeclaration(declaration: KSDeclaration): KspElement? =
         kspResolver.wrapDeclaration(declaration)
 
     fun wrapClassDeclaration(declaration: KSClassDeclaration): KspElement =
@@ -259,6 +266,14 @@ private class KspResolver(val env: KspProcessingEnv, val resolver: Resolver) {
         KspVoidType(env = env, ksType = resolver.builtIns.unitType, boxed = false)
     }
 
+    val anyType: KspType by lazy { wrap(resolver.builtIns.anyType, allowPrimitives = false) }
+
+    val starType: KspTypeArgument by lazy {
+        // This returns the type "out Any?", which should be equivalent to "*".
+        // TODO: We should return actual STAR variance here.
+        env.createTypeArgument(anyType.makeNullable(), XVariance.OUT)
+    }
+
     fun findTypeElement(qName: String): KspTypeElement? {
         return typeElementStore[KspTypeMapper.swapWithKotlinType(qName)]
     }
@@ -302,41 +317,38 @@ private class KspResolver(val env: KspProcessingEnv, val resolver: Resolver) {
     fun getDeclaredType(type: XTypeElement, vararg typeArguments: XTypeArgument): KspType {
         check(type is KspTypeElement) { "Unexpected type element type: $type" }
         return wrap(
-            ksType =
-                type.declaration.asType(
-                    typeArguments.map {
-                        check(it is KspTypeArgument) { "$it is not an instance of KspTypeArgument" }
-                        it.ksTypeArgument
-                    }
-                ),
-            allowPrimitives = false,
-        )
+                ksType =
+                    type.declaration.asType(
+                        typeArguments.map {
+                            check(it is KspTypeArgument) {
+                                "$it is not an instance of KspTypeArgument"
+                            }
+                            it.ksTypeArgument
+                        }
+                    ),
+                allowPrimitives = false,
+            )
+            .copyWithKnownTypeName {
+                type
+                    .asClassName()
+                    .parametrizedBy(*typeArguments.map { it.asTypeName() }.toTypedArray())
+            }
     }
 
     fun getWildcardType(consumerSuper: XType?, producerExtends: XType?): XTypeArgument {
         check(consumerSuper == null || producerExtends == null) {
             "Cannot supply both super and extends bounds."
         }
-        return wrap(
-            ksTypeArgument =
-                if (consumerSuper != null) {
-                    resolver.getTypeArgument(
-                        typeRef = (consumerSuper as KspType).ksType.createTypeReference(),
-                        variance = Variance.CONTRAVARIANT,
-                    )
-                } else if (producerExtends != null) {
-                    resolver.getTypeArgument(
-                        typeRef = (producerExtends as KspType).ksType.createTypeReference(),
-                        variance = Variance.COVARIANT,
-                    )
-                } else {
-                    // This returns the type "out Any?", which should be equivalent to "*"
-                    resolver.getTypeArgument(
-                        typeRef = resolver.builtIns.anyType.makeNullable().createTypeReference(),
-                        variance = Variance.COVARIANT,
-                    )
-                }
-        )
+        return when {
+            consumerSuper != null -> env.createTypeArgument(consumerSuper, XVariance.IN)
+            producerExtends != null -> env.createTypeArgument(producerExtends, XVariance.OUT)
+            else -> starType
+        }
+    }
+
+    fun getArrayType(type: XType): KspArrayType {
+        check(type is KspType)
+        return arrayTypeFactory.createWithComponentType(type)
     }
 
     fun getArrayType(typeArgument: XTypeArgument): KspArrayType {
@@ -348,14 +360,7 @@ private class KspResolver(val env: KspProcessingEnv, val resolver: Resolver) {
     fun getElementsFromPackage(packageName: String): List<XElement> {
         return resolver
             .getDeclarationsFromPackage(packageName)
-            .map {
-                when (it) {
-                    is KSClassDeclaration -> wrapClassDeclaration(it)
-                    is KSPropertyDeclaration -> KspFieldElement.create(env, it)
-                    is KSFunctionDeclaration -> KspMethodElement.create(env, it)
-                    else -> error("Unknown element type")
-                }
-            }
+            .mapNotNull { wrapDeclaration(it) }
             .toList()
     }
 
@@ -448,12 +453,13 @@ private class KspResolver(val env: KspProcessingEnv, val resolver: Resolver) {
         return returnType(type1).isSameType(returnType(type2))
     }
 
-    fun wrapDeclaration(declaration: KSDeclaration): KspElement {
+    fun wrapDeclaration(declaration: KSDeclaration): KspElement? {
         return when (declaration) {
             is KSClassDeclaration -> wrapClassDeclaration(declaration)
             is KSFunctionDeclaration -> wrapFunctionDeclaration(declaration)
             is KSPropertyDeclaration -> wrapPropertyDeclaration(declaration)
-            else -> error("Unsupported $declaration")
+            is KSTypeAlias -> null
+            else -> error("Unsupported $declaration of type ${declaration.javaClass}")
         }
     }
 
@@ -473,8 +479,8 @@ private class KspResolver(val env: KspProcessingEnv, val resolver: Resolver) {
         return executableElementStore[declaration]
     }
 
-    fun wrapPropertyDeclaration(declaration: KSPropertyDeclaration): KspFieldElement {
-        return KspFieldElement.create(env, declaration)
+    fun wrapPropertyDeclaration(declaration: KSPropertyDeclaration): KspPropertyElement {
+        return KspPropertyElement.create(env, declaration)
     }
 
     fun wrapValueParameter(declaration: KSValueParameter): XExecutableParameterElement {

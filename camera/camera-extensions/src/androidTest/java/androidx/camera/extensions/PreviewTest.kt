@@ -30,6 +30,7 @@ import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.GLUtil
 import androidx.camera.testing.impl.SurfaceTextureProvider
+import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
 import androidx.test.annotation.UiThreadTest
 import androidx.test.core.app.ApplicationProvider
@@ -51,11 +52,13 @@ import org.junit.runners.Parameterized
 @LargeTest
 @RunWith(Parameterized::class)
 class PreviewTest(
-    @field:ExtensionMode.Mode @param:ExtensionMode.Mode private val extensionMode: Int,
+    private val extensionMode: Int,
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
 ) {
 
-    @get:Rule
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
+
+    @get:Rule(order = 1)
     val useCamera =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             PreTestCameraIdList(Camera2Config.defaultConfig())
@@ -66,8 +69,6 @@ class PreviewTest(
     private lateinit var extensionsManager: ExtensionsManager
 
     private lateinit var baseCameraSelector: CameraSelector
-
-    private lateinit var extensionsCameraSelector: CameraSelector
 
     private lateinit var fakeLifecycleOwner: FakeLifecycleOwner
 
@@ -120,9 +121,6 @@ class PreviewTest(
 
         assumeTrue(extensionsManager.isExtensionAvailable(baseCameraSelector, extensionMode))
 
-        extensionsCameraSelector =
-            extensionsManager.getExtensionEnabledCameraSelector(baseCameraSelector, extensionMode)
-
         withContext(Dispatchers.Main) {
             fakeLifecycleOwner = FakeLifecycleOwner().apply { startAndResume() }
         }
@@ -161,7 +159,14 @@ class PreviewTest(
                 SurfaceTextureProvider.createSurfaceTextureProvider(createSurfaceTextureCallback())
             )
 
-            cameraProvider.bindToLifecycle(fakeLifecycleOwner, extensionsCameraSelector, preview)
+            val extensionSessionConfig =
+                ExtensionSessionConfig(extensionMode, extensionsManager, preview)
+
+            cameraProvider.bindToLifecycle(
+                fakeLifecycleOwner,
+                baseCameraSelector,
+                extensionSessionConfig,
+            )
         }
 
         // Waits for the surface texture being ready
@@ -180,7 +185,14 @@ class PreviewTest(
                 SurfaceTextureProvider.createSurfaceTextureProvider(createSurfaceTextureCallback())
             )
 
-            cameraProvider.bindToLifecycle(fakeLifecycleOwner, extensionsCameraSelector, preview)
+            val extensionSessionConfig =
+                ExtensionSessionConfig(extensionMode, extensionsManager, preview)
+
+            cameraProvider.bindToLifecycle(
+                fakeLifecycleOwner,
+                baseCameraSelector,
+                extensionSessionConfig,
+            )
         }
 
         assertThat(preview.currentConfig.isHighResolutionDisabled(false)).isTrue()

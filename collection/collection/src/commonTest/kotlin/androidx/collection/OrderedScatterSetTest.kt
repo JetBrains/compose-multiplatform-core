@@ -160,6 +160,56 @@ class OrderedScatterSetTest {
     }
 
     @Test
+    fun addExistingElementKeepsOrder() {
+        val set = mutableOrderedScatterSetOf("Hello", "Bonjour", "Ciao", "Konnichiwa")
+        assertFalse(set.add("Bonjour"))
+
+        assertEquals(listOf("Hello", "Bonjour", "Ciao", "Konnichiwa"), set.toList())
+        assertEquals("Hello", set.first())
+        assertEquals("Konnichiwa", set.last())
+
+        set.add("Hola")
+        assertEquals(listOf("Hello", "Bonjour", "Ciao", "Konnichiwa", "Hola"), set.toList())
+    }
+
+    @Test
+    fun addOnlyElementAgainDoesNotCreateCycle() {
+        val set = MutableOrderedScatterSet<String>()
+        set.add("1")
+        assertFalse(set.add("1"))
+
+        assertEquals(listOf("1"), set.toList())
+        assertEquals("1", set.first())
+        assertEquals("1", set.last())
+    }
+
+    @Test
+    fun addLastElementAgainDoesNotCreateCycle() {
+        val set = mutableOrderedScatterSetOf("Hello", "Bonjour")
+        assertFalse(set.add("Bonjour"))
+
+        assertEquals(listOf("Hello", "Bonjour"), set.toList())
+        assertEquals("Bonjour", set.last())
+
+        set.remove("Hello")
+        assertEquals(listOf("Bonjour"), set.toList())
+    }
+
+    @Test
+    fun plusAssignExistingElementKeepsOrder() {
+        val set = mutableOrderedScatterSetOf("Hello", "Bonjour", "Ciao", "Konnichiwa")
+        set += "Ciao"
+        set += "Hello"
+
+        assertEquals(listOf("Hello", "Bonjour", "Ciao", "Konnichiwa"), set.toList())
+        assertEquals("Hello", set.first())
+        assertEquals("Konnichiwa", set.last())
+
+        set.remove("Konnichiwa")
+        assertEquals("Ciao", set.last())
+    }
+
+    @Test
     fun addAllArray() {
         val set = mutableOrderedScatterSetOf("Hello")
         assertFalse(set.addAll(arrayOf("Hello")))
@@ -986,6 +1036,10 @@ class OrderedScatterSetTest {
         set2 += "Hello"
         assertEquals(set.asSet(), set2.asSet())
         assertEquals(set.asMutableSet(), set2.asMutableSet())
+
+        val set3 = setOf("Hello", null, "Bonjour")
+        assertEquals(set3, set.asSet())
+        assertEquals(set3, set.asMutableSet())
     }
 
     @Test
@@ -1227,7 +1281,7 @@ class OrderedScatterSetTest {
 
         val iterator = set.asMutableSet().iterator()
         while (iterator.hasNext()) {
-            iterator.next()
+            val _ = iterator.next()
             iterator.remove()
         }
 
@@ -1383,7 +1437,7 @@ class OrderedScatterSetTest {
             val i = x % 128
             val key = BadHashKey(i.toString())
             set.add(key)
-            for (j in i downTo max(0, i - 24)) {
+            (i downTo max(0, i - 24)).forEach { _ ->
                 assertTrue(set.contains(BadHashKey(i.toString())))
             }
         }
@@ -1393,11 +1447,11 @@ class OrderedScatterSetTest {
     fun randomizedHashCollisions() {
         val set = MutableOrderedScatterSet<BadHashKey>()
 
-        for (x in 0..1024) {
+        (0..1024).forEach { _ ->
             val i = abs(Random(6789).nextInt()) % 128
             val key = BadHashKey(i.toString())
             set.add(key)
-            for (j in i downTo max(0, i - 24)) {
+            (i downTo max(0, i - 24)).forEach { _ ->
                 assertTrue(set.contains(BadHashKey(i.toString())))
             }
         }

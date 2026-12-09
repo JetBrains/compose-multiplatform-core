@@ -17,37 +17,79 @@
 package androidx.xr.arcore.testing
 
 import androidx.annotation.RestrictTo
-import androidx.xr.arcore.runtime.TrackingState
+import androidx.xr.arcore.runtime.Trackable
 import androidx.xr.arcore.testing.internal.FakePerceptionRuntime
 import androidx.xr.arcore.testing.internal.FakePerceptionRuntimeFactory
 import androidx.xr.arcore.testing.internal.FakeRuntimeAnchor
 import androidx.xr.arcore.testing.internal.FakeRuntimeConversationState
 import androidx.xr.arcore.testing.internal.FakeRuntimeDepth
 import androidx.xr.arcore.testing.internal.FakeRuntimeEye
+import androidx.xr.arcore.testing.internal.FakeRuntimeFace
 import androidx.xr.arcore.testing.internal.FakeRuntimeHand
 import androidx.xr.arcore.testing.internal.FakeRuntimeRenderViewpoint
+import androidx.xr.arcore.testing.internal.PendingTrackablesProvider
 import androidx.xr.runtime.AnchorPersistenceMode
 import androidx.xr.runtime.Config
-import androidx.xr.runtime.ExperimentalSceneSignalApi
-import androidx.xr.runtime.PreviewSpatialApi
+import androidx.xr.runtime.ExperimentalSpatialAnnotationsApi
 import androidx.xr.runtime.math.Pose
 import java.util.UUID
 import org.junit.rules.ExternalResource
 
 /**
- * A JUnit Rule for creating a test environment for ARCore for Jetpack XR applications. This rule
- * allows you to write unit tests where you alter the state of the perception system.
+ * A JUnit `TestRule` that provides a way to simulate ARCore for Jetpack XR's perception of the real
+ * world, enabling you to write reliable and clean tests for ARCore for Jetpack XR applications
+ * without needing a physical device or emulator. You can control various aspects of the XR
+ * environment, such as the presence of planes, augmented objects, images, QR codes, the user's face
+ * or hands, etc.
+ *
+ * Writing effective ARCore for Jetpack XR tests involves the
+ * [kotlinx-coroutines-test](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/)
+ * library, namely `TestScopes` and `TestDispatchers`. Unit tests should typically execute within a
+ * [runTest](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html)
+ * block and pass a
+ * [StandardTestDispatcher](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/-standard-test-dispatcher.html)
+ * to the appropriate [androidx.xr.runtime.Session].
+ *
+ * Any changes to the simulated environment require coroutines to be executed to enable ARCore for
+ * Jetpack XR to consume the new information. To achieve this, follow any set of changes to your
+ * `ArCoreTestRule` trackables and tester objects with a call to
+ * [advanceUntilIdle()](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/advance-until-idle.html).
+ * This will execute the `TestDispatcher`'s queued coroutines until they complete or suspend, at
+ * which point the ARCore for Jetpack XR runtime will have consumed the data based on the state of
+ * the `ArCoreTestRule`. Further, any new coroutine that the test launches, whose results later test
+ * steps depend on (e.g. `Plane.subscribe`), should also be followed by `advanceUntilIdle()`. This
+ * will delay the test until the coroutine has completed or yields.
+ *
+ * Tests using `ArCoreTestRule` typically follow these phases:
+ * 1. **Environment Setup**: Configure the XR environment by setting properties on the
+ *    `ArCoreTestRule`. Follow any set of changes to the `ArCoreTestRule` values with a call to
+ *    `advanceUntilIdle()`.
+ * 2. **Action/Collection**: Perform actions that would trigger changes to ARCore for Jetpack XR's
+ *    perception system, such as launching coroutines (e.g., subscribing to `Trackable` objects) or
+ *    modifying the [androidx.xr.runtime.Session] configuration. For these actions, follow
+ *    immediately with a call to `advanceUntilIdle()` to ensure the changes are processed. If the
+ *    action is simply to read the state of static objects (like a hand or the device pose),
+ *    `advanceUntilIdle()` is not required.
+ * 3. **Assertion**: Check the state of ARCore for Jetpack XR objects (e.g., `Plane`,
+ *    `AugmentedImage`, `ArDevice`) to verify that the data was consumed and read correctly.
+ *
+ * @sample androidx.xr.arcore.samples.arCoreTestSamples
  */
-public class ArCoreTestRule : ExternalResource() {
+public class ArCoreTestRule : ExternalResource(), PendingTrackablesProvider {
 
     private val _persistedAnchorPoses: MutableMap<UUID, Pose> = mutableMapOf()
     private val _planes: MutableList<TestPlane> = mutableListOf()
     private val _objects: MutableList<TestAugmentedObject> = mutableListOf()
     private val _images: MutableList<TestAugmentedImage> = mutableListOf()
+    private val _qrCodes: MutableList<TestQrCode> = mutableListOf()
     private val _faceMeshes: MutableList<TestFace> = mutableListOf()
+    @OptIn(ExperimentalSpatialAnnotationsApi::class)
+    private val _spatialAnnotations: MutableList<TestSpatialAnnotation> = mutableListOf()
 
     internal lateinit var runtime: FakePerceptionRuntime
         private set
+
+    internal val pendingTrackables: MutableSet<TestTrackable> = mutableSetOf()
 
     /**
      * The maximum number of [androidx.xr.arcore.Anchor] objects that can be loaded at once in the
@@ -85,6 +127,14 @@ public class ArCoreTestRule : ExternalResource() {
         get() = _images.toList()
 
     /**
+     * A list of all [TestQrCode] objects in the environment. Tracking must be configured via
+     * [androidx.xr.runtime.Session.configure] in order for an added object to be ingested by the
+     * runtime.
+     */
+    public val qrCodes: List<TestQrCode>
+        get() = _qrCodes.toList()
+
+    /**
      * A list of all [TestFace] objects in the environment, excluding the user's. Tracking must be
      * configured via [androidx.xr.runtime.Session.configure] in order for an added face to be
      * ingested by the runtime.
@@ -93,6 +143,14 @@ public class ArCoreTestRule : ExternalResource() {
     @get:RestrictTo(RestrictTo.Scope.LIBRARY)
     public val faces: List<TestFace>
         get() = _faceMeshes.toList()
+
+    /**
+     * A list of all [TestSpatialAnnotation] objects in the environment. Tracking must be configured
+     * via [androidx.xr.runtime.Session.configure] in order for an added object to be ingested by
+     * the runtime.
+     */
+    @ExperimentalSpatialAnnotationsApi
+    public fun getSpatialAnnotations(): List<TestSpatialAnnotation> = _spatialAnnotations.toList()
 
     /** A Map of [UUID] to `Anchor` [Poses][Pose] stored outside the session. */
     public val persistedAnchorPoses: Map<UUID, Pose>
@@ -103,101 +161,105 @@ public class ArCoreTestRule : ExternalResource() {
      * [androidx.xr.runtime.DeviceTrackingMode.LAST_KNOWN] must be configured for it to be ingested
      * by the runtime.
      */
-    public val device: TestArDevice = TestArDevice(this)
+    public val deviceTester: ArDeviceTester = ArDeviceTester(this)
 
     /**
-     * The object representing the user's face in the environment. [Config.faceTracking] must be set
-     * to [androidx.xr.runtime.FaceTrackingMode.MESHES] or
+     * The object representing the user's face. [Config.faceTracking] must be set to
      * [androidx.xr.runtime.FaceTrackingMode.BLEND_SHAPES] for it to be integrated by the runtime.
-     * [TestTrackable.isVisible] must be set to true for the face's pose to update in the API.
+     * [FaceTester.isValid] must be set to true for the face's blend shape and confidence values to
+     * update in the API.
      */
-    public val face: TestFace = TestFace(this)
+    public val faceTester: FaceTester by lazy {
+        FaceTester(this, runtime.perceptionManager.userFace as FakeRuntimeFace)
+    }
 
     /**
      * The object representing the user's left hand in the environment.
      * [androidx.xr.runtime.HandTrackingMode.BOTH] must be configured for it to be ingested by the
-     * runtime. [TestHand.isVisible] must be set to true for the hand's pose to update in the API.
+     * runtime. [HandTester.isVisible] must be set to true for the hand's pose to update in the API.
      */
-    public val leftHand: TestHand by lazy {
-        TestHand(this, runtime.perceptionManager.leftHand as FakeRuntimeHand)
+    public val leftHandTester: HandTester by lazy {
+        HandTester(this, runtime.perceptionManager.leftHand as FakeRuntimeHand)
     }
 
     /**
      * The object representing the user's right hand in the environment.
      * [androidx.xr.runtime.HandTrackingMode.BOTH] must be configured for it to be ingested by the
-     * runtime. [TestHand.isVisible] must be set to true for the hand's pose to update in the API.
+     * runtime. [HandTester.isVisible] must be set to true for the hand's pose to update in the API.
      */
-    public val rightHand: TestHand by lazy {
-        TestHand(this, runtime.perceptionManager.rightHand as FakeRuntimeHand)
+    public val rightHandTester: HandTester by lazy {
+        HandTester(this, runtime.perceptionManager.rightHand as FakeRuntimeHand)
     }
 
     /**
      * The object representing the user's left eye in the environment.
      * [androidx.xr.runtime.EyeTrackingMode.COARSE_TRACKING] or
      * [androidx.xr.runtime.EyeTrackingMode.FINE_TRACKING] must be configured for it to be ingested
-     * by the runtime. [TestEye.isOpen] must be set to true for the eye's pose to update in the API.
+     * by the runtime. [EyeTester.isOpen] must be set to true for the eye's pose to update in the
+     * API.
      */
-    public val leftEye: TestEye by lazy {
-        TestEye(this, runtime.perceptionManager.leftEye as FakeRuntimeEye)
+    public val leftEyeTester: EyeTester by lazy {
+        EyeTester(this, runtime.perceptionManager.leftEye as FakeRuntimeEye)
     }
 
     /**
      * The object representing the user's right eye in the environment.
      * [androidx.xr.runtime.EyeTrackingMode.COARSE_TRACKING] or
      * [androidx.xr.runtime.EyeTrackingMode.FINE_TRACKING] must be configured for it to be ingested
-     * by the runtime. [TestEye.isOpen] must be set to true for the eye's pose to update in the API.
+     * by the runtime. [EyeTester.isOpen] must be set to true for the eye's pose to update in the
+     * API.
      */
-    public val rightEye: TestEye by lazy {
-        TestEye(this, runtime.perceptionManager.rightEye as FakeRuntimeEye)
+    public val rightEyeTester: EyeTester by lazy {
+        EyeTester(this, runtime.perceptionManager.rightEye as FakeRuntimeEye)
     }
 
     /** A test representation of the device's [androidx.xr.arcore.Geospatial] status. */
-    public val geospatial: TestGeospatial = TestGeospatial(this)
+    public val geospatialTester: GeospatialTester = GeospatialTester(this)
 
     /** A test representation of the device's left [androidx.xr.arcore.RenderViewpoint]. */
-    public val leftRenderViewpoint: TestRenderViewpoint by lazy {
-        TestRenderViewpoint(
+    public val leftRenderViewpointTester: RenderViewpointTester by lazy {
+        RenderViewpointTester(
             this,
             runtime.perceptionManager.leftRenderViewpoint as FakeRuntimeRenderViewpoint,
         )
     }
 
     /** A test representation of the device's right [androidx.xr.arcore.RenderViewpoint]. */
-    public val rightRenderViewpoint: TestRenderViewpoint by lazy {
-        TestRenderViewpoint(
+    public val rightRenderViewpointTester: RenderViewpointTester by lazy {
+        RenderViewpointTester(
             this,
             runtime.perceptionManager.rightRenderViewpoint as FakeRuntimeRenderViewpoint,
         )
     }
 
     /** A test representation of the device's mono [androidx.xr.arcore.RenderViewpoint]. */
-    public val monoRenderViewpoint: TestRenderViewpoint by lazy {
-        TestRenderViewpoint(
+    public val monoRenderViewpointTester: RenderViewpointTester by lazy {
+        RenderViewpointTester(
             this,
             runtime.perceptionManager.monoRenderViewpoint as FakeRuntimeRenderViewpoint,
         )
     }
 
     /** A test representation of the device's left [androidx.xr.arcore.Depth] data. */
-    public val leftDepth: TestDepth by lazy {
-        TestDepth(this, runtime.perceptionManager.leftDepth as FakeRuntimeDepth)
+    public val leftDepthTester: DepthTester by lazy {
+        DepthTester(this, runtime.perceptionManager.leftDepth as FakeRuntimeDepth)
     }
 
     /** A test representation of the device's right [androidx.xr.arcore.Depth] data. */
-    public val rightDepth: TestDepth by lazy {
-        TestDepth(this, runtime.perceptionManager.rightDepth as FakeRuntimeDepth)
+    public val rightDepthTester: DepthTester by lazy {
+        DepthTester(this, runtime.perceptionManager.rightDepth as FakeRuntimeDepth)
     }
 
     /** A test representation of the device's mono [androidx.xr.arcore.Depth] data. */
-    public val monoDepth: TestDepth by lazy {
-        TestDepth(this, runtime.perceptionManager.monoDepth as FakeRuntimeDepth)
+    public val monoDepthTester: DepthTester by lazy {
+        DepthTester(this, runtime.perceptionManager.monoDepth as FakeRuntimeDepth)
     }
 
     /** A test representation of the device's Conversation Scene Signal. */
-    @ExperimentalSceneSignalApi
-    @PreviewSpatialApi
-    public val conversationSceneSignal: TestConversationSceneSignal by lazy {
-        TestConversationSceneSignal(
+    @get:android.annotation.SuppressLint("ExperimentalPropertyAnnotation")
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val conversationSceneSignal: ConversationSceneSignalTester by lazy {
+        ConversationSceneSignalTester(
             this,
             runtime.perceptionManager.conversationSceneSignal as FakeRuntimeConversationState,
         )
@@ -207,43 +269,37 @@ public class ArCoreTestRule : ExternalResource() {
      * Adds the given [TestTrackable] objects and registers them with this ArCoreTestRule.
      *
      * Objects that are added are not removed during the lifetime of the test. Instead, their
-     * [TrackingState] will be updated based on their [TestTrackable.isVisible] property and the
-     * [androidx.xr.runtime.Session] configuration.
+     * [androidx.xr.arcore.TrackingState] will be updated based on their [TestTrackable.isVisible]
+     * property and the [androidx.xr.runtime.Session] configuration.
      *
      * @param trackables [TestTrackable] objects to add
      */
+    @OptIn(ExperimentalSpatialAnnotationsApi::class)
     public fun addTrackables(vararg trackables: TestTrackable) {
         trackables.forEach {
+            if (it.isAddedToTestRule) return@forEach
             it.arCoreTestRule = this
             when (it) {
                 is TestPlane -> {
                     _planes.add(it)
-                    if (it.isConfigured()) {
-                        runtime.perceptionManager.trackables.add(it.fakeRuntimeTrackable)
-                    }
                 }
                 is TestAugmentedObject -> {
                     _objects.add(it)
-                    if (it.isConfigured()) {
-                        runtime.perceptionManager.trackables.add(it.fakeRuntimeTrackable)
-                    }
                 }
                 is TestFace -> {
                     _faceMeshes.add(it)
-                    if (it.isConfiguredForMeshing()) {
-                        runtime.perceptionManager.trackables.add(it.fakeRuntimeTrackable)
-                    }
                 }
                 is TestAugmentedImage -> {
                     _images.add(it)
-                    if (it.isConfigured()) {
-                        runtime.perceptionManager.trackables.add(it.fakeRuntimeTrackable)
-                    }
+                }
+                is TestQrCode -> {
+                    _qrCodes.add(it)
+                }
+                is TestSpatialAnnotation -> {
+                    _spatialAnnotations.add(it)
                 }
             }
-            // TODO: b/497925970 ensure trackables added before they get configured are
-            // retroactively added to the PerceptionManager
-            updateFakeRuntimeTrackable(it)
+            pendingTrackables.add(it)
         }
         FakePerceptionRuntime.allowOneMoreCallToUpdate()
     }
@@ -272,83 +328,9 @@ public class ArCoreTestRule : ExternalResource() {
         FakePerceptionRuntime.allowOneMoreCallToUpdate()
     }
 
-    @Suppress("DEPRECATION")
-    private fun updateFakeRuntimeTrackable(testTrackable: TestTrackable) {
-        when (testTrackable) {
-            is TestPlane -> {
-                if (!testTrackable.isConfigured()) {
-                    return
-                }
-                testTrackable.fakeRuntimeTrackable.apply {
-                    centerPose = testTrackable.centerPose
-                    type = testTrackable.type.toRuntimeType()
-                    label = testTrackable.label.toRuntimeType()
-                    extents = testTrackable.extents
-                    vertices = testTrackable.vertices
-                    subsumedBy = testTrackable.subsumedBy?.fakeRuntimeTrackable
-                    trackingState =
-                        if (testTrackable.isVisible) {
-                            TrackingState.TRACKING
-                        } else {
-                            TrackingState.PAUSED
-                        }
-                }
-            }
-            is TestAugmentedObject -> {
-                if (!testTrackable.isConfigured()) {
-                    return
-                }
-                testTrackable.fakeRuntimeTrackable.apply {
-                    centerPose = testTrackable.centerPose
-                    extents = testTrackable.extents
-                    category = testTrackable.category
-                    trackingState =
-                        if (testTrackable.isVisible) {
-                            TrackingState.TRACKING
-                        } else {
-                            TrackingState.PAUSED
-                        }
-                }
-            }
-            is TestFace -> {
-                if (!testTrackable.isConfiguredForMeshing()) {
-                    return
-                }
-                testTrackable.fakeRuntimeTrackable.apply {
-                    centerPose = testTrackable.centerPose
-                    mesh = testTrackable.mesh
-                    noseTipPose = testTrackable.noseTipPose
-                    foreheadLeftPose = testTrackable.foreheadLeftPose
-                    foreheadRightPose = testTrackable.foreheadRightPose
-                    trackingState =
-                        if (testTrackable.isVisible) {
-                            TrackingState.TRACKING
-                        } else {
-                            TrackingState.PAUSED
-                        }
-                }
-            }
-            is TestAugmentedImage -> {
-                if (!testTrackable.isConfigured()) {
-                    return
-                }
-                testTrackable.fakeRuntimeTrackable.apply {
-                    centerPose = testTrackable.centerPose
-                    extents = testTrackable.extents
-                    index = testTrackable.index
-                    trackingState =
-                        if (testTrackable.isVisible) {
-                            TrackingState.TRACKING
-                        } else {
-                            TrackingState.PAUSED
-                        }
-                }
-            }
-        }
-    }
-
     internal fun registerWithRuntime(fakePerceptionRuntime: FakePerceptionRuntime) {
         runtime = fakePerceptionRuntime
+        runtime.addPendingTrackableProvider(this)
         for ((uuid, pose) in persistedAnchorPoses) {
             if (runtime.config.anchorPersistence == AnchorPersistenceMode.LOCAL) {
                 runtime.perceptionManager.persistedAnchorUUIDs[uuid] = pose
@@ -369,5 +351,19 @@ public class ArCoreTestRule : ExternalResource() {
         FakePerceptionRuntimeFactory.arCoreTestRule = null
         // TODO b/448689133: Remove this when no longer necessary
         androidx.xr.arcore.testing.FakePerceptionRuntimeFactory.createNewFakeRuntime = false
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY)
+    override fun getPendingTrackables(): Set<Trackable> {
+        val configuredPendingTrackables: MutableSet<Trackable> = mutableSetOf()
+        val pending = pendingTrackables.iterator()
+        while (pending.hasNext()) {
+            val testTrackable = pending.next()
+            if (testTrackable.isTrackableConfigured()) {
+                configuredPendingTrackables.add(testTrackable.fakeRuntimeTrackable)
+                pending.remove()
+            }
+        }
+        return configuredPendingTrackables
     }
 }

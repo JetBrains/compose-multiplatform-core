@@ -46,9 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.opengl.EGLExt
@@ -72,10 +70,10 @@ import androidx.xr.arcore.apps.whitebox.mobile.samplerender.renderers.Background
 import androidx.xr.arcore.apps.whitebox.mobile.samplerender.renderers.PlaneRenderer
 import androidx.xr.arcore.hitTest
 import androidx.xr.arcore.perceptionState
-import androidx.xr.arcore.playservices.ExperimentalCameraApi
 import androidx.xr.arcore.playservices.cameraState
 import androidx.xr.arcore.runtime.PerceptionRuntime
 import androidx.xr.runtime.Config
+import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Matrix4
@@ -91,8 +89,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Activity to test the Anchor APIs. */
-class AnchorsPlanesHitTestActivity :
-    ComponentActivity(), DefaultLifecycleObserver, SampleRender.Companion.Renderer {
+class AnchorsPlanesHitTestActivity : ComponentActivity(), SampleRender.Companion.Renderer {
     companion object {
         private const val TAG = "AnchorsPlanesHitTestActivity"
         private const val MAX_HIT_TEST_RESULTS = 10
@@ -135,7 +132,10 @@ class AnchorsPlanesHitTestActivity :
         sessionHelper =
             SessionLifecycleHelper(
                 this,
-                Config(planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL),
+                Config.Builder()
+                    .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                    .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                    .build(),
                 onSessionAvailable = { session ->
                     this.session = session
                     surfaceView = GLSurfaceView(this)
@@ -156,7 +156,7 @@ class AnchorsPlanesHitTestActivity :
     }
 
     override fun onResume() {
-        super<ComponentActivity>.onResume()
+        super.onResume()
         if (::session.isInitialized) {
             val supervisorJob = SupervisorJob()
             val scope = CoroutineScope(supervisorJob + lifecycleScope.coroutineContext)
@@ -173,9 +173,15 @@ class AnchorsPlanesHitTestActivity :
         }
     }
 
-    override fun onPause(owner: LifecycleOwner) {
-        super<ComponentActivity>.onPause()
+    override fun onPause() {
+        super.onPause()
         if (::surfaceView.isInitialized) {
+            surfaceView.queueEvent {
+                image?.let {
+                    EGLExt.eglDestroyImageKHR(EGL14.eglGetCurrentDisplay(), it)
+                    image = null
+                }
+            }
             surfaceView.onPause()
         }
         if (::updatePlanesJob.isInitialized) {
@@ -229,7 +235,7 @@ class AnchorsPlanesHitTestActivity :
         virtualSceneFramebuffer.resize(width, height)
     }
 
-    @OptIn(ExperimentalCameraApi::class)
+    @SuppressWarnings("RestrictedApiAndroidX")
     override fun onDrawFrame(render: SampleRender) {
         try {
             backgroundRenderer.setUseDepthVisualization(render, false)
@@ -249,14 +255,17 @@ class AnchorsPlanesHitTestActivity :
         if (cameraState != null && cameraState.transformCoordinates2D != null) {
             backgroundRenderer.updateDisplayGeometry(cameraState.transformCoordinates2D!!)
         }
-        if (perceptionState?.arDeviceState?.trackingState == TrackingState.TRACKING) {
-            if (image != null) {
-                EGLExt.eglDestroyImageKHR(EGL14.eglGetCurrentDisplay(), image!!)
-            }
+        // TODO(b/519686129): Use perceptionState?.arDeviceState?.trackingState ==
+        // TrackingState.TRACKING
+        // once the tracking state issue is resolved. Using cameraState?.hardwareBuffer as a
+        // workaround
+        // to render background feed.
+        cameraState?.hardwareBuffer?.let { hardwareBuffer ->
+            image?.let { EGLExt.eglDestroyImageKHR(EGL14.eglGetCurrentDisplay(), it) }
             image =
                 EGLExt.eglCreateImageFromHardwareBuffer(
                     EGL14.eglGetCurrentDisplay(),
-                    cameraState?.hardwareBuffer!!,
+                    hardwareBuffer,
                 )
             maybeThrowGLException(
                 "Failed to create image from hardware buffer",
@@ -267,15 +276,17 @@ class AnchorsPlanesHitTestActivity :
                 backgroundRenderer.cameraColorTexture.textureId,
             )
             maybeThrowGLException("Failed to bind texture", "glBindTexture")
-            EGLExt.glEGLImageTargetTexture2DOES(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, image!!)
-            maybeThrowGLException(
-                "Failed to set image target texture",
-                "glEGLImageTargetTexture2DOES",
-            )
-            backgroundRenderer.drawBackground(render)
+            image?.let {
+                EGLExt.glEGLImageTargetTexture2DOES(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, it)
+                maybeThrowGLException(
+                    "Failed to set image target texture",
+                    "glEGLImageTargetTexture2DOES",
+                )
+                backgroundRenderer.drawBackground(render)
+            }
 
             // If not tracking, don't draw 3D objects.
-            if (perceptionState.arDeviceState.trackingState == TrackingState.PAUSED) {
+            if (perceptionState?.arDeviceState?.trackingState != TrackingState.TRACKING) {
                 return
             }
 
@@ -314,8 +325,9 @@ class AnchorsPlanesHitTestActivity :
                 getHits(tap.x, tap.y)
             }
 
-            for (hit in foundHits.value) {
-                addAnchor(hit.hitPose)
+            val firstHit = foundHits.value.firstOrNull()
+            if (firstHit != null) {
+                addAnchor(firstHit.hitPose)
             }
             foundHits.value = emptyList() // So we don't keep duplicating anchors
 
@@ -330,7 +342,6 @@ class AnchorsPlanesHitTestActivity :
     }
 
     @Composable
-    @OptIn(ExperimentalCameraApi::class)
     private fun MainPanel() {
         val state by session.state.collectAsStateWithLifecycle()
         val perceptionState = state.perceptionState
@@ -409,7 +420,7 @@ class AnchorsPlanesHitTestActivity :
         anchors.clear()
     }
 
-    @OptIn(ExperimentalCameraApi::class)
+    @SuppressWarnings("RestrictedApiAndroidX")
     private fun getHits(x: Float, y: Float) {
         if (lifecycle.currentStateFlow.value != Lifecycle.State.RESUMED) {
             return
@@ -418,9 +429,8 @@ class AnchorsPlanesHitTestActivity :
         if (cameraState == null || cameraState.displayOrientedPose == null) {
             return
         }
-        val pose = cameraState.displayOrientedPose!!
-        var projMatrix = FloatArray(16)
-        var viewMatrix = FloatArray(16)
+        val projMatrix: FloatArray
+        val viewMatrix: FloatArray
         projMatrix = cameraState.projectionMatrix!!.data
         viewMatrix = cameraState.viewMatrix!!.data
 

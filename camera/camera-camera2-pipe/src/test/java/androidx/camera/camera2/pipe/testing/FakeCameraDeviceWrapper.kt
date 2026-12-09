@@ -23,7 +23,6 @@ import android.hardware.camera2.params.InputConfiguration
 import android.view.Surface
 import androidx.annotation.RequiresApi
 import androidx.camera.camera2.pipe.AudioRestrictionMode
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.RequestTemplate
 import androidx.camera.camera2.pipe.compat.CameraCaptureSessionWrapper
 import androidx.camera.camera2.pipe.compat.CameraDeviceWrapper
@@ -32,17 +31,38 @@ import androidx.camera.camera2.pipe.compat.ExtensionSessionConfigData
 import androidx.camera.camera2.pipe.compat.InputConfigData
 import androidx.camera.camera2.pipe.compat.OutputConfigurationWrapper
 import androidx.camera.camera2.pipe.compat.SessionConfigData
-import kotlin.reflect.KClass
+import androidx.camera.common.CameraId
+import java.lang.Class
 
 /** Fake implementation of [CameraDeviceWrapper] for tests. */
-internal class FakeCameraDeviceWrapper(val fakeCamera: RobolectricCameras.FakeCamera) :
-    CameraDeviceWrapper {
+internal class FakeCameraDeviceWrapper(
+    val fakeCamera: RobolectricCameras.FakeCamera,
+    /**
+     * Whether [createFakeCaptureSession] automatically invokes
+     * [CameraCaptureSessionWrapper.StateCallback.onConfigured] (and
+     * [CameraCaptureSessionWrapper.StateCallback.onClosed] if closed during configuration).
+     */
+    var autoConfigureCaptureSession: Boolean = false,
+) : CameraDeviceWrapper {
     override val cameraId: CameraId
         get() = fakeCamera.cameraId
 
+    /** Last session state callback passed to [createFakeCaptureSession]. */
     var currentStateCallback: CameraCaptureSessionWrapper.StateCallback? = null
+
+    /** Last extension session state callback passed to [createFakeExtensionSession]. */
     var currentExtensionStateCallback: CameraExtensionSessionWrapper.StateCallback? = null
+
+    /** Most recently created [FakeCaptureSessionWrapper]. */
     var currentSession: FakeCaptureSessionWrapper? = null
+
+    /** Whether [onDeviceClosing] was invoked on this wrapper. */
+    var deviceClosingInvoked = false
+        private set
+
+    /** Whether [onDeviceClosed] was invoked on this wrapper. */
+    var deviceClosedInvoked = false
+        private set
 
     override fun createCaptureRequest(template: RequestTemplate): CaptureRequest.Builder {
         return fakeCamera.cameraDevice.createCaptureRequest(template.value)
@@ -51,7 +71,9 @@ internal class FakeCameraDeviceWrapper(val fakeCamera: RobolectricCameras.FakeCa
     override fun createReprocessCaptureRequest(
         inputResult: TotalCaptureResult
     ): CaptureRequest.Builder {
-        return fakeCamera.cameraDevice.createReprocessCaptureRequest(inputResult)
+        // Robolectric's CameraDeviceImpl.createReprocessCaptureRequest copies hidden native
+        // metadata from TotalCaptureResult, which is null on test doubles.
+        return fakeCamera.cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
     }
 
     override fun createCaptureSession(
@@ -117,11 +139,13 @@ internal class FakeCameraDeviceWrapper(val fakeCamera: RobolectricCameras.FakeCa
     }
 
     override fun onDeviceClosing() {
+        deviceClosingInvoked = true
         currentStateCallback?.onSessionDisconnected()
         currentExtensionStateCallback?.onSessionDisconnected()
     }
 
     override fun onDeviceClosed() {
+        deviceClosedInvoked = true
         currentStateCallback?.onSessionFinalized()
         currentExtensionStateCallback?.onSessionFinalized()
     }
@@ -132,6 +156,12 @@ internal class FakeCameraDeviceWrapper(val fakeCamera: RobolectricCameras.FakeCa
         val nextSession = FakeCaptureSessionWrapper(this)
         currentSession = nextSession
         currentStateCallback = stateCallback
+        if (autoConfigureCaptureSession) {
+            stateCallback?.onConfigured(nextSession)
+            if (nextSession.closed) {
+                stateCallback?.onClosed(nextSession)
+            }
+        }
         return nextSession
     }
 
@@ -145,9 +175,9 @@ internal class FakeCameraDeviceWrapper(val fakeCamera: RobolectricCameras.FakeCa
     }
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? =
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
         when (type) {
-            CameraDevice::class -> fakeCamera.cameraDevice as T
+            CameraDevice::class.java -> fakeCamera.cameraDevice as T
             else -> null
         }
 }

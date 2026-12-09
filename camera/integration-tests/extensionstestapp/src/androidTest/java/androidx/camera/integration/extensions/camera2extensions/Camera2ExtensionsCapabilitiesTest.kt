@@ -33,6 +33,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -73,11 +74,12 @@ class Camera2ExtensionsCapabilitiesTest(private val config: CameraIdExtensionMod
 
         extensionsCharacteristics = cameraManager.getCameraExtensionCharacteristics(cameraId)
         characteristics = cameraManager.getCameraCharacteristics(cameraId)
-        assumeCameraExtensionSupported(extensionMode, extensionsCharacteristics)
+        assumeCameraExtensionSupported(cameraManager, cameraId, extensionMode)
     }
 
     @Test
     fun getAvailableCaptureRequestKeys_supportsZoom_after1_3() {
+        assumeCaptureRequestKeysPopulated()
         val keys = extensionsCharacteristics.getAvailableCaptureRequestKeys(config.extensionMode)
         Truth.assertThat(keys)
             .containsAnyOf(CaptureRequest.CONTROL_ZOOM_RATIO, CaptureRequest.SCALER_CROP_REGION)
@@ -85,6 +87,7 @@ class Camera2ExtensionsCapabilitiesTest(private val config: CameraIdExtensionMod
 
     @Test
     fun getAvailableCaptureRequestKeys_supportsAutoFocus_after1_3() {
+        assumeCaptureRequestKeysPopulated()
         // Assume this is not a fixed lens
         val minFocusDistance =
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
@@ -102,6 +105,7 @@ class Camera2ExtensionsCapabilitiesTest(private val config: CameraIdExtensionMod
 
     @Test
     fun getAvailableCaptureResultKeys_supportsAutoFocus_after1_3() {
+        assumeOemCaptureKeyApisImplemented()
         // Assume this is not a fixed lens
         val minFocusDistance =
             characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
@@ -110,4 +114,31 @@ class Camera2ExtensionsCapabilitiesTest(private val config: CameraIdExtensionMod
         val keys = extensionsCharacteristics.getAvailableCaptureResultKeys(config.extensionMode)
         Truth.assertThat(keys).contains(CaptureResult.CONTROL_AF_STATE)
     }
+
+    private fun assumeCaptureRequestKeysPopulated() {
+        assumeOemCaptureKeyApisImplemented()
+        // Motorola Razr Plus 2024 OEM Night extension implementation omits zoom and CONTROL_AF_*
+        // keys from getAvailableCaptureRequestKeys (b/579703647).
+        assumeFalse(
+            "Razr+ 2024 Night omits zoom/AF request keys (b/579703647)",
+            config.extensionMode == CameraExtensionCharacteristics.EXTENSION_NIGHT &&
+                isMotorolaModel("motorola razr plus 2024"),
+        )
+    }
+
+    /**
+     * Capture request/result key queries are OEM Extensions 1.3 APIs. moto g04s ships OEM
+     * Extensions 1.1.0, so the framework reports only JPEG request keys and no result keys
+     * (b/592403767). Re-evaluate if the device ships OEM Extensions >= 1.3.
+     */
+    private fun assumeOemCaptureKeyApisImplemented() {
+        assumeFalse(
+            "moto g04s OEM Extensions 1.1.0 (< 1.3) lacks capture key APIs (b/592403767)",
+            isMotorolaModel("moto g04s"),
+        )
+    }
+
+    private fun isMotorolaModel(model: String): Boolean =
+        "motorola".equals(Build.BRAND, ignoreCase = true) &&
+            model.equals(Build.MODEL, ignoreCase = true)
 }

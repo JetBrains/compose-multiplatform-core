@@ -44,12 +44,27 @@ public expect interface DataStore<T> {
      * data again.
      *
      * Do not layer a cache on top of this API: it will be be impossible to guarantee consistency.
-     * Instead, use data.first() to access a single snapshot.
+     * Instead, use fetchCurrentData() to access a single snapshot.
      *
      * @return a flow representing the current state of the data
      * @throws IOException when an exception is encountered when reading data
      */
     public val data: Flow<T>
+
+    /**
+     * Provides efficient, cached (when possible) access to the latest durably persisted state. The
+     * function will always either return a value or throw an exception encountered when attempting
+     * to read from disk. If an exception is encountered, calling again will attempt to read the
+     * data again.
+     *
+     * **Important:** This method is intended strictly for one-time reads. **Do not** use this
+     * method if your use case requires observing state changes over time, in such cases always
+     * [data.collect()] instead.
+     *
+     * @return the current state of the data
+     * @throws IOException when an exception is encountered when reading data
+     */
+    public open suspend fun fetchCurrentData(): T
 
     /**
      * Updates the data transactionally in an atomic read-modify-write operation. All operations are
@@ -90,7 +105,7 @@ public expect interface DataStore<T> {
      *   and must be managed manually.
      */
     /** Builder for [DataStore]. */
-    class Builder<T>(storage: Storage<T>, context: CoroutineContext) {
+    public class Builder<T>(storage: Storage<T>, context: CoroutineContext) {
         /**
          * Sets the [CorruptionHandler] for the DataStore.
          *
@@ -100,7 +115,7 @@ public expect interface DataStore<T> {
          * @param handler the corruption handler.
          * @return this [Builder] instance.
          */
-        fun setCorruptionHandler(handler: CorruptionHandler<T>): Builder<T>
+        public fun setCorruptionHandler(handler: CorruptionHandler<T>): Builder<T>
 
         /**
          * Adds [DataMigration]s to the DataStore.
@@ -110,13 +125,13 @@ public expect interface DataStore<T> {
          * @param migrations the list of migrations.
          * @return this [Builder] instance.
          */
-        fun addMigrations(migrations: List<DataMigration<T>>): Builder<T>
+        public fun addMigrations(migrations: List<DataMigration<T>>): Builder<T>
 
         /**
          * Validates the configuration and builds the [Builder] instance.
          *
          * @return a new DataStore instance.
          */
-        fun build(): DataStore<T>
+        public fun build(): DataStore<T>
     }
 }

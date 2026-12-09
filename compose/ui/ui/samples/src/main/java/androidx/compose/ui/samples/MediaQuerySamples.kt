@@ -15,6 +15,7 @@
  */
 
 @file:OptIn(ExperimentalMediaQueryApi::class)
+@file:Suppress("DEPRECATION", "unused")
 
 package androidx.compose.ui.samples
 
@@ -38,9 +39,10 @@ import androidx.compose.foundation.style.MutableStyleState
 import androidx.compose.foundation.style.Style
 import androidx.compose.foundation.style.hovered
 import androidx.compose.foundation.style.pressed
+import androidx.compose.foundation.style.size
 import androidx.compose.foundation.style.styleable
-import androidx.compose.material.Button
-import androidx.compose.material.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -48,9 +50,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalMediaQueryApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.UiMediaScope.FoldOrientation
+import androidx.compose.ui.UiMediaScope.FoldState
 import androidx.compose.ui.UiMediaScope.PointerPrecision
-import androidx.compose.ui.UiMediaScope.Posture
 import androidx.compose.ui.UiMediaScope.ViewingDistance
+import androidx.compose.ui.computedMediaQuery
 import androidx.compose.ui.derivedMediaQuery
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -72,7 +76,8 @@ import java.util.Locale.getDefault
 
 @Sampled
 @Composable
-fun MediaQuerySample() {
+@Suppress("Deprecation")
+fun DerivedMediaQuerySample() {
     Box(Modifier.fillMaxSize().padding(top = 100.dp)) {
         val showDualPane by derivedMediaQuery { windowWidth >= 600.dp }
         val showNavigationRail by derivedMediaQuery {
@@ -105,46 +110,83 @@ fun MediaQuerySample() {
 
 @Sampled
 @Composable
+fun ComputedMediaQuerySample() {
+    Box(Modifier.fillMaxSize().padding(top = 100.dp)) {
+        val showDualPane by computedMediaQuery { windowWidth >= 600.dp }
+        val showNavigationRail by computedMediaQuery {
+            windowWidth >= 500.dp && viewingDistance != ViewingDistance.Near
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                if (showNavigationRail) {
+                    // Show navigation rail
+                    Box(Modifier.width(150.dp).background(Color.Red).fillMaxHeight())
+                }
+
+                // Actual content
+                Box(Modifier.weight(1f).background(Color.Yellow).fillMaxHeight())
+
+                if (showDualPane) {
+                    // Split screen into 2 panes for additional content
+                    Box(Modifier.weight(1f).background(Color.Cyan).fillMaxHeight())
+                }
+            }
+
+            if (!showNavigationRail && !showDualPane) {
+                // Show bottom navigation
+                Box(Modifier.background(Color.Blue).height(80.dp).fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Sampled
+@Composable
 fun FoldableAwareSample() {
     Column(Modifier.fillMaxSize()) {
-        when (mediaQuery { windowPosture }) {
-            Posture.Tabletop -> {
-                // Tabletop mode layout: Two rows separated by hinge
-                Column(Modifier.fillMaxSize()) {
+        mediaQuery {
+            when {
+                windowPosture.isTabletop -> {
+                    // Tabletop mode layout: Two rows separated by horizontal hinge
+                    Column(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier.weight(1f).background(Color.Red).fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Tabletop mode")
+                        }
+                        Box(
+                            Modifier.height(20.dp).background(Color.Black).fillMaxWidth()
+                        ) // Hinge visualization
+                        Box(Modifier.weight(1f).background(Color.Blue).fillMaxWidth())
+                    }
+                }
+                windowPosture.folds.any {
+                    it.state == FoldState.HalfOpened && it.orientation == FoldOrientation.Vertical
+                } -> {
+                    // Book mode layout: Two columns separated by vertical hinge
+                    Row(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier.weight(1f).background(Color.Red).fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Book mode")
+                        }
+                        Box(
+                            Modifier.width(20.dp).background(Color.Black).fillMaxHeight()
+                        ) // Hinge visualization
+                        Box(Modifier.weight(1f).background(Color.Blue).fillMaxHeight())
+                    }
+                }
+                else -> {
+                    // Flat mode
                     Box(
-                        Modifier.weight(1f).background(Color.Red).fillMaxWidth(),
+                        Modifier.background(Color.LightGray).fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Tabletop mode")
+                        Text("Flat mode")
                     }
-                    Box(
-                        Modifier.height(20.dp).background(Color.Black).fillMaxWidth()
-                    ) // Hinge visualization
-                    Box(Modifier.weight(1f).background(Color.Blue).fillMaxWidth())
-                }
-            }
-            Posture.Book -> {
-                // Book mode layout: Two columns separated by hinge
-                Row(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.weight(1f).background(Color.Red).fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Book mode")
-                    }
-                    Box(
-                        Modifier.width(20.dp).background(Color.Black).fillMaxHeight()
-                    ) // Hinge visualization
-                    Box(Modifier.weight(1f).background(Color.Blue).fillMaxHeight())
-                }
-            }
-            else -> {
-                // Flat mode
-                Box(
-                    Modifier.background(Color.LightGray).fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("Flat mode")
                 }
             }
         }

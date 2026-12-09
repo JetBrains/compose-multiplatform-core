@@ -30,9 +30,12 @@ import androidx.annotation.GuardedBy
 import androidx.camera.camera2.pipe.AeMode
 import androidx.camera.camera2.pipe.AfMode
 import androidx.camera.camera2.pipe.AwbMode
+import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraph.Constants3A.DEFAULT_FRAME_LIMIT
 import androidx.camera.camera2.pipe.CameraGraph.Constants3A.DEFAULT_TIME_LIMIT_NS
 import androidx.camera.camera2.pipe.CameraMetadata
+import androidx.camera.camera2.pipe.CameraMetadata.Companion.hasFlashUnit
+import androidx.camera.camera2.pipe.CameraMetadata.Companion.isSupported
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.supportsAutoFocusTrigger
 import androidx.camera.camera2.pipe.ControlMode
 import androidx.camera.camera2.pipe.Converge3ABehavior
@@ -43,6 +46,7 @@ import androidx.camera.camera2.pipe.Result3A
 import androidx.camera.camera2.pipe.Result3A.Status
 import androidx.camera.camera2.pipe.config.CameraGraphScope
 import androidx.camera.camera2.pipe.core.Log.debug
+import androidx.camera.camera2.pipe.core.Log.warn
 import javax.inject.Inject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -57,6 +61,7 @@ constructor(
     private val metadata: CameraMetadata,
     private val graphState3A: GraphState3A,
     private val graphListener3A: Listener3A,
+    private val graphFlags: CameraGraph.Flags = CameraGraph.Flags(),
 ) {
     companion object {
         private val aeConvergedStateList =
@@ -104,18 +109,18 @@ constructor(
             )
 
         val parameterForAfTriggerStart =
-            mapOf<CaptureRequest.Key<*>, Any>(CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_START)
+            mapOf<CaptureRequest.Key<*>, Any?>(CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_START)
 
         val parameterForAfTriggerCancel =
-            mapOf<CaptureRequest.Key<*>, Any>(CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_CANCEL)
+            mapOf<CaptureRequest.Key<*>, Any?>(CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_CANCEL)
 
         private val parametersForAePrecapture =
-            mapOf<CaptureRequest.Key<*>, Any>(
+            mapOf<CaptureRequest.Key<*>, Any?>(
                 CONTROL_AE_PRECAPTURE_TRIGGER to CONTROL_AE_PRECAPTURE_TRIGGER_START
             )
 
         private val parametersForAePrecaptureAndAfTrigger =
-            mapOf<CaptureRequest.Key<*>, Any>(
+            mapOf<CaptureRequest.Key<*>, Any?>(
                 CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_START,
                 CONTROL_AE_PRECAPTURE_TRIGGER to CONTROL_AE_PRECAPTURE_TRIGGER_START,
             )
@@ -153,17 +158,18 @@ constructor(
             mapOf(CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_CANCEL, CONTROL_AE_LOCK to true)
 
         private val unlock3APostCaptureUnlockAeParams =
-            mapOf<CaptureRequest.Key<*>, Any>(CONTROL_AE_LOCK to false)
+            mapOf<CaptureRequest.Key<*>, Any?>(CONTROL_AE_LOCK to false)
 
         private val aePrecaptureCancelParams =
-            mapOf<CaptureRequest.Key<*>, Any>(
+            mapOf<CaptureRequest.Key<*>, Any?>(
                 CONTROL_AE_PRECAPTURE_TRIGGER to CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL
             )
 
         private val aePrecaptureAndAfCancelParams =
-            mapOf<CaptureRequest.Key<*>, Any>(
+            mapOf<CaptureRequest.Key<*>, Any?>(
                 CONTROL_AF_TRIGGER to CONTROL_AF_TRIGGER_CANCEL,
-                CONTROL_AE_PRECAPTURE_TRIGGER to CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL,
+                CONTROL_AE_PRECAPTURE_TRIGGER to
+                    CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL,
             )
 
         private val unlock3APostCaptureAfUnlockedCondition =
@@ -196,12 +202,23 @@ constructor(
         afRegions: List<MeteringRectangle>? = null,
         awbRegions: List<MeteringRectangle>? = null,
         retainLocks: Boolean = false,
+        frameLimit: Int = DEFAULT_FRAME_LIMIT,
+        timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
     ): Deferred<Result3A> {
-        // TODO(b/496247476): Handle cases when retainLocks is true but the lock will not be
-        // retained.
+        if (
+            !areModesSupported(
+                aeMode = aeMode,
+                afMode = afMode,
+                awbMode = awbMode,
+                flashMode = flashMode,
+                controlMode = controlMode,
+            )
+        ) {
+            return deferredResult3ASubmitFailed
+        }
 
         // If the GraphProcessor does not have a repeating request we should update the current
-        // parameters, but should not invalidate or trigger set a new listener.
+        // parameters, but should not invalidate or set a new listener.
         if (graphProcessor.repeatingRequest == null) {
             graphState3A.update(
                 aeMode,
@@ -219,7 +236,16 @@ constructor(
 
         // Add the listener to a global pool of 3A listeners to monitor the state change to the
         // desired one.
-        val listener = createListenerFor3AParams(aeMode, afMode, awbMode, controlMode, flashMode)
+        val listener =
+            createListenerFor3AParams(
+                aeMode = aeMode,
+                afMode = afMode,
+                awbMode = awbMode,
+                controlMode = controlMode,
+                flashMode = flashMode,
+                frameLimit = frameLimit,
+                timeLimitNs = timeLimitNs,
+            )
         graphListener3A.addListener(listener)
 
         // If retainLocks is true and previous 3A lock is also true, we will update the locks for
@@ -228,7 +254,7 @@ constructor(
         val aeLock: Boolean? = if (retainLocks && currentState3A.aeLock == true) true else null
         val awbLock: Boolean? = if (retainLocks && currentState3A.awbLock == true) true else null
 
-        // Update the 3A state of the graph. This will make sure then when GraphProcessor builds
+        // Update the 3A state of the graph. This will make sure that when GraphProcessor builds
         // the next request it will apply the 3A parameters corresponding to the updated 3A state
         // to the request.
         graphState3A.update(
@@ -251,10 +277,28 @@ constructor(
         // Locks for AF will only be retained if AF is previously locked and AfMode is continuous
         // and the new AfMode is different from the previous
         // To retain the locks, we will send af trigger
-        val needAfTrigger =
-            retainLocks && currentState3A.afLock == true && isAfContinuousAndDifferent
+        val afLockedAndContinuous = currentState3A.afLock == true && isAfContinuousAndDifferent
+        val needAfTrigger = retainLocks && afLockedAndContinuous
         if (needAfTrigger) {
             parameters = parameters + parameterForAfTriggerStart
+        }
+
+        if (retainLocks) {
+            if (aeLock != true) {
+                debug {
+                    "Controller3A#update3A: AE lock will not be retained because previous AE is not locked"
+                }
+            }
+            if (awbLock != true) {
+                debug {
+                    "Controller3A#update3A: AWB lock will not be retained because previous AWB is not locked"
+                }
+            }
+            if (!afLockedAndContinuous) {
+                debug {
+                    "Controller3A#update3A: AF lock will not be retained because previous AF is not locked or AfMode is not continuous and different"
+                }
+            }
         }
 
         // Try submitting a new repeating request with the 3A parameters corresponding to the new
@@ -277,16 +321,31 @@ constructor(
         aeRegions: List<MeteringRectangle>? = null,
         afRegions: List<MeteringRectangle>? = null,
         awbRegions: List<MeteringRectangle>? = null,
+        frameLimit: Int = DEFAULT_FRAME_LIMIT,
+        timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
     ): Deferred<Result3A> {
+        if (!areModesSupported(aeMode = aeMode, afMode = afMode, awbMode = awbMode)) {
+            return deferredResult3ASubmitFailed
+        }
+
         // If the GraphProcessor does not have a repeating request, we should fail immediately.
         if (graphProcessor.repeatingRequest == null) {
+            warn {
+                "submit3A - cannot submit 3A request on ${metadata.camera} without a repeating request."
+            }
             return deferredResult3ASubmitFailed
         }
 
         // Add the listener to a global pool of 3A listeners to monitor the state change to the
         // desired one.
         val listener =
-            createListenerFor3AParams(aeMode = aeMode, afMode = afMode, awbMode = awbMode)
+            createListenerFor3AParams(
+                aeMode = aeMode,
+                afMode = afMode,
+                awbMode = awbMode,
+                frameLimit = frameLimit,
+                timeLimitNs = timeLimitNs,
+            )
         graphListener3A.addListener(listener)
 
         val extra3AParams = mutableMapOf<CaptureRequest.Key<*>, Any?>()
@@ -384,19 +443,25 @@ constructor(
 
     /**
      * Given the desired metering regions and lock behaviors for ae, af and awb, this method updates
-     * the metering regions and then, (a) unlocks ae, af, awb and wait for them to converge, and
+     * the metering regions and then, (a) unlocks ae, af, awb and waits for them to converge, and
      * then (b) locks them.
      *
      * (a) In this step, as needed, we first send a single request with 'af trigger = cancel' to
-     * unlock af, and then a repeating request to unlock ae and awb. We suspend till we receive a
-     * response from the camera that each of the ae, af awb are converged. (b) In this step, as
-     * needed, we submit a repeating request to lock ae and awb, and then a single request to lock
-     * af by setting 'af trigger = start'. Once these requests are submitted we don't wait further
-     * and immediately return a Deferred<Result3A> which gets completed when the capture result with
-     * correct lock states for ae, af and awb is received.
+     * unlock af, and then a repeating request to unlock ae and awb. We suspend until we receive a
+     * response from the camera that each of ae, af, and awb has converged, or until [frameLimit] or
+     * [convergedTimeLimitNs] is reached. If convergence hits [frameLimit] or [convergedTimeLimitNs]
+     * ([Status.FRAME_LIMIT_REACHED] or [Status.TIME_LIMIT_REACHED]), we return early with that
+     * status without locking by default, or proceed to step (b) to lock 3A on a best-effort basis
+     * when [lockOnConvergeTimeout] is `true`. If step (a) encounters a non-timeout error (such as
+     * [Status.SUBMIT_CANCELLED] or [Status.SUBMIT_FAILED]), we always return early with that status
+     * without proceeding to step (b).
      *
-     * If we received an error when submitting any of the above requests or if waiting for the
-     * desired 3A state times out then we return early with the appropriate status code.
+     * (b) In this step, as needed, we submit a repeating request to lock ae and awb, and then a
+     * single request to lock af by setting 'af trigger = start'. Once these requests are submitted
+     * we don't wait further and immediately return a Deferred<Result3A> which gets completed when
+     * the capture result with correct lock states for ae, af and awb is received (with [Status.OK],
+     * even if step (a) reached its frame or time limit when [lockOnConvergeTimeout] is `true`), or
+     * when step (b) hits [frameLimit] or [lockedTimeLimitNs] or fails/is cancelled.
      *
      * If the operation is not supported by the camera device then this method returns early with
      * Result3A made of 'OK' status and 'null' metadata.
@@ -408,6 +473,9 @@ constructor(
      * lockedTimeLimitNs) to complete.
      */
     suspend fun lock3A(
+        aeMode: AeMode? = null,
+        afMode: AfMode? = null,
+        awbMode: AwbMode? = null,
         aeRegions: List<MeteringRectangle>? = null,
         afRegions: List<MeteringRectangle>? = null,
         awbRegions: List<MeteringRectangle>? = null,
@@ -420,7 +488,19 @@ constructor(
         frameLimit: Int = DEFAULT_FRAME_LIMIT,
         convergedTimeLimitNs: Long? = DEFAULT_TIME_LIMIT_NS,
         lockedTimeLimitNs: Long? = DEFAULT_TIME_LIMIT_NS,
+        lockOnConvergeTimeout: Boolean = false,
     ): Deferred<Result3A> {
+        if (
+            !areModesSupported(
+                aeMode = aeMode,
+                afMode = afMode,
+                awbMode = awbMode,
+                afTriggerStartAeMode = afTriggerStartAeMode,
+            )
+        ) {
+            return deferredResult3ASubmitFailed
+        }
+
         var afLockBehaviorSanitized = afLockBehavior
         if (!metadata.supportsAutoFocusTrigger) {
             afLockBehaviorSanitized = null
@@ -429,11 +509,31 @@ constructor(
             return deferredResult3AOk
         }
 
+        // Fetch the current 3A state snapshot before updating it, so that we can compare the
+        // previous
+        // modes with the new ones.
+        val currentState3A = state3ASnapshot()
+
         // Update the 3A state of camera graph with the given metering regions. If metering regions
         // are given as null, then they are ignored and the current metering regions continue to be
         // applied in subsequent requests to the camera device.
-        graphState3A.update(aeRegions = aeRegions, afRegions = afRegions, awbRegions = awbRegions)
-        graphProcessor.update3AParameters(graphState3A.toCaptureRequestParametersMap())
+        graphState3A.update(
+            aeMode = aeMode,
+            afMode = afMode,
+            awbMode = awbMode,
+            aeRegions = aeRegions,
+            afRegions = afRegions,
+            awbRegions = awbRegions,
+        )
+        var parameters = graphState3A.toCaptureRequestParametersMap()
+        if (
+            afLockBehavior == Lock3ABehavior.IMMEDIATE &&
+                afMode != currentState3A.afMode &&
+                afMode != null
+        ) {
+            parameters = parameters + parameterForAfTriggerStart
+        }
+        graphProcessor.update3AParameters(parameters)
 
         // If the GraphProcessor does not have a repeating request we should update the current
         // parameters, but should not invalidate or trigger set a new listener.
@@ -486,15 +586,46 @@ constructor(
                     (if (waitForAwbToConverge) " awb" else "") +
                     " to converge before locking them. Custom converge condition isSet=${convergedCondition != null}."
             }
-            val result = listener.result.await()
-            debug {
-                "lock3A - converged at frame number=${result.frameMetadata?.frameNumber?.value}, " +
-                    "status=${result.status}"
-            }
-            // Return immediately if we encounter an error when unlocking and waiting for
-            // convergence.
-            if (result.status != Status.OK) {
-                return listener.result
+            val result =
+                try {
+                    listener.result.await()
+                } finally {
+                    graphListener3A.removeListener(listener)
+                }
+            // Return immediately if we encounter a non-timeout error (e.g. SUBMIT_CANCELLED or
+            // SUBMIT_FAILED) when unlocking and waiting for convergence, or if convergence hits the
+            // frame or time limit and lockOnConvergeTimeout is false. When lockOnConvergeTimeout is
+            // true, proceed to lock 3A on a best-effort basis on convergence timeout.
+            when (result.status) {
+                Status.OK -> {
+                    debug {
+                        "lock3A - converged at frame number=" +
+                            "${result.frameMetadata?.frameNumber?.value}, status=${result.status}"
+                    }
+                }
+                Status.FRAME_LIMIT_REACHED,
+                Status.TIME_LIMIT_REACHED -> {
+                    if (!lockOnConvergeTimeout) {
+                        debug {
+                            "lock3A - convergence reached limit at frame number=" +
+                                "${result.frameMetadata?.frameNumber?.value}, " +
+                                "status=${result.status}, returning early without locking."
+                        }
+                        return listener.result
+                    }
+                    debug {
+                        "lock3A - convergence reached limit at frame number=" +
+                            "${result.frameMetadata?.frameNumber?.value}, " +
+                            "status=${result.status}, proceeding to lock 3A."
+                    }
+                }
+                else -> {
+                    debug {
+                        "lock3A - convergence failed at frame number=" +
+                            "${result.frameMetadata?.frameNumber?.value}, status=${result.status}"
+                    }
+                    return listener.result
+                }
             }
         }
 
@@ -660,7 +791,7 @@ constructor(
      *   either frame limit or time limit was reached.
      */
     private fun lock3AForCapture(
-        triggerCondition: Map<CaptureRequest.Key<*>, Any>? = null,
+        triggerCondition: Map<CaptureRequest.Key<*>, Any?>? = null,
         lockedCondition: ((FrameMetadata) -> Boolean)? = null,
         frameLimit: Int = DEFAULT_FRAME_LIMIT,
         timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
@@ -705,15 +836,6 @@ constructor(
         if (graphProcessor.repeatingRequest == null) {
             return deferredResult3ASubmitFailed
         }
-        return unlock3APostCaptureAndroidMAndAbove(cancelAf)
-    }
-
-    /**
-     * For API level 23 or newer versions, the sending a request with CONTROL_AE_PRECAPTURE_TRIGGER
-     * = CANCEL can be used to unlock the camera device's internally locked AE. REF :
-     * https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#CONTROL_AE_PRECAPTURE_TRIGGER
-     */
-    private fun unlock3APostCaptureAndroidMAndAbove(cancelAf: Boolean = true): Deferred<Result3A> {
         debug { "unlock3APostCapture - sending a request to reset af and ae precapture metering." }
         val cancelParams = if (cancelAf) aePrecaptureAndAfCancelParams else aePrecaptureCancelParams
         if (!graphProcessor.trigger(cancelParams)) {
@@ -741,8 +863,16 @@ constructor(
      * To use [FlashMode.TORCH], either [AeMode.ON] or [AeMode.OFF] needs to be used, otherwise, the
      * flash mode is a no-op. If the current AE mode is neither of them, this function changes the
      * AE mode to [AeMode.ON] in order to enable the torch.
+     *
+     * If the camera device does not have a flash unit ([CameraMetadata.hasFlashUnit] is `false`),
+     * the torch cannot be enabled. In that case this function returns immediately with
+     * [Status.SUBMIT_FAILED] and leaves the current 3A state untouched.
      */
     fun setTorchOn(): Deferred<Result3A> {
+        if (!metadata.hasFlashUnit) {
+            warn { "setTorchOn - ${metadata.camera} does not have a flash unit, ignoring." }
+            return deferredResult3ASubmitFailed
+        }
         val currAeMode = graphState3A.current.aeMode
         val desiredAeMode =
             if (currAeMode == AeMode.ON || currAeMode == AeMode.OFF) null else AeMode.ON
@@ -763,6 +893,9 @@ constructor(
         frameLimit: Int?,
         timeLimitNs: Long?,
     ): Deferred<Result3A> {
+        if (graphProcessor.repeatingRequest == null) {
+            return deferredResult3ASubmitFailed
+        }
         val finalAeLockValue = if (aeLockBehavior == null) null else true
         val finalAwbLockValue = if (awbLockBehavior == null) null else true
         val locked3AExitConditions =
@@ -790,6 +923,8 @@ constructor(
             return resultForLocked!!
         }
 
+        // TODO: If Af is already locked, we don't need to lock Af again. Update this part once we
+        // make sure of the side effects of removing this aeMode.
         var lastAeMode: AeMode? = null
         afTriggerStartAeMode?.let {
             lastAeMode = graphState3A.current.aeMode
@@ -937,6 +1072,8 @@ constructor(
         awbMode: AwbMode? = null,
         controlMode: ControlMode? = null,
         flashMode: FlashMode? = null,
+        frameLimit: Int = DEFAULT_FRAME_LIMIT,
+        timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
     ): Result3AStateListenerImpl {
         val resultModesMap = mutableMapOf<CaptureResult.Key<*>, List<Any>>()
         aeMode?.let { resultModesMap.put(CaptureResult.CONTROL_AE_MODE, listOf(it.value)) }
@@ -944,7 +1081,11 @@ constructor(
         awbMode?.let { resultModesMap.put(CaptureResult.CONTROL_AWB_MODE, listOf(it.value)) }
         controlMode?.let { resultModesMap.put(CaptureResult.CONTROL_MODE, listOf(it.value)) }
         flashMode?.let { resultModesMap.put(CaptureResult.FLASH_MODE, listOf(it.value)) }
-        return Result3AStateListenerImpl(resultModesMap.toMap())
+        return Result3AStateListenerImpl(
+            resultModesMap.toMap(),
+            frameLimit = frameLimit,
+            timeLimitNs = timeLimitNs,
+        )
     }
 
     private fun createConvergeListener(
@@ -979,21 +1120,71 @@ constructor(
         graphProcessor.update3AParameters(graphState3A.toCaptureRequestParametersMap())
 
         if (initialState3A.wasAfLocked(currentState3A)) {
-            unlock3A(af = true)
+            if (graphProcessor.repeatingRequest != null) {
+                unlock3A(af = true)
+            } else {
+                warn {
+                    "reset3A - skipping AF unlock trigger because there is no active repeating request."
+                }
+            }
+        } else if (initialState3A.wasAfUnlocked(currentState3A)) {
+            // For autofocus, we need to choose one of the behaviors like starting a new scan, or
+            // waiting for a previous scan, or sending the trigger for locking it right away. We are
+            // preferring to send the trigger right away, assuming that the autofocus was canceled
+            // previously so new scan may have likely followed. This can also save some latency
+            // given we are resetting the 3a state here, likely on a session close, and high latency
+            // operations may interfere with camera usage.
+            if (graphProcessor.repeatingRequest != null && metadata.supportsAutoFocusTrigger) {
+                // It's a simple step to lock AF right away. We can use the lock3A or lock3ANow
+                // methods, but we prefer to just inline the code to send the trigger to lock AF, to
+                // reduce any possible overhead.
+                graphProcessor.trigger(parameterForAfTriggerStart)
+            } else if (graphProcessor.repeatingRequest == null) {
+                warn {
+                    "reset3A - skipping AF lock trigger because there is no active repeating request."
+                }
+            }
         }
+    }
 
-        // For autofocus, we need to choose one of the behaviors like starting a new scan, or
-        // waiting for a previous scan, or sending the trigger for locking it right away. We are
-        // preferring to send the trigger right away, assuming that the autofocus was canceled
-        // previously so new scan may have likely followed. This can also save some latency given
-        // we are resetting the 3a state here, likely on a session close, and high latency
-        // operations may interfere with camera usage.
-        if (initialState3A.wasAfUnlocked(currentState3A)) {
-            // It's a simple step to lock AF right away. We can use the lock3A or lock3ANow methods,
-            // but we prefer to just inline the code to send the trigger to lock AF, to reduce any
-            // possible overhead.
-            graphProcessor.trigger(parameterForAfTriggerStart)
+    private fun areModesSupported(
+        aeMode: AeMode? = null,
+        afMode: AfMode? = null,
+        awbMode: AwbMode? = null,
+        flashMode: FlashMode? = null,
+        controlMode: ControlMode? = null,
+        afTriggerStartAeMode: AeMode? = null,
+    ): Boolean {
+        var result = true
+        if (aeMode != null && !metadata.isSupported(aeMode)) {
+            warn { "Unsupported aeMode: $aeMode on ${metadata.camera}" }
+            result = false
         }
+        if (afMode != null && !metadata.isSupported(afMode)) {
+            warn { "Unsupported afMode: $afMode on ${metadata.camera}" }
+            result = false
+        }
+        if (awbMode != null && !metadata.isSupported(awbMode)) {
+            warn { "Unsupported awbMode: $awbMode on ${metadata.camera}" }
+            result = false
+        }
+        if (
+            flashMode != null &&
+                !metadata.isSupported(flashMode) &&
+                flashMode !in graphFlags.additionalSupportedFlashModes
+        ) {
+            warn { "Unsupported flashMode: $flashMode on ${metadata.camera}" }
+            result = false
+        }
+        if (controlMode != null && !metadata.isSupported(controlMode)) {
+            warn { "Unsupported controlMode: $controlMode on ${metadata.camera}" }
+            result = false
+        }
+        if (afTriggerStartAeMode != null && !metadata.isSupported(afTriggerStartAeMode)) {
+            warn { "Unsupported afTriggerStartAeMode: $afTriggerStartAeMode on ${metadata.camera}" }
+            result = false
+        }
+        return result
     }
 }
 

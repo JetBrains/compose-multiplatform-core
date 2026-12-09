@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material3.tokens.ExtendedFabPrimaryTokens
+import androidx.compose.material3.tokens.ExtendedFabSmallTokens
 import androidx.compose.material3.tokens.FabBaselineTokens
 import androidx.compose.material3.tokens.FabLargeTokens
 import androidx.compose.material3.tokens.FabSmallTokens
@@ -83,7 +83,6 @@ import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.abs
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,7 +91,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class FloatingActionButtonTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun fabDefaultSemantics() {
@@ -210,7 +209,7 @@ class FloatingActionButtonTest {
 
         rule
             .onNodeWithTag("FAB")
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.ContainerHeight)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.ContainerHeight)
             .assertWidthIsAtLeast(FabBaselineTokens.ContainerHeight)
     }
 
@@ -226,7 +225,7 @@ class FloatingActionButtonTest {
 
         rule
             .onNodeWithTag("FAB")
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.ContainerHeight)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.ContainerHeight)
             .assertWidthIsEqualTo(80.dp)
     }
 
@@ -253,7 +252,7 @@ class FloatingActionButtonTest {
                     },
                 )
             }
-            expectedTextStyle = ExtendedFabPrimaryTokens.LabelTextFont.value
+            expectedTextStyle = ExtendedFabSmallTokens.LabelText.value
         }
         rule.runOnIdle {
             assertThat(fontFamily).isEqualTo(expectedTextStyle!!.fontFamily)
@@ -286,7 +285,7 @@ class FloatingActionButtonTest {
                     },
                 )
             }
-            expectedTextStyle = ExtendedFabPrimaryTokens.LabelTextFont.value
+            expectedTextStyle = ExtendedFabSmallTokens.LabelText.value
         }
         rule.runOnIdle {
             assertThat(fontFamily).isEqualTo(expectedTextStyle!!.fontFamily)
@@ -443,12 +442,12 @@ class FloatingActionButtonTest {
 
         rule
             .onNodeWithTag("icon", useUnmergedTree = true)
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.IconSize)
-            .assertWidthIsEqualTo(ExtendedFabPrimaryTokens.IconSize)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.IconSize)
+            .assertWidthIsEqualTo(ExtendedFabSmallTokens.IconSize)
 
         rule
             .onNodeWithTag("FAB")
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.ContainerHeight)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.ContainerHeight)
             .assertWidthIsAtLeast(80.dp)
 
         rule.onNodeWithTag("text", useUnmergedTree = true).assertIsDisplayed()
@@ -471,8 +470,8 @@ class FloatingActionButtonTest {
 
         rule
             .onNodeWithTag("icon", useUnmergedTree = true)
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.IconSize)
-            .assertWidthIsEqualTo(ExtendedFabPrimaryTokens.IconSize)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.IconSize)
+            .assertWidthIsEqualTo(ExtendedFabSmallTokens.IconSize)
 
         rule.onNodeWithTag("text", useUnmergedTree = true).assertDoesNotExist()
         rule.onNodeWithTag("icon", useUnmergedTree = true).assertIsDisplayed()
@@ -495,7 +494,7 @@ class FloatingActionButtonTest {
 
         rule
             .onNodeWithTag("FAB")
-            .assertHeightIsEqualTo(ExtendedFabPrimaryTokens.ContainerHeight)
+            .assertHeightIsEqualTo(ExtendedFabSmallTokens.ContainerHeight)
             .assertWidthIsAtLeast(80.dp)
 
         rule.runOnIdle { expanded = false }
@@ -508,7 +507,6 @@ class FloatingActionButtonTest {
             .assertWidthIsEqualTo(FabBaselineTokens.ContainerWidth)
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun expandedLargeExtendedFabTextAndIconHaveSizeFromSpecAndVisible() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -540,7 +538,6 @@ class FloatingActionButtonTest {
         rule.onNodeWithTag("icon", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun collapsedLargeExtendedFabTextAndIconHaveSizeFromSpecAndTextNotVisible() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -572,7 +569,6 @@ class FloatingActionButtonTest {
         rule.onNodeWithTag("icon", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun largeExtendedFabAnimates() {
         rule.mainClock.autoAdvance = false
@@ -724,7 +720,6 @@ class FloatingActionButtonTest {
         }
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_hideBottomEnd_scalesAndFadesCorrectly() {
@@ -784,7 +779,6 @@ class FloatingActionButtonTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_hideCenter_scalesAndFadesCorrectly() {
@@ -844,7 +838,6 @@ class FloatingActionButtonTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_hideTopStart_scalesAndFadesCorrectly() {
@@ -904,7 +897,6 @@ class FloatingActionButtonTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_show_noScaleOrFadeAfterAnimation() {
@@ -959,7 +951,6 @@ class FloatingActionButtonTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_show_noScaleOrFadeBeforeAnimation() {
@@ -1003,7 +994,6 @@ class FloatingActionButtonTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_show_consumesClick() {
@@ -1046,7 +1036,6 @@ class FloatingActionButtonTest {
         assertThat(fabBoxClicked).isTrue()
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_hide_doesNotConsumesClick() {
@@ -1089,7 +1078,6 @@ class FloatingActionButtonTest {
         assertThat(fabBoxClicked).isFalse()
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun animateFloatingActionButton_hide_doesNotCrashWithDensityRounding() {

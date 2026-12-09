@@ -22,17 +22,28 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.camera.core.CameraFilter
+import androidx.camera.core.CameraIdentifier
+import androidx.camera.core.CameraInfo
+import androidx.camera.core.CameraPresenceListener
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraSelector.LENS_FACING_BACK
 import androidx.camera.core.CameraXConfig
+import androidx.camera.core.ConcurrentCamera.SingleCameraConfig
 import androidx.camera.core.InitializationException
 import androidx.camera.core.Preview
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.impl.AdapterCameraInfo
+import androidx.camera.core.impl.CameraConfig
 import androidx.camera.core.impl.CameraDeviceSurfaceManager
 import androidx.camera.core.impl.CameraFactory
 import androidx.camera.core.impl.CameraFactory.Provider
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.ExtendedCameraConfigProviderStore
+import androidx.camera.core.impl.ForwardingCameraInfo
+import androidx.camera.core.impl.Identifier
+import androidx.camera.core.impl.MutableOptionsBundle
 import androidx.camera.core.impl.UseCaseConfigFactory
 import androidx.camera.testing.fakes.FakeAppConfig
 import androidx.camera.testing.fakes.FakeCamera
@@ -149,8 +160,8 @@ class ProcessCameraProviderTest {
         val appConfigBuilder =
             CameraXConfig.Builder()
                 .setCameraFactoryProvider(cameraFactoryProvider)
-                .setDeviceSurfaceManagerProvider { _, _, _ -> FakeCameraDeviceSurfaceManager() }
-                .setUseCaseConfigFactoryProvider { FakeUseCaseConfigFactory() }
+                .setDeviceSurfaceManagerProvider { _, _, _, _ -> FakeCameraDeviceSurfaceManager() }
+                .setUseCaseConfigFactoryProvider { _, _ -> FakeUseCaseConfigFactory() }
 
         ProcessCameraProvider.configureInstance(appConfigBuilder.build())
 
@@ -191,6 +202,131 @@ class ProcessCameraProviderTest {
     }
 
     @Test
+    fun cameraPresenceListenerAndAvailableCameraInfos_afterShutdown_doNotThrowNpe() = runBlocking {
+        ProcessCameraProvider.configureInstance(
+            FakeAppConfig.create(CameraSelector.DEFAULT_BACK_CAMERA)
+        )
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val listener =
+            object : CameraPresenceListener {
+                override fun onCamerasAdded(cameraIdentifiers: Set<CameraIdentifier>) {}
+
+                override fun onCamerasRemoved(cameraIdentifiers: Set<CameraIdentifier>) {}
+            }
+
+        provider.shutdownAsync().await()
+
+        provider.addCameraPresenceListener(handlerExecutor, listener)
+        provider.removeCameraPresenceListener(listener)
+        assertThat(provider.availableCameraInfos).isEmpty()
+    }
+
+    @Test
+    fun bindAndGetCameraInfo_afterShutdown_throwIllegalStateException(): Unit = runBlocking {
+        ProcessCameraProvider.configureInstance(
+            FakeAppConfig.create(CameraSelector.DEFAULT_BACK_CAMERA)
+        )
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val preview = Preview.Builder().build()
+        val useCaseGroup = UseCaseGroup.Builder().addUseCase(preview).build()
+        val sessionConfig = SessionConfig(useCases = listOf(preview))
+        val singleCameraConfig0 =
+            SingleCameraConfig(CameraSelector.DEFAULT_BACK_CAMERA, useCaseGroup, lifecycleOwner0)
+        val singleCameraConfig1 =
+            SingleCameraConfig(CameraSelector.DEFAULT_FRONT_CAMERA, useCaseGroup, lifecycleOwner0)
+
+        provider.shutdownAsync().await()
+
+        assertThrows<IllegalStateException> {
+            provider.bindToLifecycle(lifecycleOwner0, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+        }
+        assertThrows<IllegalStateException> {
+            provider.bindToLifecycle(
+                lifecycleOwner0,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                useCaseGroup,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            provider.bindToLifecycle(
+                lifecycleOwner0,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                sessionConfig,
+            )
+        }
+        assertThrows<IllegalStateException> {
+            provider.bindToLifecycle(listOf(singleCameraConfig0, singleCameraConfig1))
+        }
+        assertThrows<IllegalStateException> {
+            provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA)
+        }
+        assertThrows<IllegalStateException> {
+            provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA, sessionConfig)
+        }
+    }
+
+    @Test
+    fun queryAndUnbindMethods_afterShutdown_doNotThrowNpe(): Unit = runBlocking {
+        ProcessCameraProvider.configureInstance(
+            FakeAppConfig.create(CameraSelector.DEFAULT_BACK_CAMERA)
+        )
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val preview = Preview.Builder().build()
+        val sessionConfig = SessionConfig(useCases = listOf(preview))
+
+        provider.shutdownAsync().await()
+
+        assertThat(provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)).isFalse()
+        assertThat(provider.availableConcurrentCameraInfos).isEmpty()
+        assertThat(provider.isBound(preview)).isFalse()
+        assertThat(provider.isBound(sessionConfig)).isFalse()
+        provider.unbind(preview)
+        provider.unbind(sessionConfig)
+        provider.unbindAll()
+    }
+
+    @Test
+    fun shutdownAsync_calledAgainWhileInFlight_preservesShutdownFuture(): Unit = runBlocking {
+        val pendingTasks = ArrayDeque<Runnable>()
+        var deferExecution = false
+        val controllableExecutor =
+            java.util.concurrent.Executor { command ->
+                if (deferExecution) {
+                    pendingTasks.addLast(command)
+                } else {
+                    command.run()
+                }
+            }
+        val config =
+            CameraXConfig.Builder.fromConfig(
+                    createCameraXConfig(
+                        cameraFactory =
+                            createFakeCameraFactory(frontCamera = true, backCamera = true)
+                    )
+                )
+                .setCameraExecutor(controllableExecutor)
+                .setSchedulerHandler(handler)
+                .build()
+        ProcessCameraProvider.configureInstance(config)
+        provider = ProcessCameraProvider.getInstance(context).await()
+
+        deferExecution = true
+        val firstShutdownFuture = provider.shutdownAsync()
+        assertThat(firstShutdownFuture.isDone).isFalse()
+
+        val secondShutdownFuture = provider.shutdownAsync()
+        assertThat(secondShutdownFuture).isSameInstanceAs(firstShutdownFuture)
+        assertThat(secondShutdownFuture.isDone).isFalse()
+
+        deferExecution = false
+        while (pendingTasks.isNotEmpty()) {
+            pendingTasks.removeFirst().run()
+        }
+        firstShutdownFuture.await()
+        assertThat(secondShutdownFuture.isDone).isTrue()
+    }
+
+    @Test
     fun getCameraInfo_returnsCorrectCameraInfo() = runTest {
         // Arrange
         ProcessCameraProvider.configureInstance(
@@ -206,6 +342,25 @@ class ProcessCameraProviderTest {
 
         val frontCameraInfo = provider.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA)
         assertThat(frontCameraInfo.lensFacing).isEqualTo(CameraSelector.LENS_FACING_FRONT)
+    }
+
+    @Test
+    fun defaultAnyCamera_selectsFirstAvailableCameraInfo() = runTest {
+        // Arrange: device only has a front camera
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_CAMERA, false)
+        ProcessCameraProvider.configureInstance(
+            createCameraXConfig(
+                cameraFactory = createFakeCameraFactory(frontCamera = true, backCamera = false)
+            )
+        )
+        provider = ProcessCameraProvider.getInstance(context).await()
+
+        // Act & Assert
+        assertThat(provider.hasCamera(CameraSelector.DEFAULT_ANY_CAMERA)).isTrue()
+        val anyCameraInfo = provider.getCameraInfo(CameraSelector.DEFAULT_ANY_CAMERA)
+        assertThat(anyCameraInfo.cameraIdentifier)
+            .isEqualTo(provider.availableCameraInfos.first().cameraIdentifier)
+        assertThat(anyCameraInfo.lensFacing).isEqualTo(CameraSelector.LENS_FACING_FRONT)
     }
 
     @Test
@@ -263,6 +418,449 @@ class ProcessCameraProviderTest {
         }
     }
 
+    @Test
+    fun getSupportedLensCategories_returnsCorrectCategories() = runTest {
+        provider = setupMultiCameraProvider()
+
+        val backCategories = provider.getSupportedLensCategories(CameraSelector.LENS_FACING_BACK)
+        assertThat(backCategories)
+            .containsExactly(
+                CameraSelector.LENS_CATEGORY_DEFAULT,
+                CameraSelector.LENS_CATEGORY_ULTRA_WIDE,
+                CameraSelector.LENS_CATEGORY_TELEPHOTO,
+                CameraSelector.LENS_CATEGORY_WIDEST_FOV,
+                CameraSelector.LENS_CATEGORY_NARROWEST_FOV,
+            )
+
+        val frontCategories = provider.getSupportedLensCategories(CameraSelector.LENS_FACING_FRONT)
+        assertThat(frontCategories)
+            .containsExactly(
+                CameraSelector.LENS_CATEGORY_DEFAULT,
+                CameraSelector.LENS_CATEGORY_WIDEST_FOV,
+                CameraSelector.LENS_CATEGORY_NARROWEST_FOV,
+            )
+
+        // Verify the returned list is unmodifiable
+        assertThrows<UnsupportedOperationException> { (backCategories as MutableList<Int>).add(99) }
+    }
+
+    @Test
+    fun getCameraInfo_withLensCategories_resolvesCorrectPhysicalCamera() = runTest {
+        provider = setupMultiCameraProvider()
+
+        // Act & Assert - Ultra-Wide
+        val ultraWideSelector = createSelector(category = CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+        val ultraWideInfo = provider.getCameraInfo(ultraWideSelector)
+        assertThat((ultraWideInfo as AdapterCameraInfo).physicalCameraId).isEqualTo("1")
+        assertThat(ultraWideInfo.intrinsicZoomRatio).isEqualTo(0.5f)
+
+        // Act & Assert - Telephoto
+        val teleSelector = createSelector(category = CameraSelector.LENS_CATEGORY_TELEPHOTO)
+        val teleInfo = provider.getCameraInfo(teleSelector)
+        assertThat((teleInfo as AdapterCameraInfo).physicalCameraId).isEqualTo("2")
+        assertThat(teleInfo.intrinsicZoomRatio).isEqualTo(3.0f)
+
+        // Act & Assert - Widest
+        val widestSelector = createSelector(category = CameraSelector.LENS_CATEGORY_WIDEST_FOV)
+        val widestInfo = provider.getCameraInfo(widestSelector)
+        assertThat((widestInfo as AdapterCameraInfo).physicalCameraId).isEqualTo("1")
+
+        // Act & Assert - Narrowest
+        val narrowestSelector =
+            createSelector(category = CameraSelector.LENS_CATEGORY_NARROWEST_FOV)
+        val narrowestInfo = provider.getCameraInfo(narrowestSelector)
+        assertThat((narrowestInfo as AdapterCameraInfo).physicalCameraId).isEqualTo("2")
+
+        // Act & Assert - Default
+        val defaultSelector = createSelector(category = CameraSelector.LENS_CATEGORY_DEFAULT)
+        val defaultInfo = provider.getCameraInfo(defaultSelector)
+        assertThat((defaultInfo as AdapterCameraInfo).physicalCameraId).isNull()
+    }
+
+    @Test
+    fun getCameraInfo_throwsExceptionForUnsupportedLensCategory() = runTest {
+        provider = setupMultiCameraProvider()
+
+        val ultraWideFrontSelector =
+            createSelector(
+                CameraSelector.LENS_FACING_FRONT,
+                CameraSelector.LENS_CATEGORY_ULTRA_WIDE,
+            )
+
+        assertThrows<IllegalArgumentException> { provider.getCameraInfo(ultraWideFrontSelector) }
+    }
+
+    @Test
+    fun hasCamera_withLensCategory_returnsCorrectValue() = runTest {
+        val physicalWide = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 0.5f)
+        val logicalBack = createFakeCamera(id = "0", physicalSubCameras = setOf(physicalWide))
+        provider = initCameraProvider(logicalBack)
+
+        val ultraWideBackSelector =
+            createSelector(category = CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+        assertThat(provider.hasCamera(ultraWideBackSelector)).isTrue()
+
+        val teleBackSelector = createSelector(category = CameraSelector.LENS_CATEGORY_TELEPHOTO)
+        assertThat(provider.hasCamera(teleBackSelector)).isFalse()
+
+        val ultraWideFrontSelector =
+            createSelector(
+                CameraSelector.LENS_FACING_FRONT,
+                CameraSelector.LENS_CATEGORY_ULTRA_WIDE,
+            )
+        assertThat(provider.hasCamera(ultraWideFrontSelector)).isFalse()
+    }
+
+    @Test
+    fun bindToLifecycle_withLensCategory_setsPhysicalCameraIdOnUseCase() = runTest {
+        provider = setupMultiCameraProvider()
+
+        val preview = Preview.Builder().build()
+        val ultraWideSelector = createSelector(category = CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+
+        provider.bindToLifecycle(lifecycleOwner0, ultraWideSelector, preview)
+
+        assertThat(preview.physicalCameraId).isEqualTo("1")
+    }
+
+    @Test
+    fun standaloneCamera_priorityOverPhysicalCamera_whenSameIntrinsicZoomRatio() = runTest {
+        // Arrange: Standalone camera "4" (0.5f) and logical camera "0" with sub-camera "1" (0.5f)
+        val standaloneUltraWide = createFakeCamera(id = "4", intrinsicZoomRatio = 0.5f)
+        provider = setupMultiCameraProvider(standaloneUltraWide)
+
+        val ultraWideSelector = createSelector(category = CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+        val cameraInfo = provider.getCameraInfo(ultraWideSelector)
+
+        // Standalone camera "4" should be selected because standalone cameras take priority
+        assertThat((cameraInfo as CameraInfoInternal).cameraId).isEqualTo("4")
+        assertThat((cameraInfo as AdapterCameraInfo).physicalCameraId).isNull()
+    }
+
+    @Test
+    fun bindToLifecycle_withLensCategoryAndCustomFilter_preservesCustomFilter() = runTest {
+        // Arrange: Logical cameras "0" (sub-camera "1", 0.5f) and "2" (sub-camera "3", 0.5f)
+        val physicalUltraWide0 = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 0.5f)
+        val logicalBack0 =
+            createFakeCamera(id = "0", physicalSubCameras = setOf(physicalUltraWide0))
+
+        val physicalUltraWide2 = createFakePhysicalCamera(id = "3", intrinsicZoomRatio = 0.5f)
+        val logicalBack2 =
+            createFakeCamera(id = "2", physicalSubCameras = setOf(physicalUltraWide2))
+
+        provider = initCameraProvider(logicalBack0, logicalBack2)
+
+        // Custom filter with custom identifier, simulating extension or vendor filter
+        val testIdentifier = Identifier.create("test-custom-filter-id")
+        val fakeCameraConfig =
+            object : CameraConfig {
+                override fun getConfig(): androidx.camera.core.impl.Config =
+                    MutableOptionsBundle.create()
+
+                override fun getCompatibilityId(): Identifier = testIdentifier
+            }
+        ExtendedCameraConfigProviderStore.addConfig(testIdentifier) { _, _ -> fakeCameraConfig }
+
+        var filterInvoked = false
+        val customFilter =
+            object : CameraFilter {
+                override fun getIdentifier(): Identifier = testIdentifier
+
+                override fun filter(cameraInfos: List<CameraInfo>): List<CameraInfo> {
+                    filterInvoked = true
+                    return cameraInfos.filter { (it as? CameraInfoInternal)?.cameraId == "2" }
+                }
+            }
+
+        val selector =
+            createSelector(
+                category = CameraSelector.LENS_CATEGORY_ULTRA_WIDE,
+                filter = customFilter,
+            )
+        val preview = Preview.Builder().build()
+        val camera = provider.bindToLifecycle(lifecycleOwner0, selector, preview)
+
+        assertThat(filterInvoked).isTrue()
+        assertThat(preview.physicalCameraId).isEqualTo("3")
+        val adapterCameraInfo = camera.cameraInfo as AdapterCameraInfo
+        assertThat(adapterCameraInfo.cameraConfig.compatibilityId).isEqualTo(testIdentifier)
+    }
+
+    @Test
+    fun bindToLifecycle_dualSelfieModeWithLensCategory_assignsDistinctPhysicalCameraIds() =
+        runTest {
+            // Arrange: Front camera "0" with sub-cameras "1" (0.5f) and "2" (2.0f)
+            val physicalFrontUltraWide =
+                createFakePhysicalCamera(
+                    id = "1",
+                    lensFacing = CameraSelector.LENS_FACING_FRONT,
+                    intrinsicZoomRatio = 0.5f,
+                )
+            val physicalFrontTele =
+                createFakePhysicalCamera(
+                    id = "2",
+                    lensFacing = CameraSelector.LENS_FACING_FRONT,
+                    intrinsicZoomRatio = 2.0f,
+                )
+            val logicalFront =
+                createFakeCamera(
+                    id = "0",
+                    lensFacing = CameraSelector.LENS_FACING_FRONT,
+                    physicalSubCameras = setOf(physicalFrontUltraWide, physicalFrontTele),
+                )
+
+            provider = initCameraProvider(logicalFront)
+
+            val ultraWideSelector =
+                createSelector(
+                    CameraSelector.LENS_FACING_FRONT,
+                    CameraSelector.LENS_CATEGORY_ULTRA_WIDE,
+                )
+            val teleSelector =
+                createSelector(
+                    CameraSelector.LENS_FACING_FRONT,
+                    CameraSelector.LENS_CATEGORY_TELEPHOTO,
+                )
+
+            val preview0 = Preview.Builder().build()
+            val preview1 = Preview.Builder().build()
+
+            val config0 =
+                SingleCameraConfig(
+                    ultraWideSelector,
+                    UseCaseGroup.Builder().addUseCase(preview0).build(),
+                    lifecycleOwner0,
+                )
+            val config1 =
+                SingleCameraConfig(
+                    teleSelector,
+                    UseCaseGroup.Builder().addUseCase(preview1).build(),
+                    lifecycleOwner0,
+                )
+
+            provider.bindToLifecycle(listOf(config0, config1))
+
+            // Assert: preview0 gets physicalCameraId "1" and preview1 gets physicalCameraId "2"
+            assertThat(preview0.physicalCameraId).isEqualTo("1")
+            assertThat(preview1.physicalCameraId).isEqualTo("2")
+        }
+
+    @Test
+    fun bindToLifecycle_withLensCategoryDefault_fallsBackToLogicalCamera_whenNoPhysicalSubCameraMatchesDefault() =
+        runTest {
+            // Arrange: Logical camera "0" (1.0f) with sub-cameras "1" (0.5f) and "3" (2.0f).
+            // Note that no physical sub-camera has intrinsic zoom ratio 1.0f.
+            val physicalWide = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 0.5f)
+            val physicalTele = createFakePhysicalCamera(id = "3", intrinsicZoomRatio = 2.0f)
+            val logicalBack =
+                createFakeCamera(id = "0", physicalSubCameras = setOf(physicalWide, physicalTele))
+
+            provider = initCameraProvider(logicalBack)
+
+            val selector = createSelector(category = CameraSelector.LENS_CATEGORY_DEFAULT)
+            val preview = Preview.Builder().build()
+            provider.bindToLifecycle(lifecycleOwner0, selector, preview)
+
+            // Assert: falls back to logical camera container "0", so physicalCameraId is null
+            assertThat(preview.physicalCameraId).isNull()
+        }
+
+    @Test
+    fun bindToLifecycle_withMultipleTelephotoLenses_selectsCorrectTelephotoAndNarrowest() =
+        runTest {
+            // Arrange: Logical camera with sub-cameras 0.5f, 1.0f, 3.0f, 5.0f, 5.0f
+            val physicalWide = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 0.5f)
+            val physicalMain = createFakePhysicalCamera(id = "2", intrinsicZoomRatio = 1.0f)
+            val physicalTele1 = createFakePhysicalCamera(id = "3", intrinsicZoomRatio = 3.0f)
+            val physicalTele2 = createFakePhysicalCamera(id = "4", intrinsicZoomRatio = 5.0f)
+            val physicalTele3 = createFakePhysicalCamera(id = "5", intrinsicZoomRatio = 5.0f)
+            val logicalBack =
+                createFakeCamera(
+                    id = "0",
+                    physicalSubCameras =
+                        setOf(
+                            physicalWide,
+                            physicalMain,
+                            physicalTele1,
+                            physicalTele2,
+                            physicalTele3,
+                        ),
+                )
+
+            provider = initCameraProvider(logicalBack)
+
+            // TELEPHOTO selects the first lens with intrinsic zoom ratio > 1.0f -> "3" (3.0f)
+            val previewTele = Preview.Builder().build()
+            val teleSelector = createSelector(category = CameraSelector.LENS_CATEGORY_TELEPHOTO)
+            provider.bindToLifecycle(lifecycleOwner0, teleSelector, previewTele)
+            assertThat(previewTele.physicalCameraId).isEqualTo("3")
+
+            provider.unbindAll()
+
+            // NARROWEST_FOV selects the first lens with maximum intrinsic zoom ratio (5.0f) -> "4"
+            val previewNarrowest = Preview.Builder().build()
+            val narrowestSelector =
+                createSelector(category = CameraSelector.LENS_CATEGORY_NARROWEST_FOV)
+            provider.bindToLifecycle(lifecycleOwner0, narrowestSelector, previewNarrowest)
+            assertThat(previewNarrowest.physicalCameraId).isEqualTo("4")
+
+            provider.unbindAll()
+
+            // WIDEST_FOV selects the lens with minimum intrinsic zoom ratio -> "1" (0.5f)
+            val previewWidest = Preview.Builder().build()
+            val widestSelector = createSelector(category = CameraSelector.LENS_CATEGORY_WIDEST_FOV)
+            provider.bindToLifecycle(lifecycleOwner0, widestSelector, previewWidest)
+            assertThat(previewWidest.physicalCameraId).isEqualTo("1")
+
+            provider.unbindAll()
+
+            // DEFAULT prioritizes top-level camera devices over physical sub-cameras
+            val previewDefault = Preview.Builder().build()
+            val defaultSelector = createSelector(category = CameraSelector.LENS_CATEGORY_DEFAULT)
+            provider.bindToLifecycle(lifecycleOwner0, defaultSelector, previewDefault)
+            assertThat(previewDefault.physicalCameraId).isNull()
+        }
+
+    @Test
+    fun bindToLifecycle_withIdenticalIntrinsicZoomRatios_prioritizesTopLevelCameraOverPhysicalSubCamera() =
+        runTest {
+            // Arrange: Top-level camera "0" and physical sub-camera "1" both have
+            // intrinsic zoom ratio 1.0f
+            val physicalSingle = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 1.0f)
+            val logicalBack = createFakeCamera(id = "0", physicalSubCameras = setOf(physicalSingle))
+
+            provider = initCameraProvider(logicalBack)
+
+            val narrowestSelector =
+                createSelector(category = CameraSelector.LENS_CATEGORY_NARROWEST_FOV)
+            val widestSelector = createSelector(category = CameraSelector.LENS_CATEGORY_WIDEST_FOV)
+            val defaultSelector = createSelector(category = CameraSelector.LENS_CATEGORY_DEFAULT)
+
+            // When intrinsic zoom ratios match, top-level cameras take precedence
+            // over physical sub-cameras (physicalCameraId remains null)
+            val previewNarrowest = Preview.Builder().build()
+            provider.bindToLifecycle(lifecycleOwner0, narrowestSelector, previewNarrowest)
+            assertThat(previewNarrowest.physicalCameraId).isNull()
+
+            provider.unbindAll()
+
+            val previewWidest = Preview.Builder().build()
+            provider.bindToLifecycle(lifecycleOwner0, widestSelector, previewWidest)
+            assertThat(previewWidest.physicalCameraId).isNull()
+
+            provider.unbindAll()
+
+            val previewDefault = Preview.Builder().build()
+            provider.bindToLifecycle(lifecycleOwner0, defaultSelector, previewDefault)
+            assertThat(previewDefault.physicalCameraId).isNull()
+        }
+
+    private fun createSelector(
+        lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+        category: Int? = null,
+        filter: CameraFilter? = null,
+    ): CameraSelector =
+        CameraSelector.Builder()
+            .requireLensFacing(lensFacing)
+            .apply {
+                category?.let { setLensCategory(it) }
+                filter?.let { addCameraFilter(it) }
+            }
+            .build()
+
+    private fun createFakeCamera(
+        id: String,
+        lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+        intrinsicZoomRatio: Float = 1.0f,
+        physicalSubCameras: Set<CameraInfo> = emptySet(),
+    ): FakeCamera {
+        val info =
+            FakeTestCameraInfoInternal(
+                cameraId = id,
+                lensFacing = lensFacing,
+                physicalCameraInfos = physicalSubCameras,
+                intrinsicZoomRatio = intrinsicZoomRatio,
+            )
+        return FakeCamera(id, null, info)
+    }
+
+    private fun createFakePhysicalCamera(
+        id: String,
+        lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+        intrinsicZoomRatio: Float = 1.0f,
+    ): FakeTestCameraInfoInternal =
+        FakeTestCameraInfoInternal(
+            cameraId = id,
+            lensFacing = lensFacing,
+            physicalCameraId = id,
+            intrinsicZoomRatio = intrinsicZoomRatio,
+        )
+
+    private suspend fun setupMultiCameraProvider(
+        vararg additionalCameras: FakeCamera
+    ): ProcessCameraProvider {
+        val physicalWide = createFakePhysicalCamera(id = "1", intrinsicZoomRatio = 0.5f)
+        val physicalTele = createFakePhysicalCamera(id = "2", intrinsicZoomRatio = 3.0f)
+        val logicalBack =
+            createFakeCamera(
+                id = "0",
+                physicalSubCameras = setOf(physicalWide, physicalTele),
+                intrinsicZoomRatio = 1.0f,
+            )
+        val frontCamera =
+            createFakeCamera(
+                id = "3",
+                lensFacing = CameraSelector.LENS_FACING_FRONT,
+                intrinsicZoomRatio = 1.0f,
+            )
+        return initCameraProvider(logicalBack, frontCamera, *additionalCameras)
+    }
+
+    private suspend fun initCameraProvider(vararg cameras: FakeCamera): ProcessCameraProvider {
+        val cameraFactory =
+            FakeCameraFactory(null).apply {
+                for (camera in cameras) {
+                    val info = camera.cameraInfoInternal
+                    insertCamera(info.lensFacing, info.cameraId) { camera }
+                }
+                val hasBack = cameras.any {
+                    it.cameraInfoInternal.lensFacing == CameraSelector.LENS_FACING_BACK
+                }
+                val hasFront = cameras.any {
+                    it.cameraInfoInternal.lensFacing == CameraSelector.LENS_FACING_FRONT
+                }
+                if (!hasBack) {
+                    insertCamera(CameraSelector.LENS_FACING_BACK, "dummy_back") {
+                        FakeCamera(
+                            "dummy_back",
+                            null,
+                            FakeCameraInfoInternal(
+                                "dummy_back",
+                                0,
+                                CameraSelector.LENS_FACING_BACK,
+                            ),
+                        )
+                    }
+                }
+                if (!hasFront) {
+                    insertCamera(CameraSelector.LENS_FACING_FRONT, "dummy_front") {
+                        FakeCamera(
+                            "dummy_front",
+                            null,
+                            FakeCameraInfoInternal(
+                                "dummy_front",
+                                0,
+                                CameraSelector.LENS_FACING_FRONT,
+                            ),
+                        )
+                    }
+                }
+                cameraCoordinator = FakeCameraCoordinator()
+            }
+        ProcessCameraProvider.configureInstance(createCameraXConfig(cameraFactory = cameraFactory))
+        return ProcessCameraProvider.getInstance(context).await()
+    }
+
     private fun createCameraXConfig(
         cameraFactory: CameraFactory = createFakeCameraFactory(),
         surfaceManager: CameraDeviceSurfaceManager? = FakeCameraDeviceSurfaceManager(),
@@ -273,9 +871,17 @@ class ProcessCameraProviderTest {
             .setCameraFactoryProvider(cameraFactoryProvider)
             .apply {
                 surfaceManager?.let {
-                    setDeviceSurfaceManagerProvider { _: Context?, _: Any?, _: Set<String?>? -> it }
+                    setDeviceSurfaceManagerProvider {
+                        _: Context?,
+                        _: Any?,
+                        _: Set<String?>?,
+                        _: String? ->
+                        it
+                    }
                 }
-                useCaseConfigFactory?.let { setUseCaseConfigFactoryProvider { _: Context? -> it } }
+                useCaseConfigFactory?.let {
+                    setUseCaseConfigFactoryProvider { _: Context?, _: Boolean -> it }
+                }
             }
             .build()
     }
@@ -330,11 +936,41 @@ class ProcessCameraProviderTest {
         }
     }
 
+    private class FakeTestCameraInfoInternal(
+        cameraId: String = "0",
+        sensorRotationDegrees: Int = 0,
+        lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+        private val physicalCameraId: String? = null,
+        private val physicalCameraInfos: Set<CameraInfo> = emptySet(),
+        private val intrinsicZoomRatio: Float = 1.0f,
+    ) : ForwardingCameraInfo(FakeCameraInfoInternal(cameraId, sensorRotationDegrees, lensFacing)) {
+
+        override fun getCameraSelector(): CameraSelector {
+            val base = super.getCameraSelector()
+            return if (physicalCameraId != null) {
+                CameraSelector.Builder.fromSelector(base)
+                    .setPhysicalCameraId(physicalCameraId)
+                    .build()
+            } else {
+                base
+            }
+        }
+
+        override fun getPhysicalCameraInfos(): Set<CameraInfo> = physicalCameraInfos
+
+        override fun getIntrinsicZoomRatio(): Float = intrinsicZoomRatio
+    }
+
     private class CustomSessionConfig(
-        override val cameraFilter: CameraFilter,
-        override val requireNonEmptyUseCases: Boolean = false,
+        cameraFilter: CameraFilter,
+        requireNonEmptyUseCases: Boolean = false,
         useCases: List<UseCase> = emptyList(),
-    ) : SessionConfig(useCases) {}
+    ) :
+        SessionConfig(
+            useCases,
+            cameraFilter = cameraFilter,
+            requireNonEmptyUseCases = requireNonEmptyUseCases,
+        ) {}
 
     companion object {
         private const val CAMERA_ID_0 = "0"

@@ -16,14 +16,16 @@
 
 package androidx.compose.foundation.text.input.internal
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.allCaps
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.insert
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthReject
+import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.intl.Locale
 import com.google.common.truth.Truth.assertThat
+import kotlin.test.assertFailsWith
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -483,7 +485,7 @@ internal class BatchEditTest : ImeEditCommandTest() {
     @Test
     fun batchEdit_withAllCapsInputTransformation() {
         initialize("ABC", TextRange(3))
-        transformedState.update(InputTransformation.allCaps(Locale.current))
+        transformedState.update(InputTransformation.allCaps(Locale("en")))
         imeScope.beginBatchEdit()
         imeScope.commitText("d", 1)
         imeScope.commitText("e", 1)
@@ -507,9 +509,36 @@ internal class BatchEditTest : ImeEditCommandTest() {
     }
 
     @Test
-    fun batchEdit_withLengthLimitInputTransformation() {
+    fun batchEdit_withMaxLengthTrimInputTransformation() {
         initialize("ABC", TextRange(3))
-        transformedState.update(InputTransformation.maxLength(4))
+        transformedState.update(InputTransformation.maxLengthTrim(4))
+        imeScope.beginBatchEdit()
+        imeScope.commitText("D", 1)
+        imeScope.commitText("E", 1)
+        imeScope.endBatchEdit()
+        // The entire batch is applied as one atomic operation when no OutputTransformation is
+        // present.
+        // Truncates inserted text to cap total length at 4.
+        assertThat(state.text.toString()).isEqualTo("ABCD")
+    }
+
+    @Test
+    fun batchEdit_withMaxLengthTrim_multipleEditsInBatch() {
+        initialize("", TextRange(0))
+        transformedState.update(InputTransformation.maxLengthTrim(5))
+        imeScope.beginBatchEdit()
+        imeScope.commitText("1234567890", 1)
+        imeScope.edit { delete(0, 7) }
+        imeScope.commitText("123", 1)
+        imeScope.endBatchEdit()
+        // 1234567890 -> delete(0, 7) = 890 -> commitText("123") = 890123 -> trimmed to 89012
+        assertThat(state.text.toString()).isEqualTo("89012")
+    }
+
+    @Test
+    fun batchEdit_withMaxLengthRejectInputTransformation() {
+        initialize("ABC", TextRange(3))
+        transformedState.update(InputTransformation.maxLengthReject(4))
         imeScope.beginBatchEdit()
         imeScope.commitText("D", 1)
         imeScope.commitText("E", 1)
@@ -542,6 +571,35 @@ internal class BatchEditTest : ImeEditCommandTest() {
         imeScope.endBatchEdit()
         // ABC + D + E + F = ABCDEF (length 6 > 5) -> reverted to ABC
         assertThat(state.text.toString()).isEqualTo("ABC")
+    }
+
+    @Test
+    fun batchEdit_inputTransformationThrows_failedEditIsNotReplayed() {
+        initialize("", TextRange(0))
+        var shouldThrow = true
+        transformedState.update {
+            if (shouldThrow) {
+                shouldThrow = false
+                throw IllegalStateException()
+            }
+        }
+        assertFailsWith<IllegalStateException> { imeScope.commitText("a", 1) }
+
+        imeScope.commitText("b", 1)
+        // TODO: "ab" is wrong. TextFieldState keeps the rejected "a" in mainBuffer after the
+        // InputTransformation throws; this should be fixed so the result is "b".
+        assertThat(state.text.toString()).isEqualTo("ab")
+    }
+
+    @Test
+    fun batchEdit_editThrows_failedEditIsNotReplayed() {
+        initialize("ABC", TextRange(3))
+        imeScope.beginBatchEdit()
+        imeScope.edit { throw IllegalStateException() }
+        assertFailsWith<IllegalStateException> { imeScope.endBatchEdit() }
+
+        imeScope.commitText("D", 1)
+        assertThat(state.text.toString()).isEqualTo("ABCD")
     }
 
     // --- Complex Mixing ---
@@ -583,7 +641,6 @@ internal class BatchEditTest : ImeEditCommandTest() {
         assertThat(state.selection).isEqualTo(TextRange(3))
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun complexBatch_undoRedoSideEffects() {
         initialize("ABC", TextRange(3))
@@ -810,7 +867,6 @@ internal class BatchEditTest : ImeEditCommandTest() {
 
     @Test
     fun stressTest_manyCommitsThenDelete() {
-        val random = kotlin.random.Random(456)
         repeat(100) { iteration ->
             initialize("", TextRange(0))
             val log = StringBuilder()

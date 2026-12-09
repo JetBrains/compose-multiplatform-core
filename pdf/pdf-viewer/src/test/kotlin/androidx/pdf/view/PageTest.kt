@@ -22,6 +22,7 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.RemoteException
+import androidx.pdf.Highlight
 import androidx.pdf.PdfDocument
 import androidx.pdf.PdfFeature
 import androidx.pdf.PdfRect
@@ -321,6 +322,48 @@ class PageTest {
         testDispatcher.scheduler.runCurrent()
         assertThat(page.pageText).isNull()
         assertThat(pageTextReadyCounter).isEqualTo(0)
+    }
+
+    @Test
+    fun releaseBitmaps_releasesBitmapsAndRetainsText() {
+        page.setVisible(zoom = 1.0f, FULL_PAGE_RECT)
+        testDispatcher.scheduler.runCurrent()
+        assertThat(page.pageText).isEqualTo("SampleText")
+
+        page.releaseBitmaps()
+        testDispatcher.scheduler.runCurrent()
+
+        assertThat(pageUpdatedEvents.last()).isEqualTo(PageBitmapState.PageBitmapCleared(0))
+        assertThat(page.isFullyRendered(zoom = 1.0f, FULL_PAGE_RECT)).isFalse()
+        assertThat(page.pageText).isEqualTo("SampleText")
+        assertThat(pageTextReadyCounter).isEqualTo(1)
+        val locationInView = RectF(0f, 0f, PAGE_SIZE.x.toFloat(), PAGE_SIZE.y.toFloat())
+        page.draw(canvasSpy, locationInView, listOf())
+        verify(canvasSpy).drawRect(eq(locationInView), eq(BLANK_PAINT))
+    }
+
+    @Test
+    fun releaseBitmaps_withoutBitmaps_isNoOp() {
+        page.releaseBitmaps()
+        testDispatcher.scheduler.runCurrent()
+
+        assertThat(pageUpdatedEvents).isEmpty()
+    }
+
+    @Test
+    fun releaseBitmaps_thenSetVisible_fetchesBitmapsAgainWithoutRefetchingText() {
+        page.setVisible(zoom = 1.0f, FULL_PAGE_RECT)
+        testDispatcher.scheduler.runCurrent()
+        page.releaseBitmaps()
+        testDispatcher.scheduler.runCurrent()
+
+        page.setVisible(zoom = 1.0f, FULL_PAGE_RECT)
+        testDispatcher.scheduler.runCurrent()
+
+        assertThat(page.isFullyRendered(zoom = 1.0f, FULL_PAGE_RECT)).isTrue()
+        assertThat(pageUpdatedEvents.last()).isEqualTo(PageBitmapState.PageBitmapReady(0))
+        // Text was retained, so it should not have been fetched again
+        assertThat(pageTextReadyCounter).isEqualTo(1)
     }
 
     @Test

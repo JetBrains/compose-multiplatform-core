@@ -16,6 +16,7 @@
 
 package androidx.wear.compose.foundation.lazy
 
+import androidx.compose.runtime.annotation.FrequentlyChangingValue
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.packFloats
 import androidx.compose.ui.util.unpackFloat1
@@ -108,10 +109,10 @@ public sealed interface TransformingLazyColumnVisibleItemInfo {
     public val index: Int
 
     /** The offset of the item from the start of the visible area. */
-    public val offset: Int
+    @get:FrequentlyChangingValue public val offset: Int
 
     /** The height of the item after applying height transformation. */
-    public val transformedHeight: Int
+    @get:FrequentlyChangingValue public val transformedHeight: Int
 
     /**
      * The height of the item returned during the measurement phase and before height transformation
@@ -120,13 +121,35 @@ public sealed interface TransformingLazyColumnVisibleItemInfo {
     public val measuredHeight: Int
 
     /** The scroll progress of the item, indicating its position within the visible area. */
-    public val scrollProgress: TransformingLazyColumnItemScrollProgress
+    @get:FrequentlyChangingValue public val scrollProgress: TransformingLazyColumnItemScrollProgress
 
     /** The key of the item which was passed to the item() or items() function. */
     public val key: Any
 
     /** The content type of the item which was passed to the item() or items() function. */
     public val contentType: Any?
+
+    /**
+     * Snap segment threshold in pixels requested via
+     * [TransformingLazyColumnItemScope.snapSegmentThreshold] for the measured size of this item, or
+     * `0` if unset or if the modifier returned a non-positive value. Returns the raw non-negative
+     * requested value without clamping to viewport bounds.
+     *
+     * - Ready to read once the item appears in [TransformingLazyColumnLayoutInfo.visibleItems]
+     *   (after the first layout pass of [TransformingLazyColumn]).
+     * - Not itself backed by snapshot [androidx.compose.runtime.State]: observe changes to an
+     *   item's measured size or modifier via [TransformingLazyColumnState.layoutInfo], which
+     *   updates on each layout pass. Because reading this property lazily calls the modifier's
+     *   lambda, any snapshot [androidx.compose.runtime.State] read inside that lambda is also
+     *   observed by the caller's snapshot scope without a remeasure.
+     * - Read this value from [androidx.compose.foundation.gestures.ScrollScope] (for example, in
+     *   [androidx.compose.foundation.gestures.FlingBehavior.performFling]) or rotary callbacks
+     *   ([androidx.wear.compose.foundation.rotary.RotaryScrollableBehavior.performScroll]) via
+     *   [TransformingLazyColumnState.layoutInfo]. Avoid reading it directly in composition or
+     *   during measurement/layout, as [TransformingLazyColumnState.layoutInfo] changes on every
+     *   scroll or remeasure.
+     */
+    public val snapSegmentThreshold: Int
 }
 
 /** Holds the layout information for a [TransformingLazyColumn]. */

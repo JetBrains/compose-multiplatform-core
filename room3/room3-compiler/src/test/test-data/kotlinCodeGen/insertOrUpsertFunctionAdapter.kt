@@ -16,7 +16,7 @@ import kotlin.collections.MutableList
 import kotlin.reflect.KClass
 
 @Generated(value = ["androidx.room3.RoomProcessor"])
-@Suppress(names = ["UNCHECKED_CAST", "DEPRECATION", "REDUNDANT_PROJECTION", "REMOVAL", "MemberExtensionConflict"])
+@Suppress(names = ["UNCHECKED_CAST", "DEPRECATION", "REDUNDANT_PROJECTION", "REMOVAL", "OPT_IN_USAGE_ERROR", "OPT_IN_USAGE", "MemberExtensionConflict", "CAN_BE_VAL"])
 internal class MyDao_Impl(
   __db: RoomDatabase,
 ) : MyDao {
@@ -50,7 +50,7 @@ internal class MyDao_Impl(
         statement.bindText(2, entity.data)
         statement.bindLong(3, entity.pk)
       }
-    })
+    }, "INSERT INTO `MyEntity` (`pk`,`data`) VALUES (?,?) ON CONFLICT (`pk`) DO UPDATE SET `data` = excluded.`data`", "INSERT INTO `MyEntity` (`pk`,`data`) VALUES (?,?) ON CONFLICT (`pk`) DO NOTHING")
   }
 
   public override fun insertEntity(item: MyEntity): Unit = performBlocking(__db, false, true) { _connection ->
@@ -112,6 +112,8 @@ internal class MyDao_Impl(
   }
 
   public companion object {
-    public fun getRequiredConverters(): List<KClass<*>> = emptyList()
+    public fun getRequiredColumnConverters(): List<KClass<*>> = emptyList()
+
+    public fun getRequiredDaoReturnTypeConverters(): List<KClass<*>> = emptyList()
   }
 }

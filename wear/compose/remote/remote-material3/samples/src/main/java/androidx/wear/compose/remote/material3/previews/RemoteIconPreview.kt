@@ -17,24 +17,26 @@
 package androidx.wear.compose.remote.material3.previews
 
 import androidx.compose.remote.creation.compose.capture.RemoteImageVector
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.capture.path
+import androidx.compose.remote.creation.compose.capture.vectorResource
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
+import androidx.compose.remote.creation.compose.shaders.RemoteBrush
+import androidx.compose.remote.creation.compose.shaders.solidColor
 import androidx.compose.remote.creation.compose.state.RemoteColor
-import androidx.compose.remote.creation.compose.state.rememberNamedRemoteColor
+import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rf
-import androidx.compose.remote.creation.profile.Profile
-import androidx.compose.remote.tooling.preview.RemotePreview
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.wear.compose.remote.material3.RemoteIcon
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
 import androidx.wear.compose.remote.material3.previews.utils.TestImageVectors
 import androidx.wear.compose.remote.material3.samples.R
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
@@ -48,14 +50,15 @@ fun RemoteIconDefault() {
 @WearPreviewDevices
 @Composable
 private fun RemoteIconPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteIconDefault() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteIconDefault() } }
 
 @Composable
 @RemoteComposable
 fun RemoteIconFromResource() {
     RemoteIcon(
-        imageVector = ImageVector.vectorResource(R.drawable.gs_map_wght500rond100_vd_theme_24),
+        imageVector =
+            RemoteImageVector.vectorResource(R.drawable.gs_map_wght500rond100_vd_theme_24),
         contentDescription = null,
     )
 }
@@ -63,21 +66,21 @@ fun RemoteIconFromResource() {
 @WearPreviewDevices
 @Composable
 private fun RemoteIconFromResourcePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteIconFromResource() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteIconFromResource() } }
 
 @Composable
 @RemoteComposable
 fun RemoteIconColor() {
-    val color = rememberNamedRemoteColor("testColor", Color.Red)
+    val color = remember { RemoteColor.createNamedRemoteColor("testColor", Color.Red.rc) }
     RemoteIcon(imageVector = VolumeUp, contentDescription = null, tint = color)
 }
 
 @WearPreviewDevices
 @Composable
 private fun RemoteIconColorPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteIconColor() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteIconColor() } }
 
 @Composable
 @RemoteComposable
@@ -85,7 +88,7 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }
 
 private val VolumeUp =
@@ -95,7 +98,7 @@ private val VolumeUp =
             tintColor = RemoteColor(Color.White),
             name = "Volume up",
         )
-        .path(fill = SolidColor(Color.Black)) {
+        .path(fill = RemoteBrush.solidColor(Color.Black.rc)) {
             moveTo(3.0f.rf, 9.0f.rf)
             verticalLineToRelative(6.0f.rf)
             horizontalLineToRelative(4.0f.rf)

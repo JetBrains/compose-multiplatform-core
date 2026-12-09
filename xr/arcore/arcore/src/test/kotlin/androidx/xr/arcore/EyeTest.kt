@@ -31,6 +31,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -45,6 +46,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class EyeTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -55,7 +57,7 @@ class EyeTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -65,38 +67,40 @@ class EyeTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
-        session.configure(Config(eyeTracking = EyeTrackingMode.FINE_TRACKING))
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
+        session.configure(Config.Builder().setEyeTracking(EyeTrackingMode.FINE_TRACKING).build())
     }
 
     @Test
     fun left_eyeTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(eyeTracking = EyeTrackingMode.DISABLED))
+        session.configure(Config.Builder().setEyeTracking(EyeTrackingMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> { Eye.left(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_trackingStateMatchesRuntime() =
         runTest(testDispatcher) {
             val underTest = Eye.left(session)
+            arCoreTestRule.leftEyeTester.isOpen = true
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.TRACKING)
 
-            arCoreTestRule.leftEye.isOpen = false
+            arCoreTestRule.leftEyeTester.isOpen = false
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_isOpen_poseMatchesRuntime() =
         runTest(testDispatcher) {
             val expectedPose = Pose(Vector3.Left, Quaternion.Identity)
-            arCoreTestRule.leftEye.pose = expectedPose
+            arCoreTestRule.leftEyeTester.pose = expectedPose
             advanceUntilIdle()
             val underTest = Eye.left(session)
             advanceUntilIdle()
@@ -105,13 +109,12 @@ class EyeTest {
             assertThat(underTest.state.value.pose).isEqualTo(expectedPose)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_isClosed_poseDoesNotUpdate() =
         runTest(testDispatcher) {
             val expectedPose = Pose(Vector3.Left, Quaternion.Identity)
-            arCoreTestRule.leftEye.isOpen = false
-            arCoreTestRule.leftEye.pose = expectedPose
+            arCoreTestRule.leftEyeTester.isOpen = false
+            arCoreTestRule.leftEyeTester.pose = expectedPose
             advanceUntilIdle()
             val underTest = Eye.left(session)
             advanceUntilIdle()
@@ -122,32 +125,31 @@ class EyeTest {
 
     @Test
     fun right_eyeTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(eyeTracking = EyeTrackingMode.DISABLED))
+        session.configure(Config.Builder().setEyeTracking(EyeTrackingMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> { Eye.right(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_trackingStateMatchesRuntime() =
         runTest(testDispatcher) {
             val underTest = Eye.right(session)
+            arCoreTestRule.rightEyeTester.isOpen = true
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.TRACKING)
 
-            arCoreTestRule.rightEye.isOpen = false
+            arCoreTestRule.rightEyeTester.isOpen = false
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_isOpen_poseMatchesRuntime() =
         runTest(testDispatcher) {
             val expectedPose = Pose(Vector3.Right, Quaternion.Identity)
-            arCoreTestRule.rightEye.pose = expectedPose
+            arCoreTestRule.rightEyeTester.pose = expectedPose
             advanceUntilIdle()
             val underTest = Eye.right(session)
             advanceUntilIdle()
@@ -156,13 +158,12 @@ class EyeTest {
             assertThat(underTest.state.value.pose).isEqualTo(expectedPose)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_isClosed_poseDoesNotUpdate() =
         runTest(testDispatcher) {
             val expectedPose = Pose(Vector3.Right, Quaternion.Identity)
-            arCoreTestRule.rightEye.isOpen = false
-            arCoreTestRule.rightEye.pose = expectedPose
+            arCoreTestRule.rightEyeTester.isOpen = false
+            arCoreTestRule.rightEyeTester.pose = expectedPose
             advanceUntilIdle()
             val underTest = Eye.right(session)
             advanceUntilIdle()

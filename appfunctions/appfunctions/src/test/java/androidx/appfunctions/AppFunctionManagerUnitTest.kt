@@ -16,19 +16,18 @@
 
 package androidx.appfunctions
 
+import android.app.AppInteractionSession
 import android.content.Context
+import android.os.Build
 import android.os.UserManager
 import androidx.appfunctions.metadata.AppFunctionComponentsMetadata
 import androidx.appfunctions.metadata.AppFunctionMetadata
-import androidx.appfunctions.metadata.AppFunctionName
 import androidx.appfunctions.metadata.AppFunctionPackageMetadata
 import androidx.appfunctions.metadata.AppFunctionResponseMetadata
 import androidx.appfunctions.metadata.AppFunctionSchemaMetadata
 import androidx.appfunctions.metadata.AppFunctionUnitTypeMetadata
 import androidx.appfunctions.testing.FakeAppFunctionManagerApi
 import androidx.appfunctions.testing.FakeAppFunctionReader
-import androidx.appfunctions.testing.FakeTranslator
-import androidx.appfunctions.testing.FakeTranslatorSelector
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertIs
@@ -36,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -46,9 +46,7 @@ import org.robolectric.shadows.ShadowUserManager
 class AppFunctionManagerUnitTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val fakeAppFunctionReader = FakeAppFunctionReader()
-    private val fakeTranslateSelector = FakeTranslatorSelector()
     private val fakeAppFunctionApi = FakeAppFunctionManagerApi()
-    private val fakeTranslator = FakeTranslator()
     private lateinit var mAppFunctionManager: AppFunctionManager
 
     @Before
@@ -58,7 +56,6 @@ class AppFunctionManagerUnitTest {
                 context,
                 fakeAppFunctionReader,
                 fakeAppFunctionApi,
-                fakeTranslateSelector,
             )
     }
 
@@ -78,7 +75,7 @@ class AppFunctionManagerUnitTest {
     }
 
     @Test
-    fun executeAppFunction_appUsesV1AndHaveTranslator_enableTranslation() = runTest {
+    fun executeAppFunction_success() = runTest {
         val functionId = "functionId"
         val packageName = "com.pkg"
         fakeAppFunctionReader.addAppFunctionMetadata(
@@ -89,15 +86,14 @@ class AppFunctionManagerUnitTest {
                         packageName = packageName,
                         components = AppFunctionComponentsMetadata(),
                     ),
-                isEnabled = true,
                 schema =
                     AppFunctionSchemaMetadata(category = "notes", name = "createNote", version = 1),
                 parameters = emptyList(),
                 response =
                     AppFunctionResponseMetadata(AppFunctionUnitTypeMetadata(isNullable = false)),
+                scope = AppFunctionMetadata.SCOPE_GLOBAL,
             )
         )
-        fakeTranslateSelector.setTranslator(fakeTranslator)
         fakeAppFunctionApi.executeAppFunctionResponse =
             ExecuteAppFunctionResponse.Success(AppFunctionData.EMPTY)
 
@@ -106,14 +102,30 @@ class AppFunctionManagerUnitTest {
                 request = ExecuteAppFunctionRequest(packageName, functionId, AppFunctionData.EMPTY)
             )
         assertThat(response).isInstanceOf(ExecuteAppFunctionResponse.Success::class.java)
-        assertThat(fakeTranslator.downgradeRequestCalled).isTrue()
-        assertThat(fakeTranslator.upgradeRequestCalled).isFalse()
-        assertThat(fakeTranslator.downgradeResponseCalled).isFalse()
-        assertThat(fakeTranslator.upgradeResponseCalled).isTrue()
     }
 
     @Test
-    fun executeAppFunction_appUsesV2AndHaveTranslator_NoTranslation() = runTest {
+    @Config(minSdk = Build.VERSION_CODES_FULL.CINNAMON_BUN_2)
+    fun executeAppFunctionWithSession_functionNotExist_shouldThrow() = runTest {
+        val session = mock(AppInteractionSession::class.java)
+        fakeAppFunctionApi.executeAppFunctionResponse =
+            ExecuteAppFunctionResponse.Success(AppFunctionData.EMPTY)
+
+        val response =
+            mAppFunctionManager.executeAppFunction(
+                appInteractionSession = session,
+                request = ExecuteAppFunctionRequest("x", "y", AppFunctionData.EMPTY),
+            )
+
+        val errorResponse = assertIs<ExecuteAppFunctionResponse.Error>(response)
+        assertThat(errorResponse.error)
+            .isInstanceOf(AppFunctionFunctionNotFoundException::class.java)
+    }
+
+    @Test
+    @Config(minSdk = Build.VERSION_CODES_FULL.CINNAMON_BUN_2)
+    fun executeAppFunctionWithSession_success() = runTest {
+        val session = mock(AppInteractionSession::class.java)
         val functionId = "functionId"
         val packageName = "com.pkg"
         fakeAppFunctionReader.addAppFunctionMetadata(
@@ -124,28 +136,24 @@ class AppFunctionManagerUnitTest {
                         packageName = packageName,
                         components = AppFunctionComponentsMetadata(),
                     ),
-                isEnabled = true,
                 schema =
-                    AppFunctionSchemaMetadata(category = "notes", name = "createNote", version = 2),
+                    AppFunctionSchemaMetadata(category = "notes", name = "createNote", version = 1),
                 parameters = emptyList(),
                 response =
                     AppFunctionResponseMetadata(AppFunctionUnitTypeMetadata(isNullable = false)),
+                scope = AppFunctionMetadata.SCOPE_GLOBAL,
             )
         )
-        fakeTranslateSelector.setTranslator(fakeTranslator)
         fakeAppFunctionApi.executeAppFunctionResponse =
             ExecuteAppFunctionResponse.Success(AppFunctionData.EMPTY)
 
         val response =
             mAppFunctionManager.executeAppFunction(
-                request = ExecuteAppFunctionRequest(packageName, functionId, AppFunctionData.EMPTY)
+                appInteractionSession = session,
+                request = ExecuteAppFunctionRequest(packageName, functionId, AppFunctionData.EMPTY),
             )
-
         assertThat(response).isInstanceOf(ExecuteAppFunctionResponse.Success::class.java)
-        assertThat(fakeTranslator.downgradeRequestCalled).isFalse()
-        assertThat(fakeTranslator.upgradeRequestCalled).isFalse()
-        assertThat(fakeTranslator.downgradeResponseCalled).isFalse()
-        assertThat(fakeTranslator.upgradeResponseCalled).isFalse()
+        assertThat(fakeAppFunctionApi.lastAppInteractionSession).isSameInstanceAs(session)
     }
 
     @Test

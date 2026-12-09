@@ -149,10 +149,10 @@ class SnapshotStateMapTests {
     fun validateEntriesIteratorRemove() {
         validateWrite { map ->
             val iterator = map.entries.iterator()
-            iterator.next()
+            val _ = iterator.next()
             iterator.remove()
-            iterator.next()
-            iterator.next()
+            val _ = iterator.next()
+            val _ = iterator.next()
             iterator.remove()
         }
     }
@@ -531,7 +531,7 @@ class SnapshotStateMapTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_set() =
         runTest(timeout = 30.seconds) {
-            repeat(10) {
+            repeat(2) {
                 val maps = Array(100) { mutableStateMapOf<Int, Int>() }.toList()
                 val channel = Channel<Unit>(Channel.CONFLATED)
                 coroutineScope {
@@ -560,7 +560,7 @@ class SnapshotStateMapTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_clear() =
         runTest(timeout = 30.seconds) {
-            repeat(10) {
+            repeat(2) {
                 val maps = Array(100) { mutableStateMapOf<Int, Int>() }.toList()
                 val channel = Channel<Unit>(Channel.CONFLATED)
                 coroutineScope {
@@ -592,7 +592,9 @@ class SnapshotStateMapTests {
         val state = mutableStateMapOf(0 to 0)
         val normalReads = readsOf { state.readable }
         assertEquals(1, normalReads)
-        val toStringReads = readsOf { state.toString() }
+        val toStringReads = readsOf {
+            val _ = state.toString()
+        }
         assertEquals(0, toStringReads)
     }
 

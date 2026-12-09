@@ -28,35 +28,41 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.media.MediaRoute2Info;
 import android.media.MediaRoute2ProviderService;
+import android.media.MediaRouter2;
 import android.media.RoutingSessionInfo;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Messenger;
 import android.text.TextUtils;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
+import androidx.mediarouter.R;
+import androidx.mediarouter.media.MediaRouter.GroupRouteInfo;
 import androidx.mediarouter.media.MediaRouter.RouteInfo;
 import androidx.mediarouter.media.StubMediaRoute2ProviderService.StubMediaRoute2Provider.StubDynamicGroupRouteController;
 import androidx.mediarouter.testing.MediaRouterTestHelper;
+import androidx.test.annotation.UiThreadTest;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.MediumTest;
 import androidx.test.filters.SdkSuppress;
 import androidx.test.filters.SmallTest;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -66,16 +72,13 @@ import java.util.stream.Collectors;
 public class MediaRouter2Test {
     private static final String TAG = "MR2Test";
     private static final int TIMEOUT_MS = 5_000;
+    private static final int VOLUME_UPDATE_DELTA = 10;
 
     private Context mContext;
     private MediaRouter mRouter;
     private final MediaRouter.Callback mPlaceholderCallback = new MediaRouter.Callback() {};
-    StubMediaRouteProviderService mMr1ProviderService;
-    StubMediaRouteProviderService.StubMediaRouteProvider mMr1Provider;
     StubMediaRoute2ProviderService mMr2ProviderService;
     StubMediaRoute2ProviderService.StubMediaRoute2Provider mMr2Provider;
-    MediaRouteProviderService.MediaRouteProviderServiceImplApi30 mServiceImpl;
-    MediaRoute2ProviderServiceAdapter mMr2ProviderServiceAdapter;
 
     List<MediaRouter.Callback> mCallbacks;
     MediaRouteSelector mSelector;
@@ -90,9 +93,10 @@ public class MediaRouter2Test {
 
         mCallbacks = new ArrayList<>();
         // Set a default selector.
-        mSelector = new MediaRouteSelector.Builder()
-                .addControlCategory(StubMediaRouteProviderService.CATEGORY_TEST)
-                .build();
+        mSelector =
+                new MediaRouteSelector.Builder()
+                        .addControlCategory(StubMediaRoute2ProviderService.CATEGORY_TEST)
+                        .build();
         MediaRouter2TestActivity.startActivity(mContext);
 
         getInstrumentation().runOnMainSync(() -> {
@@ -105,38 +109,18 @@ public class MediaRouter2Test {
         new PollingCheck(TIMEOUT_MS) {
             @Override
             protected boolean check() {
-                mMr1ProviderService = StubMediaRouteProviderService.getInstance();
-                boolean isMr1ProviderCreated = false;
-                if (mMr1ProviderService != null
-                        && mMr1ProviderService.getMediaRouteProvider() != null) {
-                    mMr1Provider =
-                            (StubMediaRouteProviderService.StubMediaRouteProvider)
-                                    mMr1ProviderService.getMediaRouteProvider();
-                    mServiceImpl =
-                            (MediaRouteProviderService.MediaRouteProviderServiceImplApi30)
-                                    mMr1ProviderService.mImpl;
-                    mMr2ProviderServiceAdapter = mServiceImpl.mMR2ProviderServiceAdapter;
-                    isMr1ProviderCreated = mMr2ProviderServiceAdapter != null;
-                }
-
                 mMr2ProviderService = StubMediaRoute2ProviderService.getInstance();
-                boolean isMr2ProviderCreated = false;
-                if (mMr2ProviderService != null
-                        && mMr2ProviderService.getMediaRouteProvider() != null) {
-                    mMr2Provider =
-                            (StubMediaRoute2ProviderService.StubMediaRoute2Provider)
-                                    mMr2ProviderService.getMediaRouteProvider();
-                    isMr2ProviderCreated = mMr2Provider != null;
+                if (mMr2ProviderService == null
+                        || mMr2ProviderService.getMediaRouteProvider() == null) {
+                    return false;
                 }
-
-                return isMr1ProviderCreated && isMr2ProviderCreated;
+                mMr2Provider = mMr2ProviderService.getMediaRouteProvider();
+                return mMr2Provider != null;
             }
         }.run();
         getInstrumentation()
                 .runOnMainSync(
                         () -> {
-                            mMr1Provider.initializeRoutes();
-                            mMr1Provider.publishRoutes();
                             mMr2Provider.initializeRoutes();
                             mMr2Provider.publishRoutes();
                         });
@@ -144,12 +128,16 @@ public class MediaRouter2Test {
 
     @After
     public void tearDown() {
+        releaseNonSystemControllers(MediaRouter2.getInstance(mContext));
         getInstrumentation()
                 .runOnMainSync(
                         () -> {
+                            MediaRouteProviderService.MediaRouteProviderServiceImplApi30 impl =
+                                    (MediaRouteProviderService.MediaRouteProviderServiceImplApi30)
+                                            mMr2ProviderService.mImpl;
                             for (RoutingSessionInfo sessionInfo :
-                                    mMr2ProviderServiceAdapter.getAllSessionInfo()) {
-                                mMr2ProviderServiceAdapter.onReleaseSession(
+                                    impl.mMR2ProviderServiceAdapter.getAllSessionInfo()) {
+                                impl.mMR2ProviderServiceAdapter.onReleaseSession(
                                         MediaRoute2ProviderService.REQUEST_ID_NONE,
                                         sessionInfo.getId());
                             }
@@ -161,37 +149,6 @@ public class MediaRouter2Test {
                             MediaRouterTestHelper.resetMediaRouter();
                         });
         MediaRouter2TestActivity.finishActivity();
-    }
-
-    @Test
-    @MediumTest
-    public void selectRoute_withSelectedMr1Route_shouldBeNoOp() throws Exception {
-        String descriptorId = StubMediaRouteProviderService.ROUTE_ID1;
-        waitForRoutesAdded(descriptorId);
-        assertNotNull(mRoutes);
-
-        // Select the route for the first time.
-        waitForRouteSelected(descriptorId, descriptorId, /* routeSelected= */ true);
-
-        // Verify that a route controller is created.
-        PollingCheck.waitFor(TIMEOUT_MS, () -> !getRouteControllers(descriptorId).isEmpty());
-        StubMediaRouteProviderService.StubMediaRouteProvider.StubRouteController createdController =
-                mMr1Provider.mControllers.get(descriptorId);
-        assertNotNull(createdController);
-
-        // Select the route for the second time, which should be no op.
-        waitForRouteSelected(descriptorId, descriptorId, /* routeSelected= */ false);
-        assertFalse(getRouteControllers(descriptorId).isEmpty());
-        assertThat(mMr1Provider.mControllers.get(descriptorId)).isEqualTo(createdController);
-
-        // Stop casting the session before casting to the same route again.
-        waitForRouteUnselected(descriptorId);
-
-        // Wait for the route controller being released.
-        PollingCheck.waitFor(TIMEOUT_MS, () -> getRouteControllers(descriptorId).isEmpty());
-
-        // Select the route for casting again.
-        waitForRouteSelected(descriptorId, descriptorId, /* routeSelected= */ true);
     }
 
     @Test
@@ -422,138 +379,15 @@ public class MediaRouter2Test {
 
     @Test
     @MediumTest
-    public void selectFromMr1_shouldNotBeTrackedByMr2ProviderService() throws Exception {
-        String descriptorId = StubMediaRouteProviderService.ROUTE_ID1;
-
-        waitForRoutesAdded(descriptorId);
-        assertNotNull(mRoutes);
-
-        waitForRouteSelected(descriptorId, descriptorId, /* routeSelected= */ true);
-
-        // Verify that a route controller is created.
-        PollingCheck.waitFor(TIMEOUT_MS, () -> !getRouteControllers(descriptorId).isEmpty());
-        StubMediaRouteProviderService.StubMediaRouteProvider.StubRouteController createdController =
-                mMr1Provider.mControllers.get(descriptorId);
-        assertNotNull(createdController);
-
-        // The MR1 route controller shouldn't be reported to MR2 provider service.
-        assertTrue(mMr2ProviderServiceAdapter.getAllSessionInfo().isEmpty());
-        assertTrue(mMr2ProviderServiceAdapter.mSessionRecords.isEmpty());
-
-        // Unselect the selected route.
-        waitForRouteUnselected(descriptorId);
-
-        // Wait for the route controller being released.
-        PollingCheck.waitFor(TIMEOUT_MS, () -> getRouteControllers(descriptorId).isEmpty());
-
-        assertTrue(mMr2ProviderServiceAdapter.getAllSessionInfo().isEmpty());
-        assertTrue(mMr2ProviderServiceAdapter.mSessionRecords.isEmpty());
-    }
-
-    @Test
-    @MediumTest
-    public void addUserRouteFromMr1_isSystemRoute_returnsFalse() {
-        getInstrumentation()
-                .runOnMainSync(
-                        () -> {
-                            android.media.MediaRouter mediaRouter1 =
-                                    (android.media.MediaRouter)
-                                            mContext.getSystemService(Context.MEDIA_ROUTER_SERVICE);
-
-                            android.media.MediaRouter.RouteCategory sampleRouteCategory =
-                                    mediaRouter1.createRouteCategory(
-                                            "SAMPLE_ROUTE_CATEGORY", /* isGroupable= */ false);
-
-                            android.media.MediaRouter.UserRouteInfo sampleUserRoute =
-                                    mediaRouter1.createUserRoute(sampleRouteCategory);
-                            sampleUserRoute.setName("SAMPLE_USER_ROUTE");
-
-                            mediaRouter1.addUserRoute(sampleUserRoute);
-
-                            for (RouteInfo routeInfo : mRouter.getRoutes()) {
-                                // We are checking for this route using getRoutes rather than
-                                // through the onRouteAdded callback because of b/312700919
-                                if (routeInfo.getName().equals("SAMPLE_USER_ROUTE")) {
-                                    assertFalse(routeInfo.isSystemRoute());
-                                }
-                            }
-                        });
-    }
-
-    @Test
-    @MediumTest
+    @UiThreadTest
     public void defaultAndBluetoothRoutes_isSystemRoute_returnsTrue() {
-        getInstrumentation()
-                .runOnMainSync(
-                        () -> {
-                            for (RouteInfo routeInfo : mRouter.getRoutes()) {
-                                if (routeInfo.isDefaultOrBluetooth()) {
-                                    assertTrue(routeInfo.isSystemRoute());
-                                }
-                            }
-                        });
-    }
-
-    @SmallTest
-    @Test
-    public void setRouteVolume_onStaticNonGroupRoute() {
-        // We run session creation on the main thread to ensure the route creation from the setup
-        // method happens before the session creation. Otherwise, this call may call into an
-        // inconsistent adapter state.
-        getInstrumentation()
-                .runOnMainSync(
-                        () ->
-                                mMr2ProviderServiceAdapter.onCreateSession(
-                                        MediaRoute2ProviderService.REQUEST_ID_NONE,
-                                        mContext.getPackageName(),
-                                        StubMediaRouteProviderService.ROUTE_ID1,
-                                        /* sessionHints= */ null));
-        StubMediaRouteProviderService.StubMediaRouteProvider.StubRouteController createdController =
-                mMr1Provider.mControllers.get(StubMediaRouteProviderService.ROUTE_ID1);
-        assertNotNull(createdController); // Avoids nullability warning.
-        assertNull(createdController.mLastSetVolume);
-        mMr2ProviderServiceAdapter.setRouteVolume(StubMediaRouteProviderService.ROUTE_ID1, 100);
-        assertEquals(100, (int) createdController.mLastSetVolume);
-        MediaRouteProvider.RouteControllerOptions routeControllerOptions =
-                createdController.mRouteControllerOptions;
-        assertNotNull(routeControllerOptions);
-        assertEquals(mContext.getPackageName(), routeControllerOptions.getClientPackageName());
-    }
-
-    @SmallTest
-    @Test
-    public void onBinderDied_shouldClearRouteControllers() throws Exception {
-        String descriptorId = StubMediaRouteProviderService.ROUTE_ID1;
-
-        waitForRoutesAdded(descriptorId);
-        assertNotNull(mRoutes);
-
-        // Wait for a session being created.
-        waitForRouteSelected(descriptorId, descriptorId, /* routeSelected= */ true);
-        PollingCheck.waitFor(TIMEOUT_MS, () -> !getRouteControllers(descriptorId).isEmpty());
-        assertNotNull(mMr1Provider.mControllers.get(descriptorId));
-
-        try {
-            List<Messenger> messengers =
-                    mServiceImpl.mClients.stream()
-                            .map(client -> client.mMessenger)
-                            .collect(Collectors.toList());
-            getInstrumentation()
-                    .runOnMainSync(() -> messengers.forEach(mServiceImpl::onBinderDied));
-
-            // It should have no route controller.
-            PollingCheck.waitFor(TIMEOUT_MS, () -> getRouteControllers(descriptorId).isEmpty());
-            assertNull(mMr1Provider.mControllers.get(descriptorId));
-        } finally {
-            // Rebind for future tests
-            getInstrumentation()
-                    .runOnMainSync(
-                            () -> {
-                                MediaRouter.sGlobal.mRegisteredProviderWatcher.stop();
-                                MediaRouter.sGlobal.mRegisteredProviderWatcher.start();
-                            });
+        for (RouteInfo routeInfo : mRouter.getRoutes()) {
+            if (routeInfo.isDefaultOrBluetooth()) {
+                assertTrue(routeInfo.isSystemRoute());
+            }
         }
     }
+
 
     @SmallTest
     @Test
@@ -582,19 +416,637 @@ public class MediaRouter2Test {
         assertEquals("test-value", actualExtras.getString("test-key"));
     }
 
-    void addCallback(MediaRouter.Callback callback) {
+    @Test
+    @MediumTest
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
+    public void selectedRouteFromMediaRoute2Provider_hasRoutingControllerId() throws Exception {
+        String descriptorId = StubMediaRoute2ProviderService.MR2_ROUTE_ID1;
+        String mr2DescriptorId = getMediaRoute2DescriptorId(descriptorId);
+        waitForRoutesAdded(mr2DescriptorId);
+        assertNotNull(mRoutes);
+
+        waitForRouteSelected(
+                mr2DescriptorId,
+                StubMediaRoute2ProviderService.ROUTE_ID_GROUP,
+                /* routeSelected= */ true);
+
         getInstrumentation()
                 .runOnMainSync(
-                        () ->
-                                mRouter.addCallback(
-                                        mSelector,
-                                        callback,
-                                        MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
-                                                | MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN));
+                        () -> {
+                            RouteInfo selectedRoute = mRouter.getSelectedRoute();
+                            assertEquals(
+                                    StubMediaRoute2ProviderService.ROUTE_ID_GROUP,
+                                    selectedRoute.getDescriptorId());
+                            MediaRouteDescriptor selectedRouteDescriptor =
+                                    selectedRoute.getMediaRouteDescriptor();
+                            assertNotNull(selectedRouteDescriptor);
+                            MediaRouteProviderService.MediaRouteProviderServiceImplApi30 impl =
+                                    (MediaRouteProviderService.MediaRouteProviderServiceImplApi30)
+                                            mMr2ProviderService.mImpl;
+                            List<RoutingSessionInfo> sessions =
+                                    impl.mMR2ProviderServiceAdapter.getAllSessionInfo();
+                            assertEquals(1, sessions.size());
+                            // Our newly created remote session is at position 1, and its controller
+                            // id should match the routing controller id advertised by the selected
+                            // route.
+                            String expectedSessionId =
+                                    MediaRouter2.getInstance(mContext)
+                                            .getControllers()
+                                            .get(1)
+                                            .getId();
+                            assertEquals(
+                                    expectedSessionId,
+                                    selectedRouteDescriptor.getRoutingControllerId());
+                        });
+        waitForRouteUnselected(StubMediaRoute2ProviderService.ROUTE_ID_GROUP);
+    }
+
+    @Test
+    @MediumTest
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.R, maxSdkVersion = 34)
+    public void routeSelection_mr2Transfer_api34AndBelow_reportsSystemAttribution()
+            throws Exception {
+        String mr2DescriptorId =
+                getMediaRoute2DescriptorId(StubMediaRoute2ProviderService.MR2_ROUTE_ID1);
+        waitForRoutesAdded(mr2DescriptorId);
+        assertNotNull(mRoutes);
+        CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
+        final SelectionInfo[] selectionInfoOut = new SelectionInfo[1];
+        MediaRouter.Callback callback =
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            @NonNull RouteInfo requestedRoute,
+                            @NonNull SelectionInfo selectionInfo) {
+                        if (TextUtils.equals(
+                                selectedRoute.getDescriptorId(),
+                                StubMediaRoute2ProviderService.ROUTE_ID_GROUP)) {
+                            selectionInfoOut[0] = selectionInfo;
+                            onRouteSelectedLatch.countDown();
+                        }
+                    }
+                };
+        addCallback(callback);
+
+        getInstrumentation()
+                .runOnMainSync(
+                        () -> {
+                            // On APIs 34 and older, the lack of a transfer initiator reason means
+                            // AndroidX determines the source by tracking whether the transfer was
+                            // called by this app. That means that a transfer triggered directly
+                            // through MR2 (without going through AndroidX) is deemed a system
+                            // caused transfer.
+                            MediaRouter2 router2 = MediaRouter2.getInstance(mContext);
+                            for (android.media.MediaRoute2Info mr2Route : router2.getRoutes()) {
+                                if (TextUtils.equals(mr2Route.getId(), mr2DescriptorId)) {
+                                    router2.transferTo(mr2Route);
+                                    break;
+                                }
+                            }
+                        });
+        assertTrue(onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+
+        assertNotNull(selectionInfoOut[0]);
+        assertEquals(
+                SelectionInfo.SELECTION_SOURCE_SYSTEM, selectionInfoOut[0].getSelectionSource());
+        waitForRouteUnselected(StubMediaRoute2ProviderService.ROUTE_ID_GROUP);
+    }
+
+    @Test
+    @MediumTest
+    @SdkSuppress(minSdkVersion = 35)
+    public void routeSelection_mr2Transfer_api35AndAbove_reportsAppAttribution() throws Exception {
+        String mr2DescriptorId =
+                getMediaRoute2DescriptorId(StubMediaRoute2ProviderService.MR2_ROUTE_ID1);
+        waitForRoutesAdded(mr2DescriptorId);
+        assertNotNull(mRoutes);
+        CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
+        final SelectionInfo[] selectionInfoOut = new SelectionInfo[1];
+        MediaRouter.Callback callback =
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            @NonNull RouteInfo requestedRoute,
+                            @NonNull SelectionInfo selectionInfo) {
+                        if (TextUtils.equals(
+                                selectedRoute.getDescriptorId(),
+                                StubMediaRoute2ProviderService.ROUTE_ID_GROUP)) {
+                            selectionInfoOut[0] = selectionInfo;
+                            onRouteSelectedLatch.countDown();
+                        }
+                    }
+                };
+        addCallback(callback);
+
+        getInstrumentation()
+                .runOnMainSync(
+                        () -> {
+                            // On API 35+ we can know that this was triggered by the app even when
+                            // not going through AndroidX MediaRouter, because the transfer reason
+                            // tells us the origin of the transfer.
+                            MediaRouter2 router2 = MediaRouter2.getInstance(mContext);
+                            for (android.media.MediaRoute2Info mr2Route : router2.getRoutes()) {
+                                if (TextUtils.equals(mr2Route.getId(), mr2DescriptorId)) {
+                                    router2.transferTo(mr2Route);
+                                    break;
+                                }
+                            }
+                        });
+        assertTrue(onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+
+        assertNotNull(selectionInfoOut[0]);
+        assertEquals(SelectionInfo.SELECTION_SOURCE_APP, selectionInfoOut[0].getSelectionSource());
+        waitForRouteUnselected(StubMediaRoute2ProviderService.ROUTE_ID_GROUP);
+    }
+
+    @Test
+    @MediumTest
+    public void selectRoute_nonAndroidXRoute_selectsUpdatesVolumeAndUnselects() throws Exception {
+        MediaRouter2 router2 = MediaRouter2.getInstance(mContext);
+        MediaRouteSelector nonAndroidXSelector = createNonAndroidXSelector();
+        RouteInfo nonAndroidXRoute =
+                waitForNonAndroidXRouteInfo(
+                        nonAndroidXSelector, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+
+        assertEquals(
+                StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME, nonAndroidXRoute.getName());
+        assertEquals(
+                StubNonAndroidXMediaRoute2ProviderService.ROUTE_DESCRIPTION,
+                nonAndroidXRoute.getDescription());
+        assertEquals(
+                StubNonAndroidXMediaRoute2ProviderService.INITIAL_VOLUME,
+                nonAndroidXRoute.getVolume());
+        assertEquals(
+                StubNonAndroidXMediaRoute2ProviderService.VOLUME_MAX,
+                nonAndroidXRoute.getVolumeMax());
+        assertEquals(RouteInfo.PLAYBACK_VOLUME_VARIABLE, nonAndroidXRoute.getVolumeHandling());
+        assertEquals(RouteInfo.PLAYBACK_TYPE_REMOTE, nonAndroidXRoute.getPlaybackType());
+        assertNotNull(nonAndroidXRoute.getExtras());
+        assertEquals(
+                StubNonAndroidXMediaRoute2ProviderService.EXTRA_VALUE,
+                nonAndroidXRoute
+                        .getExtras()
+                        .getString(StubNonAndroidXMediaRoute2ProviderService.EXTRA_KEY));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertEquals(RouteInfo.DEVICE_TYPE_REMOTE_SPEAKER, nonAndroidXRoute.getDeviceType());
+        }
+
+        String expectedSessionName = getExpectedNonAndroidXSessionName();
+        int updatedVolume =
+                StubNonAndroidXMediaRoute2ProviderService.INITIAL_VOLUME + VOLUME_UPDATE_DELTA;
+        CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
+        CountDownLatch onVolumeChangedLatch = new CountDownLatch(1);
+        CountDownLatch onRouteUnselectedLatch = new CountDownLatch(1);
+        AtomicReference<RouteInfo> selectedRouteRef = new AtomicReference<>();
+
+        addCallback(
+                nonAndroidXSelector,
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            int reason,
+                            @NonNull RouteInfo requestedRoute) {
+                        if (TextUtils.equals(selectedRoute.getName(), expectedSessionName)) {
+                            selectedRouteRef.set(selectedRoute);
+                            onRouteSelectedLatch.countDown();
+                        }
+                    }
+
+                    @Override
+                    public void onRouteVolumeChanged(
+                            @NonNull MediaRouter router, @NonNull RouteInfo route) {
+                        if (route == selectedRouteRef.get() && route.getVolume() == updatedVolume) {
+                            onVolumeChangedLatch.countDown();
+                        }
+                    }
+
+                    @Override
+                    public void onRouteUnselected(
+                            @NonNull MediaRouter router, @NonNull RouteInfo route, int reason) {
+                        if (route == selectedRouteRef.get()
+                                && reason == MediaRouter.UNSELECT_REASON_STOPPED) {
+                            onRouteUnselectedLatch.countDown();
+                        }
+                    }
+                });
+
+        getInstrumentation().runOnMainSync(() -> mRouter.selectRoute(nonAndroidXRoute));
+        assertTrue(onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+
+        RouteInfo selectedRoute = selectedRouteRef.get();
+        assertNotNull(selectedRoute);
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    assertEquals(selectedRoute, mRouter.getSelectedRoute());
+                    assertFalse(selectedRoute.isDefaultOrBluetooth());
+                    assertEquals(expectedSessionName, selectedRoute.getName());
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.ROUTE_DESCRIPTION,
+                            selectedRoute.getDescription());
+                    assertNotNull(selectedRoute.getExtras());
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.EXTRA_VALUE,
+                            selectedRoute
+                                    .getExtras()
+                                    .getString(
+                                            StubNonAndroidXMediaRoute2ProviderService.EXTRA_KEY));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        assertEquals(
+                                RouteInfo.DEVICE_TYPE_REMOTE_SPEAKER,
+                                selectedRoute.getDeviceType());
+                    }
+                    MediaRouteDescriptor descriptor = selectedRoute.getMediaRouteDescriptor();
+                    assertNotNull(descriptor);
+                    assertNotNull(descriptor.getRoutingControllerId());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        assertThat(descriptor.getDeduplicationIds())
+                                .containsExactly(
+                                        StubNonAndroidXMediaRoute2ProviderService.ROUTE_DEDUP_ID);
+                    }
+                    selectedRoute.requestSetVolume(updatedVolume);
+                });
+
+        assertTrue(onVolumeChangedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    assertEquals(updatedVolume, mRouter.getSelectedRoute().getVolume());
+                    mRouter.unselect(MediaRouter.UNSELECT_REASON_STOPPED);
+                });
+
+        assertTrue(onRouteUnselectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        getInstrumentation()
+                .runOnMainSync(
+                        () -> assertTrue(mRouter.getSelectedRoute().isDefaultOrBluetooth()));
+        waitForOnlySystemController(router2);
+    }
+
+    @Test
+    @MediumTest
+    public void selectRoute_unnamedNonAndroidXRoute_updatesFallbackNameAndDeviceTypeForGroup()
+            throws Exception {
+        MediaRouteSelector nonAndroidXSelector = createNonAndroidXSelector();
+        RouteInfo route1 =
+                waitForNonAndroidXRouteInfo(
+                        nonAndroidXSelector, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+        RouteInfo route2 =
+                waitForNonAndroidXRouteInfo(
+                        nonAndroidXSelector,
+                        StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME_2);
+
+        CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
+        CountDownLatch onGroupExpandedLatch = new CountDownLatch(1);
+        CountDownLatch onGroupShrunkLatch = new CountDownLatch(1);
+        AtomicReference<GroupRouteInfo> groupRouteRef = new AtomicReference<>();
+        AtomicBoolean groupExpanded = new AtomicBoolean(false);
+
+        addCallback(
+                nonAndroidXSelector,
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            int reason,
+                            @NonNull RouteInfo requestedRoute) {
+                        GroupRouteInfo groupRoute = selectedRoute.asGroup();
+                        if (groupRoute != null
+                                && TextUtils.equals(
+                                        selectedRoute.getName(),
+                                        StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME_2)) {
+                            groupRouteRef.set(groupRoute);
+                            onRouteSelectedLatch.countDown();
+                        }
+                    }
+
+                    @Override
+                    public void onRouteChanged(
+                            @NonNull MediaRouter router, @NonNull RouteInfo route) {
+                        GroupRouteInfo groupRoute = groupRouteRef.get();
+                        if (route != groupRoute) {
+                            return;
+                        }
+                        List<RouteInfo> members = groupRoute.getSelectedRoutesInGroup();
+                        if (!groupExpanded.get()) {
+                            if (members.contains(route2) && members.contains(route1)) {
+                                groupExpanded.set(true);
+                                onGroupExpandedLatch.countDown();
+                            }
+                        } else if (members.equals(Collections.singletonList(route2))) {
+                            onGroupShrunkLatch.countDown();
+                        }
+                    }
+                });
+
+        getInstrumentation().runOnMainSync(() -> mRouter.selectRoute(route2));
+        assertTrue(onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+
+        GroupRouteInfo groupRoute = groupRouteRef.get();
+        assertNotNull(groupRoute);
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    assertEquals(groupRoute, mRouter.getSelectedRoute());
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME_2,
+                            groupRoute.getName());
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.ROUTE_DESCRIPTION,
+                            groupRoute.getDescription());
+                    assertNotNull(groupRoute.getExtras());
+                    assertThat(groupRoute.getSelectedRoutesInGroup()).containsExactly(route2);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        assertEquals(
+                                RouteInfo.DEVICE_TYPE_REMOTE_SPEAKER, groupRoute.getDeviceType());
+                    }
+                    assertEquals(GroupRouteInfo.ADD_ROUTE_SUCCESSFUL, groupRoute.addRoute(route1));
+                });
+
+        assertTrue(onGroupExpandedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    assertThat(groupRoute.getSelectedRoutesInGroup())
+                            .containsExactly(route2, route1);
+                    assertEquals(
+                            mContext.getString(R.string.mr_dialog_default_group_name),
+                            groupRoute.getName());
+                    assertEquals(RouteInfo.DEVICE_TYPE_GROUP, groupRoute.getDeviceType());
+                    assertNull(groupRoute.getDescription());
+                    assertNull(groupRoute.getExtras());
+                    assertEquals(
+                            GroupRouteInfo.REMOVE_ROUTE_SUCCESSFUL, groupRoute.removeRoute(route1));
+                });
+
+        assertTrue(onGroupShrunkLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    assertThat(groupRoute.getSelectedRoutesInGroup()).containsExactly(route2);
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME_2,
+                            groupRoute.getName());
+                    assertEquals(
+                            StubNonAndroidXMediaRoute2ProviderService.ROUTE_DESCRIPTION,
+                            groupRoute.getDescription());
+                    assertNotNull(groupRoute.getExtras());
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        assertEquals(
+                                RouteInfo.DEVICE_TYPE_REMOTE_SPEAKER, groupRoute.getDeviceType());
+                    }
+                });
+    }
+
+    @Test
+    @MediumTest
+    public void transferTo_nonAndroidXRouteFromLocal_selectsInAndroidXAndReflectsExternalRelease()
+            throws Exception {
+        MediaRouter2 router2 = MediaRouter2.getInstance(mContext);
+        MediaRouteSelector nonAndroidXSelector = createNonAndroidXSelector();
+        waitForNonAndroidXRouteInfo(
+                nonAndroidXSelector, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+        MediaRoute2Info nonAndroidXMr2Route =
+                findNonAndroidXMr2Route(
+                        router2, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+        assertNotNull(nonAndroidXMr2Route);
+
+        String expectedSessionName = getExpectedNonAndroidXSessionName();
+        CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
+        CountDownLatch onRouteUnselectedLatch = new CountDownLatch(1);
+        CountDownLatch onTransferLatch = new CountDownLatch(1);
+        AtomicReference<RouteInfo> selectedRouteRef = new AtomicReference<>();
+        AtomicReference<MediaRouter2.RoutingController> newControllerRef = new AtomicReference<>();
+
+        addCallback(
+                nonAndroidXSelector,
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            int reason,
+                            @NonNull RouteInfo requestedRoute) {
+                        if (TextUtils.equals(selectedRoute.getName(), expectedSessionName)) {
+                            selectedRouteRef.set(selectedRoute);
+                            onRouteSelectedLatch.countDown();
+                        }
+                    }
+
+                    @Override
+                    public void onRouteUnselected(
+                            @NonNull MediaRouter router, @NonNull RouteInfo route, int reason) {
+                        if (route == selectedRouteRef.get()
+                                && reason == MediaRouter.UNSELECT_REASON_STOPPED) {
+                            onRouteUnselectedLatch.countDown();
+                        }
+                    }
+                });
+
+        MediaRouter2.TransferCallback transferCallback =
+                new MediaRouter2.TransferCallback() {
+                    @Override
+                    public void onTransfer(
+                            MediaRouter2.@NonNull RoutingController oldController,
+                            MediaRouter2.@NonNull RoutingController newController) {
+                        if (newController != router2.getSystemController()) {
+                            newControllerRef.set(newController);
+                            onTransferLatch.countDown();
+                        }
+                    }
+                };
+
+        try {
+            getInstrumentation()
+                    .runOnMainSync(() -> {
+                        router2.registerTransferCallback(
+                                mContext.getMainExecutor(), transferCallback);
+                        router2.transferTo(nonAndroidXMr2Route);
+                    });
+
+            assertTrue(onTransferLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            assertTrue(onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            MediaRouter2.RoutingController newController = newControllerRef.get();
+            assertNotNull(newController);
+
+            getInstrumentation()
+                    .runOnMainSync(() -> {
+                        RouteInfo selectedRoute = mRouter.getSelectedRoute();
+                        assertFalse(selectedRoute.isDefaultOrBluetooth());
+                        assertEquals(expectedSessionName, selectedRoute.getName());
+                        newController.release();
+                    });
+
+            assertTrue(onRouteUnselectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+            getInstrumentation()
+                    .runOnMainSync(
+                            () -> assertTrue(mRouter.getSelectedRoute().isDefaultOrBluetooth()));
+            waitForOnlySystemController(router2);
+        } finally {
+            getInstrumentation()
+                    .runOnMainSync(() -> router2.unregisterTransferCallback(transferCallback));
+        }
+    }
+
+    @Test
+    @MediumTest
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
+    public void transferTo_nonAndroidXRouteFromAndroidXRoute_switchesSelectedRoute()
+            throws Exception {
+        String descriptorId = StubMediaRoute2ProviderService.MR2_ROUTE_ID1;
+        String mr2DescriptorId = getMediaRoute2DescriptorId(descriptorId);
+        waitForRoutesAdded(mr2DescriptorId);
+        assertNotNull(mRoutes);
+
+        waitForRouteSelected(
+                mr2DescriptorId,
+                StubMediaRoute2ProviderService.ROUTE_ID_GROUP,
+                /* routeSelected= */ true);
+
+        MediaRouter2 router2 = MediaRouter2.getInstance(mContext);
+        MediaRouteSelector nonAndroidXSelector = createNonAndroidXSelector();
+        waitForNonAndroidXRouteInfo(
+                nonAndroidXSelector, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+        MediaRoute2Info nonAndroidXMr2Route =
+                findNonAndroidXMr2Route(
+                        router2, StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME);
+        assertNotNull(nonAndroidXMr2Route);
+
+        String expectedSessionName = getExpectedNonAndroidXSessionName();
+        CountDownLatch onOldRouteUnselectedLatch = new CountDownLatch(1);
+        CountDownLatch onNewRouteSelectedLatch = new CountDownLatch(1);
+        addCallback(
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteUnselected(
+                            @NonNull MediaRouter router, @NonNull RouteInfo route, int reason) {
+                        if (TextUtils.equals(
+                                        route.getDescriptorId(),
+                                        StubMediaRoute2ProviderService.ROUTE_ID_GROUP)
+                                && reason == MediaRouter.UNSELECT_REASON_ROUTE_CHANGED) {
+                            onOldRouteUnselectedLatch.countDown();
+                        }
+                    }
+                });
+        addCallback(
+                nonAndroidXSelector,
+                new MediaRouter.Callback() {
+                    @Override
+                    public void onRouteSelected(
+                            @NonNull MediaRouter router,
+                            @NonNull RouteInfo selectedRoute,
+                            int reason,
+                            @NonNull RouteInfo requestedRoute) {
+                        if (TextUtils.equals(selectedRoute.getName(), expectedSessionName)) {
+                            onNewRouteSelectedLatch.countDown();
+                        }
+                    }
+                });
+
+        getInstrumentation().runOnMainSync(() -> router2.transferTo(nonAndroidXMr2Route));
+
+        assertTrue(onOldRouteUnselectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        assertTrue(onNewRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    RouteInfo selectedRoute = mRouter.getSelectedRoute();
+                    assertFalse(selectedRoute.isDefaultOrBluetooth());
+                    assertEquals(expectedSessionName, selectedRoute.getName());
+                });
+        PollingCheck.waitFor(
+                TIMEOUT_MS, () -> mMr2Provider.getCreatedControllers(descriptorId).isEmpty());
+    }
+
+    private static String getExpectedNonAndroidXSessionName() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                ? StubNonAndroidXMediaRoute2ProviderService.SESSION_NAME
+                : StubNonAndroidXMediaRoute2ProviderService.ROUTE_NAME;
+    }
+
+    private MediaRouteSelector createNonAndroidXSelector() {
+        return new MediaRouteSelector.Builder()
+                .addControlCategory(
+                        StubNonAndroidXMediaRoute2ProviderService.FEATURE_NON_ANDROIDX_TEST)
+                .build();
+    }
+
+    private RouteInfo waitForNonAndroidXRouteInfo(MediaRouteSelector selector, String routeName) {
+        addCallback(selector, new MediaRouter.Callback() {});
+
+        AtomicReference<RouteInfo> routeRef = new AtomicReference<>();
+        PollingCheck.waitFor(
+                TIMEOUT_MS,
+                () -> {
+                    getInstrumentation()
+                            .runOnMainSync(() -> {
+                                for (RouteInfo route : mRouter.getRoutes()) {
+                                    if (route.supportsControlCategory(
+                                                    StubNonAndroidXMediaRoute2ProviderService
+                                                            .FEATURE_NON_ANDROIDX_TEST)
+                                            && TextUtils.equals(route.getName(), routeName)) {
+                                        routeRef.set(route);
+                                        return;
+                                    }
+                                }
+                            });
+                    return routeRef.get() != null;
+                });
+        RouteInfo route = routeRef.get();
+        assertNotNull(route);
+        return route;
+    }
+
+    private MediaRoute2Info findNonAndroidXMr2Route(MediaRouter2 router2, String routeName) {
+        for (MediaRoute2Info route : router2.getRoutes()) {
+            if (route.getFeatures()
+                            .contains(
+                                    StubNonAndroidXMediaRoute2ProviderService
+                                            .FEATURE_NON_ANDROIDX_TEST)
+                    && TextUtils.equals(route.getName(), routeName)) {
+                return route;
+            }
+        }
+        return null;
+    }
+
+    private void waitForOnlySystemController(MediaRouter2 router2) {
+        PollingCheck.waitFor(
+                TIMEOUT_MS,
+                () ->
+                        router2.getControllers()
+                                .equals(Collections.singletonList(router2.getSystemController())));
+    }
+
+    private void releaseNonSystemControllers(MediaRouter2 router2) {
+        getInstrumentation()
+                .runOnMainSync(() -> {
+                    MediaRouter2.RoutingController systemController = router2.getSystemController();
+                    for (MediaRouter2.RoutingController controller : router2.getControllers()) {
+                        if (controller != systemController) {
+                            controller.release();
+                        }
+                    }
+                });
+        waitForOnlySystemController(router2);
+    }
+
+    private void addCallback(MediaRouter.Callback callback) {
+        addCallback(mSelector, callback);
+    }
+
+    private void addCallback(MediaRouteSelector selector, MediaRouter.Callback callback) {
+        getInstrumentation()
+                .runOnMainSync(() ->
+                        mRouter.addCallback(
+                                selector,
+                                callback,
+                                MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
+                                        | MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN));
         mCallbacks.add(callback);
     }
 
-    void waitForRoutesAdded(String descriptorId) throws Exception {
+    private void waitForRoutesAdded(String descriptorId) throws Exception {
         CountDownLatch latch = new CountDownLatch(1);
         MediaRouter.Callback callback =
                 new MediaRouter.Callback() {
@@ -625,21 +1077,7 @@ public class MediaRouter2Test {
                                                                 Function.identity())));
     }
 
-    private List<MediaRouteProvider.RouteController> getRouteControllers(String descriptorId) {
-        return mServiceImpl.mClients.stream()
-                .map(client -> getApi30Client(client).findControllerByRouteId(descriptorId))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
-    }
-
-    private MediaRouteProviderService.MediaRouteProviderServiceImplApi30.ClientRecord
-            getApi30Client(
-                    MediaRouteProviderService.MediaRouteProviderServiceImplBase.ClientRecord
-                            client) {
-        return (MediaRouteProviderService.MediaRouteProviderServiceImplApi30.ClientRecord) client;
-    }
-
-    void waitForRouteSelected(
+    private void waitForRouteSelected(
             String descriptorIdToSelect, String selectedDescriptorId, boolean routeSelected)
             throws Exception {
         CountDownLatch onRouteSelectedLatch = new CountDownLatch(1);
@@ -674,7 +1112,7 @@ public class MediaRouter2Test {
         assertEquals(routeSelected, onRouteSelectedLatch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS));
     }
 
-    void waitForRouteUnselected(String deselectedDescriptorId) throws Exception {
+    private void waitForRouteUnselected(String deselectedDescriptorId) throws Exception {
         CountDownLatch onRouteUnselectedLatch = new CountDownLatch(1);
         MediaRouter.Callback callback =
                 new MediaRouter.Callback() {

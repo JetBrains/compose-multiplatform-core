@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
 import androidx.appsearch.app.AppSearchBatchResult;
 import androidx.appsearch.app.AppSearchSession;
 import androidx.appsearch.app.GenericDocument;
@@ -44,9 +45,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Class with helper functions for testing for AppSearch.
- *
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class AppSearchTestUtils {
     /** Checks batch result. */
@@ -130,11 +130,15 @@ public class AppSearchTestUtils {
                     @NonNull String packageName,
                     @NonNull String prefixedSchema,
                     @NonNull VisibilityStore visibilityStore) {
+                if (callerAccess.doesCallerHaveSelfAccess()
+                        && callerAccess.getCallingPackageName().equals(packageName)) {
+                    return true;
+                }
                 return visiblePrefixedSchemas.contains(prefixedSchema);
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String s) {
+            public boolean doesCallerHaveSystemAccess(@NonNull String s, int uid) {
                 return false;
             }
 
@@ -161,11 +165,15 @@ public class AppSearchTestUtils {
                     @NonNull String packageName,
                     @NonNull String prefixedSchema,
                     @NonNull VisibilityStore visibilityStore) {
+                if (callerAccess.doesCallerHaveSelfAccess()
+                        && callerAccess.getCallingPackageName().equals(packageName)) {
+                    return true;
+                }
                 return isSchemaSearchableByCaller;
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String s) {
+            public boolean doesCallerHaveSystemAccess(@NonNull String s, int uid) {
                 return false;
             }
 
@@ -176,14 +184,14 @@ public class AppSearchTestUtils {
         };
     }
 
-    /** Generate an array contains random bytes for the given length.     */
+    /** Generate an array contains random bytes for the given length. */
     public static byte @NonNull [] generateRandomBytes(int length) {
         byte[] bytes = new byte[length];
         ThreadLocalRandom.current().nextBytes(bytes);
         return bytes;
     }
 
-    /** Calculate the sha-256 digest for the given data.     */
+    /** Calculate the sha-256 digest for the given data. */
     public static byte @NonNull [] calculateDigest(byte @NonNull [] data)
             throws NoSuchAlgorithmException {
         MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");

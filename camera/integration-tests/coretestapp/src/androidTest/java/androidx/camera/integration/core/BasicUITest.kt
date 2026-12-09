@@ -17,21 +17,26 @@
 package androidx.camera.integration.core
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.view.SurfaceView
 import android.view.TextureView
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.integration.core.CameraXActivity.BIND_PREVIEW
+import androidx.camera.integration.core.CameraXActivity.BIND_VIDEO_CAPTURE
+import androidx.camera.integration.core.CameraXActivity.INTENT_EXTRA_AUDIO_CHANNEL_COUNT
+import androidx.camera.integration.core.CameraXActivity.INTENT_EXTRA_AUDIO_SOURCE
+import androidx.camera.integration.core.CameraXActivity.INTENT_EXTRA_USE_CASE_COMBINATION
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CoreAppTestUtil
+import androidx.camera.testing.impl.InternalTestConvenience.useInCameraTest
 import androidx.camera.testing.impl.RequireForegroundRule
+import androidx.camera.video.AudioSpec
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.espresso.Espresso
-import androidx.test.espresso.action.ViewActions
-import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.filters.LargeTest
 import androidx.test.rule.GrantPermissionRule
 import androidx.testutils.withActivity
@@ -97,10 +102,10 @@ class BasicUITest(private val implName: String) {
 
     @Test
     fun testAnalysisButton() {
-        ActivityScenario.launch<CameraXActivity>(launchIntent).use { scenario ->
+        ActivityScenario.launch<CameraXActivity>(launchIntent).useInCameraTest { scenario ->
             // Arrange.
             // Wait for the Activity to be created and Preview appears before starting the test.
-            scenario.waitForViewfinderIdle()
+            scenario.waitForViewfinderIdleDirect()
 
             // Skips the test if ImageAnalysis can't be enabled when launching the activity. Some
             // devices use YUV stream to take image and Preview + ImageCapture + ImageAnalysis
@@ -109,52 +114,52 @@ class BasicUITest(private val implName: String) {
 
             // Click to disable the imageAnalysis use case.
             if (scenario.withActivity { imageAnalysis != null }) {
-                Espresso.onView(withId(R.id.AnalysisToggle)).perform(ViewActions.click())
+                scenario.clickView(R.id.AnalysisToggle)
 
                 // Wait for Preview start to ensure the UseCase is bound to the camera.
-                scenario.waitForViewfinderIdle()
+                scenario.waitForViewfinderIdleDirect()
             }
 
             if (scenario.withActivity { imageAnalysis == null }) {
                 // Act. ImageAnalysis is null(disable), do click to enable use imageAnalysis case.
-                Espresso.onView(withId(R.id.AnalysisToggle)).perform(ViewActions.click())
+                scenario.clickView(R.id.AnalysisToggle)
 
                 // Assert. Verify the ImageAnalysis is processing output.
-                scenario.waitForImageAnalysisIdle()
+                scenario.waitForImageAnalysisIdleDirect()
             }
         }
     }
 
     @Test
     fun testPreviewButton() {
-        ActivityScenario.launch<CameraXActivity>(launchIntent).use { scenario ->
+        ActivityScenario.launch<CameraXActivity>(launchIntent).useInCameraTest { scenario ->
             // Arrange.
             // Wait for the Activity to be created and Preview appears before starting the test.
-            scenario.waitForViewfinderIdle()
+            scenario.waitForViewfinderIdleDirect()
             // Click to disable the preview use case.
             if (scenario.withActivity { preview != null }) {
-                Espresso.onView(withId(R.id.PreviewToggle)).perform(ViewActions.click())
+                scenario.clickView(R.id.PreviewToggle)
 
                 // Try to take a Picture to ensure the UseCase is bound to the camera.
-                scenario.takePictureAndWaitForImageSavedIdle()
+                scenario.takePictureAndWaitForImageSavedIdleDirect()
             }
 
             if (scenario.withActivity { preview == null }) {
                 // Act. Preview is null(disable), do click to enable preview use case.
-                Espresso.onView(withId(R.id.PreviewToggle)).perform(ViewActions.click())
+                scenario.clickView(R.id.PreviewToggle)
 
                 // Assert. Verify the Preview is processing output.
-                scenario.waitForViewfinderIdle()
+                scenario.waitForViewfinderIdleDirect()
             }
         }
     }
 
     @Test
     fun testDefaultViewFinderImplementation() {
-        ActivityScenario.launch<CameraXActivity>(launchIntent).use { scenario ->
+        ActivityScenario.launch<CameraXActivity>(launchIntent).useInCameraTest { scenario ->
             // Arrange.
             // Wait for the Activity to be created and Preview appears before starting the test.
-            scenario.waitForViewfinderIdle()
+            scenario.waitForViewfinderIdleDirect()
 
             scenario.withActivity {
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -162,6 +167,68 @@ class BasicUITest(private val implName: String) {
                 } else {
                     assertThat(viewFinder).isInstanceOf(TextureView::class.java)
                 }
+            }
+        }
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
+    @Test
+    fun testVideoCaptureDefaultAudioConfig() {
+        val intent =
+            Intent(launchIntent).apply {
+                putExtra(INTENT_EXTRA_USE_CASE_COMBINATION, BIND_PREVIEW or BIND_VIDEO_CAPTURE)
+            }
+        ActivityScenario.launch<CameraXActivity>(intent).useInCameraTest { scenario ->
+            scenario.waitForViewfinderIdleDirect()
+            assumeTrue(scenario.withActivity { videoCapture != null })
+
+            scenario.withActivity {
+                val recorder = requireNotNull(videoCapture).output
+                assertThat(recorder.audioSource).isEqualTo(AudioSpec.SOURCE_UNSPECIFIED)
+                assertThat(recorder.targetAudioChannelCount).isEqualTo(0)
+            }
+        }
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
+    @Test
+    fun testVideoCaptureAudioIntentExtras() {
+        val intent =
+            Intent(launchIntent).apply {
+                putExtra(INTENT_EXTRA_USE_CASE_COMBINATION, BIND_PREVIEW or BIND_VIDEO_CAPTURE)
+                putExtra(INTENT_EXTRA_AUDIO_SOURCE, AudioSpec.SOURCE_MIC)
+                putExtra(INTENT_EXTRA_AUDIO_CHANNEL_COUNT, AudioSpec.CHANNEL_COUNT_STEREO)
+            }
+        ActivityScenario.launch<CameraXActivity>(intent).useInCameraTest { scenario ->
+            scenario.waitForViewfinderIdleDirect()
+            assumeTrue(scenario.withActivity { videoCapture != null })
+
+            scenario.withActivity {
+                val recorder = requireNotNull(videoCapture).output
+                assertThat(recorder.audioSource).isEqualTo(AudioSpec.SOURCE_MIC)
+                assertThat(recorder.targetAudioChannelCount)
+                    .isEqualTo(AudioSpec.CHANNEL_COUNT_STEREO)
+            }
+        }
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
+    @Test
+    fun testVideoCaptureInvalidAudioIntentExtras() {
+        val intent =
+            Intent(launchIntent).apply {
+                putExtra(INTENT_EXTRA_USE_CASE_COMBINATION, BIND_PREVIEW or BIND_VIDEO_CAPTURE)
+                putExtra(INTENT_EXTRA_AUDIO_SOURCE, 999)
+                putExtra(INTENT_EXTRA_AUDIO_CHANNEL_COUNT, 0)
+            }
+        ActivityScenario.launch<CameraXActivity>(intent).useInCameraTest { scenario ->
+            scenario.waitForViewfinderIdleDirect()
+            assumeTrue(scenario.withActivity { videoCapture != null })
+
+            scenario.withActivity {
+                val recorder = requireNotNull(videoCapture).output
+                assertThat(recorder.audioSource).isEqualTo(AudioSpec.SOURCE_UNSPECIFIED)
+                assertThat(recorder.targetAudioChannelCount).isEqualTo(0)
             }
         }
     }

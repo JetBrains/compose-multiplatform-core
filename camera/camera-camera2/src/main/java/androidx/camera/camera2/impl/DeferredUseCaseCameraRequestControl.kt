@@ -20,8 +20,10 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.MeteringRectangle
 import androidx.camera.camera2.config.UseCaseCameraScope
 import androidx.camera.camera2.pipe.AeMode
+import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.FrameMetadata
 import androidx.camera.camera2.pipe.Lock3ABehavior
+import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.Result3A
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.UseCase
@@ -31,8 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
@@ -52,6 +54,8 @@ constructor(
     private val threads: UseCaseThreads,
 ) : UseCaseCameraRequestControl {
 
+    private val lock = Any()
+
     @Volatile private var impl: UseCaseCameraRequestControlImpl? = null
 
     private val isClosed = AtomicBoolean(false)
@@ -60,35 +64,56 @@ constructor(
      * Internal helper to initialize the implementation if needed. Must be called within the
      * sequential scope or a lock.
      */
-    private fun getOrCreateImpl(): UseCaseCameraRequestControlImpl {
-        if (isClosed.get()) {
-            throw CancellationException("UseCaseCameraRequestControl is closed")
+    private fun getOrCreateImpl(): UseCaseCameraRequestControlImpl =
+        synchronized(lock) {
+            if (isClosed.get()) {
+                throw CancellationException("UseCaseCameraRequestControl is closed")
+            }
+
+            impl?.let {
+                return it
+            }
+            val instance = implProvider.get()
+            if (isClosed.get()) {
+                // Re-check closed state in case close() was called during get()
+                instance.close()
+                throw CancellationException(
+                    "UseCaseCameraRequestControl closed during initialization"
+                )
+            }
+            impl = instance
+            instance
         }
 
-        impl?.let {
-            return it
-        }
-        val instance = implProvider.get()
-        if (isClosed.get()) {
-            // Re-check closed state in case close() was called during get()
-            instance.close()
-            throw CancellationException("UseCaseCameraRequestControl closed during initialization")
-        }
-        impl = instance
-        return instance
-    }
-
-    /** Standard utility for methods returning Deferred<T>. */
+    /**
+     * Standard utility for methods returning Deferred<T>.
+     *
+     * When a non-null [session] is provided, the slow path starts with
+     * [CoroutineStart.UNDISPATCHED] so that synchronous operations on [session] execute immediately
+     * before the caller closes the session. If the returned [Deferred] is cancelled while waiting
+     * on the slow path, cancellation is propagated to the underlying [Deferred] created by
+     * [action].
+     */
     private inline fun <T> runOnSequential(
-        crossinline action: UseCaseCameraRequestControl.() -> Deferred<T>
+        session: CameraGraph.Session? = null,
+        crossinline action: UseCaseCameraRequestControl.() -> Deferred<T>,
     ): Deferred<T> {
         // Fast path: if initialized, run immediately
         impl?.let {
             return it.action()
         }
 
-        // Slow path: initialize on background thread
-        return threads.sequentialScope.async { getOrCreateImpl().action().await() }
+        // Slow path: initialize on background thread (or undispatched if holding an active session)
+        val start = if (session != null) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
+        return threads.sequentialScope.async(start = start) {
+            val deferred = getOrCreateImpl().action()
+            try {
+                deferred.await()
+            } catch (e: CancellationException) {
+                deferred.cancel(e)
+                throw e
+            }
+        }
     }
 
     /** Utility for methods returning List<Deferred<T>> (e.g. issueSingleCaptureAsync). */
@@ -129,7 +154,7 @@ constructor(
         }
 
         // Slow path
-        return withContext(threads.sequentialExecutor.asCoroutineDispatcher()) {
+        return withContext(threads.sequentialDispatcher) {
             getOrCreateImpl().action()
         }
     }
@@ -140,11 +165,27 @@ constructor(
         optionPriority: Config.OptionPriority,
     ): Deferred<Unit> = runOnSequential { setParametersAsync(values, type, optionPriority) }
 
+    override fun setParametersAsync(
+        values: Map<CaptureRequest.Key<*>, Any>,
+        type: UseCaseCameraRequestControl.Type,
+        optionPriority: Config.OptionPriority,
+        session: CameraGraph.Session?,
+    ): Deferred<Unit> =
+        runOnSequential(session) { setParametersAsync(values, type, optionPriority, session) }
+
     override fun submitParameters(
         values: Map<CaptureRequest.Key<*>, Any>,
         type: UseCaseCameraRequestControl.Type,
         optionPriority: Config.OptionPriority,
     ): Deferred<Unit> = runOnSequential { submitParameters(values, type, optionPriority) }
+
+    override fun submitParameters(
+        values: Map<CaptureRequest.Key<*>, Any>,
+        type: UseCaseCameraRequestControl.Type,
+        optionPriority: Config.OptionPriority,
+        session: CameraGraph.Session?,
+    ): Deferred<Unit> =
+        runOnSequential(session) { submitParameters(values, type, optionPriority, session) }
 
     override fun removeParametersAsync(
         keys: List<CaptureRequest.Key<*>>,
@@ -156,16 +197,25 @@ constructor(
         runningUseCases: Collection<UseCase>,
     ): Deferred<Unit> = runOnSequential { updateRepeatingRequestAsync(isPrimary, runningUseCases) }
 
-    override fun updateCamera2ConfigAsync(config: Config, tags: Map<String, Any>): Deferred<Unit> =
-        runOnSequential {
-            updateCamera2ConfigAsync(config, tags)
-        }
+    override fun updateCamera2ConfigAsync(
+        config: Config,
+        tags: Map<String, Any>,
+        listeners: Set<Request.Listener>,
+    ): Deferred<Unit> = runOnSequential { updateCamera2ConfigAsync(config, tags, listeners) }
 
     override fun setTorchOnAsync(): Deferred<Result3A> = runOnSequential { setTorchOnAsync() }
+
+    override fun setTorchOnAsync(session: CameraGraph.Session?): Deferred<Result3A> =
+        runOnSequential(session) { setTorchOnAsync(session) }
 
     override fun setTorchOffAsync(aeMode: AeMode): Deferred<Result3A> = runOnSequential {
         setTorchOffAsync(aeMode)
     }
+
+    override fun setTorchOffAsync(
+        aeMode: AeMode,
+        session: CameraGraph.Session?,
+    ): Deferred<Result3A> = runOnSequential(session) { setTorchOffAsync(aeMode, session) }
 
     override fun startFocusAndMeteringAsync(
         aeRegions: List<MeteringRectangle>?,
@@ -191,8 +241,12 @@ constructor(
         )
     }
 
-    override fun cancelFocusAndMeteringAsync(): Deferred<Result3A> = runOnSequential {
-        cancelFocusAndMeteringAsync()
+    override fun cancelFocusAndMeteringAsync(
+        aeRegions: List<MeteringRectangle>?,
+        afRegions: List<MeteringRectangle>?,
+        awbRegions: List<MeteringRectangle>?,
+    ): Deferred<Result3A> = runOnSequential {
+        cancelFocusAndMeteringAsync(aeRegions, afRegions, awbRegions)
     }
 
     override fun update3aRegions(

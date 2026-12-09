@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SnapshotIdSetTests {
@@ -5633,15 +5634,223 @@ class SnapshotIdSetTests {
                 .split(",")
                 .filter { it.isNotEmpty() }
                 .map { it.split(":").let { it[0].toInt() to it[1].toBoolean() } }
-        operations.fold(SnapshotIdSet.EMPTY) { prev, (value, op) ->
-            assertTrue(
-                prev.get(value.toSnapshotId()) != op,
-                "Error on bit $value, expected ${!op}, received $op",
+        val _ =
+            operations.fold(SnapshotIdSet.EMPTY) { prev, (value, op) ->
+                assertTrue(
+                    prev.get(value.toSnapshotId()) != op,
+                    "Error on bit $value, expected ${!op}, received $op",
+                )
+                val result =
+                    if (op) prev.set(value.toSnapshotId()) else prev.clear(value.toSnapshotId())
+                result
+            }
+    }
+
+    @Test
+    fun clearLastBitReturnsEmpty() {
+        // Clearing the only bit in lowerSet returns EMPTY
+        assertSame(
+            SnapshotIdSet.EMPTY,
+            SnapshotIdSet.EMPTY.set(10L.toSnapshotId()).clear(10L.toSnapshotId()),
+        )
+        // Clearing the only bit in upperSet returns EMPTY
+        assertSame(
+            SnapshotIdSet.EMPTY,
+            SnapshotIdSet.EMPTY.set(70L.toSnapshotId()).clear(70L.toSnapshotId()),
+        )
+        // Clearing the only bit above initial 128-bit window returns EMPTY
+        assertSame(
+            SnapshotIdSet.EMPTY,
+            SnapshotIdSet.EMPTY.set(500L.toSnapshotId()).clear(500L.toSnapshotId()),
+        )
+        // Clearing the only bit at (id + 1) % 64 == 0 boundary returns EMPTY
+        assertSame(
+            SnapshotIdSet.EMPTY,
+            SnapshotIdSet.EMPTY.set(191L.toSnapshotId()).clear(191L.toSnapshotId()),
+        )
+        // Clearing the last bit from belowBound returns EMPTY
+        assertSame(
+            SnapshotIdSet.EMPTY,
+            SnapshotIdSet.EMPTY.set(500L.toSnapshotId())
+                .set(1L.toSnapshotId())
+                .clear(500L.toSnapshotId())
+                .clear(1L.toSnapshotId()),
+        )
+        // andNot clearing all bits returns EMPTY
+        val setA = SnapshotIdSet.EMPTY.set(200L.toSnapshotId()).set(201L.toSnapshotId())
+        assertSame(SnapshotIdSet.EMPTY, setA.andNot(setA))
+        // andNot with disjoint bits in the same window returns the same instance
+        val setB = SnapshotIdSet.EMPTY.set(202L.toSnapshotId())
+        assertSame(setA, setA.andNot(setB))
+        // or with subset in the same window returns the same superset instance
+        val subsetA = SnapshotIdSet.EMPTY.set(200L.toSnapshotId())
+        assertSame(setA, setA.or(subsetA))
+        assertSame(setA, subsetA.or(setA))
+    }
+
+    @Test
+    fun andNotWithSharedBelowBoundClearsBelowBound() {
+        // Construct a base set with an element in belowBound (1) and an element in the 128-bit
+        // window (200), so lowerBound == 136 and belowBound == [1].
+        val base = SnapshotIdSet.EMPTY.set(1L.toSnapshotId()).set(200L.toSnapshotId())
+        assertTrue(base.get(1L.toSnapshotId()))
+        assertTrue(base.get(200L.toSnapshotId()))
+
+        // Branch 1: self-difference (newUpper == 0L && newLower == 0L) must be EMPTY
+        val selfDiff = base.andNot(base)
+        assertSame(SnapshotIdSet.EMPTY, selfDiff)
+        assertFalse(selfDiff.get(1L.toSnapshotId()))
+        assertFalse(selfDiff.get(200L.toSnapshotId()))
+
+        // Derive two sets that share the exact same belowBound reference as `base`
+        val setA = base.set(201L.toSnapshotId())
+        val setB = base.set(202L.toSnapshotId())
+
+        // Branch 3: partial overlap in window + shared belowBound must clear 1 and 200, keeping 201
+        val diffAB = setA.andNot(setB)
+        assertFalse(diffAB.get(1L.toSnapshotId()))
+        assertFalse(diffAB.get(200L.toSnapshotId()))
+        assertTrue(diffAB.get(201L.toSnapshotId()))
+        assertFalse(diffAB.get(202L.toSnapshotId()))
+
+        // Branch 2: disjoint window bits + shared belowBound (newUpper == this.upperSet &&
+        // newLower == this.lowerSet, but this.belowBound != null) must still clear belowBound!
+        val onlyInBWindow = base.clear(200L.toSnapshotId()).set(202L.toSnapshotId())
+        val diffDisjointWindow = setA.andNot(onlyInBWindow)
+        assertFalse(diffDisjointWindow.get(1L.toSnapshotId()))
+        assertTrue(diffDisjointWindow.get(200L.toSnapshotId()))
+        assertTrue(diffDisjointWindow.get(201L.toSnapshotId()))
+        assertFalse(diffDisjointWindow.get(202L.toSnapshotId()))
+    }
+
+    @Test
+    fun windowBoundariesAndNoOpIdentity() {
+        // Jump from EMPTY to id = 320 so lowerBound = 320 and belowBound = null.
+        // Then set 384 (offset 64, shifting into upperSet with lowerBound = 320),
+        // plus all 4 window boundary bits: 320 (0), 383 (63), 384 (64), 447 (127).
+        val base =
+            SnapshotIdSet.EMPTY.set(320L.toSnapshotId())
+                .set(383L.toSnapshotId())
+                .set(384L.toSnapshotId())
+                .set(447L.toSnapshotId())
+
+        // Verify exact membership around every window boundary when belowBound == null
+        assertFalse(base.get(0L.toSnapshotId()))
+        assertFalse(base.get(319L.toSnapshotId()))
+        assertTrue(base.get(320L.toSnapshotId()))
+        assertFalse(base.get(321L.toSnapshotId()))
+        assertFalse(base.get(382L.toSnapshotId()))
+        assertTrue(base.get(383L.toSnapshotId()))
+        assertTrue(base.get(384L.toSnapshotId()))
+        assertFalse(base.get(385L.toSnapshotId()))
+        assertFalse(base.get(446L.toSnapshotId()))
+        assertTrue(base.get(447L.toSnapshotId()))
+        assertFalse(base.get(448L.toSnapshotId()))
+        assertFalse(base.get(1000L.toSnapshotId()))
+
+        // Setting already-set boundary bits and clearing already-clear boundary bits preserve ===
+        assertSame(base, base.set(320L.toSnapshotId()))
+        assertSame(base, base.set(383L.toSnapshotId()))
+        assertSame(base, base.set(384L.toSnapshotId()))
+        assertSame(base, base.set(447L.toSnapshotId()))
+        assertSame(base, base.clear(319L.toSnapshotId()))
+        assertSame(base, base.clear(321L.toSnapshotId()))
+        assertSame(base, base.clear(385L.toSnapshotId()))
+        assertSame(base, base.clear(448L.toSnapshotId()))
+
+        // Populate belowBound (10, 319) and re-verify boundaries + upperSet clearing
+        val withBelow = base.set(10L.toSnapshotId()).set(319L.toSnapshotId())
+        assertTrue(withBelow.get(10L.toSnapshotId()))
+        assertTrue(withBelow.get(319L.toSnapshotId()))
+        assertFalse(withBelow.get(11L.toSnapshotId()))
+        assertFalse(withBelow.get(448L.toSnapshotId()))
+        assertSame(withBelow, withBelow.set(319L.toSnapshotId()))
+        assertSame(withBelow, withBelow.clear(11L.toSnapshotId()))
+        assertSame(withBelow, withBelow.clear(448L.toSnapshotId()))
+
+        val clearedUpper = withBelow.clear(384L.toSnapshotId()).clear(447L.toSnapshotId())
+        assertFalse(clearedUpper.get(384L.toSnapshotId()))
+        assertFalse(clearedUpper.get(447L.toSnapshotId()))
+        assertTrue(clearedUpper.get(320L.toSnapshotId()))
+        assertTrue(clearedUpper.get(383L.toSnapshotId()))
+        assertTrue(clearedUpper.get(319L.toSnapshotId()))
+    }
+
+    @Test
+    fun evictionSingleShiftAndMultiWordJump() {
+        // 1a. Single-word shift with empty lowerSet (0 bits evicted, belowBound stays null)
+        val upperOnly =
+            SnapshotIdSet.EMPTY.set(0L.toSnapshotId())
+                .set(70L.toSnapshotId())
+                .clear(0L.toSnapshotId())
+        val shiftedEmptyLower = upperOnly.set(130L.toSnapshotId())
+        assertEquals(listOf(70L.toSnapshotId(), 130L.toSnapshotId()), shiftedEmptyLower.toList())
+
+        // 1b. Single-word shift with populated lowerSet (including bit 0 and sign bit 63) and
+        // existing belowBound
+        val base =
+            listOf(3L, 42L, 64L, 64L + 63L, 128L + 5L, 128L + 63L).fold(SnapshotIdSet.EMPTY) {
+                acc,
+                id ->
+                acc.set(id.toSnapshotId())
+            }
+        val singleShifted = base.set(195L.toSnapshotId())
+        val expectedSingle = listOf(3L, 42L, 64L, 127L, 133L, 191L, 195L).map { it.toSnapshotId() }
+        assertEquals(expectedSingle, singleShifted.toList())
+        expectedSingle.forEach { assertTrue(singleShifted.get(it)) }
+        assertFalse(singleShifted.get(65L.toSnapshotId()))
+        assertFalse(singleShifted.get(192L.toSnapshotId()))
+
+        // 2a. Multi-word jump when upperSet == 0L and offset in 128..191
+        val lowerOnlyWithBelow =
+            listOf(5L, 64L, 127L).fold(SnapshotIdSet.EMPTY) { acc, id ->
+                acc.set(id.toSnapshotId())
+            }
+        val jumpedFromEmptyUpper = lowerOnlyWithBelow.set(195L.toSnapshotId())
+        assertEquals(
+            listOf(5L, 64L, 127L, 195L).map { it.toSnapshotId() },
+            jumpedFromEmptyUpper.toList(),
+        )
+
+        // 2b. Multi-word jump when both lowerSet != 0L and upperSet != 0L (evicts both words in
+        // ascending order onto existing belowBound)
+        val multiJumped = base.set(500L.toSnapshotId())
+        val expectedMulti = listOf(3L, 42L, 64L, 127L, 133L, 191L, 500L).map { it.toSnapshotId() }
+        assertEquals(expectedMulti, multiJumped.toList())
+        expectedMulti.forEach { assertTrue(multiJumped.get(it)) }
+        assertFalse(multiJumped.get(499L.toSnapshotId()))
+        assertFalse(multiJumped.get(501L.toSnapshotId()))
+    }
+
+    @Test
+    fun kernighanIterationSignBitAndOrdering() {
+        val emptyVisited = mutableListOf<SnapshotId>()
+        SnapshotIdSet.EMPTY.fastForEach { emptyVisited.add(it) }
+        assertTrue(emptyVisited.isEmpty())
+        assertTrue(SnapshotIdSet.EMPTY.toList().isEmpty())
+
+        // Exercise belowBound + bit 0, 31, 32, 63 (Long.MIN_VALUE sign bit) in both lowerSet and
+        // upperSet
+        val rawIds =
+            listOf(
+                1L,
+                63L,
+                128L + 0L,
+                128L + 31L,
+                128L + 32L,
+                128L + 63L,
+                192L + 0L,
+                192L + 31L,
+                192L + 32L,
+                192L + 63L,
             )
-            val result =
-                if (op) prev.set(value.toSnapshotId()) else prev.clear(value.toSnapshotId())
-            result
-        }
+        val expected = rawIds.map { it.toSnapshotId() }
+        val set = expected.fold(SnapshotIdSet.EMPTY) { acc, id -> acc.set(id) }
+
+        val fastVisited = mutableListOf<SnapshotId>()
+        set.fastForEach { fastVisited.add(it) }
+        assertEquals(expected, fastVisited)
+        assertEquals(expected, set.toList())
     }
 }
 

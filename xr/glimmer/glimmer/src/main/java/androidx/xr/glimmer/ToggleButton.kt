@@ -19,7 +19,6 @@ package androidx.xr.glimmer
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,8 +50,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import androidx.xr.glimmer.internal.color.withTone
 
-// TODO: b/423573184 - Align on disabled behavior / state.
 /**
  * A Jetpack Compose Glimmer toggle button that changes its appearance depending on the [checked]
  * value, used for exposing actions to a user. By default, the button transitions its shape and
@@ -73,6 +72,13 @@ import androidx.compose.ui.util.lerp
  * size of this button, [buttonSize] affects default values and values internal to the button.
  *
  * @sample androidx.xr.glimmer.samples.LargeToggleButtonSample
+ *
+ * Focused and checked background colors can be customized via [ToggleButtonDefaults.colors] using
+ * [ToggleButtonDefaults.calculateFocusedBackgroundColor],
+ * [ToggleButtonDefaults.calculateCheckedBackgroundColor], and
+ * [ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor]:
+ *
+ * @sample androidx.xr.glimmer.samples.CustomColorsToggleButtonSample
  * @param checked a boolean flag indicating whether this toggle button is currently checked.
  * @param onCheckedChange A callback to be invoked when this toggle button is clicked, receiving the
  *   inverted [checked] value.
@@ -87,16 +93,15 @@ import androidx.compose.ui.util.lerp
  *   provided [buttonSize] will affect other properties such as padding values and the size of
  *   icons.
  * @param leadingIcon an optional leading icon to be placed before the [content]. This is typically
- *   an [Icon].
+ *   an [Icon] tinted with the content color resolved from [colors] by default.
  * @param trailingIcon an optional trailing icon to be placed after the [content]. This is typically
- *   an [Icon].
+ *   an [Icon] tinted with the content color resolved from [colors] by default.
  * @param shape the [Shape] of this toggle button. It is recommended to change the shape depending
  *   on the [checked] state. [ToggleButtonDefaults] provides both animated and non-animated
- *   versions, see [ToggleButtonDefaults.animateShape] and [ToggleButtonDefaults.shape] for more
+ *   versions, see [ToggleButtonDefaults.animatedShape] and [ToggleButtonDefaults.shape] for more
  *   details.
  * @param colors the [ToggleButtonColors] that will be used to resolve the container and content
  *   colors based on the toggle button state.
- * @param border the border to draw around this button.
  * @param contentPadding the spacing values to apply internally between the container and the
  *   content.
  * @param interactionSource an optional hoisted [MutableInteractionSource] for observing and
@@ -114,9 +119,8 @@ public fun ToggleButton(
     buttonSize: ButtonSize = ButtonSize.Medium,
     leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
-    shape: Shape = ToggleButtonDefaults.animateShape(checked),
+    shape: Shape = ToggleButtonDefaults.animatedShape(checked),
     colors: ToggleButtonColors = ToggleButtonDefaults.colors(),
-    border: BorderStroke? = SurfaceDefaults.border(),
     contentPadding: PaddingValues = ToggleButtonDefaults.contentPadding(buttonSize),
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
@@ -126,24 +130,24 @@ public fun ToggleButton(
     val iconSpacing = ButtonDefaults.iconSpacing
     val minHeight = ButtonDefaults.minimumHeight(buttonSize)
 
-    val depth =
-        SurfaceDepthEffect(
-            depthEffect = null,
-            focusedDepthEffect = GlimmerTheme.depthEffectLevels.level1,
-        )
-
     val internalInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
+
+    val color = colors.resolveBackgroundColor(checked)
+    val focusedColor = colors.resolveFocusedBackgroundColor(checked)
+    val contentColor = colors.resolveContentColor(checked)
+    val focusedContentColor = colors.resolveFocusedContentColor(checked)
 
     CompositionLocalProvider(LocalTextStyle provides GlimmerTheme.typography.bodySmall) {
         Row(
             modifier
                 .surface(
-                    focusable = false,
+                    enabled = enabled,
                     shape = shape,
-                    color = colors.resolveBackgroundColor(checked),
-                    contentColor = colors.resolveContentColor(checked),
-                    depthEffect = depth,
-                    border = border,
+                    color = color,
+                    focusedColor = focusedColor,
+                    contentColor = contentColor,
+                    focusedContentColor = focusedContentColor,
+                    depthEffect = null,
                     interactionSource = internalInteractionSource,
                 )
                 .toggleable(
@@ -189,7 +193,7 @@ public object ToggleButtonDefaults {
      * Chooses a [Shape] based on the [checked] state and can be used to override the default
      * Glimmer button shapes. Note that it simply switches shapes without animation.
      *
-     * If you require an animated version, please refer to [ToggleButtonDefaults.animateShape],
+     * If you require an animated version, please refer to [ToggleButtonDefaults.animatedShape],
      * which uses default Glimmer animations and shapes, or consider creating a custom animated
      * shape.
      *
@@ -212,7 +216,7 @@ public object ToggleButtonDefaults {
      * @param checked whether the button is in the checked state
      */
     @Composable
-    public fun animateShape(checked: Boolean): Shape {
+    public fun animatedShape(checked: Boolean): Shape {
         val progress =
             animateFloatAsState(
                 targetValue = if (checked) 1f else 0f,
@@ -224,43 +228,106 @@ public object ToggleButtonDefaults {
     /**
      * Creates [ToggleButtonColors] with default values for a [ToggleButton].
      *
-     * @param backgroundColor the background color when the button is unchecked
-     * @param checkedBackgroundColor the background color when the button is checked
-     * @param contentColor the content color when the button is unchecked
-     * @param checkedContentColor the content color when the button is checked
+     * @param backgroundColor the background color when the button is unchecked and unfocused
+     * @param focusedBackgroundColor the background color when the button is unchecked and focused.
+     *   Defaults to a color derived from [backgroundColor]
+     * @param checkedBackgroundColor the background color when the button is checked and unfocused
+     * @param focusedCheckedBackgroundColor the background color when the button is checked and
+     *   focused. Defaults to a color derived from [checkedBackgroundColor]
+     * @param contentColor the content color when the button is unchecked and unfocused
+     * @param focusedContentColor the content color when the button is unchecked and focused
+     * @param checkedContentColor the content color when the button is checked and unfocused
+     * @param focusedCheckedContentColor the content color when the button is checked and focused
      */
     @Composable
     public fun colors(
         backgroundColor: Color = GlimmerTheme.colors.surface,
-        checkedBackgroundColor: Color = GlimmerTheme.colors.outline,
+        focusedBackgroundColor: Color = calculateFocusedBackgroundColor(backgroundColor),
+        checkedBackgroundColor: Color =
+            calculateCheckedBackgroundColor(GlimmerTheme.colors.primary),
+        focusedCheckedBackgroundColor: Color =
+            calculateFocusedCheckedBackgroundColor(checkedBackgroundColor),
         contentColor: Color = calculateContentColor(backgroundColor),
+        focusedContentColor: Color = calculateContentColor(focusedBackgroundColor),
         checkedContentColor: Color = calculateContentColor(checkedBackgroundColor),
+        focusedCheckedContentColor: Color = calculateContentColor(focusedCheckedBackgroundColor),
     ): ToggleButtonColors =
         ToggleButtonColors(
             backgroundColor = backgroundColor,
+            focusedBackgroundColor = focusedBackgroundColor,
             checkedBackgroundColor = checkedBackgroundColor,
+            focusedCheckedBackgroundColor = focusedCheckedBackgroundColor,
             contentColor = contentColor,
+            focusedContentColor = focusedContentColor,
             checkedContentColor = checkedContentColor,
+            focusedCheckedContentColor = focusedCheckedContentColor,
         )
 
-    /** Default shape for [ToggleButton] and [IconToggleButton] in the checked state. */
+    /**
+     * Derives a color suitable for use as the unchecked, focused background color of a
+     * [ToggleButton] from the provided [seedColor].
+     *
+     * @param seedColor the base [Color] from which the focused background color will be derived,
+     *   typically the unchecked, unfocused background color of the button
+     * @return a color to be used as the background [Color] for the button when unchecked and
+     *   focused
+     */
+    public fun calculateFocusedBackgroundColor(seedColor: Color): Color =
+        SurfaceDefaults.calculateFocusedColor(seedColor)
+
+    /**
+     * Derives a color suitable for use as the checked, unfocused background color of a
+     * [ToggleButton] from the provided [seedColor].
+     *
+     * @param seedColor the base [Color] from which the checked background color will be derived,
+     *   typically a contrasting color such as a brand or accent color
+     * @return a color to be used as the background [Color] for the button when checked and
+     *   unfocused
+     */
+    public fun calculateCheckedBackgroundColor(seedColor: Color): Color =
+        seedColor.withTone(newTone = CheckedBackgroundColorTone)
+
+    /**
+     * Derives a color suitable for use as the focused, checked background color of a [ToggleButton]
+     * from the provided [seedColor].
+     *
+     * @param seedColor the base [Color] from which the focused, checked background color will be
+     *   derived, typically a contrasting color such as a brand or accent color
+     * @return a color to be used as the background [Color] for the button when focused and checked
+     */
+    public fun calculateFocusedCheckedBackgroundColor(seedColor: Color): Color =
+        seedColor.withTone(newTone = FocusedCheckedBackgroundColorTone)
+
+    private const val CheckedBackgroundColorTone = 70f
+    private const val FocusedCheckedBackgroundColorTone = 82f
+
+    /** Default shape for [ToggleButton] in the checked state. */
     public val CheckedShape: Shape = RoundedCornerShape(20.dp)
 }
 
 /**
  * Represents the colors used by a [ToggleButton] in different states.
  *
- * @property backgroundColor the background color when the button is unchecked
- * @property checkedBackgroundColor the background color when the button is checked
- * @property contentColor the content color when the button is unchecked
- * @property checkedContentColor the content color when the button is checked
+ * @property backgroundColor the background color when the button is unchecked and unfocused
+ * @property focusedBackgroundColor the background color when the button is unchecked and focused
+ * @property checkedBackgroundColor the background color when the button is checked and unfocused
+ * @property focusedCheckedBackgroundColor the background color when the button is checked and
+ *   focused
+ * @property contentColor the content color when the button is unchecked and unfocused
+ * @property focusedContentColor the content color when the button is unchecked and focused
+ * @property checkedContentColor the content color when the button is checked and unfocused
+ * @property focusedCheckedContentColor the content color when the button is checked and focused
  */
 @Immutable
 public class ToggleButtonColors(
     public val backgroundColor: Color,
+    public val focusedBackgroundColor: Color,
     public val checkedBackgroundColor: Color,
+    public val focusedCheckedBackgroundColor: Color,
     public val contentColor: Color,
+    public val focusedContentColor: Color,
     public val checkedContentColor: Color,
+    public val focusedCheckedContentColor: Color,
 ) {
 
     /** Chooses a content color of the button based on the [checked] state. */
@@ -268,23 +335,54 @@ public class ToggleButtonColors(
         return if (checked) checkedContentColor else contentColor
     }
 
+    /** Chooses a focused content color of the button based on the [checked] state. */
+    internal fun resolveFocusedContentColor(checked: Boolean): Color {
+        return if (checked) focusedCheckedContentColor else focusedContentColor
+    }
+
     /** Chooses a background color of the button based on the [checked] state. */
     internal fun resolveBackgroundColor(checked: Boolean): Color {
         return if (checked) checkedBackgroundColor else backgroundColor
     }
 
-    /** Returns a copy of this [ToggleButtonColors], optionally overriding some of the values. */
+    /** Chooses a focused background color of the button based on the [checked] state. */
+    internal fun resolveFocusedBackgroundColor(checked: Boolean): Color {
+        return if (checked) focusedCheckedBackgroundColor else focusedBackgroundColor
+    }
+
+    /**
+     * Returns a copy of this [ToggleButtonColors], optionally overriding some of the values.
+     *
+     * @param backgroundColor the background color when the button is unchecked and unfocused
+     * @param focusedBackgroundColor the background color when the button is unchecked and focused
+     * @param checkedBackgroundColor the background color when the button is checked and unfocused
+     * @param focusedCheckedBackgroundColor the background color when the button is checked and
+     *   focused
+     * @param contentColor the content color when the button is unchecked and unfocused
+     * @param focusedContentColor the content color when the button is unchecked and focused
+     * @param checkedContentColor the content color when the button is checked and unfocused
+     * @param focusedCheckedContentColor the content color when the button is checked and focused
+     * @return a copy of this instance
+     */
     public fun copy(
         backgroundColor: Color = this.backgroundColor,
+        focusedBackgroundColor: Color = this.focusedBackgroundColor,
         checkedBackgroundColor: Color = this.checkedBackgroundColor,
+        focusedCheckedBackgroundColor: Color = this.focusedCheckedBackgroundColor,
         contentColor: Color = this.contentColor,
+        focusedContentColor: Color = this.focusedContentColor,
         checkedContentColor: Color = this.checkedContentColor,
+        focusedCheckedContentColor: Color = this.focusedCheckedContentColor,
     ): ToggleButtonColors =
         ToggleButtonColors(
             backgroundColor = backgroundColor,
+            focusedBackgroundColor = focusedBackgroundColor,
             checkedBackgroundColor = checkedBackgroundColor,
+            focusedCheckedBackgroundColor = focusedCheckedBackgroundColor,
             contentColor = contentColor,
+            focusedContentColor = focusedContentColor,
             checkedContentColor = checkedContentColor,
+            focusedCheckedContentColor = focusedCheckedContentColor,
         )
 
     override fun equals(other: Any?): Boolean {
@@ -295,18 +393,26 @@ public class ToggleButtonColors(
         other as ToggleButtonColors
 
         if (backgroundColor != other.backgroundColor) return false
+        if (focusedBackgroundColor != other.focusedBackgroundColor) return false
         if (checkedBackgroundColor != other.checkedBackgroundColor) return false
+        if (focusedCheckedBackgroundColor != other.focusedCheckedBackgroundColor) return false
         if (contentColor != other.contentColor) return false
+        if (focusedContentColor != other.focusedContentColor) return false
         if (checkedContentColor != other.checkedContentColor) return false
+        if (focusedCheckedContentColor != other.focusedCheckedContentColor) return false
 
         return true
     }
 
     override fun hashCode(): Int {
         var result = backgroundColor.hashCode()
+        result = 31 * result + focusedBackgroundColor.hashCode()
         result = 31 * result + checkedBackgroundColor.hashCode()
+        result = 31 * result + focusedCheckedBackgroundColor.hashCode()
         result = 31 * result + contentColor.hashCode()
+        result = 31 * result + focusedContentColor.hashCode()
         result = 31 * result + checkedContentColor.hashCode()
+        result = 31 * result + focusedCheckedContentColor.hashCode()
         return result
     }
 }

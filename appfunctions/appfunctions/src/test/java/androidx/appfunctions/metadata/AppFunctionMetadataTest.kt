@@ -15,6 +15,7 @@
  */
 package androidx.appfunctions.metadata
 
+import androidx.appfunctions.AppFunctionName
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -42,7 +43,6 @@ class AppFunctionMetadataTest {
             AppFunctionMetadata(
                 id = "id",
                 packageName = "testPackage",
-                isEnabled = true,
                 schema = schema,
                 parameters = parameters,
                 response = response,
@@ -55,7 +55,6 @@ class AppFunctionMetadataTest {
             AppFunctionMetadata(
                 id = "id",
                 packageName = "testPackage",
-                isEnabled = true,
                 schema = schema,
                 parameters = parameters,
                 response = response,
@@ -67,8 +66,7 @@ class AppFunctionMetadataTest {
         val metadata3 =
             AppFunctionMetadata(
                 id = "id",
-                packageName = "testPackage",
-                isEnabled = false,
+                packageName = "testPackage2",
                 schema = schema,
                 parameters = parameters,
                 response = response,
@@ -112,7 +110,7 @@ class AppFunctionMetadataTest {
                 description = description,
                 deprecation = deprecation,
                 packageMetadata = packageMetadata,
-                isEnabled = true,
+                scope = AppFunctionMetadata.SCOPE_ACTIVITY,
             )
         val metadata2 =
             AppFunctionMetadata(
@@ -123,7 +121,7 @@ class AppFunctionMetadataTest {
                 description = description,
                 deprecation = deprecation,
                 packageMetadata = packageMetadata,
-                isEnabled = true,
+                scope = AppFunctionMetadata.SCOPE_ACTIVITY,
             )
         val metadata3 =
             AppFunctionMetadata(
@@ -131,10 +129,10 @@ class AppFunctionMetadataTest {
                 schema = schema,
                 parameters = parameters,
                 response = response,
-                description = description,
+                description = "different description",
                 deprecation = deprecation,
                 packageMetadata = packageMetadata,
-                isEnabled = false,
+                scope = AppFunctionMetadata.SCOPE_ACTIVITY,
             )
 
         assertThat(metadata1).isEqualTo(metadata2)
@@ -145,65 +143,111 @@ class AppFunctionMetadataTest {
         // Verify legacy properties are populated as expected.
         assertThat(metadata1.id).isEqualTo(name.functionIdentifier)
         assertThat(metadata1.packageName).isEqualTo(name.packageName)
-        assertThat(metadata1.isEnabled).isTrue()
-        assertThat(metadata3.isEnabled).isFalse()
     }
 
     @Test
-    fun appFunctionMetadata_toAppFunctionMetadataDocument_returnsCorrectDocument() {
-        val id = "fakeFunctionIdentifier"
-        val isEnabledByDefault = true
-        val schemaMetadata =
-            AppFunctionSchemaMetadata(category = "testCategory", name = "testName", version = 1L)
-        val primitiveTypeInt = AppFunctionIntTypeMetadata(true)
-        val primitiveTypeLong = AppFunctionLongTypeMetadata(true)
-        val parameters =
-            listOf<AppFunctionParameterMetadata>(
-                AppFunctionParameterMetadata(
-                    name = "prop1",
-                    isRequired = false,
-                    dataType = primitiveTypeInt,
-                    description = "test int parameter",
-                ),
-                AppFunctionParameterMetadata(
-                    name = "prop2",
-                    isRequired = true,
-                    dataType = primitiveTypeLong,
-                    description = "test long parameter",
-                ),
-            )
+    fun appFunctionMetadata_accessLevel_equalsAndHashCode() {
+        val name = AppFunctionName(packageName = "testPackage", functionIdentifier = "id")
         val response =
             AppFunctionResponseMetadata(
                 valueType = AppFunctionStringTypeMetadata(false),
                 description = "The response description",
             )
-        val description = "The function's description"
-        val deprecation = AppFunctionDeprecationMetadata(message = "Function is deprecated")
-        val appFunctionMetadata =
-            CompileTimeAppFunctionMetadata(
-                id = id,
-                isEnabledByDefault = isEnabledByDefault,
-                schema = schemaMetadata,
-                parameters = parameters,
+        val packageMetadata =
+            AppFunctionPackageMetadata(
+                packageName = "testPackage",
+                components = AppFunctionComponentsMetadata(),
+            )
+
+        val metadata1 =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
                 response = response,
-                description = description,
-                deprecation = deprecation,
+                packageMetadata = packageMetadata,
+                accessLevel = AppFunctionMetadata.ACCESS_LEVEL_SELF,
+                isCompatEnforcementEnabled = true,
+            )
+        val metadata2 =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
+                response = response,
+                packageMetadata = packageMetadata,
+                accessLevel = AppFunctionMetadata.ACCESS_LEVEL_SELF,
+                isCompatEnforcementEnabled = true,
+            )
+        val metadataDifferentLevel =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
+                response = response,
+                packageMetadata = packageMetadata,
+                accessLevel = AppFunctionMetadata.ACCESS_LEVEL_SYSTEM,
+                isCompatEnforcementEnabled = true,
+            )
+        val metadataDifferentCompat =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
+                response = response,
+                packageMetadata = packageMetadata,
+                accessLevel = AppFunctionMetadata.ACCESS_LEVEL_SELF,
+                isCompatEnforcementEnabled = false,
             )
 
-        val actualAppFunctionMetadataDocument = appFunctionMetadata.toAppFunctionMetadataDocument()
+        assertThat(metadata1).isEqualTo(metadata2)
+        assertThat(metadata1.hashCode()).isEqualTo(metadata2.hashCode())
+        assertThat(metadata1).isNotEqualTo(metadataDifferentLevel)
+        assertThat(metadata1).isNotEqualTo(metadataDifferentCompat)
+    }
 
-        val expectedAppFunctionMetadataDocument =
-            AppFunctionMetadataDocument(
-                id = id,
-                isEnabledByDefault = isEnabledByDefault,
-                schemaName = schemaMetadata.name,
-                schemaCategory = schemaMetadata.category,
-                schemaVersion = schemaMetadata.version,
-                parameters = parameters.map { it.toAppFunctionParameterMetadataDocument() },
-                response = response.toAppFunctionResponseMetadataDocument(),
-                description = description,
-                deprecation = deprecation.toAppFunctionDeprecationMetadataDocument(),
+    @Test
+    fun appFunctionMetadata_constructors_defaultAccessLevelAndCompat() {
+        val name = AppFunctionName(packageName = "testPackage", functionIdentifier = "id")
+        val response =
+            AppFunctionResponseMetadata(
+                valueType = AppFunctionStringTypeMetadata(false),
+                description = "The response description",
             )
-        assertThat(actualAppFunctionMetadataDocument).isEqualTo(expectedAppFunctionMetadataDocument)
+        val packageMetadata =
+            AppFunctionPackageMetadata(
+                packageName = "testPackage",
+                components = AppFunctionComponentsMetadata(),
+            )
+
+        // Stable secondary constructor
+        val stableMetadata =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
+                response = response,
+                packageMetadata = packageMetadata,
+            )
+        assertThat(stableMetadata.accessLevel)
+            .isEqualTo(AppFunctionMetadata.ACCESS_LEVEL_ANDROID_TRUSTED)
+        assertThat(stableMetadata.isCompatEnforcementEnabled).isFalse()
+        assertThat(stableMetadata.behaviorHints).isNull()
+
+        // Experimental secondary constructor
+        val experimentalMetadata =
+            AppFunctionMetadata(
+                name = name,
+                schema = null,
+                parameters = emptyList(),
+                response = response,
+                packageMetadata = packageMetadata,
+                accessLevel = AppFunctionMetadata.ACCESS_LEVEL_SELF,
+                isCompatEnforcementEnabled = false,
+            )
+        assertThat(experimentalMetadata.accessLevel)
+            .isEqualTo(AppFunctionMetadata.ACCESS_LEVEL_SELF)
+        assertThat(experimentalMetadata.isCompatEnforcementEnabled).isFalse()
+        assertThat(experimentalMetadata.behaviorHints).isNull()
     }
 }

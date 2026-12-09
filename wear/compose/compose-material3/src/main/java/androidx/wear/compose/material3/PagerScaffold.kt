@@ -23,11 +23,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,16 +36,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.lerp
 import androidx.wear.compose.foundation.LocalReduceMotion
-import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.foundation.ScrollInfoProvider
 import androidx.wear.compose.foundation.pager.PagerDefaults
 import androidx.wear.compose.foundation.pager.PagerState
-import androidx.wear.compose.materialcore.screenHeightDp
-import androidx.wear.compose.materialcore.screenWidthDp
 import kotlin.math.absoluteValue
 
 /**
@@ -61,6 +59,11 @@ import kotlin.math.absoluteValue
  * Example of using [AppScaffold] and [HorizontalPagerScaffold]:
  *
  * @sample androidx.wear.compose.material3.samples.HorizontalPagerScaffoldSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_HorizontalPagerScaffoldSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param pagerState The state of the pager controlling the page content.
  * @param modifier The modifier to be applied to the scaffold.
  * @param pageIndicator A composable function that defines the page indicator to be displayed. By
@@ -83,7 +86,7 @@ public fun HorizontalPagerScaffold(
 ): Unit =
     PagerScaffoldImpl(
         orientation = Orientation.Horizontal,
-        scrollInfoProvider = ScrollInfoProvider(pagerState),
+        scrollInfoProvider = remember(pagerState) { ScrollInfoProvider(pagerState) },
         pager = content,
         modifier = modifier,
         pagerState = pagerState,
@@ -107,10 +110,19 @@ public fun HorizontalPagerScaffold(
  *
  * @sample androidx.wear.compose.material3.samples.VerticalPagerScaffoldSample
  *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_VerticalPagerScaffoldSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * Example of using [AppScaffold] and [VerticalPagerScaffold] with low snap sensitivity, for screens
  * where gross motor control is limited:
  *
  * @sample androidx.wear.compose.material3.samples.VerticalPagerScaffoldWithLowSensitivitySample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_VerticalPagerScaffoldWithLowSensitivitySample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param pagerState The state of the pager controlling the page content.
  * @param modifier The modifier to be applied to the scaffold.
  * @param pageIndicator A composable function that defines the page indicator to be displayed. By
@@ -133,7 +145,7 @@ public fun VerticalPagerScaffold(
 ): Unit =
     PagerScaffoldImpl(
         orientation = Orientation.Vertical,
-        scrollInfoProvider = ScrollInfoProvider(pagerState),
+        scrollInfoProvider = remember(pagerState) { ScrollInfoProvider(pagerState) },
         pager = content,
         modifier = modifier,
         pagerState = pagerState,
@@ -167,9 +179,7 @@ public fun AnimatedPage(
 ) {
     val isReduceMotionEnabled = LocalReduceMotion.current
     val isRtlEnabled = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val orientation = remember(pagerState) { pagerState.layoutInfo.orientation }
-    val numberOfIntervals =
-        (if (orientation == Orientation.Horizontal) screenWidthDp() else screenHeightDp()) / 2
+    val numberOfIntervals = LocalConfiguration.current.screenWidthDp / 2
 
     val currentPageOffsetFraction by
         remember(pagerState) {
@@ -238,6 +248,10 @@ public object PagerScaffoldDefaults {
      * where quick scrolling is desired.
      *
      * @sample androidx.wear.compose.material3.samples.VerticalPagerScaffoldSample
+     *
+     * <video
+     * src=https://developer.android.com/wear/images/design/WearComposeM3_VerticalPagerScaffoldSample_CompositeImage.mp4
+     * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
      */
     public val HighSnapPositionalThreshold: Float = 0.35f
 
@@ -250,10 +264,18 @@ public object PagerScaffoldDefaults {
      *
      * @sample androidx.wear.compose.material3.samples.VerticalPagerScaffoldWithLowSensitivitySample
      *
+     * <video
+     * src=https://developer.android.com/wear/images/design/WearComposeM3_VerticalPagerScaffoldWithLowSensitivitySample_CompositeImage.mp4
+     * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+     *
      * Example of a [androidx.compose.foundation.pager.HorizontalPager] with a small number of pages
      * and low sensitivity:
      *
      * @sample androidx.wear.compose.material3.samples.HorizontalPagerScaffoldWithLowSensitivitySample
+     *
+     * <video
+     * src=https://developer.android.com/wear/images/design/WearComposeM3_HorizontalPagerScaffoldWithLowSensitivitySample_CompositeImage.mp4
+     * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
      */
     public val LowSnapPositionalThreshold: Float = 0.1f
 
@@ -267,10 +289,19 @@ public object PagerScaffoldDefaults {
      *
      * @sample androidx.wear.compose.material3.samples.HorizontalPagerScaffoldSample
      *
+     * <video
+     * src=https://developer.android.com/wear/images/design/WearComposeM3_HorizontalPagerScaffoldSample_CompositeImage.mp4
+     * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+     *
      * Example of using [androidx.compose.foundation.pager.VerticalPager] and
      * [snapWithSpringFlingBehavior]:
      *
      * @sample androidx.wear.compose.material3.samples.VerticalPagerScaffoldSample
+     *
+     * <video
+     * src=https://developer.android.com/wear/images/design/WearComposeM3_VerticalPagerScaffoldSample_CompositeImage.mp4
+     * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+     *
      * @param state The [PagerState] that controls the [androidx.compose.foundation.pager.Pager] to
      *   which this FlingBehavior will be applied to.
      */
@@ -302,38 +333,36 @@ private fun PagerScaffoldImpl(
     pageIndicatorAlignment: Alignment,
     pageIndicatorAnimationSpec: AnimationSpec<Float>?,
 ) {
-    val scaffoldState = LocalScaffoldState.current
-    val key = remember { Any() }
+    val statusBarState = rememberScaffoldStatusBarState()
+    val scrollInfoProviderState = rememberUpdatedState(scrollInfoProvider)
+    val scaffoldState =
+        LocalScaffoldState.current ?: remember { ScreenScaffoldState(scrollInfoProviderState) }
 
-    // Update the timeText & scrollInfoProvider if there is a change and the screen is already
-    // present
-    scaffoldState.screenContent.updateIfNeeded(key, timeText = null, scrollInfoProvider)
+    scaffoldState.UpdateIdlingDetectorIfNeeded()
 
-    DisposableEffect(key) { onDispose { scaffoldState.screenContent.removeScreen(key) } }
+    ScreenContentRegistration(
+        timeText = statusBarState.timeText,
+        scrollInfoProvider = scrollInfoProviderState,
+    )
+    ScaffoldStatusBarRegistration(
+        scaffoldState = scaffoldState,
+        statusBarState = statusBarState,
+    )
 
-    scaffoldState.screenContent.UpdateIdlingDetectorIfNeeded()
+    CompositionLocalProvider(LocalScaffoldStatusBarState provides statusBarState) {
+        Box(statusBarState.coordinatorModifier.then(modifier)) {
+            pager()
 
-    val screenIsActive = LocalScreenIsActive.current
-    LaunchedEffect(screenIsActive) {
-        if (screenIsActive) {
-            scaffoldState.screenContent.addScreen(key, timeText = null, scrollInfoProvider)
-        } else {
-            scaffoldState.screenContent.removeScreen(key)
+            AnimatedIndicator(
+                isVisible = {
+                    scaffoldState.screenStage.value != ScreenStage.Idle ||
+                        pagerState.isScrollInProgress
+                },
+                animationSpec = pageIndicatorAnimationSpec,
+                modifier = Modifier.align(pageIndicatorAlignment),
+                content = pageIndicator,
+            )
         }
-    }
-
-    Box(modifier) {
-        pager()
-
-        AnimatedIndicator(
-            isVisible = {
-                scaffoldState.screenContent.screenStage.value != ScreenStage.Idle ||
-                    pagerState.isScrollInProgress
-            },
-            animationSpec = pageIndicatorAnimationSpec,
-            modifier = Modifier.align(pageIndicatorAlignment),
-            content = pageIndicator,
-        )
     }
 }
 

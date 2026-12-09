@@ -18,7 +18,6 @@ package androidx.camera.integration.featurecombo
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.SurfaceTexture
 import android.hardware.DataSpace
 import android.hardware.DataSpace.TRANSFER_HLG
 import android.hardware.camera2.CameraMetadata
@@ -31,6 +30,8 @@ import android.util.Size
 import androidx.annotation.RequiresApi
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.camera2.adapter.awaitUntil
+import androidx.camera.camera2.compat.quirk.DeviceQuirks
+import androidx.camera.camera2.compat.quirk.ExtraCroppingQuirk
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
@@ -50,6 +51,7 @@ import androidx.camera.core.featuregroup.GroupableFeature.Companion.IMAGE_ULTRA_
 import androidx.camera.core.featuregroup.GroupableFeature.Companion.PREVIEW_STABILIZATION
 import androidx.camera.core.featuregroup.impl.feature.FeatureTypeInternal
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.SurfaceConfig
 import androidx.camera.core.impl.utils.AspectRatioUtil
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -59,11 +61,10 @@ import androidx.camera.integration.featurecombo.AppUseCase.IMAGE_CAPTURE
 import androidx.camera.integration.featurecombo.AppUseCase.PREVIEW
 import androidx.camera.integration.featurecombo.AppUseCase.VIDEO_CAPTURE
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.testing.impl.AndroidUtil
 import androidx.camera.testing.impl.Camera2CaptureCallbackImpl
 import androidx.camera.testing.impl.CameraUtil
-import androidx.camera.testing.impl.GLUtil
-import androidx.camera.testing.impl.SurfaceTextureProvider
-import androidx.camera.testing.impl.SurfaceTextureProvider.createSurfaceTextureProvider
+import androidx.camera.testing.impl.SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider
 import androidx.camera.testing.impl.UltraHdrImageVerification.assertJpegUltraHdr
 import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
@@ -84,7 +85,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
@@ -94,6 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -106,7 +107,8 @@ open class FeatureGroupTestBase(
     @get:Rule
     val useCamera =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
-            CameraUtil.PreTestCameraIdList(Camera2Config.defaultConfig())
+            PRE_TEST_CAMERA,
+            PRE_TEST_CAMERA_ID_LIST,
         )
 
     @get:Rule val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
@@ -117,7 +119,8 @@ open class FeatureGroupTestBase(
 
     private val sessionCaptureCallback = Camera2CaptureCallbackImpl()
 
-    protected val surfaceTextureDeferred = CompletableDeferred<SurfaceTexture>()
+    protected val previewDataSpace = AtomicInteger(DataSpace.DATASPACE_UNKNOWN)
+    protected val previewFrameCountDownLatch = AtomicReference(CountDownLatch(5))
 
     private fun createPreview(aspectRatio: Int) =
         Preview.Builder()
@@ -131,23 +134,21 @@ open class FeatureGroupTestBase(
             }
             .build()
             .apply {
+                val latch = CountDownLatch(5)
+                previewFrameCountDownLatch.set(latch)
+                previewDataSpace.set(DataSpace.DATASPACE_UNKNOWN)
                 runBlocking {
                     withContext(Dispatchers.Main) {
                         surfaceProvider =
-                            createSurfaceTextureProvider(
-                                object : SurfaceTextureProvider.SurfaceTextureCallback {
-                                    override fun onSurfaceTextureReady(
-                                        surfaceTexture: SurfaceTexture,
-                                        resolution: Size,
-                                    ) {
-                                        surfaceTextureDeferred.complete(surfaceTexture)
-                                    }
-
-                                    override fun onSafeToRelease(surfaceTexture: SurfaceTexture) {
-                                        surfaceTexture.release()
+                            createAutoDrainingSurfaceTextureProvider { surfaceTexture ->
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    val ds = surfaceTexture.dataSpace
+                                    if (ds != DataSpace.DATASPACE_UNKNOWN) {
+                                        previewDataSpace.set(ds)
                                     }
                                 }
-                            )
+                                latch.countDown()
+                            }
                     }
                 }
             }
@@ -226,9 +227,27 @@ open class FeatureGroupTestBase(
 
     @After
     fun tearDown() {
-        if (::cameraProvider.isInitialized) {
-            cameraProvider.shutdownAsync()[10, TimeUnit.SECONDS]
-        }
+        // Clear the configuration even if setUp() failed before cameraProvider was assigned, e.g.
+        // when ProcessCameraProvider.getInstance() timed out after configureInstance().
+        ProcessCameraProvider.clearConfiguration()
+    }
+
+    /**
+     * Skips the test on emulators when [features] contains [HDR_HLG10] and the camera advertises
+     * [DynamicRange.HLG_10_BIT]: the emulator camera HAL advertises HLG10 support but can stall
+     * while streaming 10-bit output, hanging flush() until the cameraserver watchdog aborts
+     * (b/586597125, b/569835725).
+     */
+    protected fun assumeHlg10StreamingReliable(features: Collection<GroupableFeature>) {
+        if (HDR_HLG10 !in features) return
+        assumeFalse(
+            "Emulator camera HAL cannot reliably stream or flush HLG10 frames (b/586597125)",
+            AndroidUtil.isEmulator() &&
+                cameraProvider
+                    .getCameraInfo(cameraSelector)
+                    .querySupportedDynamicRanges(setOf(DynamicRange.HLG_10_BIT))
+                    .contains(DynamicRange.HLG_10_BIT),
+        )
     }
 
     @SuppressLint("NewApi")
@@ -241,28 +260,28 @@ open class FeatureGroupTestBase(
 
         coroutineScope {
             map {
-                    async {
-                        when {
-                            it == HDR_HLG10 -> {
-                                // Reaching this stage before API 33 means query API didn't work
-                                // correctly
-                                require(Build.VERSION.SDK_INT >= 33)
-                                verifyHlg10Hdr(useCases, cameraInfo)
-                            }
-                            it == FPS_60 -> verify60Fps(cameraInfo)
-                            it == PREVIEW_STABILIZATION ->
-                                verifyPreviewStabilization(cameraInfo as CameraInfoInternal)
-                            it == IMAGE_ULTRA_HDR -> {
-                                // Reaching this stage before API 34 means query API didn't work
-                                // correctly
-                                require(Build.VERSION.SDK_INT >= 34)
-                                verifyUltraHdr(useCases, cameraInfo)
-                            }
-                            it.featureTypeInternal == FeatureTypeInternal.RECORDING_QUALITY ->
-                                verifyRecordingQuality(useCases, it, aspectRatio)
+                async {
+                    when {
+                        it == HDR_HLG10 -> {
+                            // Reaching this stage before API 33 means query API didn't work
+                            // correctly
+                            require(Build.VERSION.SDK_INT >= 33)
+                            verifyHlg10Hdr(useCases, cameraInfo)
                         }
+                        it == FPS_60 -> verify60Fps(cameraInfo)
+                        it == PREVIEW_STABILIZATION ->
+                            verifyPreviewStabilization(cameraInfo as CameraInfoInternal)
+                        it == IMAGE_ULTRA_HDR -> {
+                            // Reaching this stage before API 34 means query API didn't work
+                            // correctly
+                            require(Build.VERSION.SDK_INT >= 34)
+                            verifyUltraHdr(useCases, cameraInfo)
+                        }
+                        it.featureTypeInternal == FeatureTypeInternal.RECORDING_QUALITY ->
+                            verifyRecordingQuality(useCases, it, aspectRatio)
                     }
                 }
+            }
                 .awaitAll()
         }
     }
@@ -277,7 +296,15 @@ open class FeatureGroupTestBase(
                 is Preview -> {
                     assertThat(it.dynamicRange).isEqualTo(DynamicRange.HLG_10_BIT)
 
-                    surfaceTextureDeferred.await().verifyHlg10Hdr()
+                    assertWithMessage("Timed out waiting for preview frames")
+                        .that(previewFrameCountDownLatch.get().await(5, TimeUnit.SECONDS))
+                        .isTrue()
+
+                    val dataspace = previewDataSpace.get()
+                    if (dataspace != DataSpace.DATASPACE_UNKNOWN) {
+                        val dataspaceTransfer = DataSpace.getTransfer(dataspace)
+                        assertThat(dataspaceTransfer).isEqualTo(TRANSFER_HLG)
+                    }
                 }
                 is VideoCapture<*> -> {
                     assertThat(it.dynamicRange).isEqualTo(DynamicRange.HLG_10_BIT)
@@ -286,22 +313,6 @@ open class FeatureGroupTestBase(
                 }
             }
         }
-    }
-
-    @RequiresApi(33)
-    private fun SurfaceTexture.verifyHlg10Hdr() {
-        // Wait for a few frames in order to ensure the surface texture is updated
-        val countDownLatch = CountDownLatch(5)
-        setOnFrameAvailableListener { countDownLatch.countDown() }
-        countDownLatch.await(1, TimeUnit.SECONDS)
-
-        // Ensure latest frame is updated to the texture image
-        attachToGLContext(GLUtil.getTexIdFromGLContext())
-        updateTexImage()
-
-        val dataspaceTransfer = DataSpace.getTransfer(dataSpace)
-
-        assertThat(dataspaceTransfer).isEqualTo(TRANSFER_HLG)
     }
 
     private suspend fun verify60Fps(cameraInfo: CameraInfo) {
@@ -317,27 +328,26 @@ open class FeatureGroupTestBase(
         val startTime = AtomicLong(0L)
         val currentFps = AtomicReference(0.0)
 
-        val result =
-            sessionCaptureCallback.verify { _, captureResult ->
-                val currentFrame = captureResult.frameNumber
-                if (lastFrameNumber.getAndSet(currentFrame) != currentFrame) {
-                    frameCount.incrementAndGet()
-                }
-
-                val currentTime = SystemClock.elapsedRealtime()
-                if (startTime.compareAndSet(0L, currentTime)) {
-                    // Start counting from the first observed frame in the window
-                    frameCount.set(0)
-                }
-
-                val timeDiff = currentTime - startTime.get()
-                if (timeDiff >= 3000) { // Calculate over a 3-second window
-                    currentFps.set((frameCount.get() * 1000.0) / timeDiff)
-                    true // Complete verification
-                } else {
-                    false
-                }
+        val result = sessionCaptureCallback.verify { _, captureResult ->
+            val currentFrame = captureResult.frameNumber
+            if (lastFrameNumber.getAndSet(currentFrame) != currentFrame) {
+                frameCount.incrementAndGet()
             }
+
+            val currentTime = SystemClock.elapsedRealtime()
+            if (startTime.compareAndSet(0L, currentTime)) {
+                // Start counting from the first observed frame in the window
+                frameCount.set(0)
+            }
+
+            val timeDiff = currentTime - startTime.get()
+            if (timeDiff >= 3000) { // Calculate over a 3-second window
+                currentFps.set((frameCount.get() * 1000.0) / timeDiff)
+                true // Complete verification
+            } else {
+                false
+            }
+        }
 
         val isCompleted = result.awaitUntil(timeoutMillis = 5000)
         assertWithMessage("Test failed to complete FPS verification in time")
@@ -390,6 +400,17 @@ open class FeatureGroupTestBase(
                 if (width >= height) this else Size(height, width)
             }
 
+        val extraCroppingSize =
+            DeviceQuirks[ExtraCroppingQuirk::class.java]?.getVerifiedResolution(
+                SurfaceConfig.ConfigType.PRIV
+            )
+        if (extraCroppingSize != null && resolution == extraCroppingSize) {
+            // Devices with ExtraCroppingQuirk (e.g. SM-G610F) intentionally force PRIV surfaces to
+            // a verified resolution (1920x1080) to avoid hardware crop/stretch distortion
+            // (b/190203334), overriding the preferred recording quality and aspect ratio.
+            return
+        }
+
         if (aspectRatio != AspectRatio.RATIO_DEFAULT) {
             assertWithMessage(
                     "AspectRatio matching failed for VideoCapture resolution = $resolution" +
@@ -424,11 +445,10 @@ open class FeatureGroupTestBase(
         expectedValue: T,
     ) {
         var lastSubmittedValue: T? = null
-        val result =
-            sessionCaptureCallback.verify { captureRequest, _ ->
-                captureRequest[captureKey]?.let { lastSubmittedValue = it }
-                captureRequest[captureKey] == expectedValue
-            }
+        val result = sessionCaptureCallback.verify { captureRequest, _ ->
+            captureRequest[captureKey]?.let { lastSubmittedValue = it }
+            captureRequest[captureKey] == expectedValue
+        }
 
         val isCompleted = result.awaitUntil(timeoutMillis = 10000)
         assertWithMessage(
@@ -444,6 +464,14 @@ open class FeatureGroupTestBase(
     }
 
     companion object {
+        // PreTestCamera and PreTestCameraIdList cache their result per instance. Share them across
+        // all test instances so the device-level camera open check runs once per process instead
+        // of once per parameterized test. The rest of the rule chain (permission grant and
+        // PostTestCameraAvailability) still runs per test, so a @ClassRule is not used.
+        private val PRE_TEST_CAMERA = CameraUtil.PreTestCamera()
+        private val PRE_TEST_CAMERA_ID_LIST =
+            CameraUtil.PreTestCameraIdList(Camera2Config.defaultConfig())
+
         /** The most common use case combinations expected for feature group API. */
         val useCaseCombinationsToTest =
             listOf(

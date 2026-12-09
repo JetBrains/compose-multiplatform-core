@@ -18,6 +18,7 @@ package androidx.camera.camera2.adapter
 
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
+import android.util.Pair
 import android.util.Range
 import android.util.Size
 import androidx.annotation.RequiresApi
@@ -29,10 +30,11 @@ import androidx.camera.core.impl.CameraExtensionCapabilities
 internal class CameraExtensionCapabilitiesAdapter(
     private val extensionMetadata: CameraExtensionMetadata
 ) : CameraExtensionCapabilities {
+    @Suppress("UNCHECKED_CAST")
     override fun <T> get(key: Any): T? {
         if (key is CameraCharacteristics.Key<*>) {
-            @Suppress("UNCHECKED_CAST")
-            return extensionMetadata[key as CameraCharacteristics.Key<T>]
+            val charKey = key as CameraCharacteristics.Key<Any>
+            return extensionMetadata[charKey] as T?
         }
         return null
     }
@@ -66,7 +68,7 @@ internal class CameraExtensionCapabilitiesAdapter(
         for (key in extensionMetadata.keys) {
             val value = extensionMetadata[key]
             if (value != null) {
-                result.add(key to value)
+                result.add(Pair.create(key, value))
             }
         }
         return result

@@ -17,12 +17,12 @@
 package androidx.ink.nativeloader
 
 import androidx.ink.nativeloader.testing.awaitNativePointerCleanupAfter
-import androidx.ink.nativeloader.testing.awaitNativePointerCleanupSupported
 import androidx.kruth.assertThat
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.TimeoutCancellationException
 
+@OptIn(InkInternalOnlyApi::class)
 class NativePointerTest {
 
     @Test
@@ -42,9 +42,6 @@ class NativePointerTest {
 
     @Test
     fun awaitNativePointerCleanupAfter_throwsIfSamePointerAllocatedTwice() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         // This guards against a condition where some of the other consistency checking wouldn't
         // work. Allocated pointers being unique is a constraint on the consumer of [NativePointer].
         // If we wind up needing to deal with the same address being freed and reused in the code
@@ -53,8 +50,8 @@ class NativePointerTest {
         val ex =
             assertFailsWith<IllegalStateException> {
                 awaitNativePointerCleanupAfter {
-                    val unused = NativePointer({ 1L }, {})
-                    val unused2 = NativePointer({ 1L }, {})
+                    @Suppress("UNUSED_VARIABLE") val unused = NativePointer({ 1L }, {})
+                    @Suppress("UNUSED_VARIABLE") val unused2 = NativePointer({ 1L }, {})
                 }
             }
         assertThat(ex).hasMessageThat().contains("The same pointer (1) was allocated twice.")
@@ -62,9 +59,6 @@ class NativePointerTest {
 
     @Test
     fun awaitNativePointerCleanupAfter_throwsIfPointerCleanedUpWithoutAlloc() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         // NativePointer should enforce that this condition is not met, but we can test that
         // awaitNativePointerCleanupAfter guards against it by manipulating the observer
         // directly.
@@ -79,9 +73,6 @@ class NativePointerTest {
 
     @Test
     fun awaitNativePointerCleanupAfter_throwsIfSamePointerCleanedUpTwice() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         // NativePointer should enforce that this condition is not met, but we can test that
         // awaitNativePointerCleanupAfter guards against it by manipulating the observer
         // directly.
@@ -113,11 +104,9 @@ class NativePointerTest {
 
     @Test
     fun nativePointer_isCleanedUpAfterGoingOutOfScope() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         val freedPointers = mutableListOf<Long>()
         awaitNativePointerCleanupAfter {
+            @Suppress("UNUSED_VARIABLE")
             val unused = NativePointer({ 1L }, { freedPointers.add(it) })
         }
         assertThat(freedPointers).containsExactly(1L)
@@ -125,13 +114,11 @@ class NativePointerTest {
 
     @Test
     fun nativePointer_throwsIfAllocFailed() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         val freedPointers = mutableListOf<Long>()
         val ex =
             assertFailsWith<IllegalStateException> {
                 awaitNativePointerCleanupAfter {
+                    @Suppress("UNUSED_VARIABLE")
                     val unused =
                         NativePointer(
                             // The native nullptr, which must result in an exception being thrown
@@ -155,14 +142,12 @@ class NativePointerTest {
 
     @Test
     fun nativePointer_setsUpCleanupBeforeAllocating() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         val pointerCleanupsObserved = mutableListOf<Long>()
         val freedPointers = mutableListOf<Long>()
         val ex =
             assertFailsWith<RuntimeException> {
                 awaitNativePointerCleanupAfter(onCleanup = { pointerCleanupsObserved.add(it) }) {
+                    @Suppress("UNUSED_VARIABLE")
                     val unused =
                         NativePointer(
                             { throw RuntimeException("Failure during allocation") },

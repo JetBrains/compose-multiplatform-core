@@ -19,30 +19,30 @@ package androidx.camera.camera2.pipe.media
 import android.hardware.camera2.MultiResolutionImageReader
 import android.hardware.camera2.params.MultiResolutionStreamInfo
 import android.hardware.camera2.params.OutputConfiguration
+import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.view.Surface
 import androidx.annotation.RequiresApi
-import androidx.camera.camera2.pipe.CameraOnActiveOutputSurfacesListener
 import androidx.camera.camera2.pipe.CameraStream
 import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.OutputStream
-import androidx.camera.camera2.pipe.PlatformApiCompat
 import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.compat.Api28Compat
 import androidx.camera.camera2.pipe.compat.Api29Compat
 import androidx.camera.camera2.pipe.compat.Api33Compat
+import androidx.camera.camera2.pipe.compat.Api37Compat
 import androidx.camera.camera2.pipe.core.Log
+import java.lang.Class
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executor
-import kotlin.reflect.KClass
 import kotlinx.atomicfu.atomic
 
 /** Implements an [ImageReaderWrapper] using an [ImageReader]. */
 public class AndroidImageReader
-private constructor(
+internal constructor(
     private val imageReader: ImageReader,
     override val capacity: Int,
     override val usageFlags: Long?,
@@ -59,18 +59,23 @@ private constructor(
         atomic(null)
 
     override fun onImageAvailable(reader: ImageReader?) {
-        val image = reader?.acquireNextImage()
-        if (image != null) {
-            val imageListener = onImageListener
-            if (imageListener == null) {
-                image.close()
-                return
-            }
+        if (reader == null) return
 
-            onExpectedOutputsListener?.onExpectedOutputs(image.timestamp, outputIdSet)
-
-            imageListener.onImage(streamId, outputId, AndroidImage(image))
+        val imageListener = onImageListener
+        if (imageListener == null) {
+            reader.closeNext()
+            return
         }
+
+        val expectedOutputsListener = onExpectedOutputsListener
+
+        val wrappedImage = reader.acquireNext() ?: return
+        val timestamp = wrappedImage.timestamp
+
+        if (expectedOutputsListener != null) {
+            expectedOutputsListener.onExpectedOutputs(timestamp, outputIdSet)
+        }
+        imageListener.onImage(streamId, outputId, wrappedImage)
     }
 
     override fun close(): Unit = imageReader.close()
@@ -79,7 +84,13 @@ private constructor(
         // acquireLatestImage will acquire the most recent image and internally close any image that
         // is older, this call ensures any pending images are closed before calling
         // discardFreeBuffers to ensure we release as much memory as possible.
-        imageReader.acquireLatestImage()?.close()
+        try {
+            imageReader.acquireLatestImage()?.close()
+        } catch (_: IllegalStateException) {
+            Log.debug {
+                "Failed to acquireLatestImage for $this. Expected if invoked after close()."
+            }
+        }
 
         discardFreeBuffers()
     }
@@ -95,7 +106,7 @@ private constructor(
                 // When ImageSource is closed, the underlying ImageReader is not immediately closed,
                 // because there may be outstanding images. At that point,  whenever an image is
                 // closed, the wrapped image calls discardFreeBuffers under the hood to immediately
-                // deallocate memory. Hence, it's reasonable for discardFreeBuffes or flush to
+                // deallocate memory. Hence, it's reasonable for discardFreeBuffers or flush to
                 // still be callable even after close.
                 Log.debug {
                     "Failed to discardFreeBuffers on $this. Expected if invoked after close()."
@@ -105,9 +116,9 @@ private constructor(
     }
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? =
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
         when (type) {
-            ImageReader::class -> imageReader as T?
+            ImageReader::class.java -> imageReader as T?
             else -> null
         }
 
@@ -196,7 +207,7 @@ private constructor(
                     ImageReader.newInstance(width, height, format, capacity)
                 }
 
-            // Create the ImageSource and wire it up the onImageAvailableListener
+            // Create the ImageSource and wire it up to the onImageAvailableListener
             val androidImageReader =
                 AndroidImageReader(imageReader, capacity, usageFlags, streamId, outputId)
             imageReader.setOnImageAvailableListener(androidImageReader, handler)
@@ -230,37 +241,41 @@ public class AndroidMultiResolutionImageReader(
         atomic(null)
 
     override fun onImageAvailable(reader: ImageReader?) {
-        if (reader != null) imageReaderSet.add(reader)
-        val image = reader?.acquireNextImage()
-        if (image != null) {
-            val imageListener = onImageListener
-            if (imageListener == null) {
-                image.close()
-                return
-            }
+        if (reader == null) return
+        imageReaderSet.add(reader)
 
-            // MultiResolutionImageReaders produce images from multiple sub-ImageReaders, in order
-            // to figure out which output the image is from, we have to first look up the
-            // StreamInfo from the MultiResolutionImageReader instance, and then use it to look it
-            // up in the outputMap that was used to create the MultiResolutionImageReader.
-            val streamInfo = multiResolutionImageReader.getStreamInfoForImageReader(reader)
-            val outputId =
-                checkNotNull(streamInfoToOutputIdMap[streamInfo]) {
-                    "$this: Failed to find OutputId for $reader based on streamInfo $streamInfo!"
-                }
-
-            if (!concurrentOutputsEnabled) {
-                // For non-concurrent streams, we cannot rely on onActiveOutputSurfaces. Hence, we
-                // fire the expected outputs listener here.
-                onExpectedOutputsListener?.onExpectedOutputs(image.timestamp, setOf(outputId))
-            }
-
-            // Note: During camera switches, MultiResolutionImageReaders does not guarantee that
-            // images will always be in monotonically increasing order. The primary reason for this
-            // is when a camera switches from one lens to another, which can cause the camera
-            // to produce overlapping images from each sensor and can be delivered out of order.
-            imageListener.onImage(streamId, outputId, AndroidImage(image))
+        val imageListener = onImageListener
+        if (imageListener == null) {
+            reader.closeNext()
+            return
         }
+
+        val expectedOutputsListener = onExpectedOutputsListener
+
+        val wrappedImage = reader.acquireNext() ?: return
+        val timestamp = wrappedImage.timestamp
+
+        // MultiResolutionImageReaders produce images from multiple sub-ImageReaders, in order
+        // to figure out which output the image is from, we have to first look up the
+        // StreamInfo from the MultiResolutionImageReader instance, and then use it to look it
+        // up in the outputMap that was used to create the MultiResolutionImageReader.
+        val streamInfo = multiResolutionImageReader.getStreamInfoForImageReader(reader)
+        val outputId =
+            checkNotNull(streamInfoToOutputIdMap[streamInfo]) {
+                "$this: Failed to find OutputId for $reader based on streamInfo $streamInfo!"
+            }
+
+        if (expectedOutputsListener != null && !concurrentOutputsEnabled) {
+            // For non-concurrent streams, we cannot rely on onActiveOutputSurfaces. Hence, we
+            // fire the expected outputs listener here.
+            expectedOutputsListener.onExpectedOutputs(timestamp, setOf(outputId))
+        }
+
+        // Note: During camera switches, MultiResolutionImageReader does not guarantee that
+        // images will always be in monotonically increasing order. The primary reason for this
+        // is when a camera switches from one lens to another, which can cause the camera
+        // to produce overlapping images from each sensor and can be delivered out of order.
+        imageListener.onImage(streamId, outputId, wrappedImage)
     }
 
     override fun onActiveOutputSurfaces(
@@ -316,10 +331,10 @@ public class AndroidMultiResolutionImageReader(
     }
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? =
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
         when (type) {
-            AndroidMultiResolutionImageReader::class -> this as T?
-            MultiResolutionImageReader::class -> multiResolutionImageReader as T?
+            AndroidMultiResolutionImageReader::class.java -> this as T?
+            MultiResolutionImageReader::class.java -> multiResolutionImageReader as T?
             else -> null
         }
 
@@ -343,32 +358,31 @@ public class AndroidMultiResolutionImageReader(
             executor: Executor,
             usageFlags: Long?,
             enableConcurrentOutputs: Boolean,
-            plaformApiCompat: PlatformApiCompat?,
         ): ImageReaderWrapper {
             require(capacity > 0) { "Capacity ($capacity) must be > 0" }
             if (enableConcurrentOutputs) {
-                require(plaformApiCompat?.isMultiResolutionConcurrentReadersEnabled() == true) {
+                require(Build.VERSION.SDK_INT >= 37) {
                     "Concurrent MultiResolutionImageReaders are not supported on this device"
                 }
             }
 
-            // Create and configure a new MultiResolutionImageReader
-            if (usageFlags != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
-                Log.warn {
-                    "Usage flags are only supported for API >= 36. Creating multiresolution image reader without usage flag."
+            if (usageFlags != null) {
+                // Usage flags affect output timestamp base matching in FrameDistributor; silently
+                // ignoring them below API 36 would cause timestamp offset mismatches.
+                require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                    "Usage flags for MultiResolutionImageReaders are only supported on API >= 36"
                 }
             }
 
-            val streamInfoToOutputIdMap =
-                outputs.associate {
-                    MultiResolutionStreamInfo(it.size.width, it.size.height, it.camera.value) to
-                        it.id
-                }
+            // Create and configure a new MultiResolutionImageReader
+            val streamInfoToOutputIdMap = outputs.associate {
+                MultiResolutionStreamInfo(it.size.width, it.size.height, it.camera.value) to it.id
+            }
             val streamInfos = streamInfoToOutputIdMap.keys
 
             val multiResolutionImageReader =
-                if (plaformApiCompat?.isMultiResolutionConcurrentReadersEnabled() == true) {
-                    plaformApiCompat.buildMultiResolutionImageReader(
+                if (Build.VERSION.SDK_INT >= 37) {
+                    Api37Compat.buildMultiResolutionImageReader(
                         streamInfos,
                         outputFormat,
                         capacity,
@@ -380,6 +394,7 @@ public class AndroidMultiResolutionImageReader(
                 ) {
                     MultiResolutionImageReader(streamInfos, outputFormat, capacity, usageFlags)
                 } else {
+                    check(usageFlags == null)
                     MultiResolutionImageReader(streamInfos, outputFormat, capacity)
                 }
 
@@ -408,14 +423,11 @@ public class AndroidMultiResolutionImageReader(
                     surfaceToOutputIdMap,
                     enableConcurrentOutputs,
                 )
-            if (
-                plaformApiCompat?.isMultiResolutionConcurrentReadersEnabled() == true &&
-                    enableConcurrentOutputs
-            ) {
-                plaformApiCompat.setOnActiveOutputSurfacesListener(
+            if (Build.VERSION.SDK_INT >= 37 && enableConcurrentOutputs) {
+                Api37Compat.setOnActiveOutputSurfacesListener(
                     multiResolutionImageReader,
                     executor,
-                    androidMultiResolutionImageReader,
+                    androidMultiResolutionImageReader::onActiveOutputSurfaces,
                 )
             }
 
@@ -434,7 +446,6 @@ public class AndroidMultiResolutionImageReader(
             executor: Executor,
             usageFlags: Long?,
             enableConcurrentOutputs: Boolean,
-            platformApiCompat: PlatformApiCompat?,
         ): ImageReaderWrapper {
             val outputs = cameraStream.outputs
             require(outputs.isNotEmpty()) { "$cameraStream outputs cannot be empty!" }
@@ -447,8 +458,38 @@ public class AndroidMultiResolutionImageReader(
                 executor,
                 usageFlags,
                 enableConcurrentOutputs,
-                platformApiCompat,
             )
         }
+    }
+}
+
+private fun ImageReader.acquireNext(): AndroidImage? {
+    var image: Image? = null
+    return try {
+        image = this.acquireNextImage()
+        if (image == null) return null
+        val wrapped = AndroidImage(image)
+        // b/520091791: Eagerly touch the timestamp to cache it while we are still inside the safety
+        // of the try-catch block.
+        wrapped.timestamp
+        wrapped
+    } catch (e: IllegalStateException) {
+        // b/520091791: Suppress failures that can occur when an Image or ImageReader is
+        // concurrently closed while the callback is being invoked.
+        try {
+            image?.close()
+        } catch (_: Exception) {
+            // Ignore
+        }
+        null
+    }
+}
+
+private fun ImageReader.closeNext() {
+    try {
+        this.acquireNextImage()?.close()
+    } catch (e: IllegalStateException) {
+        // b/520091791: Suppress failures that can occur when an Image or ImageReader is
+        // concurrently closed while the callback is being invoked.
     }
 }

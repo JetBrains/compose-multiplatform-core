@@ -33,21 +33,34 @@ import androidx.annotation.RestrictTo;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.content.pm.PackageInfoCompat;
 import androidx.webkit.BackForwardCacheSettings;
+import androidx.webkit.DownloadException;
+import androidx.webkit.DownloadHandler;
+import androidx.webkit.GoogleAccountsEvent;
+import androidx.webkit.HeaderInterceptor;
+import androidx.webkit.JavaScriptExecutionWorld;
 import androidx.webkit.Navigation;
 import androidx.webkit.NavigationListener;
+import androidx.webkit.NavigationParameters;
+import androidx.webkit.NavigationRedirectParameters;
+import androidx.webkit.NavigationState;
 import androidx.webkit.Page;
+import androidx.webkit.PrefetchCache;
+import androidx.webkit.PrefetchParameters;
 import androidx.webkit.PrerenderOperationCallback;
+import androidx.webkit.PrerenderParameters;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
+import androidx.webkit.RequestMatcher;
 import androidx.webkit.SafeBrowsingResponseCompat;
 import androidx.webkit.ServiceWorkerClientCompat;
 import androidx.webkit.ServiceWorkerWebSettingsCompat;
+import androidx.webkit.SharedArrayBuffer;
 import androidx.webkit.SpeculativeLoadingConfig;
-import androidx.webkit.SpeculativeLoadingParameters;
 import androidx.webkit.TracingConfig;
 import androidx.webkit.TracingController;
+import androidx.webkit.WebDownload;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebMessagePortCompat;
 import androidx.webkit.WebResourceErrorCompat;
@@ -71,6 +84,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -580,17 +594,22 @@ public class WebViewFeatureInternal {
      */
     public static final ApiFeature.NoFramework USER_AGENT_METADATA_FORM_FACTORS =
             new ApiFeature.NoFramework(WebViewFeature.USER_AGENT_METADATA_FORM_FACTORS,
-                    Features.USER_AGENT_METADATA) {
+                    Features.USER_AGENT_METADATA_FORM_FACTORS) {
                 @Override
                 public boolean isSupportedByWebView() {
-                    if (!super.isSupportedByWebView()) {
+                    if (super.isSupportedByWebView()) {
+                        return true;
+                    }
+                    if (!USER_AGENT_METADATA.isSupportedByWebView()) {
                         return false;
                     }
                     PackageInfo info = WebViewCompat.getCurrentLoadedWebViewPackage();
                     if (info == null) return false;
-                    // Since version 124.0.6367.0 (crrev.com/c/5374782), Chromium WebView has
-                    // supported override form factor client hint.
-                    return PackageInfoCompat.getLongVersionCode(info) >= 6367_000_00L;
+                    // Fallback for WebViews between 124.0.6367.0 (crrev.com/c/5374782) and
+                    // 157.0.8083.0 (crrev.com/c/8503916) where form factor client hint was
+                    // supported before the boundary feature flag was introduced.
+                    long versionCode = PackageInfoCompat.getLongVersionCode(info);
+                    return versionCode >= 6367_000_00L && versionCode < 8083_000_00L;
                 }
             };
 
@@ -628,6 +647,7 @@ public class WebViewFeatureInternal {
      * {@link WebSettingsCompat#setAttributionRegistrationBehavior(WebSettings, int)}
      * {@link WebSettingsCompat#getAttributionRegistrationBehavior(WebSettings)}
      */
+    @SuppressWarnings("deprecation")
     public static final ApiFeature.NoFramework ATTRIBUTION_REGISTRATION_BEHAVIOR =
             new ApiFeature.NoFramework(WebViewFeature.ATTRIBUTION_REGISTRATION_BEHAVIOR,
                     Features.ATTRIBUTION_BEHAVIOR);
@@ -704,8 +724,8 @@ public class WebViewFeatureInternal {
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers
-     * {@link BackForwardCacheSettings#setKeepForwardEntries(boolean)}
-     * {@link BackForwardCacheSettings#getKeepForwardEntries()}
+     * {@link BackForwardCacheSettings#setKeepForwardEntriesEnabled(boolean)}
+     * {@link BackForwardCacheSettings#isKeepForwardEntriesEnabled()}
      */
     public static final ApiFeature.NoFramework BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4 =
             new ApiFeature.NoFramework(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4,
@@ -718,8 +738,8 @@ public class WebViewFeatureInternal {
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers
-     * {@link androidx.webkit.Profile#prefetchUrlAsync(String, CancellationSignal, Executor, SpeculativeLoadingParameters, WebViewOutcomeReceiver)}
-     * {@link androidx.webkit.Profile#prefetchUrlAsync(String, CancellationSignal, Executor, WebViewOutcomeReceiver)}
+     * {@link androidx.webkit.PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, PrefetchParameters, WebViewOutcomeReceiver)}
+     * {@link androidx.webkit.PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, WebViewOutcomeReceiver)}
      */
     public static final ApiFeature.NoFramework PROFILE_URL_PREFETCH =
             new ApiFeature.NoFramework(WebViewFeature.PROFILE_URL_PREFETCH,
@@ -736,7 +756,7 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature that is relevant for the implementation of
-     * {@link androidx.webkit.WebViewCompat#startUpWebView(WebViewStartUpConfig, WebViewCompat.WebViewStartUpCallback)}
+     * {@link androidx.webkit.WebViewCompat#startUpWebView(Context, WebViewStartUpConfig, WebViewOutcomeReceiver)}
      *
      * This feature is not referred to by the app and is only used by the library to choose
      * different code paths based on underlying support from WebView.
@@ -748,7 +768,7 @@ public class WebViewFeatureInternal {
     /**
      * @deprecated Use {@link #ASYNC_WEBVIEW_STARTUP_V2} instead.
      * Feature that is relevant for the implementation of
-     * {@link androidx.webkit.WebViewCompat#startUpWebView(WebViewStartUpConfig, WebViewCompat.WebViewStartUpCallback)}
+     * {@link androidx.webkit.WebViewCompat#startUpWebView(Context, WebViewStartUpConfig, WebViewOutcomeReceiver)}
      *
      * This feature is not referred to by the app and is only used by the library to choose
      * different code paths based on underlying support from WebView.
@@ -759,7 +779,7 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature that is relevant for the implementation of
-     * {@link WebViewStartUpResult#getAsyncStartUpLocations()}
+     * {@link WebViewStartUpResult#getNonUiThreadBlockingStartUpLocations()}
      *
      * This feature is not referred to by the app and is only used by the library to choose
      * different code paths based on underlying support from WebView.
@@ -771,7 +791,7 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
-     * This feature covers {@link androidx.webkit.WebViewCompat#setDefaultTrafficStatsTag(int)}}
+     * This feature covers {@link androidx.webkit.WebViewCompat#setDefaultTrafficStatsTag(int)}
      */
     public static final ApiFeature.NoFramework DEFAULT_TRAFFICSTATS_TAGGING =
             new ApiFeature.NoFramework(WebViewFeature.DEFAULT_TRAFFICSTATS_TAGGING,
@@ -780,8 +800,7 @@ public class WebViewFeatureInternal {
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers
-     * {@link androidx.webkit.WebViewCompat#prerenderUrl(WebView, String, CancellationSignal, Executor,
-     * SpeculativeLoadingParameters, PrerenderOperationCallback)}}
+     * {@link androidx.webkit.WebViewCompat#prerenderUrlAsync(WebView, String, CancellationSignal, Executor, PrerenderParameters, PrerenderOperationCallback)}
      */
     public static final ApiFeature.NoFramework PRERENDER_WITH_URL =
             new ApiFeature.NoFramework(WebViewFeature.PRERENDER_WITH_URL,
@@ -789,25 +808,39 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
-     * This feature covers {@link Profile#setSpeculativeLoadingConfig(SpeculativeLoadingConfig)}
+     * This feature covers
+     * {@link Profile#setSpeculativeLoadingConfig(SpeculativeLoadingConfig)}
      */
+    @SuppressWarnings({"deprecation", "removal"})
     public static final ApiFeature.NoFramework SPECULATIVE_LOADING_CONFIG =
             new ApiFeature.NoFramework(WebViewFeature.SPECULATIVE_LOADING_CONFIG,
                     Features.SPECULATIVE_LOADING_CONFIG);
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
-     * This feature covers {@link Profile#setMaxPrefetches(Integer)},
-     * {@link Profile#setPrefetchTtlSeconds(Integer)}
+     * This feature covers {@link PrefetchCache#setMaxPrefetches(int)},
+     * {@link PrefetchCache#setPrefetchTtlSeconds(int)}
      */
     public static final ApiFeature.NoFramework PREFETCH_CACHE =
             new ApiFeature.NoFramework(WebViewFeature.PREFETCH_CACHE_V1,
                     Features.PREFETCH_CACHE);
 
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, WebViewOutcomeReceiver)},
+     * {@link PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, PrefetchParameters, WebViewOutcomeReceiver)},
+     * {@link PrefetchOperationCallbackWithResultAdapter#buildInvocationHandler(WebViewOutcomeReceiver)}
+     *
+     * This feature is not referred to by the app and is only used by the library to choose
+     * different code paths based on underlying support from WebView.
+     */
+    public static final ApiFeature.NoFrameworkInternal PREFETCH_WITH_CALLBACK_RESULT =
+            new ApiFeature.NoFrameworkInternal(Features.PREFETCH_WITH_CALLBACK_RESULT_V1);
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
-     * This feature covers {@link Profile#setMaxPrerenders(Integer)}
+     * This feature covers {@link Profile#setMaxPrerenders(int)}
      */
     public static final ApiFeature.NoFramework SET_MAX_PRERENDERS =
             new ApiFeature.NoFramework(WebViewFeature.SET_MAX_PRERENDERS_V1,
@@ -887,7 +920,7 @@ public class WebViewFeatureInternal {
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers:
-     * {@link WebViewBuilder#build(Context)}.
+     * {@link androidx.webkit.WebViewBuilder#build(Context)}.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final ApiFeature.NoFramework WEBVIEW_BUILDER_V1 =
@@ -897,7 +930,7 @@ public class WebViewFeatureInternal {
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers:
-     * {@link WebViewBuilder#applyTo(WebView)}.
+     * {@link androidx.webkit.WebViewBuilder#applyTo(WebView)}.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final ApiFeature.NoFramework WEBVIEW_BUILDER_V2 =
@@ -918,7 +951,7 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
-     * This feature covers {@link WebViewCompat#setShouldCacheProvider(boolean)}.
+     * This feature covers {@code WebViewCompat#setShouldCacheProvider(boolean)}.
      */
     @Profile.ExperimentalWarmUpRendererProcess
     public static final ApiFeature.NoFramework WARM_UP_RENDERER_PROCESS =
@@ -988,6 +1021,24 @@ public class WebViewFeatureInternal {
 
     /**
      * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers {@link Profile#enqueuePreconnect(String)}
+     */
+    public static final ApiFeature.NoFramework ENQUEUE_PRECONNECT =
+            new ApiFeature.NoFramework(WebViewFeature.ENQUEUE_PRECONNECT,
+                    Features.ENQUEUE_PRECONNECT) {
+                @Override
+                public boolean isSupportedByWebView() {
+                    if (!super.isSupportedByWebView()) {
+                        return false;
+                    }
+                    // Multi-profile is a requirement for this feature.
+                    return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+                }
+            };
+
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers {@link Profile#addQuicHints(Set)}
      */
     public static final ApiFeature.NoFramework ADD_QUIC_HINTS_V1 =
@@ -995,7 +1046,15 @@ public class WebViewFeatureInternal {
                     Features.ADD_QUIC_HINTS_V1);
 
     /**
-     * Feature for {@link WebSettingsFeature#isFeatureSupported(String)}.
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers wildcard URL support for {@link Profile#addQuicHints(Set)}
+     */
+    public static final ApiFeature.NoFramework ADD_QUIC_HINTS_WILDCARDS =
+            new ApiFeature.NoFramework(WebViewFeature.ADD_QUIC_HINTS_WILDCARDS,
+                    Features.ADD_QUIC_HINTS_WILDCARDS);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
      * This feature covers
      * {@link WebSettingsCompat#setHyperlinkContextMenuItems(WebSettings, int)},
      */
@@ -1006,17 +1065,201 @@ public class WebViewFeatureInternal {
     /**
      * This feature covers {@link
      * androidx.webkit.WebViewCompat#addJavaScriptOnEvent(android.webkit.WebView, String, int, Set,
-     * androidx.webkit.WebViewCompat.JsExecutionWorld)} {@link
+     * androidx.webkit.JavaScriptExecutionWorld)} {@link
      * androidx.webkit.WebViewCompat#getExecutionWorld(android.webkit.WebView, String)} {@link
-     * androidx.webkit.WebViewCompat#addWebMessageListener(android.webkit.WebView, String, Set,
-     * WebMessageListener, JsExecutionWorld)} {@link
-     * androidx.webkit.WebViewCompat#removeWebMessageListener(android.webkit.WebView, String,
-     * JsExecutionWorld)}
+     * androidx.webkit.WebViewCompat#addWebMessageListener(WebView, String, Set, JavaScriptExecutionWorld, WebViewCompat.WebMessageListener)
+     * } {@link
+     * androidx.webkit.WebViewCompat#removeWebMessageListener(WebView, JavaScriptExecutionWorld, String)
+     * }
      */
     public static final ApiFeature.NoFramework JS_INJECTION_IN_FRAME_AND_WORLD =
             new ApiFeature.NoFramework(
                     WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD,
                     Features.JS_INJECTION_IN_FRAME_AND_WORLD);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers:
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}.
+     */
+    public static final ApiFeature.NoFramework WEBVIEW_NAVIGATE_V1 =
+            new ApiFeature.NoFramework(WebViewFeature.WEBVIEW_NAVIGATE_EXPERIMENTAL_V1,
+                    Features.WEBVIEW_NAVIGATE_V1);
+
+    /**
+     * When this feature is enabled,
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}
+     * will drain the prefetch queue before navigating.
+     * <p>
+     * This will become the default behavior of
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}.
+     */
+    public static final ApiFeature.NoFramework WEBVIEW_NAVIGATE_DRAIN_PREFETCH =
+            new ApiFeature.NoFramework(WebViewFeature.WEBVIEW_NAVIGATE_DRAIN_PREFETCH,
+                    Features.WEBVIEW_NAVIGATE_DRAIN_PREFETCH);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationParameters.Builder#setReferrer(String)}.
+     */
+    public static final ApiFeature.NoFramework WEBVIEW_NAVIGATE_REFERRER =
+            new ApiFeature.NoFramework(WebViewFeature.WEBVIEW_NAVIGATE_REFERRER,
+                    Features.WEBVIEW_NAVIGATE_REFERRER);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers:
+     * {@link WebSettingsCompat#setDownloadFaviconsEnabled(WebSettings, boolean)}
+     * {@link WebSettingsCompat#getDownloadFaviconsEnabled(WebSettings)}
+     */
+    public static final ApiFeature.NoFramework DOWNLOAD_FAVICONS_ENABLED =
+            new ApiFeature.NoFramework(
+                    WebViewFeature.DOWNLOAD_FAVICONS_ENABLED,
+                    Features.DOWNLOAD_FAVICONS_ENABLED);
+
+    /**
+     * This feature covers
+     * {@link Profile#getHttpCache()}
+     * {@link androidx.webkit.HttpCache#getDefaultQuotaBytes()}
+     * {@link androidx.webkit.HttpCache#isUsingDefaultQuota()}
+     * {@link androidx.webkit.HttpCache#useDefaultQuota()}
+     * {@link androidx.webkit.HttpCache#getQuotaBytes()}
+     * {@link androidx.webkit.HttpCache#setQuotaBytes(long)}
+     */
+    public static final ApiFeature.NoFramework HTTP_CACHE_MANAGER =
+            new ApiFeature.NoFramework(WebViewFeature.HTTP_CACHE_MANAGER,
+                    Features.HTTP_CACHE_MANAGER);
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#setCrossOriginIsolatedAllowlist(Set)}
+     * {@link Profile#getCrossOriginIsolatedAllowlist()}
+     */
+    public static final ApiFeature.NoFramework CROSS_ORIGIN_ISOLATED_ALLOWLIST =
+            new ApiFeature.NoFramework(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST,
+                    Features.CROSS_ORIGIN_ISOLATED_ALLOW_LIST);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationState#getResponseHeaders()}
+     * {@link NavigationRedirectParameters#getResponseHeaders()}
+     * {@link NavigationRedirectParameters#getStatusCode()}
+     */
+    public static final ApiFeature.NoFramework NAVIGATION_GET_RESPONSE_HEADERS =
+            new ApiFeature.NoFramework(WebViewFeature.NAVIGATION_GET_RESPONSE_HEADERS,
+                    Features.NAVIGATION_GET_RESPONSE_HEADERS);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationState#getNavigationStartUptimeMillis()}
+     */
+    public static final ApiFeature.NoFramework NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS =
+            new ApiFeature.NoFramework(WebViewFeature.NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS,
+                    Features.NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Navigation#captureState()}
+     * {@link Page#captureState()}
+     */
+    public static final ApiFeature.NoFramework NAVIGATION_LISTENER_NAVIGATION_STATE =
+            new ApiFeature.NoFramework(WebViewFeature.NAVIGATION_LISTENER_NAVIGATION_STATE,
+                    Features.NAVIGATION_LISTENER_NAVIGATION_STATE);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationListener#onNavigationVisible(NavigationState)}
+     */
+    public static final ApiFeature.NoFramework NAVIGATION_LISTENER_NAVIGATION_VISIBLE =
+            new ApiFeature.NoFramework(
+                    WebViewFeature.NAVIGATION_LISTENER_NAVIGATION_VISIBLE,
+                    Features.WEB_VIEW_NAVIGATION_LISTENER_NAVIGATION_VISIBLE);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link WebViewCompat#setGoogleAccountsCallback(WebView, String, Executor, Consumer)},
+     * {@link WebViewCompat#setGoogleAccountsCallback(WebView, String, Consumer)},
+     * {@link WebViewCompat#clearGoogleAccountsCallback(WebView)},
+     * {@link GoogleAccountsEvent#getActionType()},
+     * {@link GoogleAccountsEvent#getContinueUrl()},
+     * {@link GoogleAccountsEvent#isOutermostMainFrame()}, and
+     * {@link GoogleAccountsEvent#isNavigationRequest()}.
+     */
+    public static final ApiFeature.NoFramework GOOGLE_ACCOUNTS_CALLBACK =
+            new ApiFeature.NoFramework(WebViewFeature.GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1,
+                    Features.GOOGLE_ACCOUNTS_CALLBACK);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link SharedArrayBuffer#allocate(String, int)}
+     * {@link WebMessageCompat#getSharedArrayBuffer()}
+     * {@link SharedArrayBuffer#mapAndCreateByteBuffer()}
+     * {@link SharedArrayBuffer#getSize()}
+     */
+    public static final ApiFeature.NoFramework WEB_MESSAGE_SHARED_ARRAY_BUFFER =
+            new ApiFeature.NoFramework(WebViewFeature.WEB_MESSAGE_SHARED_ARRAY_BUFFER,
+                    Features.WEB_MESSAGE_SHARED_ARRAY_BUFFER);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#configureIsolatedSites(Set)} and
+     * {@link Profile#canConfigureIsolatedSites()}.
+     */
+    public static final ApiFeature.NoFramework PROFILE_SELECTED_SITE_ISOLATION_V1 =
+            new ApiFeature.NoFramework(
+                    WebViewFeature.PROFILE_SELECTED_SITE_ISOLATION_EXPERIMENTAL_V1,
+                    Features.PROFILE_SELECTED_SITE_ISOLATION_V1);
+
+    /**
+     * Feature that is relevant for the implementation of
+     * {@link androidx.webkit.WebGPU#getWGPUProcGetProcAddress(int, long)}.
+     *
+     * <p>This feature is not referred to by the app and is only used by the library to choose
+     * different code paths based on underlying support from WebView.
+     */
+    public static final ApiFeature.NoFrameworkInternal WEBGPU =
+            new ApiFeature.NoFrameworkInternal(Features.WEBGPU);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#addHeaderInterceptor(RequestMatcher, HeaderInterceptor)} and
+     * {@link WebViewCompat#addHeaderInterceptor(WebView, RequestMatcher, HeaderInterceptor)}.
+     */
+    public static final ApiFeature.NoFramework HEADER_INTERCEPTOR =
+            new ApiFeature.NoFramework(
+                    WebViewFeature.HEADER_INTERCEPTOR,
+                    Features.HEADER_INTERCEPTOR);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers
+     * {@link WebViewCompat#setDownloadHandler(WebView, DownloadHandler)},
+     * {@link WebViewCompat#setDownloadHandler(WebView, Executor, DownloadHandler)},
+     * {@link WebViewCompat#clearDownloadHandler(WebView)}, {@link DownloadHandler},
+     * {@link WebDownload} and {@link DownloadException}.
+     */
+    public static final ApiFeature.NoFramework DOWNLOAD_HANDLER =
+            new ApiFeature.NoFramework(WebViewFeature.DOWNLOAD_HANDLER_EXPERIMENTAL_V1,
+                    Features.DOWNLOAD_HANDLER);
+
+    /**
+     * Feature for {@link WebViewFeature#isFeatureSupported(String)}.
+     * This feature covers {@link Page#getCanonicalUrl(Executor, Consumer)} and
+     * {@link Page#getCanonicalUrl(Consumer)}.
+     */
+    public static final ApiFeature.NoFramework PAGE_GET_CANONICAL_URL =
+            new ApiFeature.NoFramework(
+                    WebViewFeature.PAGE_GET_CANONICAL_URL,
+                    Features.PAGE_GET_CANONICAL_URL);
 
     // --- Add new feature constants above this line ---
 

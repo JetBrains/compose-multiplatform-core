@@ -39,10 +39,11 @@ class SnapshotFlowTests {
 
         // Use Dispatchers.Unconfined to cause the observer to run immediately for this test,
         // both here and when we apply a change.
-        val collector =
-            snapshotFlow { state * 2 }
-                .onEach { result = it }
-                .launchIn(this + Dispatchers.Unconfined)
+        val collector = snapshotFlow {
+            state * 2
+        }
+            .onEach { result = it }
+            .launchIn(this + Dispatchers.Unconfined)
 
         assertEquals(2, result, "value after initial run")
 
@@ -211,6 +212,59 @@ class SnapshotFlowTests {
         collector2.cancel()
     }
 
+    /**
+     * We previously encountered crashes in scenarios like the following:
+     *
+     * Setup: Two `snapshotFlow`s, `snapshotFlowA` and `snapshotFlowB`, are managed by the same
+     * manager and watch the same state object
+     *
+     * Crash trace:
+     * 1. The state object is changed and the manager's apply observer is run
+     * 2. The manager's apply observer signals `snapshotFlowA` to rerun its block
+     * 3. The block of `snapshotFlowA` modifies the state object again and runs the manager's apply
+     *    observer again, which causes the blocks of `snapshotFlowA` and `snapshotFlowB` to be rerun
+     * 4. The apply observer invocation started in step 1 still needs to signal `snapshotFlowB` to
+     *    rerun its block, but when attempting to do so, encounters state that was corrupted by the
+     *    other invocation started in step 3
+     *
+     * This test serves as a regression test against such crashes, e.g. b/508270881.
+     */
+    @OptIn(ExperimentalComposeRuntimeApi::class)
+    @Test
+    fun snapshotFlowManagerApplyObserverCorruption() = runTest {
+        val state = mutableIntStateOf(0)
+
+        val manager = SnapshotFlowManager()
+
+        val collector1 = snapshotFlow(manager) { state.intValue }.launchIn(this)
+
+        val collector2Done = Latch().also { it.closeLatch() }
+        val collector2 =
+            snapshotFlow(manager) { state.intValue }
+                .onEach {
+                    if (it == 1) {
+                        state.intValue = 2
+                        Snapshot.sendApplyNotifications()
+                    }
+                    if (it == 2) {
+                        collector2Done.openLatch()
+                    }
+                }
+                .launchIn(this + Dispatchers.Unconfined)
+
+        // This test uses the `runTest` single-threaded dispatcher, which means that changes aren't
+        // flushed to observers until we `yield()` intentionally.
+        yield()
+
+        state.intValue = 1
+        Snapshot.sendApplyNotifications()
+
+        collector2Done.await()
+
+        collector1.cancel()
+        collector2.cancel()
+    }
+
     @OptIn(ExperimentalComposeRuntimeApi::class)
     @Test
     fun cancelSoleManagedSnapshotFlowThenReuseManager() = runTest {
@@ -249,6 +303,37 @@ class SnapshotFlowTests {
         collector3.cancel()
     }
 
+    @OptIn(ExperimentalComposeRuntimeApi::class)
+    @Test
+    fun sharingOneSnapshotFlowManager_firstReadsNoStateObjects() = runTest {
+        val state = mutableStateOf(false)
+
+        val manager = SnapshotFlowManager()
+
+        var result1 = -1
+        val collector1 = snapshotFlow(manager) { 1 }.onEach { result1 = it }.launchIn(this)
+
+        // Ensure collector1 runs its block (reading zero state objects) before collector2
+        // subscribes and promotes the manager.
+        yield()
+
+        val result2 = mutableListOf<Boolean>()
+        val collector2 =
+            snapshotFlow(manager) { state.value }.onEach { result2.add(it) }.launchIn(this)
+
+        yield()
+
+        state.value = true
+        Snapshot.sendApplyNotifications()
+        yield()
+
+        assertEquals(1, result1)
+        assertEquals(listOf(false, true), result2)
+
+        collector1.cancel()
+        collector2.cancel()
+    }
+
     @Test
     fun twoSnapshotFlowsWithDistinctManagers() = runTest {
         val state = mutableStateOf(false)
@@ -258,15 +343,16 @@ class SnapshotFlowTests {
 
         val collector2Done = Latch().also { it.closeLatch() }
         val result2 = mutableListOf<Boolean>()
-        val collector2 =
-            snapshotFlow { state.value }
-                .onEach {
-                    result2.add(it)
-                    if (result2.size == 2) {
-                        collector2Done.openLatch()
-                    }
+        val collector2 = snapshotFlow {
+            state.value
+        }
+            .onEach {
+                result2.add(it)
+                if (result2.size == 2) {
+                    collector2Done.openLatch()
                 }
-                .launchIn(this + Dispatchers.Unconfined)
+            }
+            .launchIn(this + Dispatchers.Unconfined)
 
         // This test uses the `runTest` single-threaded dispatcher, which means that changes aren't
         // flushed to observers until we `yield()` intentionally.

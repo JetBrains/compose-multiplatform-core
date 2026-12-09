@@ -19,8 +19,11 @@ package androidx.compose.ui.test.junit4
 import androidx.activity.ComponentActivity
 import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.ObserverHandle
+import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.AndroidComposeUiTestEnvironment
 import androidx.compose.ui.test.ComposeAccessibilityValidator
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.IdlingResource
 import androidx.compose.ui.test.MainTestClock
@@ -52,7 +55,7 @@ import org.junit.runners.model.Statement
     message = "Replaced with same function, but with effectContext",
 )
 @Suppress("DEPRECATION")
-actual fun createComposeRule(): ComposeContentTestRule =
+public actual fun createComposeRule(): ComposeContentTestRule =
     createAndroidComposeRule<ComponentActivity>()
 
 // experimental in desktop
@@ -66,7 +69,7 @@ actual fun createComposeRule(): ComposeContentTestRule =
     level = DeprecationLevel.WARNING,
 )
 @Suppress("DEPRECATION", "KmpExperimentalMismatch")
-actual fun createComposeRule(effectContext: CoroutineContext): ComposeContentTestRule =
+public actual fun createComposeRule(effectContext: CoroutineContext): ComposeContentTestRule =
     createAndroidComposeRule<ComponentActivity>(effectContext)
 
 /**
@@ -89,7 +92,7 @@ actual fun createComposeRule(effectContext: CoroutineContext): ComposeContentTes
     message = "Replaced with same function, but with effectContext",
 )
 @Suppress("DEPRECATION")
-inline fun <reified A : ComponentActivity> createAndroidComposeRule():
+public inline fun <reified A : ComponentActivity> createAndroidComposeRule():
     AndroidComposeTestRule<ActivityScenarioRule<A>, A> {
     // TODO(b/138993381): By launching custom activities we are losing control over what content is
     //  already there. This is issue in case the user already set some compose content and decides
@@ -128,7 +131,7 @@ inline fun <reified A : ComponentActivity> createAndroidComposeRule():
     level = DeprecationLevel.WARNING,
 )
 @Suppress("DEPRECATION")
-inline fun <reified A : ComponentActivity> createAndroidComposeRule(
+public inline fun <reified A : ComponentActivity> createAndroidComposeRule(
     effectContext: CoroutineContext = EmptyCoroutineContext
 ): AndroidComposeTestRule<ActivityScenarioRule<A>, A> {
     // TODO(b/138993381): By launching custom activities we are losing control over what content is
@@ -158,7 +161,7 @@ inline fun <reified A : ComponentActivity> createAndroidComposeRule(
     message = "Replaced with same function, but with effectContext",
 )
 @Suppress("DEPRECATION")
-fun <A : ComponentActivity> createAndroidComposeRule(
+public fun <A : ComponentActivity> createAndroidComposeRule(
     activityClass: Class<A>
 ): AndroidComposeTestRule<ActivityScenarioRule<A>, A> =
     AndroidComposeTestRule(
@@ -197,7 +200,7 @@ fun <A : ComponentActivity> createAndroidComposeRule(
     level = DeprecationLevel.WARNING,
 )
 @Suppress("DEPRECATION")
-fun <A : ComponentActivity> createAndroidComposeRule(
+public fun <A : ComponentActivity> createAndroidComposeRule(
     activityClass: Class<A>,
     effectContext: CoroutineContext = EmptyCoroutineContext,
 ): AndroidComposeTestRule<ActivityScenarioRule<A>, A> =
@@ -224,7 +227,7 @@ fun <A : ComponentActivity> createAndroidComposeRule(
     message = "Replaced with same function, but with effectContext",
 )
 @Suppress("DEPRECATION")
-fun createEmptyComposeRule(): ComposeTestRule =
+public fun createEmptyComposeRule(): ComposeTestRule =
     AndroidComposeTestRule<TestRule, ComponentActivity>(
         activityRule = TestRule { base, _ -> base },
         activityProvider = {
@@ -262,7 +265,7 @@ fun createEmptyComposeRule(): ComposeTestRule =
     level = DeprecationLevel.WARNING,
 )
 @Suppress("DEPRECATION")
-fun createEmptyComposeRule(
+public fun createEmptyComposeRule(
     effectContext: CoroutineContext = EmptyCoroutineContext
 ): ComposeTestRule =
     AndroidComposeTestRule<TestRule, ComponentActivity>(
@@ -276,13 +279,18 @@ fun createEmptyComposeRule(
         },
     )
 
-@OptIn(ExperimentalTestApi::class)
-class AndroidComposeTestRule<R : TestRule, A : ComponentActivity>
+public class AndroidComposeTestRule<R : TestRule, A : ComponentActivity>
 private constructor(
-    val activityRule: R,
-    private val environment: AndroidComposeUiTestEnvironment<A>,
+    /** Test rule to use to launch the Activity. */
+    public val activityRule: R,
+    private val environmentFactory: () -> AndroidComposeUiTestEnvironment<A>,
 ) : ComposeContentTestRule {
-    private val composeTest = environment.test
+    private var environment: AndroidComposeUiTestEnvironment<A> = environmentFactory()
+    private val composeTest: AndroidComposeUiTest<A>
+        get() = environment.test
+
+    // Handles of the runOnEachSnapshotApply blocks that the test hasn't disposed
+    private val snapshotApplyHandles = mutableListOf<ObserverHandle>()
 
     /**
      * Android specific implementation of [ComposeContentTestRule], where compose content is hosted
@@ -312,7 +320,7 @@ private constructor(
         level = DeprecationLevel.WARNING,
     )
     @Suppress("DEPRECATION")
-    constructor(
+    public constructor(
         activityRule: R,
         activityProvider: (R) -> A,
     ) : this(
@@ -352,14 +360,15 @@ private constructor(
                 "explicit synchronization. Please refer to the migration guide for more details.",
         level = DeprecationLevel.WARNING,
     )
-    constructor(
+    public constructor(
         activityRule: R,
         effectContext: CoroutineContext = EmptyCoroutineContext,
         activityProvider: (R) -> A,
     ) : this(
         activityRule = activityRule,
-        effectContext = effectContext,
-        useStandardTestDispatcherForComposition = false,
+        config = ComposeUiTestConfig(effectContext = effectContext),
+        useStandardTestDispatcher = false,
+        enforceInputModeFromConfig = false,
         activityProvider = activityProvider,
     )
 
@@ -379,28 +388,33 @@ private constructor(
      * and monitor the compose content.
      *
      * @param activityRule Test rule to use to launch the Activity.
-     * @param effectContext The [CoroutineContext] used to run the composition. The context for
-     *   `LaunchedEffect`s and `rememberCoroutineScope` will be derived from this context. If this
-     *   context contains a [TestDispatcher] or [TestCoroutineScheduler] (in that order), it will be
-     *   used for composition and the [MainTestClock].
+     * @param config The [ComposeUiTestConfig] used to set up the test environment, providing
+     *   control over the [CoroutineContext] used for composition, the test timeout, and other
+     *   environment-specific settings.
+     * @param useStandardTestDispatcher Controls the default dispatcher used for composition. If
+     *   `true`, a [StandardTestDispatcher] is used, causing composition coroutines to be queued. If
+     *   `false`, an [kotlinx.coroutines.test.UnconfinedTestDispatcher] is used, causing them to run
+     *   eagerly.
+     * @param enforceInputModeFromConfig Whether to enforce the input mode (touch or keyboard)
+     *   specified in the [config].
      * @param activityProvider Function to retrieve the Activity from the given [activityRule].
-     * @param useStandardTestDispatcherForComposition Controls the default dispatcher used for
-     *   composition when [effectContext] does not provide one. If `true`, a
-     *   [StandardTestDispatcher] is used, causing composition coroutines to be queued. If `false`,
-     *   an [kotlinx.coroutines.test.UnconfinedTestDispatcher] is used, causing them to run eagerly.
      */
     internal constructor(
         activityRule: R,
-        effectContext: CoroutineContext,
-        useStandardTestDispatcherForComposition: Boolean,
+        config: ComposeUiTestConfig,
+        useStandardTestDispatcher: Boolean = true,
+        enforceInputModeFromConfig: Boolean = true,
         activityProvider: (R) -> A,
     ) : this(
-        activityRule,
-        createTestEnvironment(
-            effectContext = effectContext,
-            useStandardTestDispatcher = useStandardTestDispatcherForComposition,
-            content = { activityProvider(activityRule) },
-        ),
+        activityRule = activityRule,
+        environmentFactory = {
+            createTestEnvironment(
+                config = config,
+                useStandardTestDispatcher = useStandardTestDispatcher,
+                enforceInputModeFromConfig = enforceInputModeFromConfig,
+                content = { activityProvider(activityRule) },
+            )
+        },
     )
 
     /**
@@ -408,37 +422,52 @@ private constructor(
      *
      * Avoid calling often as it can involve synchronization and can be slow.
      */
-    val activity: A
+    public val activity: A
         get() = checkNotNull(composeTest.activity) { "Host activity not found" }
 
-    override fun apply(base: Statement, description: Description): Statement {
+    public override fun apply(base: Statement, description: Description): Statement {
         val testWithDisposal =
             object : Statement() {
                 override fun evaluate() {
                     var blockException: Throwable? = null
                     try {
-                        // Run the test
-                        base.evaluate()
+                        try {
+                            // Run the test
+                            base.evaluate()
+                        } finally {
+                            // Stop runOnEachSnapshotApply blocks before ActivityScenario closes,
+                            // also if the test failed, as closing it changes state
+                            stopSnapshotApplyBlocks()
+                        }
+                        // Surface any coroutine, recomposer or runOnEachSnapshotApply errors
+                        // before ActivityScenario closes
+                        environment.checkPendingExceptions()
                     } catch (t: Throwable) {
                         blockException = t
-                    } finally {
-                        try {
-                            // Allow the message queue to finish processing so any coroutines that
-                            // are currently waiting can be run before the test ends.
-                            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                        } catch (_: Throwable) {
-                            // We don't care about errors while waiting for idle.
-                        }
                     }
 
-                    // Throw the aggregate exception. May be from the test body or from the cleanup.
-                    blockException?.let { throw it }
+                    // Handle failure before closing Activity, skipping idle sync to avoid hangs
+                    blockException?.let { environment.handleTestFailureAndRethrow(it) }
+
+                    try {
+                        // Allow the message queue to finish processing so any coroutines that
+                        // are currently waiting can be run before the test ends.
+                        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                    } catch (_: Throwable) {
+                        // We don't care about errors while waiting for idle.
+                    }
                 }
             }
 
         return object : Statement() {
             override fun evaluate() {
-                environment.runTest { activityRule.apply(testWithDisposal, description).evaluate() }
+                try {
+                    return environment.runTest {
+                        activityRule.apply(testWithDisposal, description).evaluate()
+                    }
+                } finally {
+                    environment = environmentFactory()
+                }
             }
         }
     }
@@ -447,7 +476,7 @@ private constructor(
         message = "Do not instantiate this Statement, use AndroidComposeTestRule instead",
         level = DeprecationLevel.ERROR,
     )
-    inner class AndroidComposeStatement(private val base: Statement) : Statement() {
+    public inner class AndroidComposeStatement(private val base: Statement) : Statement() {
         override fun evaluate() {
             base.evaluate()
         }
@@ -458,78 +487,129 @@ private constructor(
      * REPLACE ALL OVERRIDES BELOW WITH DELEGATION: ComposeTest by composeTest
      */
 
-    override val density: Density
+    public override val density: Density
         get() = composeTest.density
 
-    override val mainClock: MainTestClock
+    public override val mainClock: MainTestClock
         get() = composeTest.mainClock
 
     /**
      * Sets the [ComposeAccessibilityValidator] to perform the accessibility checks with. Providing
      * `null` means disabling the accessibility checks
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    fun setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?) {
+    public fun setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?): Unit {
         composeTest.setComposeAccessibilityValidator(validator)
     }
 
-    override fun <T> runOnUiThread(action: () -> T): T = composeTest.runOnUiThread(action)
+    public override fun <T> runOnUiThread(action: () -> T): T = composeTest.runOnUiThread(action)
 
-    override fun <T> runOnIdle(action: () -> T): T = composeTest.runOnIdle(action)
+    public override fun <T> runOnIdle(action: () -> T): T = composeTest.runOnIdle(action)
 
-    override fun <T> runWhenIdle(action: () -> T): T = composeTest.runWhenIdle(action)
+    public override fun <T> runWithoutImplicitWait(block: () -> T): T {
+        return composeTest.runWithoutImplicitWait(block)
+    }
 
-    override suspend fun <T> awaitAndRunWhenIdle(action: () -> T): T =
-        composeTest.awaitAndRunWhenIdle(action)
+    public override fun waitForIdle(): Unit = composeTest.waitForIdle()
 
-    override fun waitForIdle() = composeTest.waitForIdle()
+    public override suspend fun awaitIdle(): Unit = composeTest.awaitIdle()
 
-    override suspend fun awaitIdle() = composeTest.awaitIdle()
-
-    override fun waitUntil(timeoutMillis: Long, condition: () -> Boolean) =
+    public override fun waitUntil(timeoutMillis: Long, condition: () -> Boolean): Unit =
         composeTest.waitUntil(conditionDescription = null, timeoutMillis, condition)
 
-    override fun waitUntil(
+    public override fun waitUntil(
         conditionDescription: String,
         timeoutMillis: Long,
         condition: () -> Boolean,
-    ) {
+    ): Unit {
         composeTest.waitUntil(conditionDescription, timeoutMillis, condition)
     }
 
+    @Deprecated(
+        message = "Replaced with same function, but with useUnmergedTree",
+        level = DeprecationLevel.HIDDEN,
+    )
     @ExperimentalTestApi
-    override fun waitUntilNodeCount(matcher: SemanticsMatcher, count: Int, timeoutMillis: Long) =
-        composeTest.waitUntilNodeCount(matcher, count, timeoutMillis)
+    public override fun waitUntilNodeCount(
+        matcher: SemanticsMatcher,
+        count: Int,
+        timeoutMillis: Long,
+    ): Unit = composeTest.waitUntilNodeCount(matcher, count, timeoutMillis, false)
 
+    @Deprecated(
+        message = "Replaced with same function, but with useUnmergedTree",
+        level = DeprecationLevel.HIDDEN,
+    )
     @ExperimentalTestApi
-    override fun waitUntilAtLeastOneExists(matcher: SemanticsMatcher, timeoutMillis: Long) =
-        composeTest.waitUntilAtLeastOneExists(matcher, timeoutMillis)
+    public override fun waitUntilAtLeastOneExists(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+    ): Unit = composeTest.waitUntilAtLeastOneExists(matcher, timeoutMillis, false)
 
+    @Deprecated(
+        message = "Replaced with same function, but with useUnmergedTree",
+        level = DeprecationLevel.HIDDEN,
+    )
     @ExperimentalTestApi
-    override fun waitUntilExactlyOneExists(matcher: SemanticsMatcher, timeoutMillis: Long) =
-        composeTest.waitUntilExactlyOneExists(matcher, timeoutMillis)
+    public override fun waitUntilExactlyOneExists(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+    ): Unit = composeTest.waitUntilExactlyOneExists(matcher, timeoutMillis, false)
 
+    @Deprecated(
+        message = "Replaced with same function, but with useUnmergedTree",
+        level = DeprecationLevel.HIDDEN,
+    )
     @ExperimentalTestApi
-    override fun waitUntilDoesNotExist(matcher: SemanticsMatcher, timeoutMillis: Long) =
-        composeTest.waitUntilDoesNotExist(matcher, timeoutMillis)
+    public override fun waitUntilDoesNotExist(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+    ): Unit = composeTest.waitUntilDoesNotExist(matcher, timeoutMillis, false)
 
-    override fun registerIdlingResource(idlingResource: IdlingResource) =
+    public override fun waitUntilNodeCount(
+        matcher: SemanticsMatcher,
+        count: Int,
+        timeoutMillis: Long,
+        useUnmergedTree: Boolean,
+    ): Unit = composeTest.waitUntilNodeCount(matcher, count, timeoutMillis, useUnmergedTree)
+
+    public override fun waitUntilAtLeastOneExists(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+        useUnmergedTree: Boolean,
+    ): Unit = composeTest.waitUntilAtLeastOneExists(matcher, timeoutMillis, useUnmergedTree)
+
+    public override fun waitUntilExactlyOneExists(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+        useUnmergedTree: Boolean,
+    ): Unit = composeTest.waitUntilExactlyOneExists(matcher, timeoutMillis, useUnmergedTree)
+
+    public override fun waitUntilDoesNotExist(
+        matcher: SemanticsMatcher,
+        timeoutMillis: Long,
+        useUnmergedTree: Boolean,
+    ): Unit = composeTest.waitUntilDoesNotExist(matcher, timeoutMillis, useUnmergedTree)
+
+    public override fun registerIdlingResource(idlingResource: IdlingResource): Unit =
         composeTest.registerIdlingResource(idlingResource)
 
-    override fun unregisterIdlingResource(idlingResource: IdlingResource) =
+    public override fun unregisterIdlingResource(idlingResource: IdlingResource): Unit =
         composeTest.unregisterIdlingResource(idlingResource)
 
-    override fun onNode(
+    public override fun onNode(
         matcher: SemanticsMatcher,
         useUnmergedTree: Boolean,
     ): SemanticsNodeInteraction = composeTest.onNode(matcher, useUnmergedTree)
 
-    override fun onAllNodes(
+    public override fun onAllNodes(
         matcher: SemanticsMatcher,
         useUnmergedTree: Boolean,
     ): SemanticsNodeInteractionCollection = composeTest.onAllNodes(matcher, useUnmergedTree)
 
-    override fun setContent(composable: @Composable () -> Unit) = composeTest.setContent(composable)
+    public override fun setContent(composable: @Composable () -> Unit): Unit =
+        composeTest.setContent(composable)
 
     /**
      * Cancels AndroidComposeUiTestEnvironment's current Recomposer and creates a new one.
@@ -539,7 +619,7 @@ private constructor(
      * properties in the manifest's android:configChanges are set to prevent a full tear down of the
      * app. This is a somewhat rare case (see [AndroidComposeUiTestEnvironment] for more details).
      */
-    fun cancelAndRecreateRecomposer() {
+    public fun cancelAndRecreateRecomposer(): Unit {
         environment.cancelAndRecreateRecomposer()
     }
 
@@ -550,12 +630,57 @@ private constructor(
      * It resolves the View from the Espresso [interaction], locates all Compose roots within that
      * view hierarchy, and creates a new, scoped SemanticsNodeInteractionsProvider.
      */
-    fun onRootWithViewInteraction(interaction: ViewInteraction): SemanticsNodeInteractionsProvider {
+    public fun onRootWithViewInteraction(
+        interaction: ViewInteraction
+    ): SemanticsNodeInteractionsProvider {
         return composeTest.onRootWithViewInteraction(interaction)
     }
 
-    override fun hasPendingWork(): Boolean {
+    public override fun hasPendingWork(): Boolean {
         return composeTest.hasPendingWork()
+    }
+
+    /**
+     * Runs [block] every time a [Snapshot][androidx.compose.runtime.snapshots.Snapshot] is applied
+     * to global state, from now until the test finishes or the returned [ObserverHandle] is
+     * disposed.
+     *
+     * Use this to check invariants that must hold after every state change, not only where the test
+     * asserts. [block] runs in a read-only snapshot, on the thread that applied the snapshot, and
+     * can't write to snapshot state, look up nodes or synchronize. Errors that it throws are
+     * rethrown on the test thread at the next synchronization, such as [waitForIdle], or when the
+     * test finishes. See [ComposeTestRule.runOnEachSnapshotApply] for details.
+     *
+     * After the test, whether it passed or failed, this rule checks pending writes to global state,
+     * then stops the blocks that the test hasn't disposed. It does so before [activityRule] closes
+     * the Activity, so state changes made while the Activity closes, e.g. in `onDispose` callbacks,
+     * aren't checked.
+     *
+     * @param block the assertions to run every time a snapshot is applied to global state
+     * @return a handle that stops observing when disposed
+     * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplySample
+     * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplyScopedSample
+     */
+    public override fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
+        val handle = composeTest.runOnEachSnapshotApply(block)
+        synchronized(snapshotApplyHandles) { snapshotApplyHandles += handle }
+        return ObserverHandle {
+            synchronized(snapshotApplyHandles) { snapshotApplyHandles -= handle }
+            handle.dispose()
+        }
+    }
+
+    /**
+     * Runs the [runOnEachSnapshotApply] blocks for pending writes to global state, then stops them.
+     * The errors that they threw are thrown by
+     * [AndroidComposeUiTestEnvironment.checkPendingExceptions], or when the test finishes.
+     */
+    private fun stopSnapshotApplyBlocks() {
+        val handles =
+            synchronized(snapshotApplyHandles) {
+                snapshotApplyHandles.toTypedArray().also { snapshotApplyHandles.clear() }
+            }
+        handles.forEach { it.dispose() }
     }
 }
 
@@ -568,28 +693,36 @@ internal fun <A : ComponentActivity> getActivityFromTestRule(rule: ActivityScena
     return activity!!
 }
 
+@OptIn(ExperimentalTestApi::class)
 @Suppress("DEPRECATION")
-@ExperimentalTestApi
 private fun <A : ComponentActivity> createTestEnvironment(
-    effectContext: CoroutineContext,
+    config: ComposeUiTestConfig,
     useStandardTestDispatcher: Boolean,
+    enforceInputModeFromConfig: Boolean,
     content: () -> A,
 ): AndroidComposeUiTestEnvironment<A> {
-    // Since now it calls kotlinx.coroutines.test.runTest under the hood,
-    // to preserve the behaviour compatibility we set an Infinite timeout
-    val timeout = Duration.INFINITE
-
-    return if (useStandardTestDispatcher) {
+    return if (enforceInputModeFromConfig) {
         androidx.compose.ui.test.v2.AndroidComposeUiTestEnvironment(
-            effectContext = effectContext,
-            testTimeout = timeout,
+            config = config,
             activityProvider = content,
         )
     } else {
-        AndroidComposeUiTestEnvironment(
-            effectContext = effectContext,
-            testTimeout = timeout,
-            activityProvider = content,
-        )
+        // Since now it calls kotlinx.coroutines.test.runTest under the hood,
+        // to preserve the behaviour compatibility we set an Infinite timeout
+        val timeout = Duration.INFINITE
+
+        if (useStandardTestDispatcher) {
+            androidx.compose.ui.test.v2.AndroidComposeUiTestEnvironment(
+                effectContext = config.effectContext,
+                testTimeout = timeout,
+                activityProvider = content,
+            )
+        } else {
+            AndroidComposeUiTestEnvironment(
+                effectContext = config.effectContext,
+                testTimeout = timeout,
+                activityProvider = content,
+            )
+        }
     }
 }

@@ -887,16 +887,16 @@ public sealed interface Composer {
      * [action] will execute at the completion of the next frame's composition. If a new frame is
      * scheduled and there is no other work to execute, [action] will still execute.
      *
-     * [action] will always execute on the applier thread.
-     *
      * Note that [action] runs at the end of a frame scheduled by the recomposer. If a callback is
      * scheduled via this method during the initial composition, it will not execute until the
-     * _next_ frame.
+     * _next_ frame. [action] will always execute on the applier thread.
      *
      * @return A [CancellationHandle] that can be used to unregister the [action]. The returned
      *   handle is thread-safe and may be cancelled from any thread. Cancelling the handle only
      *   removes the callback from the queue. If [action] is currently executing, it will not be
      *   cancelled by this handle.
+     * @throws kotlin.coroutines.cancellation.CancellationException if the [Recomposer] that owns
+     *   the associated composition is shutting down or has shut down.
      */
     public fun scheduleFrameEndCallback(action: () -> Unit): CancellationHandle
 
@@ -915,9 +915,7 @@ public sealed interface Composer {
      * The coroutine context for the composition. This is used, for example, to implement
      * [LaunchedEffect]. This context is managed by the [Recomposer].
      */
-    @InternalComposeApi
-    public val applyCoroutineContext: CoroutineContext
-        @TestOnly get
+    @InternalComposeApi public val applyCoroutineContext: CoroutineContext
 
     /** The composition that is used to control this composer. */
     public val composition: ControlledComposition
@@ -1107,8 +1105,9 @@ internal var composeStackTraceMode = ComposeStackTraceMode.None
  */
 @OptIn(InternalComposeTracingApi::class)
 @ComposeCompilerApi
-public fun isTraceInProgress(): Boolean =
-    compositionTracer.let { it != null && it.isTraceInProgress() }
+public fun isTraceInProgress(): Boolean = compositionTracer.let {
+    it != null && it.isTraceInProgress()
+}
 
 @OptIn(InternalComposeTracingApi::class)
 @ComposeCompilerApi
@@ -1337,7 +1336,7 @@ internal inline fun <R> SlotWriter.withAfterAnchorInfo(anchor: Anchor?, cb: (Int
         priority = anchorIndex(anchor.asGapAnchor())
         endRelativeAfter = slotsSize - slotsEndAllIndex(priority)
     }
-    cb(priority, endRelativeAfter)
+    val _ = cb(priority, endRelativeAfter)
 }
 
 internal val SlotWriter.isAfterFirstChild
@@ -1510,28 +1509,27 @@ internal fun extractMovableContentAtCurrent(
     // might be removed from the composition before the new composition can be composed to receive
     // it. When the new composition receives the state it must recompose over the state by calling
     // invokeMovableContentLambda.
-    val anchors =
-        slotTable.write { writer ->
-            writer.beginInsert()
+    val anchors = slotTable.write { writer ->
+        writer.beginInsert()
 
-            // This is the prefix created by invokeMovableContentLambda
-            writer.startGroup(movableContentKey, reference.content)
-            writer.markGroup()
-            writer.update(reference.parameter)
+        // This is the prefix created by invokeMovableContentLambda
+        writer.startGroup(movableContentKey, reference.content)
+        writer.markGroup()
+        writer.update(reference.parameter)
 
-            // Move the content into current location
-            val anchors = slots.moveTo(reference.anchor.asGapAnchor(), 1, writer)
+        // Move the content into current location
+        val anchors = slots.moveTo(reference.anchor.asGapAnchor(), 1, writer)
 
-            // skip the group that was just inserted.
-            writer.skipGroup()
+        // skip the group that was just inserted.
+        writer.skipGroup()
 
-            // End the group that represents the call to invokeMovableContentLambda
-            writer.endGroup()
+        // End the group that represents the call to invokeMovableContentLambda
+        writer.endGroup()
 
-            writer.endInsert()
+        writer.endInsert()
 
-            anchors
-        }
+        anchors
+    }
 
     val state = MovableContentState(slotTable)
     if (RecomposeScopeImpl.hasAnchoredRecomposeScopes(slotTable, anchors)) {

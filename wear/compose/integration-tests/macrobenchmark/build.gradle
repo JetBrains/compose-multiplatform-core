@@ -37,17 +37,13 @@ android.buildTypes {
         proguardFiles("proguard-benchmark.pro")
     }
 }
-androidComponents { beforeVariants(selector().all()) { enabled = buildType == 'release' } }
+androidComponents { beforeVariants(selector().all()) { enabled = buildType == "release" } }
 dependencies {
     implementation(project(":benchmark:benchmark-junit4"))
     implementation(project(":benchmark:benchmark-macro-junit4"))
     implementation(project(":internal-testutils-benchmark-macro"))
-    implementation(libs.testRules)
-    implementation(libs.testExtJunit)
-    implementation(libs.testCore)
     implementation(libs.testRunner)
     implementation(libs.testUiautomator)
-    implementation(project(":wear:compose:compose-material"))
 }
 
 androidx {

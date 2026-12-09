@@ -29,11 +29,19 @@ plugins {
 }
 
 dependencies {
-    api("androidx.compose.runtime:runtime:1.10.0")
-    api("androidx.compose.ui:ui:1.10.0")
-    api("androidx.compose.foundation:foundation:1.10.0")
+    api(project(":compose:foundation:foundation"))
+    api("androidx.compose.ui:ui:1.13.0")
+    api("androidx.compose.runtime:runtime:1.13.0")
     api("androidx.annotation:annotation:1.9.1")
 
+    implementation("androidx.graphics:graphics-shapes:1.1.0")
+    // Older versions of lifecycle-runtime lint checks use a deleted lint API
+    implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
+
+    // Force tests to occur against Foundation ToT, even we pin Glimmer's main Foundation dependency
+    androidTestImplementation(project(":compose:foundation:foundation"))
+    androidTestImplementation(project(":compose:ui:ui"))
+    androidTestImplementation(project(":compose:runtime:runtime"))
     androidTestImplementation(project(":compose:ui:ui-test"))
     androidTestImplementation(project(":compose:ui:ui-test-junit4"))
     androidTestImplementation(project(":compose:test-utils"))
@@ -47,11 +55,14 @@ dependencies {
     androidTestImplementation(libs.testRunner)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.truth)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
 }
 
 android {
     namespace = "androidx.xr.glimmer"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         testInstrumentationRunner "androidx.xr.glimmer.GlimmerTestRunner"
     }

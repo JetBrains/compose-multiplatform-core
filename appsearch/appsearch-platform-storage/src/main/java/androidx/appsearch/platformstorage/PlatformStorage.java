@@ -21,11 +21,12 @@ import android.content.Context;
 import android.os.Build;
 
 import androidx.annotation.DoNotInline;
+import androidx.annotation.OptIn;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.RequiresExtension;
 import androidx.annotation.RequiresFeature;
+import androidx.annotation.RestrictTo;
 import androidx.appsearch.app.AppSearchEnvironmentFactory;
-import androidx.appsearch.app.AppSearchResult;
 import androidx.appsearch.app.AppSearchSession;
 import androidx.appsearch.app.EnterpriseGlobalSearchSession;
 import androidx.appsearch.app.ExperimentalAppSearchApi;
@@ -61,12 +62,18 @@ public final class PlatformStorage {
         final Context mContext;
         final String mDatabaseName;
         final Executor mExecutor;
+        @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+        @NonNull
+        final PlatformConversionAdapter mPlatformConversionAdapter;
 
+        @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
         SearchContext(@NonNull Context context, @NonNull String databaseName,
-                @NonNull Executor executor) {
+                @NonNull Executor executor,
+                @NonNull PlatformConversionAdapter platformConversionAdapter) {
             mContext = Preconditions.checkNotNull(context);
             mDatabaseName = Preconditions.checkNotNull(databaseName);
             mExecutor = Preconditions.checkNotNull(executor);
+            mPlatformConversionAdapter = Preconditions.checkNotNull(platformConversionAdapter);
         }
 
         /**
@@ -97,11 +104,23 @@ public final class PlatformStorage {
             return mExecutor;
         }
 
+        /**
+         * Returns the {@link PlatformConversionAdapter} associated with {@link AppSearchSession}.
+         */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @ExperimentalAppSearchApi
+        public @NonNull PlatformConversionAdapter getPlatformConversionAdapter() {
+            return mPlatformConversionAdapter;
+        }
+
         /** Builder for {@link SearchContext} objects. */
         public static final class Builder {
             private final Context mContext;
             private final String mDatabaseName;
             private Executor mExecutor;
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+            @NonNull
+            private PlatformConversionAdapter mPlatformConversionAdapter;
 
             /**
              * Creates a {@link SearchContext.Builder} instance.
@@ -118,10 +137,16 @@ public final class PlatformStorage {
              * using {@link
              * androidx.appsearch.app.SetSchemaRequest.Builder#setSchemaTypeVisibilityForPackage}).
              *
+             * <p>When {@link Features#SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS} is supported, an
+             * attribution tag set by {@link Context#createAttributionContext} will govern access
+             * to schemas with visibility restricted by attribution tags (see {@link
+             * androidx.appsearch.app.SchemaVisibilityConfig.Builder#setAllowedPackageWithTags}).
+             *
              * @param context The context used as the parent of the created SearchContext
              * @param databaseName The name of the database.
              * @throws IllegalArgumentException if the databaseName contains {@code '/'}.
              */
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
             public Builder(@NonNull Context context, @NonNull String databaseName) {
                 mContext = Preconditions.checkNotNull(context);
                 Preconditions.checkNotNull(databaseName);
@@ -129,6 +154,7 @@ public final class PlatformStorage {
                     throw new IllegalArgumentException("Database name cannot contain '/'");
                 }
                 mDatabaseName = databaseName;
+                mPlatformConversionAdapter = new UnsupportedPlatformConversionAdapter();
             }
 
             /**
@@ -143,12 +169,24 @@ public final class PlatformStorage {
                 return this;
             }
 
+            /**
+             * Sets the {@link PlatformConversionAdapter} associated with {@link AppSearchSession}.
+             */
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @ExperimentalAppSearchApi
+            public @NonNull Builder setPlatformConversionAdapter(
+                    @NonNull PlatformConversionAdapter platformConversionAdapter) {
+                mPlatformConversionAdapter = Preconditions.checkNotNull(platformConversionAdapter);
+                return this;
+            }
+
             /** Builds a {@link SearchContext} instance. */
             public @NonNull SearchContext build() {
                 if (mExecutor == null) {
                     mExecutor = EXECUTOR;
                 }
-                return new SearchContext(mContext, mDatabaseName, mExecutor);
+                return new SearchContext(mContext, mDatabaseName, mExecutor,
+                        mPlatformConversionAdapter);
             }
         }
     }
@@ -157,10 +195,21 @@ public final class PlatformStorage {
     public static final class GlobalSearchContext {
         final Context mContext;
         final Executor mExecutor;
+        @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+        @NonNull
+        final PlatformConversionAdapter mAdapter;
+        @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+        @NonNull
+        final PlatformApiAdapter mPlatformApiAdapter;
 
-        GlobalSearchContext(@NonNull Context context, @NonNull Executor executor) {
+        @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+        GlobalSearchContext(@NonNull Context context, @NonNull Executor executor,
+                @NonNull PlatformConversionAdapter adapter,
+                @NonNull PlatformApiAdapter platformApiAdapter) {
             mContext = Preconditions.checkNotNull(context);
             mExecutor = Preconditions.checkNotNull(executor);
+            mAdapter = Preconditions.checkNotNull(adapter);
+            mPlatformApiAdapter = Preconditions.checkNotNull(platformApiAdapter);
         }
 
         /**
@@ -184,13 +233,51 @@ public final class PlatformStorage {
             return mExecutor;
         }
 
+        /**
+         * Returns the {@link PlatformConversionAdapter} associated with
+         * {@link GlobalSearchSession}.
+         */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @ExperimentalAppSearchApi
+        public @NonNull PlatformConversionAdapter getPlatformConversionAdapter() {
+            return mAdapter;
+        }
+
+        /**
+         * Returns the {@link PlatformApiAdapter} associated with {@link GlobalSearchSession}.
+         */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @ExperimentalAppSearchApi
+        public @NonNull PlatformApiAdapter getPlatformApiAdapter() {
+            return mPlatformApiAdapter;
+        }
+
         /** Builder for {@link GlobalSearchContext} objects. */
         public static final class Builder {
             private final Context mContext;
             private Executor mExecutor;
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+            @NonNull
+            private PlatformConversionAdapter mAdapter;
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
+            @NonNull
+            private PlatformApiAdapter mPlatformApiAdapter;
 
+            /**
+             * Creates a {@link GlobalSearchContext.Builder} instance.
+             *
+             * <p>When {@link Features#SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS} is supported, an
+             * attribution tag set by {@link Context#createAttributionContext} will govern access
+             * to schemas with visibility restricted by attribution tags (see {@link
+             * androidx.appsearch.app.SchemaVisibilityConfig.Builder#setAllowedPackageWithTags}).
+             *
+             * @param context The context used as the parent of the created GlobalSearchContext
+             */
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
             public Builder(@NonNull Context context) {
                 mContext = Preconditions.checkNotNull(context);
+                mAdapter = new UnsupportedPlatformConversionAdapter();
+                mPlatformApiAdapter = new UnsupportedPlatformApiAdapter();
             }
 
             /**
@@ -206,12 +293,37 @@ public final class PlatformStorage {
                 return this;
             }
 
+            /**
+             * Sets the {@link PlatformConversionAdapter} associated with
+             * {@link GlobalSearchSession}.
+             */
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @ExperimentalAppSearchApi
+            public @NonNull Builder setPlatformConversionAdapter(
+                    @NonNull PlatformConversionAdapter adapter) {
+                Preconditions.checkNotNull(adapter);
+                mAdapter = adapter;
+                return this;
+            }
+
+            /**
+             * Sets the {@link PlatformApiAdapter} associated with {@link GlobalSearchSession}.
+             */
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @ExperimentalAppSearchApi
+            public @NonNull Builder setPlatformApiAdapter(
+                    @NonNull PlatformApiAdapter platformApiAdapter) {
+                mPlatformApiAdapter = Preconditions.checkNotNull(platformApiAdapter);
+                return this;
+            }
+
             /** Builds a {@link GlobalSearchContext} instance. */
+            @OptIn(markerClass = androidx.appsearch.app.ExperimentalAppSearchApi.class)
             public @NonNull GlobalSearchContext build() {
                 if (mExecutor == null) {
                     mExecutor = EXECUTOR;
                 }
-                return new GlobalSearchContext(mContext, mExecutor);
+                return new GlobalSearchContext(mContext, mExecutor, mAdapter, mPlatformApiAdapter);
             }
         }
     }
@@ -243,7 +355,7 @@ public final class PlatformStorage {
                     if (result.isSuccess()) {
                         future.set(
                                 new SearchSessionImpl(result.getResultValue(), context.mExecutor,
-                                        context.mContext));
+                                        context.mContext, context.mPlatformConversionAdapter));
                     } else {
                         // Without the SuppressLint annotation on the method, this line causes a
                         // lint error because getResultCode isn't defined as returning a value from
@@ -273,7 +385,9 @@ public final class PlatformStorage {
                         future.set(new GlobalSearchSessionImpl(
                                 result.getResultValue(),
                                 context.mExecutor,
-                                context.mContext));
+                                context.mContext,
+                                context.mAdapter,
+                                context.mPlatformApiAdapter));
                     } else {
                         // Without the SuppressLint annotation on the method, this line causes a
                         // lint error because getResultCode isn't defined as returning a value from
@@ -321,7 +435,7 @@ public final class PlatformStorage {
      */
     @ExperimentalAppSearchApi
     public static @NonNull Features getFeatures(@NonNull Context context) {
-        return new FeaturesImpl(context);
+        return new FeaturesImpl(context, /* isForEnterprise= */ false);
     }
 
     @RequiresExtension(extension = Build.VERSION_CODES.TIRAMISU,
@@ -351,7 +465,8 @@ public final class PlatformStorage {
                 future.set(new EnterpriseGlobalSearchSessionImpl(
                         result.getResultValue(),
                         context.mExecutor,
-                        context.mContext));
+                        context.mContext,
+                        context.mAdapter));
             } else {
                 // Without the SuppressLint annotation on the method, this line causes a
                 // lint error because getResultCode isn't defined as returning a value from

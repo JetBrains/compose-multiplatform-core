@@ -17,8 +17,12 @@
 package androidx.build.dackka
 
 import androidx.build.docs.ProjectStructureMetadata
-import com.google.gson.GsonBuilder
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
+import java.io.FileReader
+import java.io.FileWriter
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
@@ -80,6 +84,9 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
      */
     @get:[InputFiles Classpath]
     abstract val androidJars: ConfigurableFileCollection
+
+    /** File to write trace to. */
+    @get:Internal abstract val traceFile: RegularFileProperty
 
     /** Lists all classpath files (jars and klibs) from [kmpDependenciesClasspathMap]. */
     @InputFiles
@@ -173,6 +180,17 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
     )
     var includeVersionMetadata: Boolean = true
 
+    /**
+     * File to write logged lines from Dackka.
+     *
+     * All instances of [buildDirectoryPath] in the logs are replaced with `$DOCS_DIR` for
+     * consistency between machines.
+     */
+    @get:OutputFile abstract val loggingFile: RegularFileProperty
+
+    /** Project build directory. Used to rewrite logs to make them consistent between machines. */
+    @get:Internal abstract val buildDirectoryPath: Property<String>
+
     private fun sourceSets(): List<DokkaInputModels.SourceSet> {
         fun getSampleSourceFileCollection(): FileCollection {
             // Filter out non-existent directories as Dackka crashes if you pass it in b/332262321
@@ -185,7 +203,7 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
 
         val externalDocs = loadPackageLists(projectListsDirectory.get().asFile)
 
-        val gson = GsonBuilder().create()
+        val gson = DokkaUtils.createGson()
         val multiplatformSourceSets =
             projectStructureMetadataFile
                 .get()
@@ -202,10 +220,6 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
                             // The source set metadata includes source sets with no source files,
                             // skip these ones.
                             if (!sourceDir.exists()) return@mapNotNull null
-                            val analysisPlatform =
-                                DokkaAnalysisPlatform.valueOf(
-                                    sourceSet.analysisPlatform.uppercase()
-                                )
 
                             val dependentSourceSets = buildList {
                                 // Only include dependent source sets which have source files (the
@@ -219,7 +233,7 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
                                 // Include a dependency on the main non-KMP source set for jvm
                                 // source sets to make references from these source sets to non
                                 // KMP projects resolve (b/484050995).
-                                if (analysisPlatform.androidOrJvm()) {
+                                if (sourceSet.analysisPlatform.androidOrJvm()) {
                                     add("main")
                                 }
                             }
@@ -227,12 +241,12 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
                             DokkaInputModels.SourceSet(
                                 id = sourceSetIdForSourceSet(sourceSet.name),
                                 displayName = sourceSet.name,
-                                analysisPlatform = analysisPlatform.jsonName,
+                                analysisPlatform = sourceSet.analysisPlatform,
                                 sourceRoots = objects.fileCollection().from(sourceDir),
-                                // TODO(b/181224204): KMP samples aren't supported, dackka assumes
-                                // all samples are in common
+                                // All KMP samples are in the common source set, where they can be
+                                // accessed from other KMP source sets as well.
                                 samples =
-                                    if (analysisPlatform == DokkaAnalysisPlatform.COMMON) {
+                                    if (sourceSet.name == "commonMain") {
                                         getSampleSourceFileCollection()
                                     } else {
                                         objects.fileCollection()
@@ -241,14 +255,14 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
                                 classpath =
                                     classpathForSourceSet(
                                         metadata.sourceSetsDependentOn(sourceSet.name).toList(),
-                                        analysisPlatform,
+                                        sourceSet.analysisPlatform,
                                     ),
                                 externalDocumentationLinks = externalDocs,
                                 dependentSourceSets =
                                     dependentSourceSets.map { sourceSetIdForSourceSet(it) },
-                                noJdkLink = !analysisPlatform.androidOrJvm(),
+                                noJdkLink = !sourceSet.analysisPlatform.androidOrJvm(),
                                 noAndroidSdkLink =
-                                    analysisPlatform != DokkaAnalysisPlatform.ANDROID,
+                                    sourceSet.analysisPlatform != DokkaAnalysisPlatform.ANDROID,
                                 noStdlibLink = false,
                                 // Dackka source link configuration doesn't use the Dokka version
                                 sourceLinks = emptyList(),
@@ -259,7 +273,7 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
             DokkaInputModels.SourceSet(
                 id = sourceSetIdForSourceSet("main"),
                 displayName = "main",
-                analysisPlatform = "jvm",
+                analysisPlatform = DokkaAnalysisPlatform.ANDROID,
                 sourceRoots = objects.fileCollection().from(jvmSourcesDir),
                 // All samples are assumed to be in the common source set if there is one
                 samples =
@@ -379,9 +393,12 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
                                         "annotationsNotToDisplayKotlin" to
                                             annotationsNotToDisplayKotlin.get(),
                                         "hidingAnnotations" to hidingAnnotations.get(),
+                                        "internalApiAnnotationsHideElements" to "true",
                                         "versionMetadataFilenames" to getVersionMetadataFiles(),
                                         "validNullabilityAnnotations" to
                                             nullabilityAnnotations.get(),
+                                        "traceFile" to traceFile.get().asFile.absolutePath,
+                                        "unlinkedExternalPackages" to unlinkedExternalPackages,
                                     )
                                 ),
                         )
@@ -416,25 +433,71 @@ constructor(private val workerExecutor: WorkerExecutor, private val objects: Obj
 
     @TaskAction
     fun generate() {
-        runDackkaWithArgs(
-            classpath = dackkaClasspath,
-            argsFile = computeArguments(),
-            workerExecutor = workerExecutor,
-        )
+        val workQueue = workerExecutor.noIsolation()
+        val argsFile = computeArguments()
+        val tmpLoggingFile = File(temporaryDir, "tmp.log")
+        workQueue.submit(DackkaWorkAction::class.java) { parameters ->
+            parameters.args.set(listOf(argsFile.path, "-loggingLevel", "WARN"))
+            parameters.classpath.set(dackkaClasspath)
+            parameters.loggingFile.set(tmpLoggingFile)
+        }
+
+        // After Dackka has finished, rewrite the logging file to replace machine-specific paths
+        workerExecutor.await()
+        val buildDirectoryPath = buildDirectoryPath.get()
+        BufferedWriter(FileWriter(loggingFile.get().asFile)).use { writer ->
+            BufferedReader(FileReader(tmpLoggingFile)).use { reader ->
+                for (line in reader.lines()) {
+                    writer.write(line.replace(buildDirectoryPath, $$"$DOCS_DIR"))
+                    writer.newLine()
+                }
+            }
+        }
+    }
+
+    companion object {
+        private val unlinkedExternalPackages =
+            listOf(
+                // Public docs don't exist
+                "androidx.legacy.content",
+                "androidx.viewbinding",
+                "com.android.adblib",
+                "com.android.extensions.appfunctions",
+                "com.google.android.apps.common.testing.accessibility.framework",
+                "com.google.android.apps.common.testing.accessibility.framework.integrations.espresso",
+                "com.google.android.wearable.input",
+                "com.google.common.util.concurrent.internal",
+                "io.antmedia.rtmp_client",
+                "junit.framework",
+                "kotlin.internal",
+                "org.junit.internal",
+                "platform.CoreGraphics",
+                "platform.Metal",
+                "platform.UIKit",
+                // References to hidden APIs (TODO b/569950872)
+                "androidx.compose.foundation.text.input.internal",
+                "androidx.compose.material.internal",
+                "androidx.compose.material3.internal",
+                "androidx.compose.material3.tokens",
+                "androidx.core",
+                "androidx.core.app.unusedapprestrictions",
+                "androidx.leanback",
+                "androidx.lifecycle.viewmodel.internal",
+                "androidx.media3",
+                "androidx.room3.coroutines",
+                "androidx.slice.view",
+                "androidx.test.internal.runner.hidden",
+                "androidx.test.uiautomator.internal",
+                "androidx.wear.protolayout.proto",
+                "androidx.xr.projected.platform",
+            )
     }
 }
 
 interface DackkaParams : WorkParameters {
     val args: ListProperty<String>
     val classpath: SetProperty<File>
-}
-
-fun runDackkaWithArgs(classpath: FileCollection, argsFile: File, workerExecutor: WorkerExecutor) {
-    val workQueue = workerExecutor.noIsolation()
-    workQueue.submit(DackkaWorkAction::class.java) { parameters ->
-        parameters.args.set(listOf(argsFile.path, "-loggingLevel", "WARN"))
-        parameters.classpath.set(classpath)
-    }
+    val loggingFile: RegularFileProperty
 }
 
 abstract class DackkaWorkAction @Inject constructor(private val execOperations: ExecOperations) :
@@ -443,7 +506,10 @@ abstract class DackkaWorkAction @Inject constructor(private val execOperations: 
         execOperations.javaexec {
             it.mainClass.set("org.jetbrains.dokka.MainKt")
             it.args = parameters.args.get()
+            // b/553124184
+            it.jvmArgs = listOf("--sun-misc-unsafe-memory-access=allow")
             it.classpath(parameters.classpath.get())
+            it.standardOutput = FileOutputStream(parameters.loggingFile.get().asFile)
         }
     }
 }

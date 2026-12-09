@@ -18,8 +18,6 @@ package androidx.compose.foundation.text.input
 
 import android.content.Context
 import android.graphics.Typeface
-import androidx.compose.foundation.ComposeFoundationFlags
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -28,10 +26,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.TEST_FONT
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
-import androidx.compose.foundation.text.heightInLines
 import androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine
+import androidx.compose.foundation.text.input.internal.HeightForSingleLineFieldProvider
+import androidx.compose.foundation.text.textFieldSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -44,12 +44,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.ValueElement
-import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -74,7 +71,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Rule
 import org.junit.Test
@@ -98,7 +94,7 @@ class HeightInLinesModifierTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().context
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun minLines_shortInputText() {
@@ -166,10 +162,16 @@ class HeightInLinesModifierTest {
         rule.setContent {
             Box(
                 modifier =
-                    Modifier.heightInLines(
+                    Modifier.textFieldSize(
                         textStyle = TextStyle.Default,
+                        singleLineHeightProvider =
+                            object : HeightForSingleLineFieldProvider {
+                                override val heightForSingleLineField = 0.dp
+                            },
                         minLines = 0,
-                        softWrap = true,
+                        maxLines = Int.MAX_VALUE,
+                        useSingleLineHeightProvider = false,
+                        unboundedWidth = false,
                     )
             )
         }
@@ -180,10 +182,16 @@ class HeightInLinesModifierTest {
         rule.setContent {
             Box(
                 modifier =
-                    Modifier.heightInLines(
+                    Modifier.textFieldSize(
                         textStyle = TextStyle.Default,
+                        singleLineHeightProvider =
+                            object : HeightForSingleLineFieldProvider {
+                                override val heightForSingleLineField = 0.dp
+                            },
+                        minLines = DefaultMinLines,
                         maxLines = 0,
-                        softWrap = true,
+                        useSingleLineHeightProvider = false,
+                        unboundedWidth = false,
                     )
             )
         }
@@ -194,11 +202,16 @@ class HeightInLinesModifierTest {
         rule.setContent {
             Box(
                 modifier =
-                    Modifier.heightInLines(
+                    Modifier.textFieldSize(
                         textStyle = TextStyle.Default,
+                        singleLineHeightProvider =
+                            object : HeightForSingleLineFieldProvider {
+                                override val heightForSingleLineField = 0.dp
+                            },
                         minLines = 2,
                         maxLines = 1,
-                        softWrap = true,
+                        useSingleLineHeightProvider = false,
+                        unboundedWidth = false,
                     )
             )
         }
@@ -309,28 +322,6 @@ class HeightInLinesModifierTest {
     }
 
     @Test
-    fun testInspectableValue() {
-        isDebugInspectorInfoEnabled = true
-
-        val modifier =
-            Modifier.heightInLines(
-                textStyle = TextStyle.Default,
-                minLines = 5,
-                maxLines = 10,
-                softWrap = true,
-            ) as InspectableValue
-        assertThat(modifier.nameFallback).isEqualTo("heightInLines")
-        assertThat(modifier.inspectableElements.asIterable())
-            .containsExactly(
-                ValueElement("minLines", 5),
-                ValueElement("maxLines", 10),
-                ValueElement("textStyle", TextStyle.Default),
-            )
-
-        isDebugInspectorInfoEnabled = false
-    }
-
-    @Test
     fun minLines_densityChange() {
         var subjectHeight: Int? = null
         var density by mutableStateOf(Density(1.0f))
@@ -363,7 +354,6 @@ class HeightInLinesModifierTest {
             )
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun minLines_layoutDirectionChange() {
         var subjectSize: IntSize? = null
@@ -427,32 +417,6 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @Test
-    fun heightInLines_returnsOriginalModifier_whenSingleLine() {
-        val style = TextStyle.Default
-        val modifier = Modifier
-        val result =
-            modifier.heightInLines(textStyle = style, minLines = 1, maxLines = 1, softWrap = false)
-        assertThat(result).isSameInstanceAs(modifier)
-    }
-
-    @Test
-    fun heightInLines_returnsOriginalModifier_multiLine_whenMinLinesAndMaxLinesAreOne() {
-        val style = TextStyle.Default
-        val modifier = Modifier
-        val result =
-            modifier.heightInLines(textStyle = style, minLines = 1, maxLines = 1, softWrap = true)
-        assertThat(result).isNotSameInstanceAs(modifier)
-    }
-
-    @Test
-    fun heightInLines_returnsOriginalModifier_whenDefaults() {
-        val style = TextStyle.Default
-        val modifier = Modifier
-        val result = modifier.heightInLines(textStyle = style, softWrap = true)
-        assertThat(result).isSameInstanceAs(modifier)
-    }
-
     private fun setTextFieldWithMaxLines(
         text: String,
         lines: MultiLine,
@@ -477,10 +441,8 @@ class HeightInLinesModifierTest {
         return Pair(textLayoutResult, height)
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_minIntrinsicHeight_textLongerThanMaxLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null
@@ -547,10 +509,8 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_maxIntrinsicHeight_textLongerThanMaxLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null
@@ -613,10 +573,8 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_minIntrinsicHeight_textBetweenMinMaxLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null
@@ -679,10 +637,8 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_maxIntrinsicHeight_textBetweenMinMaxLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null
@@ -744,10 +700,8 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_minIntrinsicHeight_textShorterThanMinLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null
@@ -810,10 +764,8 @@ class HeightInLinesModifierTest {
         }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun heightInLines_maxIntrinsicHeight_textShorterThanMinLines() {
-        ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled = true
         var size: IntSize? = null
         var labelLayoutResult: TextLayoutResult? = null
         var fieldLayoutResult: (() -> TextLayoutResult?)? = null

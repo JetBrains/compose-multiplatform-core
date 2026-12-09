@@ -41,7 +41,7 @@ public class WidthInModifierOperation extends DimensionInModifierOperation {
 
     @Override
     public void write(@NonNull WireBuffer buffer) {
-        apply(buffer, getMin(), getMax());
+        apply(buffer, getRawMin(), getRawMax());
     }
 
     /**
@@ -98,6 +98,12 @@ public class WidthInModifierOperation extends DimensionInModifierOperation {
         buffer.start(OP_CODE);
         buffer.writeFloat(x1);
         buffer.writeFloat(y1);
+    }
+
+    @Override
+    @NonNull
+    public String deepToString(@NonNull String indent) {
+        return indent + "WidthInModifierOperation " + getMin() + " " + getMax();
     }
 
     @Override

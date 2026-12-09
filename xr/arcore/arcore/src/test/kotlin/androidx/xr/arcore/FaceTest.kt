@@ -35,9 +35,9 @@ import com.google.common.truth.Truth.assertThat
 import java.nio.FloatBuffer
 import java.nio.ShortBuffer
 import kotlin.test.assertFailsWith
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -51,11 +51,15 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class FaceTest {
     companion object {
         const val BLEND_SHAPE_COUNT = 68
+        val DISABLED_CONFIG = Config.Builder().setFaceTracking(FaceTrackingMode.DISABLED).build()
+        val MESHES_CONFIG = Config.Builder().setFaceTracking(FaceTrackingMode.MESHES).build()
+        val BLEND_SHAPES_CONFIG =
+            Config.Builder().setFaceTracking(FaceTrackingMode.BLEND_SHAPES).build()
     }
 
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
@@ -67,7 +71,7 @@ class FaceTest {
     private lateinit var activity: ComponentActivity
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
 
@@ -77,15 +81,18 @@ class FaceTest {
 
         shadowOf(activity.application).grantPermissions(FACE_TRACKING, CAMERA)
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun getUserFace_returnsFaceWithUpdatedTrackingStateAndBlendShapes() {
-        session.configure(Config(faceTracking = FaceTrackingMode.BLEND_SHAPES))
+    fun getUserFace_returnsFaceWithUpdatedTrackingStateAndBlendShapes() =
         runTest(testDispatcher) {
+            session.configure(BLEND_SHAPES_CONFIG)
             val underTest = Face.getUserFace(session)
+            advanceUntilIdle()
 
             assertThat(underTest.state.value.blendShapeValues).isNotNull()
             assertThat(underTest.state.value.blendShapeValues!!.all { it == 0f }).isTrue()
@@ -96,162 +103,150 @@ class FaceTest {
             expectedBlendShapes.forEachIndexed { i, _ ->
                 expectedBlendShapes[i] = i / BLEND_SHAPE_COUNT.toFloat()
             }
-            arCoreTestRule.face.blendShapeValues = expectedBlendShapes.toList()
+            arCoreTestRule.faceTester.blendShapeValues = expectedBlendShapes.toList()
             advanceUntilIdle()
 
             assertThat(underTest.state.value.blendShapeValues)
                 .isEqualTo(expectedBlendShapes.toFloatArray())
         }
-    }
 
     @Test
     fun getUserFace_faceTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(faceTracking = FaceTrackingMode.DISABLED))
+        session.configure(DISABLED_CONFIG)
 
         assertFailsWith<IllegalStateException> { Face.getUserFace(session) }
     }
 
     @Test
     fun getUserFace_faceTrackingConfiguredForMeshes_throwsIllegalStateException() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+        session.configure(MESHES_CONFIG)
 
         assertFailsWith<IllegalStateException> { Face.getUserFace(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class, ExperimentalFaceApi::class)
     @Test
-    fun subscribe_collectReturnsFaceMesh() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun subscribe_collectReturnsFaceMesh() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: List<Face> = listOf()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.toList() }
             }
+            advanceUntilIdle()
 
             assertThat(underTest).isNotEmpty()
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
     fun subscribe_faceTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(faceTracking = FaceTrackingMode.DISABLED))
+        session.configure(DISABLED_CONFIG)
 
         assertFailsWith<IllegalStateException> { Face.subscribe(session) }
     }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
     fun subscribe_faceTrackingConfiguredForBlendShapes_throwsIllegalStateException() {
-        session.configure(Config(faceTracking = FaceTrackingMode.BLEND_SHAPES))
+        session.configure(BLEND_SHAPES_CONFIG)
 
         assertFailsWith<IllegalStateException> { Face.subscribe(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun getUserFace_stateMatchesRuntimeFace() {
-        session.configure(Config(faceTracking = FaceTrackingMode.BLEND_SHAPES))
+    fun getUserFace_stateMatchesRuntimeFace() =
         runTest(testDispatcher) {
+            session.configure(BLEND_SHAPES_CONFIG)
             val underTest = Face.getUserFace(session)
-            arCoreTestRule.face.isValid = true
+            arCoreTestRule.faceTester.isValid = true
+            // Propagate the effects of configure() and enabling the face.
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState.toRuntimeTrackingState())
                 .isEqualTo(TrackingState.TRACKING)
 
-            activityController.pause()
-            advanceUntilIdle()
-            session.configure(Config(faceTracking = FaceTrackingMode.DISABLED))
-            advanceUntilIdle()
-            activityController.resume()
+            session.configure(DISABLED_CONFIG)
+            // Propagate the effects of configure().
             advanceUntilIdle()
 
             assertThat(underTest.state.value.trackingState.toRuntimeTrackingState())
                 .isEqualTo(TrackingState.STOPPED)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun blendShapeArray_invalidValues_doesNotUpdateState() {
-        session.configure(Config(faceTracking = FaceTrackingMode.BLEND_SHAPES))
+    fun blendShapeArray_invalidValues_doesNotUpdateState() =
         runTest(testDispatcher) {
+            session.configure(BLEND_SHAPES_CONFIG)
             val underTest = Face.getUserFace(session)
 
             val expectedBlendShapes = MutableList(BLEND_SHAPE_COUNT) { 0.0f }
             expectedBlendShapes.forEachIndexed { i, _ ->
                 expectedBlendShapes[i] = i / BLEND_SHAPE_COUNT.toFloat()
             }
-            arCoreTestRule.face.blendShapeValues = expectedBlendShapes
+            arCoreTestRule.faceTester.blendShapeValues = expectedBlendShapes
             advanceUntilIdle()
 
             assertThat(underTest.state.value.blendShapeValues)
                 .isEqualTo(expectedBlendShapes.toFloatArray())
 
             var invalidBlendShapeValues = List(BLEND_SHAPE_COUNT) { 5f }
-            arCoreTestRule.face.blendShapeValues = invalidBlendShapeValues
+            arCoreTestRule.faceTester.blendShapeValues = invalidBlendShapeValues
             advanceUntilIdle()
 
             assertThat(underTest.state.value.blendShapeValues)
                 .isEqualTo(expectedBlendShapes.toFloatArray())
 
             invalidBlendShapeValues = listOf()
-            arCoreTestRule.face.blendShapeValues = invalidBlendShapeValues
+            arCoreTestRule.faceTester.blendShapeValues = invalidBlendShapeValues
             advanceUntilIdle()
 
             assertThat(underTest.state.value.blendShapeValues)
                 .isEqualTo(expectedBlendShapes.toFloatArray())
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun confidenceArray_invalidValues_doesNotUpdateState() {
-        session.configure(Config(faceTracking = FaceTrackingMode.BLEND_SHAPES))
+    fun confidenceArray_invalidValues_doesNotUpdateState() =
         runTest(testDispatcher) {
+            session.configure(BLEND_SHAPES_CONFIG)
             val underTest = Face.getUserFace(session)
 
             val expectedConfidences = listOf(0f, .3333f, .6666f)
-            arCoreTestRule.face.confidenceValues = expectedConfidences
+            arCoreTestRule.faceTester.confidenceValues = expectedConfidences
             advanceUntilIdle()
 
             assertThat(underTest.state.value.confidenceValues)
                 .isEqualTo(expectedConfidences.toFloatArray())
 
             var invalidConfidences = listOf(5f, 5f, 5f)
-            arCoreTestRule.face.confidenceValues = invalidConfidences
+            arCoreTestRule.faceTester.confidenceValues = invalidConfidences
             advanceUntilIdle()
 
             assertThat(underTest.state.value.confidenceValues)
                 .isEqualTo(expectedConfidences.toFloatArray())
 
             invalidConfidences = listOf()
-            arCoreTestRule.face.confidenceValues = invalidConfidences
+            arCoreTestRule.faceTester.confidenceValues = invalidConfidences
             advanceUntilIdle()
 
             assertThat(underTest.state.value.confidenceValues)
                 .isEqualTo(expectedConfidences.toFloatArray())
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_trackingStateMatchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_trackingStateMatchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
+            advanceUntilIdle()
             check(underTest != null)
 
             assertThat(underTest.state.value.trackingState.toRuntimeTrackingState())
@@ -263,19 +258,17 @@ class FaceTest {
             assertThat(underTest.state.value.trackingState.toRuntimeTrackingState())
                 .isEqualTo(TrackingState.PAUSED)
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_centerPoseMatchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_centerPoseMatchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
 
@@ -286,19 +279,17 @@ class FaceTest {
             check(underTest != null)
             assertThat(underTest.state.value.centerPose).isEqualTo(expectedPose)
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_noseTipPoseMatchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_noseTipPoseMatchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
 
@@ -309,19 +300,17 @@ class FaceTest {
             check(underTest != null)
             assertThat(underTest.state.value.noseTipPose).isEqualTo(expectedPose)
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_foreheadLeftPoseMatchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_foreheadLeftPoseMatchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
 
@@ -332,19 +321,17 @@ class FaceTest {
             check(underTest != null)
             assertThat(underTest.state.value.foreheadLeftPose).isEqualTo(expectedPose)
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_foreheadRightPoseMatchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_foreheadRightPoseMatchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
 
@@ -355,19 +342,17 @@ class FaceTest {
             check(underTest != null)
             assertThat(underTest.state.value.foreheadRightPose).isEqualTo(expectedPose)
         }
-    }
 
-    @OptIn(ExperimentalFaceApi::class)
     @Test
-    fun update_mesh_matchesRuntime() {
-        session.configure(Config(faceTracking = FaceTrackingMode.MESHES))
+    fun update_mesh_matchesRuntime() =
         runTest(testDispatcher) {
+            session.configure(MESHES_CONFIG)
             val testFace = TestFace()
             arCoreTestRule.addTrackables(testFace)
             advanceUntilIdle()
 
             var underTest: Face? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Face.subscribe(session).collect { underTest = it.first() }
             }
 
@@ -384,5 +369,4 @@ class FaceTest {
             check(underTest != null)
             assertThat(underTest.state.value.mesh).isEqualTo(expectedMesh)
         }
-    }
 }

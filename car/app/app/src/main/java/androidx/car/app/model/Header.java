@@ -20,9 +20,7 @@ import static androidx.car.app.model.constraints.ActionsConstraints.ACTIONS_CONS
 
 import static java.util.Objects.requireNonNull;
 
-import androidx.annotation.OptIn;
 import androidx.car.app.annotations.CarProtocol;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.KeepFields;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.constraints.BackgroundConstraints;
@@ -44,13 +42,13 @@ import java.util.Objects;
 @RequiresCarApi(5)
 @CarProtocol
 @KeepFields
-@OptIn(markerClass = ExperimentalCarApi.class)
 public final class Header {
     private final @NonNull List<Action> mEndHeaderActions;
     private final @Nullable Action mStartHeaderAction;
     private final @Nullable CarText mTitle;
     private final @Nullable CarText mSubtitle;
     private final @Nullable Background mBackground;
+    private final @Nullable CarIcon mStartHeaderImage;
 
     Header(Builder builder) {
         mTitle = builder.mTitle;
@@ -58,6 +56,7 @@ public final class Header {
         mStartHeaderAction = builder.mStartHeaderAction;
         mEndHeaderActions = CollectionUtils.unmodifiableCopy(builder.mEndHeaderActions);
         mBackground = builder.mBackground;
+        mStartHeaderImage = builder.mStartHeaderImage;
     }
 
     /** Constructs an empty instance, used by serialization code. */
@@ -67,6 +66,7 @@ public final class Header {
         mStartHeaderAction = null;
         mEndHeaderActions = new ArrayList<>();
         mBackground = null;
+        mStartHeaderImage = null;
     }
 
     /**
@@ -83,7 +83,6 @@ public final class Header {
      *
      * @see Builder#setSubtitle(CharSequence)
      */
-    @ExperimentalCarApi
     @RequiresCarApi(9)
     public @Nullable CarText getSubtitle() {
         return mSubtitle;
@@ -94,10 +93,17 @@ public final class Header {
      *
      * @see Builder#setBackground(Background)
      */
-    @ExperimentalCarApi
     @RequiresCarApi(9)
     public @Nullable Background getBackground() {
         return mBackground;
+    }
+
+    /**
+     * Returns the start image of the component or {@code null} if not set.
+     */
+    @RequiresCarApi(9)
+    public @Nullable CarIcon getStartHeaderImage() {
+        return mStartHeaderImage;
     }
 
     /**
@@ -122,12 +128,16 @@ public final class Header {
 
     @Override
     public @NonNull String toString() {
-        return "Header: " + mTitle + ", Subtitle: " + mSubtitle + ", Background: " + mBackground;
+        return "Header: " + mTitle + ", Subtitle: " + mSubtitle + ", Background: " + mBackground
+                + ", StartHeaderImage: " + mStartHeaderImage;
+
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(mTitle, mSubtitle, mEndHeaderActions, mStartHeaderAction, mBackground);
+        return Objects.hash(mTitle, mSubtitle, mEndHeaderActions, mStartHeaderAction, mBackground,
+                mStartHeaderImage);
+
     }
 
     @Override
@@ -144,7 +154,8 @@ public final class Header {
                 && Objects.equals(mSubtitle, otherComponent.mSubtitle)
                 && Objects.equals(mEndHeaderActions, otherComponent.mEndHeaderActions)
                 && Objects.equals(mStartHeaderAction, otherComponent.mStartHeaderAction)
-                && Objects.equals(mBackground, otherComponent.mBackground);
+                && Objects.equals(mBackground, otherComponent.mBackground)
+                && Objects.equals(mStartHeaderImage, otherComponent.mStartHeaderImage);
     }
 
     /** A builder of {@link Header}. */
@@ -154,6 +165,7 @@ public final class Header {
         @Nullable CarText mTitle;
         @Nullable CarText mSubtitle;
         @Nullable Background mBackground;
+        @Nullable CarIcon mStartHeaderImage;
 
         /**
          * Adds an {@link Action} that will be displayed at the end of a header.
@@ -234,7 +246,6 @@ public final class Header {
          * @throws IllegalArgumentException if {@code subtitle} contains unsupported spans
          * @see CarText
          */
-        @ExperimentalCarApi
         @RequiresCarApi(9)
         public @NonNull Builder setSubtitle(@NonNull CharSequence subtitle) {
             return setSubtitle(CarText.create(subtitle));
@@ -249,7 +260,6 @@ public final class Header {
          * @throws IllegalArgumentException if {@code subtitle} contains unsupported spans
          * @see CarText
          */
-        @ExperimentalCarApi
         @RequiresCarApi(9)
         public @NonNull Builder setSubtitle(@NonNull CarText subtitle) {
             mSubtitle = requireNonNull(subtitle);
@@ -262,13 +272,33 @@ public final class Header {
          *
          * @throws NullPointerException if {@code background} is null
          */
-        @ExperimentalCarApi
         @RequiresCarApi(9)
         public @NonNull Builder setBackground(@NonNull Background background) {
             BackgroundConstraints.UNCONSTRAINED.validateOrThrow(background);
             mBackground = requireNonNull(background);
             return this;
         }
+
+        /**
+         * Sets the image that will be displayed at the start of the header after the
+         * {@link #setStartHeaderAction(Action)}.
+         *
+         * <p>Only custom {@link CarIcon}s are supported.
+         *
+         * @throws NullPointerException     if {@code startHeaderImage} is null
+         * @throws IllegalArgumentException if {@code startHeaderImage} is not a custom icon
+         */
+        @RequiresCarApi(9)
+        public @NonNull Builder setStartHeaderImage(@NonNull CarIcon startHeaderImage) {
+            requireNonNull(startHeaderImage);
+            if (startHeaderImage.getType() != CarIcon.TYPE_CUSTOM) {
+                throw new IllegalArgumentException(
+                        "Only custom images are supported for startHeaderImage");
+            }
+            mStartHeaderImage = startHeaderImage;
+            return this;
+        }
+
 
         /**
          * Constructs the component defined by this builder.
@@ -284,8 +314,8 @@ public final class Header {
          */
         public @NonNull Header build() {
             if (CarText.isNullOrEmpty(mTitle) && mStartHeaderAction == null) {
-                throw new IllegalStateException("Either the title or start header action must be "
-                        + "set");
+                throw new IllegalStateException(
+                        "Either the title or start header action must be set");
             }
 
             return new Header(this);

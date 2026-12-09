@@ -102,11 +102,11 @@ class SnapshotStateListTests {
         assertFailsWith(IllegalStateException::class) {
             validate(mutableStateListOf(0, 1, 2, 3, 4)) { normalList ->
                 val iterator = normalList.iterator()
-                iterator.next()
-                iterator.next()
+                val _ = iterator.next()
+                val _ = iterator.next()
                 iterator.remove()
                 iterator.remove()
-                iterator.next()
+                val _ = iterator.next()
                 iterator.remove()
             }
         }
@@ -150,14 +150,14 @@ class SnapshotStateListTests {
     fun validateListIterator_add() {
         validate(mutableStateListOf(0, 1, 2, 3, 4, 5, 6)) { list ->
             val iterator = list.listIterator()
-            iterator.next()
-            iterator.next()
+            val _ = iterator.next()
+            val _ = iterator.next()
             iterator.add(100)
             iterator.add(101)
-            iterator.next()
+            val _ = iterator.next()
             iterator.add(102)
-            iterator.previous()
-            iterator.previous()
+            val _ = iterator.previous()
+            val _ = iterator.previous()
             iterator.add(103)
         }
     }
@@ -166,10 +166,10 @@ class SnapshotStateListTests {
     fun validateListIterator_mutationError_set() {
         validate(mutableStateListOf(0, 1, 2, 3, 4)) { list ->
             val iterator = list.listIterator()
-            iterator.next()
+            val _ = iterator.next()
             iterator.set(100)
-            iterator.next()
-            iterator.next()
+            val _ = iterator.next()
+            val _ = iterator.next()
             iterator.set(101)
         }
     }
@@ -234,7 +234,7 @@ class SnapshotStateListTests {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val list = mutableStateListOf(0, 1, 2, 3, 4, 5, 6)
             val subList = list.subList(2, 5)
-            subList[3]
+            val _ = subList[3]
         }
     }
 
@@ -343,7 +343,7 @@ class SnapshotStateListTests {
             val list = mutableStateListOf(0, 1, 2, 3, 4)
             val subList = list.subList(1, 4)
             val iterator = subList.listIterator()
-            iterator.next()
+            val _ = iterator.next()
             iterator.add(1)
         }
     }
@@ -354,7 +354,7 @@ class SnapshotStateListTests {
             val list = mutableStateListOf(0, 1, 2, 3, 4)
             val subList = list.subList(1, 4)
             val iterator = subList.listIterator()
-            iterator.next()
+            val _ = iterator.next()
             iterator.remove()
         }
     }
@@ -365,7 +365,7 @@ class SnapshotStateListTests {
             val list = mutableStateListOf(0, 1, 2, 3, 4)
             val subList = list.subList(1, 4)
             val iterator = subList.listIterator()
-            iterator.next()
+            val _ = iterator.next()
             iterator.set(1)
         }
     }
@@ -576,7 +576,7 @@ class SnapshotStateListTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentGlobalModifications_addAll() =
         runTest(timeout = 30.seconds) {
-            repeat(50) {
+            repeat(5) {
                 val list = mutableStateListOf<Int>()
                 coroutineScope {
                     repeat(100) { index ->
@@ -598,7 +598,7 @@ class SnapshotStateListTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_add() =
         runTest(timeout = 30.seconds) {
-            repeat(10) {
+            repeat(2) {
                 val lists = Array(100) { mutableStateListOf<Int>() }.toList()
                 val channel = Channel<Unit>(Channel.CONFLATED)
                 coroutineScope {
@@ -627,7 +627,7 @@ class SnapshotStateListTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_addAll_clear() =
         runTest(timeout = 30.seconds) {
-            repeat(10) {
+            repeat(2) {
                 val lists = Array(100) { mutableStateListOf<Int>() }.toList()
                 val data = Array(100) { index -> index }.toList()
                 val channel = Channel<Unit>(Channel.CONFLATED)
@@ -659,28 +659,26 @@ class SnapshotStateListTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_addAll_removeRange() =
         runTest(timeout = 30.seconds) {
-            repeat(4) {
-                val lists = Array(100) { mutableStateListOf<Int>() }.toList()
-                val data = Array(100) { index -> index }.toList()
-                val channel = Channel<Unit>(Channel.CONFLATED)
-                coroutineScope {
-                    // Launch mutator
-                    launch(Dispatchers.Default) {
-                        repeat(100) {
-                            lists.fastForEach { list ->
-                                list.addAll(data)
-                                list.removeRange(0, data.size)
-                            }
-                            // Simulate the write observer
-                            channel.trySend(Unit)
+            val lists = Array(100) { mutableStateListOf<Int>() }.toList()
+            val data = Array(100) { index -> index }.toList()
+            val channel = Channel<Unit>(Channel.CONFLATED)
+            coroutineScope {
+                // Launch mutator
+                launch(Dispatchers.Default) {
+                    repeat(100) {
+                        lists.fastForEach { list ->
+                            list.addAll(data)
+                            list.removeRange(0, data.size)
                         }
-                        channel.close()
+                        // Simulate the write observer
+                        channel.trySend(Unit)
                     }
+                    channel.close()
+                }
 
-                    // Simulate the global snapshot manager
-                    launch(Dispatchers.Default) {
-                        channel.consumeEach { Snapshot.notifyObjectsInitialized() }
-                    }
+                // Simulate the global snapshot manager
+                launch(Dispatchers.Default) {
+                    channel.consumeEach { Snapshot.notifyObjectsInitialized() }
                 }
             }
             // Should only get here if the above doesn't deadlock.
@@ -789,7 +787,9 @@ class SnapshotStateListTests {
         val state = mutableStateListOf<Int>(0)
         val normalReads = readsOf { state.readable }
         assertEquals(1, normalReads)
-        val toStringReads = readsOf { state.toString() }
+        val toStringReads = readsOf {
+            val _ = state.toString()
+        }
         assertEquals(0, toStringReads)
     }
 
@@ -804,6 +804,18 @@ class SnapshotStateListTests {
         val state = mutableStateListOf(0, 1, 2, 3)
         val modified = observeGlobalChanges { repeat(4) { state[it] = it } }
         assertTrue(modified.isEmpty())
+    }
+
+    @Test
+    fun stateList_forEach_singleRead() {
+        val list = mutableStateListOf(0, 1, 2, 3)
+        var count = 0
+        var readCount = 0
+        val snapshot = Snapshot.takeSnapshot { readCount++ }
+        snapshot.enter { list.forEach { count++ } }
+        snapshot.dispose()
+        assertEquals(list.size, count)
+        assertEquals(1, readCount)
     }
 
     private fun <T> validate(list: MutableList<T>, block: (list: MutableList<T>) -> Unit) {

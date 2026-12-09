@@ -16,12 +16,14 @@
 
 package androidx.appsearch.app;
 
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
 import androidx.appsearch.safeparcel.AbstractSafeParcelable;
@@ -33,6 +35,7 @@ import androidx.appsearch.safeparcel.stub.StubCreators.StorageInfoCreator;
 // TODO(b/384721898): Switching to JSpecify annotations changes APIs once synced to platform.
 //  Do not switch unless you've checked that no APIs are affected.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class StorageInfo extends AbstractSafeParcelable {
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @FlaggedApi(Flags.FLAG_ENABLE_SAFE_PARCELABLE_2)
@@ -100,7 +103,6 @@ public final class StorageInfo extends AbstractSafeParcelable {
      * blobs that haven't been committed and orphan blobs that haven't been cleared will be counted
      * along with alive blobs.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     public long getBlobsSizeBytes() {
         return mBlobsSizeBytes;
     }
@@ -112,7 +114,6 @@ public final class StorageInfo extends AbstractSafeParcelable {
      * blobs that haven't been committed and orphan blobs that haven't been cleared will be counted
      * with alive blobs as well.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     public int getBlobsCount() {
         return mBlobsCount;
     }
@@ -148,7 +149,6 @@ public final class StorageInfo extends AbstractSafeParcelable {
 
         /** Sets the size of stored blobs in bytes. */
         @CanIgnoreReturnValue
-        @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
         public @NonNull StorageInfo.Builder setBlobsSizeBytes(long blobsSizeBytes) {
             mBlobsSizeBytes = blobsSizeBytes;
             return this;
@@ -156,7 +156,6 @@ public final class StorageInfo extends AbstractSafeParcelable {
 
         /** Sets the number of stored blobs. */
         @CanIgnoreReturnValue
-        @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
         public @NonNull StorageInfo.Builder setBlobsCount(int blobsCount) {
             mBlobsCount = blobsCount;
             return this;

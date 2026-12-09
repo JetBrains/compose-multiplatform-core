@@ -17,10 +17,10 @@
 package androidx.compose.remote.integration.view.demos.dsl
 
 import android.graphics.Color
-import androidx.compose.remote.creation.Rc
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcCanvasScope
 import androidx.compose.remote.creation.dsl.RcColor
+import androidx.compose.remote.creation.dsl.RcComponentId
 import androidx.compose.remote.creation.dsl.RcFloat
 import androidx.compose.remote.creation.dsl.RcFlowScope
 import androidx.compose.remote.creation.dsl.RcHorizontalPositioning
@@ -28,27 +28,36 @@ import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcPath
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcScope
+import androidx.compose.remote.creation.dsl.RcShader
+import androidx.compose.remote.creation.dsl.RcShape
 import androidx.compose.remote.creation.dsl.RcSp
+import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
 import androidx.compose.remote.creation.dsl.RcVerticalPositioning
-import androidx.compose.remote.creation.dsl.Spacer
+import androidx.compose.remote.creation.dsl.arrayMax
+import androidx.compose.remote.creation.dsl.arrayMin
+import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.background
+import androidx.compose.remote.creation.dsl.beginGlobal
 import androidx.compose.remote.creation.dsl.clip
 import androidx.compose.remote.creation.dsl.componentId
 import androidx.compose.remote.creation.dsl.createRcBuffer
+import androidx.compose.remote.creation.dsl.endGlobal
 import androidx.compose.remote.creation.dsl.fillMaxSize
 import androidx.compose.remote.creation.dsl.fillMaxWidth
 import androidx.compose.remote.creation.dsl.height
+import androidx.compose.remote.creation.dsl.max
+import androidx.compose.remote.creation.dsl.min
 import androidx.compose.remote.creation.dsl.padding
+import androidx.compose.remote.creation.dsl.pathEffect
 import androidx.compose.remote.creation.dsl.rdp
 import androidx.compose.remote.creation.dsl.rsp
-import androidx.compose.remote.creation.dsl.setStyle
+import androidx.compose.remote.creation.dsl.sign
 import androidx.compose.remote.creation.dsl.size
 import androidx.compose.remote.creation.dsl.verticalScroll
 import androidx.compose.remote.creation.dsl.widthIn
-import androidx.compose.remote.creation.modifiers.RoundedRectShape
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.core.RemoteDocument
-import androidx.compose.remote.tooling.preview.RemoteDocPreview
+import androidx.compose.remote.tooling.preview.RemoteDocumentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import java.util.Random
@@ -65,13 +74,13 @@ private lateinit var fontSizes: RcTickerFontSizes
 @Preview
 @Suppress("RestrictedApiAndroidX")
 fun RcDslTickerPreview() {
-    RemoteDocPreview(RemoteDocument(dslTicker()))
+    RemoteDocumentPreview(RemoteDocument(dslTicker()))
 }
 
 /** Reimplementation of RcTicker using the new type-safe DSL. */
 @Suppress("RestrictedApiAndroidX")
 fun dslTicker(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         colors = RcTickerColors(this)
         fontSizes = RcTickerFontSizes(this)
 
@@ -83,7 +92,7 @@ fun dslTicker(): ByteArray {
                     fontSize = fontSizes.head1,
                     color = colors.textColor,
                 )
-                Spacer()
+                Spacer(Modifier.weight(1f))
                 RefreshIcon()
             }
 
@@ -107,7 +116,8 @@ private fun RcScope.MyScroll(content: RcScope.() -> Unit) {
         val position = 0f.rf
         var sHeight = 0f.rf
         Column(
-            modifier = Modifier.fillMaxSize().componentId(4343).verticalScroll(position),
+            modifier =
+                Modifier.fillMaxSize().componentId(RcComponentId.of(4343)).verticalScroll(position),
             horizontal = RcHorizontalPositioning.Center,
         ) {
             Column(horizontal = RcHorizontalPositioning.Center) {
@@ -125,7 +135,7 @@ private fun RcFlowScope.Stock(name: String, price: Float, change: String) {
     Row(
         modifier =
             Modifier.padding(32f, 0f, 32f, 28f)
-                .clip(RoundedRectShape(s, s, s, s))
+                .clip(RcShape.roundedCorner(s))
                 .background(colors.panels)
                 .weight(1f)
                 .widthIn(120f, Float.MAX_VALUE)
@@ -134,16 +144,18 @@ private fun RcFlowScope.Stock(name: String, price: Float, change: String) {
         Column {
             Row(vertical = RcVerticalPositioning.Bottom) {
                 val numFlags =
-                    Rc.TextFromFloat.PAD_PRE_NONE or
-                        Rc.TextFromFloat.GROUPING_BY3 or
-                        Rc.TextFromFloat.PAD_AFTER_ZERO
+                    RcTextFromFloatSpec.of(
+                        padPre = RcTextFromFloatSpec.PadPre.None,
+                        grouping = RcTextFromFloatSpec.Grouping.By3,
+                        padAfter = RcTextFromFloatSpec.PadAfter.Zero,
+                    )
                 Text(
-                    price.format(8, 0, numFlags),
+                    price.rf.format(8, 0, numFlags),
                     color = colors.stockPrice,
                     fontSize = fontSizes.priceDollars,
                 )
                 Text(
-                    price.format(0, 2, numFlags),
+                    price.rf.format(0, 2, numFlags),
                     color = colors.stockName,
                     fontSize = fontSizes.priceCents,
                 )
@@ -153,7 +165,7 @@ private fun RcFlowScope.Stock(name: String, price: Float, change: String) {
                     Text(name, color = colors.stockName, fontSize = fontSizes.default)
                     Text(change, color = colors.dotColor, fontSize = fontSizes.default)
                 }
-                Spacer()
+                Spacer(Modifier.weight(1f))
                 DirectionIcon()
             }
         }
@@ -166,17 +178,19 @@ private fun RcScope.BigStock(name: String, price: Float, change: String) {
         Row {
             Column {
                 val numFlags =
-                    Rc.TextFromFloat.PAD_PRE_NONE or
-                        Rc.TextFromFloat.GROUPING_BY3 or
-                        Rc.TextFromFloat.PAD_AFTER_ZERO
+                    RcTextFromFloatSpec.of(
+                        padPre = RcTextFromFloatSpec.PadPre.None,
+                        grouping = RcTextFromFloatSpec.Grouping.By3,
+                        padAfter = RcTextFromFloatSpec.PadAfter.Zero,
+                    )
                 Row(vertical = RcVerticalPositioning.Bottom) {
                     Text(
-                        price.format(8, 0, numFlags),
+                        price.rf.format(8, 0, numFlags),
                         color = colors.stockPrice,
                         fontSize = fontSizes.priceDollars,
                     )
                     Text(
-                        price.format(0, 2, numFlags),
+                        price.rf.format(0, 2, numFlags),
                         color = colors.stockName,
                         fontSize = fontSizes.priceCents,
                     )
@@ -191,7 +205,7 @@ private fun RcScope.BigStock(name: String, price: Float, change: String) {
                     )
                 }
             }
-            Spacer()
+            Spacer(Modifier.weight(1f))
             DirectionIcon()
         }
         StockGraph()
@@ -216,7 +230,7 @@ private fun RcScope.StockGraph() {
         val minValue = (arrayMin(stockValues) - 100f).flush()
         val xEnd = (w - margin).flush()
 
-        loop(margin, 1f, xEnd) { x ->
+        loop(margin, 1f.rf, xEnd) { x ->
             val pos = ((x - margin) / (w - margin * 2f)).flush()
             val v = ((arraySpline(stockValues, pos) - minValue) / (maxValue - minValue)).flush()
             val y = (lineBottom - v * (lineBottom - margin)).flush()
@@ -225,34 +239,25 @@ private fun RcScope.StockGraph() {
         path.lineTo(xEnd.toFloat(), lineBottom.toFloat())
         path.close()
 
-        paint
-            .setStyle(RcPaintStyle.Fill)
-            .setLinearGradient(
-                0f,
-                0f,
-                0f,
-                lineBottom.toFloat(),
-                intArrayOf(colors.dotColor.id, 0x00),
-                1,
-                null,
-                0, /* CLAMP */
-            )
-            .setPathEffect(null)
-            .setColor(Color.BLACK)
-            .commit()
+        paint {
+            style(RcPaintStyle.Fill)
+            linearGradient(0f.rf, 0f.rf, 0f.rf, lineBottom, listOf(colors.dotColor, RcColor.None))
+            pathEffect(null)
+            color(Color.BLACK)
+        }
 
         save {
             val cut = 5f
             clipRect(margin + cut, margin + cut, xEnd - cut, lineBottom - cut)
-            drawPath(path)
+            drawPath(path.toPath())
 
-            paint
-                .setShader(0)
-                .setColorId(colors.dotColor.id)
-                .setStyle(RcPaintStyle.Stroke)
-                .setStrokeWidth(6f)
-                .commit()
-            drawPath(path)
+            paint {
+                shader(RcShader.None)
+                color(colors.dotColor)
+                style(RcPaintStyle.Stroke)
+                strokeWidth(6f)
+            }
+            drawPath(path.toPath())
         }
     }
 }
@@ -264,18 +269,22 @@ private fun RcScope.FollowInvestments() {
         modifier =
             Modifier.padding(8f)
                 .height(100f)
-                .clip(RoundedRectShape(s, s, s, s))
+                .clip(RcShape.roundedCorner(s))
                 .background(colors.followText)
                 .padding(4f)
-                .clip(RoundedRectShape(s, s, s, s))
+                .clip(RcShape.roundedCorner(s))
                 .background(colors.background)
                 .padding(16f),
         horizontal = RcHorizontalPositioning.Center,
         vertical = RcVerticalPositioning.Center,
     ) {
         Row(vertical = RcVerticalPositioning.Center) {
-            Text("+ ", color = colors.followText, fontSize = 48.rsp)
-            Text("Follow investments", color = colors.followText, fontSize = fontSizes.default)
+            Text("+ ", color = colors.followText, fontSize = 48f.rsp)
+            Text(
+                "Follow investments",
+                color = colors.followText,
+                fontSize = fontSizes.default.value.rsp,
+            )
         }
     }
 }
@@ -287,19 +296,19 @@ private fun RcScope.DirectionIcon() {
         modifier =
             Modifier.size(120f)
                 .padding(16f)
-                .clip(RoundedRectShape(s, s, s, s))
+                .clip(RcShape.roundedCorner(s))
                 .background(colors.dotColor),
         horizontal = RcHorizontalPositioning.Center,
         vertical = RcVerticalPositioning.Center,
     ) {
-        Text("↓", fontSize = 48.rsp, color = colors.arrowColor)
+        Text("↓", fontSize = 48f.rsp, color = colors.arrowColor)
     }
 }
 
 @Suppress("RestrictedApiAndroidX")
 private fun RcScope.RefreshIcon() {
     Canvas(modifier = Modifier.size(64.rdp)) {
-        paint.setColor(colors.textColor).commit()
+        paint { color(colors.textColor) }
         val path = refreshPath()
         val size = 64
         scale(size / 960f, size / 960f)
@@ -315,7 +324,7 @@ private fun RcScope.refreshPath(): RcPath {
             "440L520,360L688,360Q656,304 600.5,272Q545,240 480,240Q380,240 310,310Q240," +
             "380 240,480Q240,580 310,650Q380,720 480,720Q557,720 619,676Q681,632 706," +
             "560L790,560Q762,666 676,733Q590,800 480,800Z"
-    return remotePathData(refreshStr.toPathData())
+    return remotePathData(refreshStr)
 }
 
 @Suppress("RestrictedApiAndroidX")
@@ -328,11 +337,10 @@ private fun RcCanvasScope.Scrollbar(
     val h = height.flush()
     val alpha = sign(max(0f.rf, (touchTime() - animationTime() + 0.1f))).anim(1.2f).flush()
 
-    with(paint) {
-        setColorId(color.id)
-        setAlpha(alpha)
-        setStrokeWidth(10f)
-        commit()
+    paint {
+        color(color)
+        alpha(alpha)
+        strokeWidth(10f)
     }
     val safeSize = max(1f.rf, scrollPanelSize).flush()
     val len = (h * h / safeSize).flush()
@@ -394,6 +402,7 @@ private class RcTickerFontSizes(rc: RcScope) {
     val default: RcSp
 
     init {
+        rc.beginGlobal()
         val fontScale = rc.remoteNamedFloat("system.font_size", 37f) / 37f
         with(rc) {
             head1 = (42f.rf * fontScale).toSp()
@@ -402,6 +411,7 @@ private class RcTickerFontSizes(rc: RcScope) {
             name = (32f.rf * fontScale).toSp()
             default = (32f.rf * fontScale).toSp()
         }
+        rc.endGlobal()
     }
 
     private fun RcFloat.toSp(): RcSp = RcSp(this.toFloat()) // Rough conversion for demo
@@ -415,7 +425,7 @@ private fun generateStockDataArray(
     annualVolatility: Float,
     daysPerPoint: Float,
 ): FloatArray {
-    val random = Random()
+    val random = Random(42)
     val prices = FloatArray(numPoints)
     prices[0] = startPrice
     val dt = daysPerPoint / 252.0

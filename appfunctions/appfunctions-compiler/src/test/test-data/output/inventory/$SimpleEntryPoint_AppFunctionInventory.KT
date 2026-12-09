@@ -16,7 +16,7 @@ import kotlin.collections.Map
 
 /**
  * Source Files:
- * SimpleEntryPoint.....kt
+ * SimpleEntryPoint.kt
  */
 @Generated("androidx.appfunctions.compiler.AppFunctionCompiler")
 public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
@@ -45,7 +45,7 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             name = "int",
             isRequired = true,
             dataType = PARAMETER_METADATA_INT_PRIMITIVE_DATA_TYPE,
-            description = "",
+            description = "Int param.",
         )
 
     private val PARAMETER_METADATA_STRING_PRIMITIVE_DATA_TYPE: AppFunctionStringTypeMetadata =
@@ -53,6 +53,8 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             isNullable = false,
             description = "",
             enumValues = null,
+            patternMatchers = null,
+            format = null,
         )
 
     private val STRING_PARAMETER_METADATA: AppFunctionParameterMetadata =
@@ -60,7 +62,7 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             name = "string",
             isRequired = true,
             dataType = PARAMETER_METADATA_STRING_PRIMITIVE_DATA_TYPE,
-            description = "",
+            description = "String param.",
         )
 
     private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
@@ -73,11 +75,13 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             isNullable = false,
             description = "",
             enumValues = null,
+            patternMatchers = null,
+            format = null,
         )
 
     private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
             valueType = PRIMITIVE_RESPONSE_VALUE_TYPE,
-            description = ""
+            description = "Result."
         )
 
     public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =

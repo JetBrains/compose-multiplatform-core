@@ -23,16 +23,30 @@ val Material3Demos =
     DemoCategory(
         "Material 3",
         listOf(
+            DemoCategory(
+                "Buttons",
+                listOf(
+                    ComposableDemo("Button variants") { ButtonVariantsDemo() },
+                    ComposableDemo("Button sizes") { ButtonSizesDemo() },
+                ),
+            ),
             ComposableDemo("Button Groups") { ButtonGroupDemos() },
+            ComposableDemo("Card") { CardDemo() },
             DemoCategory(
                 "Carousel",
                 listOf(
-                    ComposableDemo("LazyColumn") { MultiAspectCarouselLazyColumnDemo() },
-                    ComposableDemo("Fading LazyRow") { FadingMultiAspectCarouselLazyRowDemo() },
-                    ComposableDemo("LazyHorizontalGrid") {
-                        MultiAspectCarouselLazyHorizontalGridDemo()
+                    ComposableDemo("CarouselParallaxScrollEffectColumn") {
+                        CarouselParallaxScrollEffectColumnDemo()
                     },
-                    ComposableDemo("LazyVerticalGrid") { MultiAspectCarouselLazyVerticalGridDemo() },
+                    ComposableDemo("CarouselParallaxScrollEffectWithBorders") {
+                        CarouselParallaxScrollEffectRowWithBordersDemo()
+                    },
+                    ComposableDemo("CarouselParallaxScrollEffectHorizontalGrid") {
+                        CarouselParallaxScrollEffectHorizontalGridDemo()
+                    },
+                    ComposableDemo("CarouselParallaxScrollEffectVerticalGrid") {
+                        CarouselParallaxScrollEffectVerticalGridDemo()
+                    },
                 ),
             ),
             ComposableDemo("Color Scheme") { ColorSchemeDemo() },
@@ -41,6 +55,19 @@ val Material3Demos =
             ComposableDemo("Swipe To Dismiss") { SwipeToDismissDemo() },
             ComposableDemo("Tooltip") { TooltipDemo() },
             ComposableDemo("Toggle Buttons") { ToggleButtonDemos() },
+            DemoCategory(
+                "Transitions",
+                listOf(
+                    ComposableDemo("Horizontal Shared Axis") {
+                        HorizontalSharedAxisTransitionDemo()
+                    },
+                    ComposableDemo("Fade Through") { FadeThroughTransitionDemo() },
+                ),
+            ),
+            DemoCategory(
+                "Sliders",
+                listOf(ComposableDemo("Volume Slider") { SysUiVolumeSliderDemo() }),
+            ),
             ComposableDemo("Text fields") { MaterialTextFieldDemo() },
             DemoCategory(
                 "Icon Buttons",

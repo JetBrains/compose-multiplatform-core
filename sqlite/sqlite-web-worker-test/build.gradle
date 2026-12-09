@@ -34,7 +34,7 @@ androidXMultiplatform {
         commonMain {
             dependencies {
                 implementation(project(":sqlite:sqlite-web"))
-                implementation(npm("@androidx/sqlite-web-worker", "$projectDir/web-worker"))
+                npm("@androidx/sqlite-web-worker", "$projectDir/web-worker")
             }
         }
         wasmJsMain {
@@ -51,5 +51,4 @@ androidx {
     type = SoftwareType.INTERNAL_TEST_LIBRARY
     inceptionYear = "2026"
     description = "The Web Worker implementation of the SQLite Web driver for tests using the SQLite WASM project"
-    kotlinTarget = KotlinTarget.KOTLIN_2_2
 }

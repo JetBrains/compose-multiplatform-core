@@ -18,6 +18,7 @@
 
 package androidx.xr.scenecore
 
+import android.net.Uri
 import android.os.SystemClock
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -48,12 +49,14 @@ import kotlin.test.assertNotNull
 import kotlin.time.TestTimeSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -101,7 +104,7 @@ internal class FakeEntityMoveListener : EntityMoveListener {
                     finalInputRay == event.currentInputRay &&
                     finalPose == event.currentPose &&
                     finalScale == event.currentScale &&
-                    updatedParent == event.initialParent
+                    updatedParent == event.updatedParent
         }
         return false
     }
@@ -167,7 +170,7 @@ class MovableComponentTest {
     private lateinit var testDispatcher: TestDispatcher
     private lateinit var timeSource: TestTimeSource
     private var mCurrentTimeMillis: Long = 1000000000L
-    private var anchorEntityToDispose: AnchorEntity? = null
+    private var anchorSpaceToDispose: AnchorSpace? = null
 
     @Suppress("DEPRECATION")
     // TODO: b/494308962 Remove references to arcore-testing Fakes
@@ -176,10 +179,12 @@ class MovableComponentTest {
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
         activity = activityController.get()
 
-        val result = Session.create(activity, testDispatcher)
+        val result = runBlocking { Session.create(activity, testDispatcher) }
         assertThat(result).isInstanceOf(SessionCreateSuccess::class.java)
         session = (result as SessionCreateSuccess).session
-        session.configure(Config(planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL))
+        session.configure(
+            Config.Builder().setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL).build()
+        )
         mFakeRuntime =
             session.runtimes
                 .filterIsInstance<androidx.xr.arcore.testing.FakePerceptionRuntime>()
@@ -197,12 +202,14 @@ class MovableComponentTest {
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
         activity = activityController.get()
 
-        val result = Session.create(activity, testDispatcher)
+        val result = runBlocking { Session.create(activity, testDispatcher) }
         assertThat(result).isInstanceOf(SessionCreateSuccess::class.java)
         session = (result as SessionCreateSuccess).session
         sceneRuntime = session.sceneRuntime
         fakeActivitySpace = sceneRuntime.activitySpace
-        session.configure(Config(planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL))
+        session.configure(
+            Config.Builder().setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL).build()
+        )
         mFakeRuntime =
             session.runtimes
                 .filterIsInstance<androidx.xr.arcore.testing.FakePerceptionRuntime>()
@@ -212,10 +219,16 @@ class MovableComponentTest {
         SystemClock.setCurrentTimeMillis(mCurrentTimeMillis)
     }
 
+    @Before
+    fun setup() {
+        // TODO: b/537470420 Remove once Anchors are properly detached in unit tests.
+        androidx.xr.arcore.testing.FakeRuntimeAnchor.anchorsCreatedCount = 0
+    }
+
     @After
     fun tearDown() {
-        anchorEntityToDispose?.disposeInternal()
-        anchorEntityToDispose = null
+        anchorSpaceToDispose?.disposeInternal()
+        anchorSpaceToDispose = null
     }
 
     @Test
@@ -304,14 +317,14 @@ class MovableComponentTest {
     }
 
     @Test
-    fun addMovableComponentToAnchorEntity_returnsFalse() {
+    fun addMovableComponentToAnchorSpace_returnsFalse() {
         createCustomSession()
-        val anchorEntity =
-            AnchorEntity.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
-        assertThat(anchorEntity).isNotNull()
+        val anchorSpace =
+            AnchorSpace.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
+        assertThat(anchorSpace).isNotNull()
         val movableComponent = MovableComponent.createSystemMovable(session)
 
-        assertThat(anchorEntity.addComponent(movableComponent)).isFalse()
+        assertThat(anchorSpace.addComponent(movableComponent)).isFalse()
     }
 
     @Test
@@ -347,7 +360,7 @@ class MovableComponentTest {
         createCustomSession()
         val entity = Entity.create(session, "test")
         assertThat(entity).isNotNull()
-        val rtEntity = (entity as BaseEntity<*>).rtEntity
+        val rtEntity = entity.rtEntity
 
         val movableComponent = MovableComponent.createSystemMovable(session)
         assertThat(entity.addComponent(movableComponent)).isTrue()
@@ -421,7 +434,7 @@ class MovableComponentTest {
         // Simulates a move start event from runtime.
         rtMovableComponent.onMoveEvent(rtMoveEvent)
         // Expects to receive a scenecore event.
-        var expectedEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+        var expectedEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
 
         assertThat(moveListener.onMoveStartedCount).isEqualTo(1)
         assertThat(moveListener.stateMatchesEvent(entity, expectedEvent)).isTrue()
@@ -443,7 +456,7 @@ class MovableComponentTest {
         // Simulates a move ongoing event from runtime.
         rtMovableComponent.onMoveEvent(rtMoveEvent)
         // Expects to receive a scenecore event.
-        expectedEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+        expectedEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
 
         assertThat(moveListener.onMoveUpdatedCount).isEqualTo(1)
         assertThat(moveListener.stateMatchesEvent(entity, expectedEvent)).isTrue()
@@ -466,10 +479,50 @@ class MovableComponentTest {
         // Simulates a move end event from runtime.
         rtMovableComponent.onMoveEvent(rtMoveEvent)
         // Expects to receive a scenecore event.
-        expectedEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+        expectedEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
 
         assertThat(moveListener.onMoveEndedCount).isEqualTo(1)
         assertThat(moveListener.stateMatchesEvent(entity, expectedEvent)).isTrue()
+    }
+
+    @Test
+    fun movableComponent_ignoresMoveEvent_whenParentNotRegistered() {
+        createCustomSession()
+        val entity = Entity.create(session, "test")
+
+        assertThat(entity).isNotNull()
+
+        val movableComponent = MovableComponent.createSystemMovable(session)
+
+        assertThat(entity.addComponent(movableComponent)).isTrue()
+
+        val moveListener = FakeEntityMoveListener()
+        movableComponent.addMoveListener(directExecutor(), moveListener)
+
+        val rtMoveEvent =
+            RtMoveEvent(
+                MoveEvent.MOVE_STATE_START,
+                Ray(Vector3(0f, 0f, 0f), Vector3(1f, 1f, 1f)),
+                Ray(Vector3(1f, 1f, 1f), Vector3(2f, 2f, 2f)),
+                Pose(),
+                Pose(),
+                Vector3(1f, 1f, 1f),
+                Vector3(1f, 1f, 1f),
+                fakeActivitySpace,
+                updatedParent = null,
+                disposedEntity = null,
+            )
+        // We remove fakeActivitySpace from registry to simulate it being GC'd
+        session.scene.entityRegistry.removeEntity(fakeActivitySpace)
+
+        val rtMovableComponent = movableComponent.rtMovableComponent as FakeMovableComponent
+        // Simulates a move start event from runtime.
+        rtMovableComponent.onMoveEvent(rtMoveEvent)
+
+        // Expects the listener NOT to be called
+        assertThat(moveListener.onMoveStartedCount).isEqualTo(0)
+        assertThat(moveListener.onMoveUpdatedCount).isEqualTo(0)
+        assertThat(moveListener.onMoveEndedCount).isEqualTo(0)
     }
 
     @Test
@@ -506,7 +559,7 @@ class MovableComponentTest {
         // Simulates a move start event from runtime.
         rtMovableComponent.onMoveEvent(rtMoveEvent)
         // Expects to receive a scenecore event.
-        val expectedEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+        val expectedEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
 
         assertThat(moveListener1.onMoveStartedCount).isEqualTo(1)
         assertThat(moveListener1.stateMatchesEvent(entity, expectedEvent)).isTrue()
@@ -548,7 +601,7 @@ class MovableComponentTest {
         // Simulates a move start event from runtime.
         rtMovableComponent.onMoveEvent(rtMoveEvent)
         // Expects to receive a scenecore event.
-        val expectedEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+        val expectedEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
 
         assertThat(moveListener1.onMoveStartedCount).isEqualTo(1)
         assertThat(moveListener1.stateMatchesEvent(entity, expectedEvent)).isTrue()
@@ -609,7 +662,7 @@ class MovableComponentTest {
     @Test
     fun customMovableComponent_invokesInitialListener() {
         createCustomSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             val entity = Entity.create(session, "test")
             assertThat(entity).isNotNull()
             val moveListener = FakeEntityMoveListener()
@@ -640,7 +693,7 @@ class MovableComponentTest {
             // Simulates a move start event from runtime.
             rtMovableComponent.onMoveEvent(rtMoveEvent)
             // Expects to receive a scenecore event.
-            val moveEvent = rtMoveEvent.toMoveEvent(session.scene.entityRegistry)
+            val moveEvent = requireNotNull(rtMoveEvent.toMoveEvent(session.scene.entityRegistry))
             advanceUntilIdle()
 
             assertThat(moveListener.onMoveStartedCount).isEqualTo(1)
@@ -654,7 +707,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_updatesThePoseBasedOnPlanes() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -721,7 +774,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_nullParent_updatesThePoseBasedOnPlanes() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -789,7 +842,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_withNonActivityParent_updatesPoseBasedOnPlanesAndParent() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -813,7 +866,7 @@ class MovableComponentTest {
             val view = TextView(activity)
 
             val entityPose = Pose(Vector3(0f, -1f, 0f), Quaternion.Identity)
-            val entity = Entity.create(session, "test", entityPose) as BaseEntity<*>
+            val entity = Entity.create(session, "test", entityPose)
             (entity.rtScenePose as FakeScenePose).activitySpacePose = entityPose
             val panelEntity =
                 PanelEntity.create(
@@ -861,7 +914,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_scaledParent_updatesThePoseBasedOnPlanes() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpaceScale = Vector3(2f, 2f, 2f)
@@ -930,9 +983,9 @@ class MovableComponentTest {
     @Test
     @Suppress("DEPRECATION")
     // TODO: b/494308962 Remove references to arcore-testing Fakes
-    fun createAnchorable_withinAnchorDistance_setsAnchorEntity() {
+    fun createAnchorable_withinAnchorDistance_setsAnchorSpace() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1008,8 +1061,8 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             val expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
-            anchorEntityToDispose = panelEntity.parent as AnchorEntity
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
+            anchorSpaceToDispose = panelEntity.parent as AnchorSpace
         }
     }
 
@@ -1019,7 +1072,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_withinAnchorDistanceAboveAnchor_resetsPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1101,8 +1154,8 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             val expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
-            anchorEntityToDispose = panelEntity.parent as AnchorEntity
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
+            anchorSpaceToDispose = panelEntity.parent as AnchorSpace
         }
     }
 
@@ -1112,7 +1165,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_withIncorrectPlaneType_doesNotCreateAnchor() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1201,7 +1254,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_withinAnchorDistanceAndScale_setsAnchorEntityAndScales() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpaceScale = Vector3(2f, 2f, 2f)
@@ -1283,8 +1336,8 @@ class MovableComponentTest {
             val expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
             assertThat(panelEntity.getScale()).isEqualTo(activitySpaceScale.x * entityScale.x)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
-            anchorEntityToDispose = panelEntity.parent as AnchorEntity
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
+            anchorSpaceToDispose = panelEntity.parent as AnchorSpace
         }
     }
 
@@ -1292,7 +1345,7 @@ class MovableComponentTest {
     @Test
     fun createAnchorable_noPlanes_keepsProposedPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1345,7 +1398,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_validPlaneButNotTracking_keepsProposedPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1410,7 +1463,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_outsideExtents_keepsProposedPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1475,7 +1528,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_resetsToScenePoseAfterAnchoring() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1551,7 +1604,7 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             var expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
 
             proposedPose = Pose(Vector3(1f, 4f, 1f), Quaternion.Identity)
             rtMoveEndEvent =
@@ -1585,7 +1638,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_resetsAndScaleToScenePoseAfterAnchoring() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpaceScale = Vector3(2f, 2f, 2f)
@@ -1666,7 +1719,7 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             var expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
             assertThat(panelEntity.getScale()).isEqualTo(activitySpaceScale.x * entityScale.x)
 
             proposedPose = Pose(Vector3(2f, 8f, 2f), Quaternion.Identity)
@@ -1703,7 +1756,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_childOfEntity_resetsToActivityPoseAfterAnchoring() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1784,7 +1837,7 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             var expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
 
             proposedPose = Pose(Vector3(1f, 4f, 1f), Quaternion.Identity)
             rtMoveEndEvent =
@@ -1819,7 +1872,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_shouldDispose_disposesAnchorAfterUnparenting() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -1895,7 +1948,7 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             var expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
 
             proposedPose = Pose(Vector3(1f, 4f, 1f), Quaternion.Identity)
             rtMoveEndEvent =
@@ -1923,9 +1976,7 @@ class MovableComponentTest {
 
             // Verify that the anchor entity was disposed by checking that it is no longer in the
             // entity manager.
-            assertThat(
-                    session.scene.entityRegistry.getEntitiesOfType(AnchorEntity::class.java).size
-                )
+            assertThat(session.scene.entityRegistry.getEntitiesOfType(AnchorSpace::class.java).size)
                 .isEqualTo(0)
         }
     }
@@ -1936,7 +1987,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_shouldDispose_doeNotDisposeIfAnchorHasChildren() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -2012,7 +2063,7 @@ class MovableComponentTest {
             // rotated into the plane's reference space.
             var expectedPose = Pose(Vector3(0f, 0f, 1f), Quaternion(-0.707f, 0f, 0f, 0.707f))
             assertPose(panelEntity.getPose(), expectedPose)
-            assertThat(panelEntity.parent).isInstanceOf(AnchorEntity::class.java)
+            assertThat(panelEntity.parent).isInstanceOf(AnchorSpace::class.java)
 
             // Cache anchor entity and give it a child
             val anchorEntity = panelEntity.parent
@@ -2045,12 +2096,10 @@ class MovableComponentTest {
 
             // Verify that the anchor entity has not been disposed by checking that it is still in
             // the entity manager.
-            assertThat(
-                    session.scene.entityRegistry.getEntitiesOfType(AnchorEntity::class.java).size
-                )
+            assertThat(session.scene.entityRegistry.getEntitiesOfType(AnchorSpace::class.java).size)
                 .isEqualTo(1)
-            anchorEntityToDispose =
-                session.scene.entityRegistry.getEntitiesOfType(AnchorEntity::class.java).first()
+            anchorSpaceToDispose =
+                session.scene.entityRegistry.getEntitiesOfType(AnchorSpace::class.java).first()
         }
     }
 
@@ -2060,7 +2109,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_nearPlane_callsSetPlanePoseWithNonNullPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -2125,7 +2174,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_awayFromPlane_callsSetPlanePoseWithNonNullPose() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -2191,7 +2240,7 @@ class MovableComponentTest {
     // TODO: b/494308962 Remove references to arcore-testing Fakes
     fun createAnchorable_unsupportedEntityType_throwsIllegalArgumentException() {
         createSession()
-        runTest(testDispatcher) {
+        return runTest(testDispatcher) {
             activityController.create().start().resume()
 
             val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
@@ -2248,4 +2297,167 @@ class MovableComponentTest {
                 )
         }
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun systemMovableGltfEntity_appliesMoveScaleOnlyWhenScaleInZ() {
+        createSession()
+        return runTest(testDispatcher) {
+            activityController.create().start().resume()
+            val gltfModel = GltfModel.create(session, Uri.parse("test.glb"))
+            val gltfEntity = GltfModelEntity.create(session, gltfModel)
+            gltfEntity.setScale(2.5f)
+
+            val movableNoScaleInZ = MovableComponent.createSystemMovable(session, scaleInZ = false)
+            assertThat(gltfEntity.addComponent(movableNoScaleInZ)).isTrue()
+
+            val rtMovable = movableNoScaleInZ.rtMovableComponent as FakeMovableComponent
+            val movedPose = Pose(Vector3(1f, 2f, -3f), Quaternion.Identity)
+            rtMovable.onMoveEvent(
+                RtMoveEvent(
+                    MoveEvent.MOVE_STATE_ONGOING,
+                    Ray(Vector3.Zero, Vector3.Forward),
+                    Ray(Vector3.Zero, Vector3.Forward),
+                    Pose.Identity,
+                    movedPose,
+                    Vector3.One,
+                    Vector3.One,
+                    checkNotNull(session.scene.activitySpace.rtEntity),
+                    updatedParent = null,
+                    disposedEntity = null,
+                )
+            )
+            // Pose updates, while scaleInZ=false does NOT overwrite the entity's 2.5f resize scale!
+            assertPose(gltfEntity.getPose(), movedPose)
+            assertThat(gltfEntity.getScale()).isWithin(1e-5f).of(2.5f)
+
+            // When scaleInZ=true, currentScale IS applied to the GltfModelEntity.
+            gltfEntity.removeComponent(movableNoScaleInZ)
+            val movableWithScaleInZ = MovableComponent.createSystemMovable(session, scaleInZ = true)
+            assertThat(gltfEntity.addComponent(movableWithScaleInZ)).isTrue()
+            val rtMovableScale = movableWithScaleInZ.rtMovableComponent as FakeMovableComponent
+            rtMovableScale.onMoveEvent(
+                RtMoveEvent(
+                    MoveEvent.MOVE_STATE_ONGOING,
+                    Ray(Vector3.Zero, Vector3.Forward),
+                    Ray(Vector3.Zero, Vector3.Forward),
+                    movedPose,
+                    movedPose,
+                    Vector3(2.5f, 2.5f, 2.5f),
+                    Vector3(1.25f, 1.25f, 1.25f),
+                    checkNotNull(session.scene.activitySpace.rtEntity),
+                    updatedParent = null,
+                    disposedEntity = null,
+                )
+            )
+            assertThat(gltfEntity.getScale()).isWithin(1e-5f).of(1.25f)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun systemMovableGltfEntity_moveEndWithUnchangedPose_doesNotSetPose() {
+        createSession()
+        return runTest(testDispatcher) {
+            activityController.create().start().resume()
+            val gltfModel = GltfModel.create(session, Uri.parse("test.glb"))
+            val gltfEntity = GltfModelEntity.create(session, gltfModel)
+            val movable = MovableComponent.createSystemMovable(session, scaleInZ = false)
+            assertThat(gltfEntity.addComponent(movable)).isTrue()
+            val entityPose = Pose(Vector3(4f, 5f, -6f), Quaternion.Identity)
+            gltfEntity.setPose(entityPose)
+            val lastMovePose = Pose(Vector3(1f, 2f, -3f), Quaternion.Identity)
+
+            (movable.rtMovableComponent as FakeMovableComponent).onMoveEvent(
+                systemMoveEvent(MoveEvent.MOVE_STATE_END, lastMovePose, lastMovePose)
+            )
+
+            assertPose(gltfEntity.getPose(), entityPose)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun systemMovableGltfEntity_moveEndWithChangedPose_setsPose() {
+        createSession()
+        return runTest(testDispatcher) {
+            activityController.create().start().resume()
+            val gltfModel = GltfModel.create(session, Uri.parse("test.glb"))
+            val gltfEntity = GltfModelEntity.create(session, gltfModel)
+            val movable = MovableComponent.createSystemMovable(session, scaleInZ = false)
+            assertThat(gltfEntity.addComponent(movable)).isTrue()
+            val endPose = Pose(Vector3(1f, 2f, -3f), Quaternion.Identity)
+
+            (movable.rtMovableComponent as FakeMovableComponent).onMoveEvent(
+                systemMoveEvent(MoveEvent.MOVE_STATE_END, Pose.Identity, endPose)
+            )
+
+            assertPose(gltfEntity.getPose(), endPose)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    @Suppress("DEPRECATION")
+    // TODO: b/494308962 Remove references to arcore-testing Fakes
+    fun createAnchorable_gltfEntityOverPlane_anchorsOnlyOnMoveEnd() {
+        createSession()
+        return runTest(testDispatcher) {
+            activityController.create().start().resume()
+
+            val activitySpacePose = Pose(Vector3(-1f, -1f, 0f), Quaternion.Identity)
+            session.scene.activitySpace.rtEntity.setPose(activitySpacePose)
+            (session.scene.perceptionSpace.rtScenePose as FakeScenePose).activitySpacePose =
+                activitySpacePose.inverse
+            val plane =
+                androidx.xr.arcore.testing.FakeRuntimePlane(
+                    trackingState = TrackingState.TRACKING,
+                    type = Plane.Type.HORIZONTAL_UPWARD_FACING,
+                    label = Plane.Label.FLOOR,
+                    extents = FloatSize2d(5.0f, 5.0f),
+                    centerPose = Pose(Vector3(0f, 2f, 0f), Quaternion.Identity),
+                )
+            mFakePerceptionManager.addTrackable(plane)
+            advanceUntilIdle()
+
+            val gltfModel = GltfModel.create(session, Uri.parse("test.glb"))
+            val gltfEntity = GltfModelEntity.create(session, gltfModel)
+            val initialParent = gltfEntity.parent
+            val movableComponent = MovableComponent.createAnchorable(session)
+            assertThat(gltfEntity.addComponent(movableComponent)).isTrue()
+            val rtMovableComponent = movableComponent.rtMovableComponent as FakeMovableComponent
+            val proposedPose = Pose(Vector3(1f, 1f, 1f), Quaternion.Identity)
+
+            // The runtime pauses a glTF move rather than ending it while a hand is still down,
+            // e.g. during a two-handed scale, so the START and ONGOING events it emits until the
+            // final release must not anchor the entity, even over a plane.
+            rtMovableComponent.onMoveEvent(
+                systemMoveEvent(MoveEvent.MOVE_STATE_START, proposedPose, proposedPose)
+            )
+            rtMovableComponent.onMoveEvent(
+                systemMoveEvent(MoveEvent.MOVE_STATE_ONGOING, proposedPose, proposedPose)
+            )
+            assertThat(gltfEntity.parent).isEqualTo(initialParent)
+
+            rtMovableComponent.onMoveEvent(
+                systemMoveEvent(MoveEvent.MOVE_STATE_END, proposedPose, proposedPose)
+            )
+            assertThat(gltfEntity.parent).isInstanceOf(AnchorSpace::class.java)
+            anchorSpaceToDispose = gltfEntity.parent as AnchorSpace
+        }
+    }
+
+    private fun systemMoveEvent(moveState: Int, previousPose: Pose, currentPose: Pose) =
+        RtMoveEvent(
+            moveState,
+            Ray(Vector3.Zero, Vector3.Forward),
+            Ray(Vector3.Zero, Vector3.Forward),
+            previousPose,
+            currentPose,
+            Vector3.One,
+            Vector3.One,
+            checkNotNull(session.scene.activitySpace.rtEntity),
+            updatedParent = null,
+            disposedEntity = null,
+        )
 }

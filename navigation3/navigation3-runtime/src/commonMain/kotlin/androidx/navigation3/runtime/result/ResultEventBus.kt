@@ -31,6 +31,9 @@ import kotlinx.coroutines.channels.Channel.Factory.BUFFERED
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
+/** Returns a [ResultEventBus] that is remembered across recompositions */
+@Composable public fun rememberResultEventBus(): ResultEventBus = remember { ResultEventBus() }
+
 /** Local for receiving results in a [ResultEventBus] */
 public object LocalResultEventBus {
     private val LocalResultEventBus: ProvidableCompositionLocal<ResultEventBus?> =
@@ -115,7 +118,7 @@ public class ResultEventBus {
     /**
      * Sends a result into the channel associated with the given resultKey.
      *
-     * @param T the type of the key for the result.
+     * @param T the type of the result.
      * @param result the result to send.
      */
     public inline fun <reified T> sendResult(result: T) {
@@ -154,5 +157,18 @@ public class ResultEventBus {
      */
     public fun removeResult(resultKey: String) {
         channelMap.remove(resultKey)?.close()
+    }
+
+    /**
+     * Removes all results from the store and closes all active result channels.
+     *
+     * Call this when hoisting [ResultEventBus] outside of composition (instead of using
+     * [rememberResultEventBus]) to clear pending results when the composition is disposed or state
+     * resets.
+     */
+    public fun removeAllResults() {
+        val channels = channelMap.toMap().values
+        channelMap.clear()
+        channels.forEach { it.close() }
     }
 }

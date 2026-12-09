@@ -22,17 +22,24 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.node.InteroperableComposeUiNode
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.android.captureRegionToImage
 import androidx.compose.ui.test.android.forceRedraw
+import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlin.math.roundToInt
@@ -52,25 +59,56 @@ import kotlin.math.roundToInt
  * @throws IllegalArgumentException if an attempt is made to capture a bitmap of a dialog before
  *   API 28.
  */
+@Deprecated(
+    message = "Use captureToImage with explicit timeoutMillis instead.",
+    level = DeprecationLevel.HIDDEN,
+)
+@RequiresApi(Build.VERSION_CODES.O)
+public fun SemanticsNodeInteraction.captureToImage(): ImageBitmap {
+    return captureToImage(timeoutMillis = 2_000)
+}
+
+/**
+ * Captures the underlying semantics node's surface into an [ImageBitmap].
+ *
+ * This can be used to capture nodes in a normal composable, as well as across multiple roots.
+ * Popups and Dialogs (if API >= 28) are specific cases of this, where they can be captured together
+ * with their anchor.
+ *
+ * For example, selecting the root node (via `onRoot()`) when a popup or dialog is present will
+ * detect multiple roots. In this scenario, the resulting image is cropped to the combined bounding
+ * box of all nodes across the different roots. If a Dialog is present among the roots, the image is
+ * cropped to the window's visible display frame.
+ *
+ * @param timeoutMillis The maximum time (in ms) to wait for the drawing to complete. Default is
+ *   2000 ms.
+ * @throws IllegalArgumentException if an attempt is made to capture a bitmap of a dialog before
+ *   API 28.
+ * @throws ComposeTimeoutException if drawing does not complete within [timeoutMillis].
+ */
 @OptIn(ExperimentalTestApi::class)
 @RequiresApi(Build.VERSION_CODES.O)
-fun SemanticsNodeInteraction.captureToImage(): ImageBitmap {
+public fun SemanticsNodeInteraction.captureToImage(timeoutMillis: Long = 2_000): ImageBitmap {
     val nodes = fetchSemanticsNodes(atLeastOneRootRequired = true).selectedNodes
     require(nodes.isNotEmpty()) { "Failed to capture a node to bitmap." }
 
     if (nodes.size > 1) {
-        return processMultiWindowScreenshot(nodes, testContext)
+        return processMultiWindowScreenshot(nodes, testContext, timeoutMillis)
     }
 
     val node = nodes.single()
 
-    // Popups are in a different window; use the multi-window screenshot mechanism
-    if (node.isInsidePopup) {
-        return processMultiWindowScreenshot(listOf(node), testContext)
+    // Popups and Surface Views are in a different window; use the multi-window screenshot mechanism
+    val needsScreenshot =
+        testContext.testOwner.runOnUiThread {
+            node.isInsidePopup || node.hasIntersectingSurfaceView()
+        }
+    if (needsScreenshot) {
+        return processMultiWindowScreenshot(listOf(node), testContext, timeoutMillis)
     }
 
     val windowToUse = node.getDialogWindow() ?: node.view.context.getActivityWindow()
-    return windowToUse.captureRegionToImage(testContext, node.getBoundsInWindow())
+    return windowToUse.captureRegionToImage(testContext, node.getBoundsInWindow(), timeoutMillis)
 }
 
 /**
@@ -82,14 +120,14 @@ fun SemanticsNodeInteraction.captureToImage(): ImageBitmap {
  * @return An [ImageBitmap] cropped specifically to the bounding box of the provided nodes.
  */
 @Suppress("ListIterator")
-@ExperimentalTestApi
 @RequiresApi(Build.VERSION_CODES.O)
 private fun processMultiWindowScreenshot(
     nodes: List<SemanticsNode>,
     testContext: TestContext,
+    timeoutMillis: Long,
 ): ImageBitmap {
     val rootViews = nodes.map { it.view }.distinct()
-    rootViews.forEach { it.forceRedraw(testContext) }
+    rootViews.forEach { it.forceRedraw(testContext, timeoutMillis) }
 
     val combinedBitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
 
@@ -107,6 +145,77 @@ private fun processMultiWindowScreenshot(
 
     val finalBitmap = Bitmap.createBitmap(combinedBitmap, cropX, cropY, cropWidth, cropHeight)
     return finalBitmap.asImageBitmap()
+}
+
+/**
+ * Traverses the root Android View hierarchy to determine if a [SurfaceView] is actively rendered
+ * within the boundaries of this [SemanticsNode].
+ */
+private fun SemanticsNode.hasIntersectingSurfaceView(): Boolean {
+    val composeRootView = this.view as? ViewGroup ?: return false
+    val rootPositionOnScreen = this.getPositionOnScreen()
+    val nodeBoundsOnScreen = this.boundsInRoot.translate(rootPositionOnScreen)
+
+    // Compose can move, scale or rotate an AndroidView through graphics layers without updating
+    // the View's own location and size, so prefer the bounds Compose computed for interop views.
+    val interopViewBoundsInRoot by lazy { interopViewBoundsInRoot() }
+
+    fun SurfaceView.boundsOnScreen(): ComposeRect {
+        var current: View? = this
+        while (current != null && current !== composeRootView) {
+            interopViewBoundsInRoot[current]?.let {
+                return it.translate(rootPositionOnScreen)
+            }
+            current = current.parent as? View
+        }
+        val location = intArrayOf(0, 0)
+        getLocationOnScreen(location)
+        return ComposeRect(
+            left = location[0].toFloat(),
+            top = location[1].toFloat(),
+            right = (location[0] + width).toFloat(),
+            bottom = (location[1] + height).toFloat(),
+        )
+    }
+
+    fun ViewGroup.containsIntersectingSurfaceView(): Boolean {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+
+            if (child is SurfaceView) {
+                if (nodeBoundsOnScreen.overlaps(child.boundsOnScreen())) {
+                    return true
+                }
+            } else if (child is ViewGroup) {
+                if (child.containsIntersectingSurfaceView()) return true
+            }
+        }
+        return false
+    }
+
+    return composeRootView.containsIntersectingSurfaceView()
+}
+
+/**
+ * Returns the bounds in root of where each platform [View] hosted in this node's Compose hierarchy
+ * is drawn, after all modifiers including graphics layer transforms.
+ */
+@OptIn(InternalComposeUiApi::class)
+private fun SemanticsNode.interopViewBoundsInRoot(): Map<View, ComposeRect> {
+    val boundsByView = HashMap<View, ComposeRect>()
+    fun visit(node: SemanticsNode) {
+        val layoutInfo = node.layoutInfo
+        if (layoutInfo.isAttached) {
+            (layoutInfo as? InteroperableComposeUiNode)?.getInteropView()?.let {
+                // SemanticsNode.boundsInRoot can be measured outside a graphics layer, while the
+                // inner coordinates are always where the View is drawn.
+                boundsByView[it] = layoutInfo.coordinates.boundsInRoot()
+            }
+        }
+        node.children.fastForEach(::visit)
+    }
+    root?.semanticsOwner?.unmergedRootSemanticsNode?.let(::visit)
+    return boundsByView
 }
 
 /**
@@ -239,7 +348,7 @@ private fun Context.getActivityWindow(): Window {
     return getActivity().window
 }
 
-private val SemanticsNode.view: View
+internal val SemanticsNode.view: View
     get() = (root as ViewRootForTest).view
 
 private val SemanticsNode.isInsidePopup: Boolean

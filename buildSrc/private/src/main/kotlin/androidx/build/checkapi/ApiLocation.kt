@@ -65,8 +65,12 @@ data class ApiLocation(
         if (baseName == CURRENT) {
             return null
         }
-        return Version(baseName)
+        return Version.parse(baseName)
     }
+
+    /** File to write traces to. */
+    val traceFile: File
+        get() = File(apiFileDirectory, "trace$SUFFIX_TRACE")
 
     companion object {
         fun fromPublicApiFile(f: File): ApiLocation {
@@ -101,6 +105,11 @@ data class ApiLocation(
             )
         }
 
+        /** Whether this [directory] exists and contains signature files. */
+        internal fun containsApiFiles(directory: File): Boolean {
+            return directory.exists() && directory.listFiles().any { it.name.endsWith("txt") }
+        }
+
         /** File name extension used by API files. */
         private const val EXTENSION = ".txt"
 
@@ -121,6 +130,8 @@ data class ApiLocation(
 
         /** Prefix used for a directory of multiplatform API files. */
         private const val PREFIX_MULTIPLATFORM = "multiplatform-"
+
+        private const val SUFFIX_TRACE = ".trace"
     }
 }
 
@@ -135,12 +146,6 @@ fun Project.getBcvFileDirectory(): Directory = project.layout.projectDirectory.d
 /** Returns the directory containing the project's versioned and current API files. */
 fun Project.getApiFileDirectory(): File {
     return File(project.projectDir, "api")
-}
-
-/** Returns the directory containing the project's built current API file. */
-private fun Project.getBuiltApiFileDirectory(): File {
-    @Suppress("DEPRECATION")
-    return File(project.buildDir, "api")
 }
 
 /** Returns the directory containing the project's built current ABI file. */
@@ -171,9 +176,8 @@ fun Project.getCurrentApiLocation(): ApiLocation {
  * Returns an ApiLocation for the "work-in-progress" current version which is built from tip-of-tree
  * and lives in the build output directory.
  */
-fun Project.getBuiltApiLocation(): ApiLocation {
-    return ApiLocation.fromCurrent(project.getBuiltApiFileDirectory())
-}
+fun Project.getBuiltApiLocation(): Provider<ApiLocation> =
+    project.layout.buildDirectory.dir("api").map { ApiLocation.fromCurrent(it.asFile) }
 
 /**
  * Contains information about the files used to record a library's API compatibility and lint

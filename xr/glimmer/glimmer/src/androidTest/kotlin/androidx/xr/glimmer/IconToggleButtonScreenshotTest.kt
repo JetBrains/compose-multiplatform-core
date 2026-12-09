@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +42,7 @@ import org.junit.runners.Parameterized
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates) {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_DIRECTORY)
 
@@ -63,6 +62,7 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
             DepthWrapper {
                 IconToggleButton(
                     checked = parameters.checked,
+                    enabled = parameters.enabled,
                     onCheckedChange = {},
                     interactionSource = parameters.interactionSource(),
                 ) {
@@ -71,8 +71,43 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
             }
         }
         rule.mainClock.advanceTimeBy(10_000)
+        rule.assertRootAgainstGolden(goldenName("icon_toggle_button"), screenshotRule)
+    }
+
+    @Test
+    fun iconToggleButton_customColors() {
+        val customCheckedColor = Color(0xFF34E0A1)
+        val customFocusedColor = Color(0xFFE3FF6F)
+        rule.setGlimmerThemeContent {
+            DepthWrapper {
+                IconToggleButton(
+                    checked = parameters.checked,
+                    enabled = parameters.enabled,
+                    onCheckedChange = {},
+                    colors =
+                        IconToggleButtonDefaults.colors(
+                            focusedBackgroundColor =
+                                IconToggleButtonDefaults.calculateFocusedBackgroundColor(
+                                    customFocusedColor
+                                ),
+                            checkedBackgroundColor =
+                                IconToggleButtonDefaults.calculateCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                            focusedCheckedBackgroundColor =
+                                IconToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                        ),
+                    interactionSource = parameters.interactionSource(),
+                ) {
+                    Icon(FavoriteIcon, null)
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(10_000)
         rule.assertRootAgainstGolden(
-            "icon_toggle_button_${parameters.goldenNameSuffix()}",
+            goldenName("icon_toggle_button_custom_colors"),
             screenshotRule,
         )
     }
@@ -87,11 +122,21 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
         )
     }
 
-    class ToggleButtonStates(val checked: Boolean, val focused: Boolean, val pressed: Boolean) {
+    private fun goldenName(prefix: String): String {
+        return "${prefix}_${parameters.goldenNameSuffix()}"
+    }
+
+    class ToggleButtonStates(
+        val checked: Boolean,
+        val enabled: Boolean,
+        val focused: Boolean,
+        val pressed: Boolean,
+    ) {
         fun goldenNameSuffix(): String =
             listOfNotNull(
                     if (checked) "checked" else "unchecked",
                     if (focused) "focused" else "unfocused",
+                    if (!enabled) "disabled" else null,
                     if (pressed) "pressed" else null,
                 )
                 .joinToString("_")
@@ -110,9 +155,18 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
         fun data(): Array<ToggleButtonStates> {
             val params = mutableListOf<ToggleButtonStates>()
             for (checked in listOf(false, true)) {
-                for (focused in listOf(false, true)) {
-                    for (pressed in listOf(false, true)) {
-                        params.add(ToggleButtonStates(checked, focused, pressed))
+                for (enabled in listOf(false, true)) {
+                    for (focused in listOf(false, true)) {
+                        for (pressed in listOf(false, true)) {
+                            params.add(
+                                ToggleButtonStates(
+                                    checked = checked,
+                                    enabled = enabled,
+                                    focused = focused,
+                                    pressed = pressed,
+                                )
+                            )
+                        }
                     }
                 }
             }

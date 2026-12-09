@@ -1,0 +1,59 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import androidx.build.ApkCopyHelperKt
+import androidx.build.SoftwareType
+
+plugins {
+    id("AndroidXPlugin")
+    id("com.android.application")
+    id("AndroidXComposePlugin")
+}
+
+android {
+    namespace = "androidx.glance.adaptive.samples"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+
+    defaultConfig {
+        minSdk { version = release(29) }
+    }
+}
+
+dependencies {
+    implementation(project(":glance:adaptive:adaptive-core"))
+    implementation(project(":glance:adaptive:adaptive-appwidget"))
+    implementation(project(":activity:activity"))
+    implementation(project(":activity:activity-compose"))
+    implementation("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.compose.foundation:foundation-layout:1.13.0")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation(project(":lifecycle:lifecycle-runtime"))
+
+    debugImplementation("androidx.compose.ui:ui-tooling:1.13.0")
+    debugImplementation(project(":compose:remote:remote-creation-compose"))
+    debugImplementation(project(":compose:remote:remote-tooling-preview"))
+}
+
+// Publish the release APK to dist/apks so the demo app is available from Android CI.
+ApkCopyHelperKt.setupAppApkCopy(project, "release")
+
+androidx {
+    name = "Glance Adaptive Samples"
+    type = SoftwareType.SAMPLES
+    inceptionYear = "2026"
+    description = "Contains the sample code and demo application for Glance Adaptive Widgets"
+}

@@ -18,12 +18,8 @@
 
 package androidx.xr.scenecore
 
-import androidx.annotation.RestrictTo
-import androidx.annotation.RestrictTo.Scope
 import androidx.xr.runtime.math.BoundingBox
 import androidx.xr.runtime.math.FloatSize3d
-import androidx.xr.runtime.math.Pose
-import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.ActivitySpace as RtActivitySpace
 import androidx.xr.scenecore.runtime.DirectExecutor
 import androidx.xr.scenecore.runtime.HandlerExecutor
@@ -34,7 +30,7 @@ import java.util.concurrent.Executor
 import java.util.function.Consumer
 
 /**
- * ActivitySpace is an [Entity] used to track the system-managed pose and boundary of the volume
+ * ActivitySpace is a [SpaceEntity] used to track the system-managed pose and boundary of the volume
  * associated with a spatialized Activity. The Application cannot directly control this volume, but
  * the system might update it in response to the User moving it or entering or exiting Full Space
  * Mode.
@@ -43,7 +39,10 @@ import java.util.function.Consumer
 // spaces.
 public class ActivitySpace
 private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegistry) :
-    BaseEntity<RtActivitySpace>(rtActivitySpace, entityRegistry) {
+    SpaceEntity(rtActivitySpace, entityRegistry) {
+
+    private val rtActivitySpace: RtActivitySpace
+        get() = rtEntity as RtActivitySpace
 
     internal companion object {
         internal fun create(
@@ -73,7 +72,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
     public val bounds: FloatSize3d
         get() {
             checkNotDisposed()
-            return rtEntity.bounds.toFloatSize3d()
+            return rtActivitySpace.bounds.toFloatSize3d()
         }
 
     /**
@@ -108,7 +107,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
                 callbackExecutor.execute { listener.accept(rtDimensions.toFloatSize3d()) }
             }
         boundsListeners.compute(listener) { _, _ ->
-            rtEntity.addOnBoundsChangedListener(rtListener)
+            rtActivitySpace.addOnBoundsChangedListener(rtListener)
             rtListener
         }
     }
@@ -125,7 +124,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
     public fun removeBoundsChangedListener(listener: Consumer<FloatSize3d>) {
         checkNotDisposed()
         boundsListeners.computeIfPresent(listener) { _, rtListener ->
-            rtEntity.removeOnBoundsChangedListener(rtListener)
+            rtActivitySpace.removeOnBoundsChangedListener(rtListener)
             null // returning null from computeIfPresent removes this entry from the Map
         }
     }
@@ -135,7 +134,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
      * due to an internal system event.
      *
      * When this event occurs, any [ScenePose] that is not a child of ActivitySpace, such as
-     * [AnchorEntity], will have a different position relative to the [ActivitySpace]. Therefore,
+     * [AnchorSpace], will have a different position relative to the [ActivitySpace]. Therefore,
      * this listener can be used to indicate when to invalidate any cached information about the
      * relative difference in Pose between ActivitySpace's children and children of
      * non-ActivitySpace ScenePoses.
@@ -148,7 +147,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
         val addRtListener = originChangedListeners.isEmpty()
         originChangedListeners[listener] = executor
         if (addRtListener) {
-            rtEntity.setOnOriginChangedListener(rtOriginChangedListener, null)
+            rtActivitySpace.setOnOriginChangedListener(rtOriginChangedListener, null)
         }
     }
 
@@ -157,7 +156,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
      * due to an internal system event.
      *
      * When this event occurs, any [ScenePose] that is not a child of ActivitySpace, such as
-     * [AnchorEntity], will have a different position relative to the [ActivitySpace]. Therefore,
+     * [AnchorSpace], will have a different position relative to the [ActivitySpace]. Therefore,
      * this listener can be used to indicate when to invalidate any cached information about the
      * relative difference in Pose between ActivitySpace's children and children of
      * non-ActivitySpace ScenePoses.
@@ -170,29 +169,6 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
         addOriginChangedListener(DirectExecutor, listener)
 
     /**
-     * Adds a listener to be called when the ActivitySpace's origin has moved or changed, typically
-     * due to an internal system event.
-     *
-     * When this event occurs, any [ScenePose] that is not a child of ActivitySpace, such as
-     * [AnchorEntity], will have a different position relative to the [ActivitySpace]. Therefore,
-     * this listener can be used to indicate when to invalidate any cached information about the
-     * relative difference in Pose between ActivitySpace's children and children of
-     * non-ActivitySpace ScenePoses.
-     *
-     * The callback will be made on the SceneCore executor.
-     *
-     * @param listener The listener to register.
-     */
-    // TODO - b/502272748: Cleanup deprecated listener methods
-    @Deprecated(
-        "Use addOriginChangedListener",
-        replaceWith = ReplaceWith("addOriginChangedListener()"),
-    )
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    public fun addOnOriginChangedListener(listener: Runnable): Unit =
-        addOriginChangedListener(listener)
-
-    /**
      * Removes the previously-added listener.
      *
      * All listeners are automatically removed when the ActivitySpace is disposed even if this
@@ -202,12 +178,12 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
         checkNotDisposed()
         originChangedListeners.remove(listener)
         if (originChangedListeners.isEmpty()) {
-            rtEntity.setOnOriginChangedListener(null, null)
+            rtActivitySpace.setOnOriginChangedListener(null, null)
         }
     }
 
     /**
-     * A recommended box for content to be placed in when in Full Space Mode.
+     * A recommended box for content to be placed in when in Full Space.
      *
      * The recommended content box is a static 3D volume that uses the device's field of view (FOV)
      * angles, the system's default launch distance from the user, and the default scale of the
@@ -224,126 +200,8 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
     public val recommendedContentBoxInFullSpace: BoundingBox
         get() {
             checkNotDisposed()
-            return rtEntity.recommendedContentBoxInFullSpace
+            return rtActivitySpace.recommendedContentBoxInFullSpace
         }
-
-    /**
-     * Throws [UnsupportedOperationException] if called.
-     *
-     * **Note:** The pose of the `ActivitySpace` is managed by the system. Applications should not
-     * call this method, as any changes may be overwritten by the system.
-     *
-     * @param pose The new pose to set.
-     * @param relativeTo The space in which the pose is defined.
-     * @throws UnsupportedOperationException if called.
-     */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    override fun setPose(pose: Pose, relativeTo: Space) {
-        checkNotDisposed()
-        throw UnsupportedOperationException("Cannot set 'pose' on an ActivitySpace.")
-    }
-
-    /**
-     * Returns the pose of the `ActivitySpace` relative to the specified coordinate space.
-     *
-     * @param relativeTo The coordinate space to get the pose relative to. Defaults to
-     *   [Space.PARENT].
-     * @return The current pose of the `ActivitySpace`.
-     * @throws IllegalArgumentException if called with Space.PARENT since ActivitySpace has no
-     *   parents.
-     */
-    override fun getPose(relativeTo: Space): Pose {
-        checkNotDisposed()
-        return when (relativeTo) {
-            Space.PARENT ->
-                throw IllegalArgumentException(
-                    "ActivitySpace is a root space and it does not have a parent."
-                )
-            Space.ACTIVITY,
-            @Suppress("DEPRECATION") // TODO - b/415320653: Space.REAL_WORLD
-            Space.REAL_WORLD -> super.getPose(relativeTo)
-            else -> throw IllegalArgumentException("Unsupported relativeTo value: $relativeTo")
-        }
-    }
-
-    /**
-     * Throws [UnsupportedOperationException] if called.
-     *
-     * **Note:** The scale of the `ActivitySpace` is managed by the system. Applications should not
-     * call this method, as any changes may be overwritten by the system.
-     *
-     * @param scale The new scale to set.
-     * @param relativeTo The space in which the scale is defined.
-     * @throws UnsupportedOperationException if called.
-     */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    override fun setScale(scale: Float, relativeTo: Space) {
-        checkNotDisposed()
-        throw UnsupportedOperationException("Cannot set 'scale' on an ActivitySpace.")
-    }
-
-    /**
-     * Throws [UnsupportedOperationException] if called.
-     *
-     * **Note:** The scale of the `ActivitySpace` is managed by the system. Applications should not
-     * call this method, as any changes may be overwritten by the system.
-     *
-     * @param scale The new scale to set.
-     * @param relativeTo The space in which the scale is defined.
-     * @throws UnsupportedOperationException if called.
-     */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    override fun setScale(scale: Vector3, relativeTo: Space) {
-        throw UnsupportedOperationException("Cannot set 'scale' on an ActivitySpace.")
-    }
-
-    /**
-     * Returns the scale of the `ActivitySpace` along each axis, relative to the specified
-     * coordinate space.
-     *
-     * @param relativeTo The coordinate space to get the scale relative to. Defaults to
-     *   [Space.PARENT].
-     * @return The current scale of the `ActivitySpace` along each axis.
-     * @throws IllegalArgumentException if called with Space.PARENT since ActivitySpace has no
-     *   parents.
-     */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    override fun getNonUniformScale(relativeTo: Space): Vector3 {
-        checkNotDisposed()
-        return when (relativeTo) {
-            Space.PARENT ->
-                throw IllegalArgumentException(
-                    "ActivitySpace is a root space and it does not have a parent."
-                )
-            Space.ACTIVITY,
-            @Suppress("DEPRECATION") // TODO - b/415320653: REAL_WORLD
-            Space.REAL_WORLD -> super.getNonUniformScale(relativeTo)
-            else -> throw IllegalArgumentException("Unsupported relativeTo value: $relativeTo")
-        }
-    }
-
-    /**
-     * Returns the scale of the `ActivitySpace` relative to the specified coordinate space.
-     *
-     * @param relativeTo The coordinate space to get the scale relative to. Defaults to
-     *   [Space.PARENT].
-     * @return The current scale of the `ActivitySpace`.
-     * @throws IllegalArgumentException if called with Space.PARENT since ActivitySpace has no
-     *   parents.
-     */
-    override fun getScale(relativeTo: Space): Float {
-        checkNotDisposed()
-        return when (relativeTo) {
-            Space.PARENT ->
-                throw IllegalArgumentException(
-                    "ActivitySpace is a root space and it does not have a parent."
-                )
-            Space.ACTIVITY,
-            @Suppress("DEPRECATION") // TODO - b/415320653: REAL_WORLD
-            Space.REAL_WORLD -> super.getScale(relativeTo)
-            else -> throw IllegalArgumentException("Unsupported relativeTo value: $relativeTo")
-        }
-    }
 
     override fun disposeInternal() {
         if (isDisposed) return
@@ -351,7 +209,7 @@ private constructor(rtActivitySpace: RtActivitySpace, entityRegistry: EntityRegi
         originChangedListeners.keys.forEach { removeOriginChangedListener(it) }
         boundsListeners.clear()
         originChangedListeners.clear()
-        rtEntity.setOnOriginChangedListener(null, null)
+        rtActivitySpace.setOnOriginChangedListener(null, null)
         super.disposeInternal()
     }
 }

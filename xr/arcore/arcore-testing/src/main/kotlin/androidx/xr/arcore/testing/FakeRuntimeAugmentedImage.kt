@@ -16,6 +16,7 @@
 
 package androidx.xr.arcore.testing
 
+import androidx.annotation.RestrictTo
 import androidx.xr.arcore.runtime.Anchor as RuntimeAnchor
 import androidx.xr.arcore.runtime.AugmentedImage as RuntimeImage
 import androidx.xr.arcore.runtime.TrackingState
@@ -23,10 +24,9 @@ import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 
 /**
- * Test-only implementation of [RuntimeImage]
+ * Test-only implementation of [RuntimeImage] for simulation.
  *
- * The properties of the [FakeRuntimeAugmentedImage] can be set manually in order to simulate a
- * runtime image in the environment.
+ * Properties of the [FakeRuntimeAugmentedImage] can be set manually to simulate a runtime image.
  *
  * For example, for a [FakeRuntimeAugmentedImage] with [TrackingState.PAUSED]:
  * ```
@@ -45,6 +45,7 @@ import androidx.xr.runtime.math.Pose
 @Deprecated(
     "arcore-testing fakes have been moved internal and should no longer be used by unit tests."
 )
+@RestrictTo(RestrictTo.Scope.LIBRARY)
 public class FakeRuntimeAugmentedImage(
     override var trackingState: TrackingState = TrackingState.TRACKING,
     override var centerPose: Pose = Pose(),

@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
  *   before drawing it if the platform effect is a glow effect, otherwise ignored.
  */
 @Composable
-fun rememberPlatformOverscrollFactory(
+public fun rememberPlatformOverscrollFactory(
     glowColor: Color = DefaultGlowColor,
     glowDrawPadding: PaddingValues = DefaultGlowPaddingValues,
 ): OverscrollFactory {
@@ -218,7 +218,7 @@ private class StretchOverscrollNode(
             drawContent()
             return
         }
-        val maxElevation = MaxSupportedElevation.toPx()
+        val maxElevation = MaxSupportedElevation.roundToPx()
         var needsInvalidate = false
         with(edgeEffectWrapper) {
             val shouldDrawVerticalStretch = shouldDrawVerticalStretch()
@@ -234,7 +234,7 @@ private class StretchOverscrollNode(
                     renderNode.setPosition(
                         0,
                         0,
-                        canvas.width + (maxElevation.roundToInt() * 2),
+                        canvas.width + (maxElevation * 2),
                         canvas.height,
                     )
                 // Drawing horizontal stretch, so expand the height to prevent clipping
@@ -243,7 +243,7 @@ private class StretchOverscrollNode(
                         0,
                         0,
                         canvas.width,
-                        canvas.height + (maxElevation.roundToInt() * 2),
+                        canvas.height + (maxElevation * 2),
                     )
                 // Not drawing any stretch, so early return - we can draw into the existing canvas
                 else -> {
@@ -340,8 +340,8 @@ private class StretchOverscrollNode(
             // we need to re-center the content in the RenderNode.
             // We 'clip' in the direction of the stretch, so in that case there is no extra space
             // and hence no need to translate. Otherwise, add the extra space.
-            val left = if (shouldDrawHorizontalStretch) 0f else maxElevation
-            val top = if (shouldDrawVerticalStretch) 0f else maxElevation
+            val left = if (shouldDrawHorizontalStretch) 0f else maxElevation.toFloat()
+            val top = if (shouldDrawVerticalStretch) 0f else maxElevation.toFloat()
             val outerDraw = this@draw
             with(outerDraw) {
                 draw(this, this.layoutDirection, Canvas(recordingCanvas), size) {
@@ -690,7 +690,7 @@ internal class AndroidEdgeEffectOverscrollEffect(
     ) {
         // Early return
         if (containerSize.isEmpty()) {
-            performFling(velocity)
+            val _ = performFling(velocity)
             return
         }
         // Relax existing stretches before performing fling
@@ -1073,5 +1073,6 @@ private fun destretchMultiplier(source: NestedScrollSource): Float =
 private const val FlingDestretchFactor = 4f
 
 /** From [EdgeEffect] defaults */
-private val DefaultGlowColor = Color(0xff666666)
+private val DefaultGlowColor
+    get() = Color(0xff666666)
 private val DefaultGlowPaddingValues = PaddingValues()

@@ -26,6 +26,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import androidx.camera.core.DynamicRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.filters.SmallTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.android.asCoroutineDispatcher
@@ -124,6 +125,57 @@ class GLUtilsTest {
     fun chooseSurfaceAttrib_returnsEmptyAttribs_whenHlgNotSupported() {
         val eglExtensions = ""
         val attribs = GLUtils.chooseSurfaceAttrib(eglExtensions, DynamicRange.HLG_10_BIT)
+        assertThat(attribs).isEqualTo(GLUtils.EMPTY_ATTRIBS)
+    }
+
+    @Test
+    fun chooseSurfaceAttrib_returnsHlgAttribs_whenHlg10Smpte209450() {
+        val eglExtensions = "EGL_EXT_gl_colorspace_bt2020_hlg"
+        val attribs =
+            GLUtils.chooseSurfaceAttrib(
+                eglExtensions,
+                DynamicRange.HLG_10_BIT_SMPTE_2094_50,
+            )
+        assertThat(attribs).isEqualTo(GLUtils.HLG_SURFACE_ATTRIBS)
+    }
+
+    @Test
+    fun chooseSurfaceAttrib_returnsEmptyAttribs_whenHlg10Smpte209450AndNotSupported() {
+        val eglExtensions = ""
+        val attribs =
+            GLUtils.chooseSurfaceAttrib(
+                eglExtensions,
+                DynamicRange.HLG_10_BIT_SMPTE_2094_50,
+            )
+        assertThat(attribs).isEqualTo(GLUtils.EMPTY_ATTRIBS)
+    }
+
+    @SdkSuppress(minSdkVersion = 33)
+    @Test
+    fun chooseSurfaceAttrib_returnsPqAttribs_whenPqSupported() {
+        val eglExtensions = "EGL_EXT_gl_colorspace_bt2020_pq"
+        listOf(
+                DynamicRange.HDR10_10_BIT,
+                DynamicRange.HDR10_PLUS_10_BIT,
+                DynamicRange.HDR10_10_BIT_SMPTE_2094_50,
+            )
+            .forEach {
+                assertThat(GLUtils.chooseSurfaceAttrib(eglExtensions, it))
+                    .isEqualTo(GLUtils.PQ_SURFACE_ATTRIBS)
+            }
+    }
+
+    @Test
+    fun chooseSurfaceAttrib_returnsEmptyAttribs_whenPqNotSupported() {
+        val attribs = GLUtils.chooseSurfaceAttrib("", DynamicRange.HDR10_10_BIT)
+        assertThat(attribs).isEqualTo(GLUtils.EMPTY_ATTRIBS)
+    }
+
+    @SdkSuppress(maxSdkVersion = 32)
+    @Test
+    fun chooseSurfaceAttrib_returnsEmptyAttribs_forPqBelowApi33() {
+        val eglExtensions = "EGL_EXT_gl_colorspace_bt2020_pq"
+        val attribs = GLUtils.chooseSurfaceAttrib(eglExtensions, DynamicRange.HDR10_10_BIT)
         assertThat(attribs).isEqualTo(GLUtils.EMPTY_ATTRIBS)
     }
 

@@ -45,10 +45,8 @@ dependencies {
     androidTestImplementation(project(":compose:test-utils"))
     androidTestImplementation(project(":compose:ui:ui-test-junit4"))
     androidTestImplementation(libs.testRunner)
-    androidTestImplementation(project(":wear:compose:compose-material"))
     androidTestImplementation(project(":wear:compose:compose-navigation-samples"))
     androidTestImplementation(libs.truth)
-    androidTestImplementation("androidx.lifecycle:lifecycle-runtime-testing:2.7.0")
     androidTestImplementation("androidx.navigation:navigation-testing:2.6.0")
 }
 
@@ -65,7 +63,7 @@ androidx {
     name = "Android Wear Compose Navigation"
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2021"
-    description = "WearOS Compose Navigation Library. This library makes it easier for developers" +
+    description = "Wear OS Compose Navigation Library. This library makes it easier for developers " +
             "to write Jetpack Compose applications for Wearable devices by providing " +
             "functionality to support navigation. " +
             "It builds upon the Jetpack Compose libraries."

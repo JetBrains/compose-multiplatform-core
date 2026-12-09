@@ -21,6 +21,7 @@ import android.graphics.Color;
 import androidx.annotation.OptIn;
 import androidx.appsearch.annotation.Document;
 import androidx.appsearch.app.ExperimentalAppSearchApi;
+import androidx.core.util.Preconditions;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -52,25 +53,30 @@ public class SportsTeam extends SportsOrganization {
     private @Nullable String mFormattedRecord;
 
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    SportsTeam(
-        @NonNull String namespace, @NonNull String id, int documentScore,
-        long creationTimestampMillis, long documentTtlMillis,
-        @Nullable String name, @Nullable List<String> alternateNames,
-        @Nullable String description, @Nullable String image,
-        @Nullable String url, @NonNull List<PotentialAction> potentialActions,
-        @Nullable ImageObject logo, @NonNull String sport,
-        @Nullable Color accentColor, long wins, long losses, long ties,
-        long overtimeLosses, long overtimeWins,
-        @Nullable String formattedRecord) {
-        super(namespace, id, documentScore, creationTimestampMillis,
-            documentTtlMillis, name, alternateNames, description, image, url,
-            potentialActions, logo, sport, accentColor);
-        this.mWins = wins;
-        this.mLosses = losses;
-        this.mTies = ties;
-        this.mOvertimeLosses = overtimeLosses;
-        this.mOvertimeWins = overtimeWins;
-        this.mFormattedRecord = formattedRecord;
+    SportsTeam(@NonNull Builder builder) {
+        super(builder.mSportsOrganizationBuilder);
+        this.mWins = builder.mWins;
+        this.mLosses = builder.mLosses;
+        this.mTies = builder.mTies;
+        this.mOvertimeLosses = builder.mOvertimeLosses;
+        this.mOvertimeWins = builder.mOvertimeWins;
+        this.mFormattedRecord = builder.mFormattedRecord;
+    }
+
+    /**
+     * Copy constructor for {@link SportsTeam}.
+     *
+     * @param sportsTeam The existing {@link SportsTeam} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public SportsTeam(@NonNull SportsTeam sportsTeam) {
+        super(Preconditions.checkNotNull(sportsTeam));
+        this.mWins = sportsTeam.mWins;
+        this.mLosses = sportsTeam.mLosses;
+        this.mTies = sportsTeam.mTies;
+        this.mOvertimeLosses = sportsTeam.mOvertimeLosses;
+        this.mOvertimeWins = sportsTeam.mOvertimeWins;
+        this.mFormattedRecord = sportsTeam.mFormattedRecord;
     }
 
     /**
@@ -118,8 +124,19 @@ public class SportsTeam extends SportsOrganization {
         return mFormattedRecord;
     }
 
+    /**
+     * Builder for {@link SportsTeam}.
+     */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final SportsOrganization.Builder mSportsOrganizationBuilder;
+        // Initialize the default values to 0.
+        private long mWins = 0;
+        private long mLosses = 0;
+        private long mTies = 0;
+        private long mOvertimeLosses = 0;
+        private long mOvertimeWins = 0;
+        private @Nullable String mFormattedRecord;
 
         /**
          * Constructor for {@link SportsTeam.Builder}.
@@ -128,40 +145,19 @@ public class SportsTeam extends SportsOrganization {
          * {@link Document.Namespace}.
          * @param id The unique identifier for the Document.
          * @param sport The sport of the sports team.
-         **/
+         */
         public Builder(@NonNull String namespace, @NonNull String id,
-            @NonNull String sport) {
-            super(namespace, id, sport);
+                @NonNull String sport) {
+            mSportsOrganizationBuilder = new SportsOrganization.Builder(namespace, id, sport);
         }
 
         /**
-         * Constructor with all the existing values.
+         * Constructor for {@link SportsTeam.Builder} with all the existing values.
+         *
+         * @param sportsTeam The existing {@link SportsTeam} to copy values from.
          */
         public Builder(@NonNull SportsTeam sportsTeam) {
-            super(sportsTeam);
-        }
-    }
-
-    /**
-     * Builder for {@link SportsTeam}.
-     */
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends SportsOrganization.BuilderImpl<T> {
-        // Initialize the default values to 0.
-        protected long mWins = 0;
-        protected long mLosses = 0;
-        protected long mTies = 0;
-        protected long mOvertimeLosses = 0;
-        protected long mOvertimeWins = 0;
-        protected @Nullable String mFormattedRecord;
-
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-            @NonNull String sport) {
-            super(namespace, id, sport);
-        }
-
-        BuilderImpl(@NonNull SportsTeam sportsTeam) {
-            super(sportsTeam);
+            mSportsOrganizationBuilder = new SportsOrganization.Builder(sportsTeam);
             this.mWins = sportsTeam.getWins();
             this.mLosses = sportsTeam.getLosses();
             this.mTies = sportsTeam.getTies();
@@ -171,13 +167,146 @@ public class SportsTeam extends SportsOrganization {
         }
 
         /**
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link Document.Score} for more information on score.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mSportsOrganizationBuilder.setDocumentScore(documentScore);
+            return this;
+        }
+
+        /**
+         * Sets the creation timestamp of the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mSportsOrganizationBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
+        }
+
+        /**
+         * Sets the time-to-live (TTL) of the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mSportsOrganizationBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mSportsOrganizationBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mSportsOrganizationBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mSportsOrganizationBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mSportsOrganizationBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets a description of the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mSportsOrganizationBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mSportsOrganizationBuilder.setImage(image);
+            return this;
+        }
+
+        /** Sets the URL of the item. */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mSportsOrganizationBuilder.setUrl(url);
+            return this;
+        }
+
+        /** Adds a potential action for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction potentialAction) {
+            mSportsOrganizationBuilder.addPotentialAction(potentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> potentialActions) {
+            mSportsOrganizationBuilder.setPotentialActions(potentialActions);
+            return this;
+        }
+
+        /** Clears the potential actions for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mSportsOrganizationBuilder.clearPotentialActions();
+            return this;
+        }
+
+        /**
+         * Sets the logo of the organization.
+         *
+         * @param logo The {@link ImageObject} representing the logo of the organization.
+         */
+        public @NonNull Builder setLogo(@Nullable ImageObject logo) {
+            mSportsOrganizationBuilder.setLogo(logo);
+            return this;
+        }
+
+        /**
+         * Sets the accent color of the sports organization.
+         *
+         * @param accentColor The accent color of the sports organization.
+         */
+        public @NonNull Builder setAccentColor(@Nullable Color accentColor) {
+            mSportsOrganizationBuilder.setAccentColor(accentColor);
+            return this;
+        }
+
+        /**
          * Sets the number of wins of the sports team.
          *
          * @param wins The number of wins of the sports team.
          */
-        public @NonNull T setWins(long wins) {
+        public @NonNull Builder setWins(long wins) {
             this.mWins = wins;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -185,9 +314,9 @@ public class SportsTeam extends SportsOrganization {
          *
          * @param losses The number of losses of the sports team.
          */
-        public @NonNull T setLosses(long losses) {
+        public @NonNull Builder setLosses(long losses) {
             this.mLosses = losses;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -195,9 +324,9 @@ public class SportsTeam extends SportsOrganization {
          *
          * @param ties The number of ties of the sports team.
          */
-        public @NonNull T setTies(long ties) {
+        public @NonNull Builder setTies(long ties) {
             this.mTies = ties;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -206,9 +335,9 @@ public class SportsTeam extends SportsOrganization {
          * @param overtimeLosses The number of overtime losses of the
          * sports team.
          */
-        public @NonNull T setOvertimeLosses(long overtimeLosses) {
+        public @NonNull Builder setOvertimeLosses(long overtimeLosses) {
             this.mOvertimeLosses = overtimeLosses;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -216,9 +345,9 @@ public class SportsTeam extends SportsOrganization {
          *
          * @param overtimeWins The number of overtime wins of the sports team.
          */
-        public @NonNull T setOvertimeWins(long overtimeWins) {
+        public @NonNull Builder setOvertimeWins(long overtimeWins) {
             this.mOvertimeWins = overtimeWins;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -229,34 +358,14 @@ public class SportsTeam extends SportsOrganization {
          *
          * @param formattedRecord The formatted record of the sports team.
          */
-        public @NonNull T setFormattedRecord(@Nullable String formattedRecord) {
+        public @NonNull Builder setFormattedRecord(@Nullable String formattedRecord) {
             this.mFormattedRecord = formattedRecord;
-            return (T) this;
+            return this;
         }
 
-        @Override
+        /** Builds the {@link SportsTeam}. */
         public @NonNull SportsTeam build() {
-            return new SportsTeam(
-                mNamespace,
-                mId,
-                mDocumentScore,
-                mCreationTimestampMillis,
-                mDocumentTtlMillis,
-                mName,
-                mAlternateNames,
-                mDescription,
-                mImage,
-                mUrl,
-                mPotentialActions,
-                mLogo,
-                mSport,
-                mAccentColor,
-                mWins,
-                mLosses,
-                mTies,
-                mOvertimeLosses,
-                mOvertimeWins,
-                mFormattedRecord);
+            return new SportsTeam(this);
         }
     }
 }

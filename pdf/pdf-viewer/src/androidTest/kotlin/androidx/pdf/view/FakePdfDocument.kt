@@ -28,12 +28,16 @@ import android.util.Size
 import android.util.SparseArray
 import androidx.annotation.OpenForTesting
 import androidx.annotation.RequiresExtension
+import androidx.pdf.ExperimentalPdfApi
 import androidx.pdf.PdfDocument
 import androidx.pdf.PdfDocument.Companion.LINEARIZATION_STATUS_UNKNOWN
 import androidx.pdf.PdfFeature
 import androidx.pdf.RenderParams
-import androidx.pdf.annotation.KeyedPdfAnnotation
-import androidx.pdf.annotation.models.PdfObject
+import androidx.pdf.annotation.content.ImagePdfObject
+import androidx.pdf.annotation.content.KeyedPdfAnnotation
+import androidx.pdf.annotation.content.KeyedPdfObject
+import androidx.pdf.annotation.content.PathPdfObject
+import androidx.pdf.annotation.content.PdfObject
 import androidx.pdf.content.PageMatchBounds
 import androidx.pdf.content.PageSelection
 import androidx.pdf.content.PdfPageGotoLinkContent
@@ -44,7 +48,6 @@ import androidx.pdf.models.FormEditInfo
 import androidx.pdf.models.FormWidgetInfo
 import androidx.pdf.models.ListItem
 import java.util.concurrent.Executor
-import kotlin.collections.emptyList
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -88,12 +91,8 @@ internal open class FakePdfDocument(
     private val textContents: List<PdfPageTextContent> = emptyList(),
     private val pageFormWidgetInfos: Map<Int, List<FormWidgetInfo>> = mapOf(),
     private val annotationsPerPage: Map<Int, List<KeyedPdfAnnotation>> = mapOf(),
+    private val pageObjectsPerPage: Map<Int, List<KeyedPdfObject>> = mapOf(),
     private val exceptionToThrow: Exception? = null,
-    @Deprecated(
-        "Deprecated, Use linearizationStatus instead",
-        replaceWith = ReplaceWith("linearizationStatus"),
-    )
-    override val isLinearized: Boolean = false,
 ) : PdfDocument {
     override val pageCount: Int = pages.size
 
@@ -136,6 +135,7 @@ internal open class FakePdfDocument(
         } ?: emptyList()
     }
 
+    @OptIn(ExperimentalPdfApi::class)
     override suspend fun getTopPageObjectAtPosition(pageNum: Int, point: PointF): PdfObject? {
         return null
     }
@@ -164,6 +164,19 @@ internal open class FakePdfDocument(
     override suspend fun getAnnotationsForPage(pageNum: Int): List<KeyedPdfAnnotation> {
         if (exceptionToThrow != null) throw exceptionToThrow
         return annotationsPerPage[pageNum] ?: emptyList()
+    }
+
+    @OptIn(ExperimentalPdfApi::class)
+    override suspend fun getPageObjects(pageNum: Int, types: Long): List<KeyedPdfObject> {
+        if (exceptionToThrow != null) throw exceptionToThrow
+        return pageObjectsPerPage[pageNum]?.mapNotNull { keyedObject ->
+            keyedObject.takeIf {
+                when (it.pdfObject) {
+                    is ImagePdfObject -> PdfDocument.INCLUDE_IMAGE_PAGE_OBJECT and types != 0L
+                    is PathPdfObject -> PdfDocument.INCLUDE_PATH_PAGE_OBJECT and types != 0L
+                }
+            }
+        } ?: emptyList()
     }
 
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
@@ -260,7 +273,14 @@ internal open class FakePdfDocument(
         pageRange: IntRange,
     ): SparseArray<List<PageMatchBounds>> {
         if (exceptionToThrow != null) throw exceptionToThrow
-        return searchResults
+        val filtered = SparseArray<List<PageMatchBounds>>()
+        for (page in pageRange) {
+            val results = searchResults.get(page)
+            if (results != null) {
+                filtered.put(page, results)
+            }
+        }
+        return filtered
     }
 
     override suspend fun getPageInfos(pageRange: IntRange): List<PdfDocument.PageInfo> {

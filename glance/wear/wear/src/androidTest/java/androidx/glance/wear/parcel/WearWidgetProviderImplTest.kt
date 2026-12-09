@@ -18,11 +18,17 @@ package androidx.glance.wear.parcel
 
 import android.content.ComponentName
 import android.content.Context
+import androidx.compose.remote.creation.compose.layout.RemoteImage
 import androidx.compose.remote.creation.compose.layout.RemoteText
+import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.RemoteImageBitmap
+import androidx.compose.remote.creation.compose.state.rdp
+import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.player.core.RemoteDocument
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.glance.wear.GlanceWearWidget
-import androidx.glance.wear.WearWidgetBrush
 import androidx.glance.wear.WearWidgetData
 import androidx.glance.wear.WearWidgetDocument
 import androidx.glance.wear.core.ActiveWearWidgetHandle
@@ -34,6 +40,7 @@ import androidx.glance.wear.core.WearWidgetParams
 import androidx.glance.wear.core.WearWidgetRawContent
 import androidx.glance.wear.core.WearWidgetVisibleEvent
 import androidx.glance.wear.core.WidgetInstanceId
+import androidx.glance.wear.createNoiseBitmap
 import androidx.test.core.app.ApplicationProvider.getApplicationContext
 import com.google.common.truth.Truth.assertThat
 import java.time.Duration
@@ -107,13 +114,16 @@ class WearWidgetProviderImplTest {
                 verticalPaddingDp = 0f,
                 cornerRadiusDp = 0f,
             )
-        testWidget.content = { RemoteText("Testing ...") }
+        testWidget.content = { RemoteText("Testing ...".rs) }
         val expectedRcDocumentHierarchy =
             """
             ROOT [-2:-1] = [0.0, 0.0, 0.0, 0.0] VISIBLE
               BOX [-3:-1] = [0.0, 0.0, 0.0, 0.0] VISIBLE
+                ComponentValue value 42 set to WIDTH of Component -3
+                ComponentValue value 43 set to HEIGHT of Component -3
                 MODIFIERS
-                  DRAW_CONTENT
+                  ROUNDED_CLIP_RECT = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                  BACKGROUND = [0.0, 0.0, 0.0, 0.0] color [0.15294118, 0.14117648, 0.1882353, 1.0] shape [0]
                 BOX [-5:-1] = [0.0, 0.0, 0.0, 0.0] VISIBLE
                   DATA_TEXT<44> = "Testing ..."
                   MODIFIERS
@@ -136,6 +146,55 @@ class WearWidgetProviderImplTest {
                     .trimIndent()
             )
             .isEqualTo(expectedRcDocumentHierarchy)
+    }
+
+    @Test
+    fun onWidgetRequest_contentTooLarge_doesNotCrashOrSendContent() = runBlocking {
+        val widgetParams =
+            WearWidgetParams(
+                instanceId = WidgetInstanceId("namespace", 17),
+                containerType = CONTAINER_TYPE_LARGE,
+                widthDp = 200f,
+                heightDp = 200f,
+                horizontalPaddingDp = 0f,
+                verticalPaddingDp = 0f,
+                cornerRadiusDp = 0f,
+            )
+        // Random noise doesn't compress, so this bitmap is embedded as a ~750 KB PNG.
+        val noiseBitmap = createNoiseBitmap(width = 500, height = 500).asImageBitmap()
+        testWidget.content = {
+            RemoteImage(
+                bitmap = RemoteImageBitmap(noiseBitmap),
+                contentDescription = null,
+                modifier = RemoteModifier.size(60.rdp),
+            )
+        }
+        var uncaughtException: Throwable? = null
+        val requestJob = SupervisorJob()
+        val requestScope =
+            CoroutineScope(
+                Dispatchers.Main.immediate +
+                    requestJob +
+                    CoroutineExceptionHandler { _, e -> uncaughtException = e }
+            )
+        var updateWidgetContentCalled = false
+        val callback =
+            object : IWearWidgetCallback.Stub() {
+                override fun updateWidgetContent(contentParcel: WearWidgetRawContentParcel?) {
+                    updateWidgetContentCalled = true
+                }
+
+                override fun getInterfaceVersion(): Int = VERSION
+            }
+        val provider = WearWidgetProviderImpl(context, testName, requestScope, testWidget)
+
+        provider.onWidgetRequest(widgetParams.toParcel(), callback)
+        requestJob.complete()
+        requestJob.join()
+
+        assertThat(testWidget.lastRequestedInstanceId).isEqualTo(widgetParams.instanceId)
+        assertThat(uncaughtException).isNull()
+        assertThat(updateWidgetContentCalled).isFalse()
     }
 
     @Test
@@ -275,7 +334,7 @@ class WearWidgetProviderImplTest {
         var addedHandle: ActiveWearWidgetHandle? = null
         var removedHandle: ActiveWearWidgetHandle? = null
         var enableFailureMode = false
-        var content = @Composable { RemoteText("WearWidgetProviderImplTest") }
+        var content = @Composable { RemoteText("WearWidgetProviderImplTest".rs) }
         var events: List<WearWidgetEvent>? = null
 
         override suspend fun provideWidgetData(
@@ -286,7 +345,7 @@ class WearWidgetProviderImplTest {
             if (enableFailureMode) {
                 throw Exception("Test exception")
             }
-            return WearWidgetDocument(background = WearWidgetBrush) { content() }
+            return WearWidgetDocument { content() }
         }
 
         override suspend fun onAdded(context: Context, widgetHandle: ActiveWearWidgetHandle) {

@@ -16,6 +16,7 @@
 
 package androidx.camera.camera2.pipe
 
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.MeteringRectangle
 import androidx.annotation.RestrictTo
 import androidx.camera.camera2.pipe.CameraGraph.Constants3A.DEFAULT_FRAME_LIMIT
@@ -46,8 +47,8 @@ public interface CameraControls3A {
      *   [CaptureRequest.CONTROL_AWB_MODE](https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#CONTROL_AWB_MODE).
      *   If `null`, the current AWB mode is not modified.
      * @param controlMode the desired overall mode of 3A. Corresponds to
-     *   [CaptureRequest.CONTROL_MODE](https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#CONTROL_MODE.
-     *   If `null`, the current flash mode is not modified.
+     *   [CaptureRequest.CONTROL_MODE](https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#CONTROL_MODE).
+     *   If `null`, the current control mode is not modified.
      * @param flashMode the desired flash mode. Corresponds to
      *   [CaptureRequest.FLASH_MODE](https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#FLASH_MODE).
      *   If `null`, the current flash mode is not modified.
@@ -60,9 +61,35 @@ public interface CameraControls3A {
      * @param awbRegions a list of MeteringRectangle for Auto-White Balance metering. Corresponds to
      *   [CaptureRequest.CONTROL_AWB_REGIONS](https://developer.android.com/reference/android/hardware/camera2/CaptureRequest#CONTROL_AWB_REGIONS).
      *   If `null`, the AWB metering regions are not updated.
+     * @param retainLocks if `true`, attempts to retain the current lock state for AE, AF, and AWB
+     *   based on their prior locked status and mode:
+     *     - **AE Lock**: The AE lock is retained if it was previously locked. Otherwise, it remains
+     *       unlocked.
+     *     - **AWB Lock**: The AWB lock is retained if it was previously locked. Otherwise, it
+     *       remains unlocked.
+     *     - **AF Lock**: The AF lock is retained *only if* it was previously locked AND the current
+     *       AF mode (either the newly provided [afMode] or the existing mode if [afMode] is null)
+     *       is a continuous mode, such as [CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE] or
+     *       [CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO], and the newly provided [afMode]
+     *       should not be the same as the existing mode. The Af lock will not be retained if this
+     *       the passed in [afMode] is null or if the above conditions are not met. This retention
+     *       is achieved by sending an `AF_TRIGGER_START` signal. If these conditions are not met,
+     *       AF will be unlocked. If `false` (default), all existing AE, AF, and AWB locks are
+     *       released regardless of their prior state.
+     *
+     * If any of the requested modes ([aeMode], [afMode], [awbMode], [controlMode], or [flashMode])
+     * is not supported by the camera device, the returned [Deferred] completes immediately with
+     * [Result3A.Status.SUBMIT_FAILED] and the current 3A state is left unchanged.
+     *
+     * @param frameLimit the maximum number of frames to wait before giving up waiting for the
+     *   update to take effect. Defaults to [DEFAULT_FRAME_LIMIT].
+     * @param timeLimitNs the maximum time limit in nanoseconds to wait before giving up waiting for
+     *   the update to take effect. Defaults to [DEFAULT_TIME_LIMIT_NS].
      * @return A [Deferred] of [Result3A] value which will contain the frame number at which the
-     *   capture result has all the needed applied parameters. It may be canceled with a
-     *   [CancellationException] if a newer request is submitted before completion.
+     *   capture result has all the needed applied parameters, or the frame at which the method
+     *   returned early because either [frameLimit] or [timeLimitNs] was reached (with
+     *   [Result3A.Status.FRAME_LIMIT_REACHED] or [Result3A.Status.TIME_LIMIT_REACHED]). It may be
+     *   canceled with a [CancellationException] if a newer request is submitted before completion.
      */
     public fun update3A(
         aeMode: AeMode? = null,
@@ -73,6 +100,9 @@ public interface CameraControls3A {
         aeRegions: List<MeteringRectangle>? = null,
         afRegions: List<MeteringRectangle>? = null,
         awbRegions: List<MeteringRectangle>? = null,
+        retainLocks: Boolean = false,
+        frameLimit: Int = DEFAULT_FRAME_LIMIT,
+        timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
     ): Deferred<Result3A>
 
     /**
@@ -110,7 +140,18 @@ public interface CameraControls3A {
     /**
      * Applies the given 3A parameters to the camera device but for only one frame.
      *
-     * @return the FrameNumber for which these parameters were applied.
+     * If any of the requested modes ([aeMode], [afMode], or [awbMode]) is not supported by the
+     * camera device, the returned [Deferred] completes immediately with
+     * [Result3A.Status.SUBMIT_FAILED].
+     *
+     * @param frameLimit the maximum number of frames to wait before giving up waiting for the
+     *   submitted parameters to be applied. Defaults to [DEFAULT_FRAME_LIMIT].
+     * @param timeLimitNs the maximum time limit in nanoseconds to wait before giving up waiting for
+     *   the submitted parameters to be applied. Defaults to [DEFAULT_TIME_LIMIT_NS].
+     * @return A [Deferred] of [Result3A] containing the frame at which these parameters were
+     *   applied, or the frame at which the method returned early because either [frameLimit] or
+     *   [timeLimitNs] was reached (with [Result3A.Status.FRAME_LIMIT_REACHED] or
+     *   [Result3A.Status.TIME_LIMIT_REACHED]).
      */
     public fun submit3A(
         aeMode: AeMode? = null,
@@ -119,6 +160,8 @@ public interface CameraControls3A {
         aeRegions: List<MeteringRectangle>? = null,
         afRegions: List<MeteringRectangle>? = null,
         awbRegions: List<MeteringRectangle>? = null,
+        frameLimit: Int = DEFAULT_FRAME_LIMIT,
+        timeLimitNs: Long = DEFAULT_TIME_LIMIT_NS,
     ): Deferred<Result3A>
 
     /**
@@ -132,8 +175,14 @@ public interface CameraControls3A {
      * AE mode after the torch control has been used. The [setTorchOff] or [update3A] method can be
      * used to restore the AE state to a previous value.
      *
-     * @return the FrameNumber at which the turn was fully turned on if switch was ON, or the
-     *   FrameNumber at which it was completely turned off when the switch was OFF.
+     * If the camera device does not have a flash unit (see
+     * [CameraCharacteristics.FLASH_INFO_AVAILABLE]), the torch cannot be turned on. In that case
+     * the returned [Deferred] completes immediately with [Result3A.Status.SUBMIT_FAILED] and the
+     * current 3A state, including the AE mode, is left unchanged.
+     *
+     * @return A [Deferred] of [Result3A] containing the frame at which the torch was turned on, or
+     *   the frame at which the method returned early because [DEFAULT_FRAME_LIMIT] or
+     *   [DEFAULT_TIME_LIMIT_NS] was reached.
      */
     public fun setTorchOn(): Deferred<Result3A>
 
@@ -142,8 +191,32 @@ public interface CameraControls3A {
      *
      * @param aeMode The [AeMode] to set while disabling the torch value. If null which is the
      *   default value, the current AE mode is used.
-     * @return the FrameNumber at which the turn was fully turned on if switch was ON, or the
-     *   FrameNumber at which it was completely turned off when the switch was OFF.
+     * @return A [Deferred] of [Result3A] containing the frame at which the torch was turned off, or
+     *   the frame at which the method returned early because [DEFAULT_FRAME_LIMIT] or
+     *   [DEFAULT_TIME_LIMIT_NS] was reached.
      */
     public fun setTorchOff(aeMode: AeMode? = null): Deferred<Result3A>
+
+    /**
+     * [CaptureRequest] keys related to 3A state machine and controls. These should ideally be not
+     * set directly on CameraGraph, and it is recommended to use the dedicated 3A methods to achieve
+     * the designed 3A.
+     */
+    public companion object {
+        public val REQUEST_3A_KEYS: Set<CaptureRequest.Key<*>> =
+            setOf(
+                CaptureRequest.CONTROL_AE_MODE,
+                CaptureRequest.CONTROL_AF_MODE,
+                CaptureRequest.CONTROL_AWB_MODE,
+                CaptureRequest.CONTROL_MODE,
+                CaptureRequest.FLASH_MODE,
+                CaptureRequest.CONTROL_AE_REGIONS,
+                CaptureRequest.CONTROL_AF_REGIONS,
+                CaptureRequest.CONTROL_AF_TRIGGER,
+                CaptureRequest.CONTROL_AWB_REGIONS,
+                CaptureRequest.CONTROL_AE_LOCK,
+                CaptureRequest.CONTROL_AWB_LOCK,
+                CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+            )
+    }
 }

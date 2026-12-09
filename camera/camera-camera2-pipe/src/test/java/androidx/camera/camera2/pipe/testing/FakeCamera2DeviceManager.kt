@@ -17,10 +17,10 @@
 package androidx.camera.camera2.pipe.testing
 
 import androidx.camera.camera2.pipe.CameraError
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.compat.Camera2DeviceManager
 import androidx.camera.camera2.pipe.compat.VirtualCamera
 import androidx.camera.camera2.pipe.graph.GraphListener
+import androidx.camera.common.CameraId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 
@@ -52,9 +52,18 @@ internal class FakeCamera2DeviceManager : Camera2DeviceManager {
         return CompletableDeferred(Unit)
     }
 
+    /** Returns the most recently opened [FakeVirtualCamera] for [cameraId], if any. */
+    fun getFakeVirtualCamera(cameraId: CameraId): FakeVirtualCamera? =
+        fakeVirtualCameraMap[cameraId]
+
     suspend fun simulateCameraOpen(cameraId: CameraId) {
         val fakeVirtualCamera = checkNotNull(fakeVirtualCameraMap[cameraId])
         fakeVirtualCamera.simulateCameraStateOpen()
+    }
+
+    suspend fun simulateCameraClose(cameraId: CameraId) {
+        val fakeVirtualCamera = checkNotNull(fakeVirtualCameraMap[cameraId])
+        fakeVirtualCamera.simulateCameraStateClosed()
     }
 
     suspend fun simulateCameraError(cameraId: CameraId, cameraError: CameraError) {

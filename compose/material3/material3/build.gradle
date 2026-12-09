@@ -32,7 +32,7 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk { version = release(37) }
+        compileSdk { version = release(37) { minorApiLevel = 2 } }
         namespace = "androidx.compose.material3"
         androidResources.enable = true
     }
@@ -44,17 +44,19 @@ androidXMultiplatform {
     sourceSets {
         commonMain.dependencies {
             // Keep pinned unless there is a need for tip of tree behavior
-            implementation("androidx.collection:collection:1.4.5")
-            // unpinning to use `Style`, will pin to next Alpha.
-            implementation("androidx.compose.animation:animation-core:1.11.0-beta02")
-            implementation("androidx.compose.ui:ui-util:1.11.0-beta02")
-            api("androidx.compose.foundation:foundation-layout:1.11.0-beta02")
-            api("androidx.compose.material:material-ripple:1.11.0-beta02")
-            api("androidx.compose.runtime:runtime:1.11.0-beta02")
-            api("androidx.compose.ui:ui:1.11.0-beta02")
-            api("androidx.compose.foundation:foundation:1.11.0-beta02")
-            api("androidx.compose.ui:ui-text:1.11.0-beta02")
-            api("androidx.graphics:graphics-shapes:1.0.1")
+            implementation("androidx.collection:collection:1.7.0")
+            implementation("androidx.compose.animation:animation-core:1.13.0-alpha03")
+            api("androidx.compose.animation:animation:1.13.0-alpha03")
+            api("androidx.navigationevent:navigationevent:1.1.2")
+            implementation("androidx.compose.ui:ui-util:1.13.0-alpha03")
+            api("androidx.compose.foundation:foundation-layout:1.13.0-alpha03")
+            api("androidx.compose.material:material-ripple:1.13.0-alpha03")
+            implementation(project(":compose:material3:material3-ripple"))
+            api("androidx.compose.runtime:runtime:1.13.0-alpha03")
+            api("androidx.compose.ui:ui:1.13.0-alpha03")
+            api(project(":compose:foundation:foundation"))
+            api("androidx.compose.ui:ui-text:1.13.0-alpha03")
+            api("androidx.graphics:graphics-shapes:1.1.0")
         }
 
         androidMain.dependencies {
@@ -62,6 +64,8 @@ androidXMultiplatform {
             api("androidx.annotation:annotation-experimental:1.4.1")
             implementation("androidx.activity:activity-compose:1.8.2")
             implementation("androidx.lifecycle:lifecycle-common-java8:2.6.1")
+            // Older versions of lifecycle-runtime lint checks use a deleted lint API
+            implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
         }
 
         androidHostTest.dependencies {
@@ -96,6 +100,7 @@ androidXMultiplatform {
 dependencies {
     lintChecks(project(":compose:material3:material3-lint"))
     lintPublish(project(":compose:material3:material3-lint"))
+    lintChecks(project(":compose:material3:material3-lint:internal-lint-checks"))
 }
 
 androidx {
@@ -103,8 +108,6 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2021"
     description = "Compose Material You Design Components library"
-    legacyDisableKotlinStrictApiMode = true
     samples(project(":compose:material3:material3:material3-samples"))
     addGoldenImageAssets()
 }
-

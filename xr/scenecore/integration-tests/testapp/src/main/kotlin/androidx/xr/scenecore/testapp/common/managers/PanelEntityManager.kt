@@ -16,12 +16,14 @@
 
 package androidx.xr.scenecore.testapp.common.managers
 
+import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.xr.runtime.Session
+import androidx.xr.runtime.math.FloatSize3d
 import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector3
@@ -56,7 +58,7 @@ class PanelEntityManager(
         updateButtonEnabledState()
 
         createPanelEntityButton.setOnClickListener {
-            createPanelEntity()
+            createPanelEntity(activity)
             updateButtonEnabledState()
         }
 
@@ -66,17 +68,17 @@ class PanelEntityManager(
         }
     }
 
-    private fun createPanelEntity() {
+    private fun createPanelEntity(context: Context) {
         for (i in 1..entitiesPerClick) {
-            createOnePanelEntity()
+            createOnePanelEntity(context)
         }
     }
 
-    private fun createOnePanelEntity() {
+    private fun createOnePanelEntity(context: Context) {
         if (panelEntities.size < maxEntities) {
             val panelNumber = panelEntities.size + 1
             val mTextView =
-                TextView(session.context).apply {
+                TextView(context).apply {
                     text = "Hello, XR World! Panel $panelNumber"
                     textSize = 24f
                     setTextColor(Color.BLACK)
@@ -115,7 +117,11 @@ class PanelEntityManager(
                     }
                 }
             val resizableComponent =
-                ResizableComponent.create(session, resizeEventListener = simpleResizeListener)
+                ResizableComponent.create(
+                    session,
+                    minimumSize = FloatSize3d(0.1f, 0.1f, 0.1f),
+                    resizeEventListener = simpleResizeListener,
+                )
             newPanel.addComponent(movableComponent)
             newPanel.addComponent(resizableComponent)
             panelEntities.add(newPanel)

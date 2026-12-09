@@ -289,7 +289,7 @@ public class AccessibilityWindowInfoCompat {
      * <p>
      * Compatibility:
      * <ul>
-     *   <li>Api &lt; 33: Will return {@link android.view.Display.DEFAULT_DISPLAY}.</li>
+     *   <li>Api &lt; 33: Will return {@link android.view.Display#DEFAULT_DISPLAY}.</li>
      * </ul>
      *
      * @return the logical display id.
@@ -401,7 +401,7 @@ public class AccessibilityWindowInfoCompat {
     public void recycle() { }
 
     /**
-     * @return The unwrapped {@link android.view.accessibility.AccessibilityWindowInfo}.
+     * Returns the unwrapped {@link android.view.accessibility.AccessibilityWindowInfo}.
      */
     public @Nullable AccessibilityWindowInfo unwrap() {
         return mInfo;

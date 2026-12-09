@@ -36,10 +36,10 @@ import androidx.xr.runtime.math.Quaternion
  * @Test
  * fun update_stateMatchesDeviceState_whenNotAuthorized() = runTest(testDispatcher) {
  *     val underTest = Geospatial.getInstance(session)
- *     arCoreTestRule.geospatial.state = GeospatialState.ERROR_NOT_AUTHORIZED
+ *     arCoreTestRule.geospatial.state = Geospatial.State.ERROR_NOT_AUTHORIZED
  *     advanceUntilIdle()
  *
- *     assertThat(underTest.state.value).isEqualTo(GeospatialState.ERROR_NOT_AUTHORIZED)
+ *     assertThat(underTest.state.value).isEqualTo(Geospatial.State.ERROR_NOT_AUTHORIZED)
  * }
  * ```
  *
@@ -61,6 +61,14 @@ public class FakeRuntimeGeospatial(
     override var state: RuntimeGeospatial.State = RuntimeGeospatial.State.NOT_RUNNING
 ) : RuntimeGeospatial {
 
+    override var geospatialPose: GeospatialPose = GeospatialPose()
+
+    override var horizontalAccuracy: Double = 0.0
+
+    override var verticalAccuracy: Double = 0.0
+
+    override var orientationYawAccuracy: Double = 0.0
+
     public var nextGeospatialPoseResult: GeospatialPoseResult? = null
 
     public var nextPose: Pose? = null
@@ -74,7 +82,7 @@ public class FakeRuntimeGeospatial(
     /**
      * Returns the supplied Pose.
      *
-     * @throws IllegalStateException if no Pose is set.
+     * @throws [IllegalStateException] if no Pose is set
      */
     override public fun createPoseFromGeospatialPose(geospatialPose: GeospatialPose): Pose {
         maybeThrowException()
@@ -87,7 +95,7 @@ public class FakeRuntimeGeospatial(
     /**
      * Returns the supplied [GeospatialPoseResult].
      *
-     * @throws IllegalStateException if no [GeospatialPoseResult] is set.
+     * @throws [IllegalStateException] if no [GeospatialPoseResult] is set
      */
     override public fun createGeospatialPoseFromPose(pose: Pose): GeospatialPoseResult {
         maybeThrowException()
@@ -100,7 +108,7 @@ public class FakeRuntimeGeospatial(
     /**
      * Returns the supplied anchor.
      *
-     * @throws IllegalStateException if no anchor is set.
+     * @throws [IllegalStateException] if no anchor is set
      */
     override public fun createAnchor(
         latitude: Double,
@@ -125,7 +133,7 @@ public class FakeRuntimeGeospatial(
     /**
      * Returns the supplied anchor.
      *
-     * @throws IllegalStateException if no anchor is set.
+     * @throws [IllegalStateException] if no anchor is set
      */
     override public suspend fun createAnchorOnSurface(
         latitude: Double,

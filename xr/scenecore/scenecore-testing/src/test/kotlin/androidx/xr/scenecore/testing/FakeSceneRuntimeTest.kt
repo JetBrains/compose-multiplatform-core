@@ -375,4 +375,19 @@ class FakeSceneRuntimeTest {
     private class TestInputEventListener : InputEventListener {
         override fun onInputEvent(event: InputEvent) {}
     }
+
+    @Test
+    fun defaultPixelsPerMeter_getDefaultValue() {
+        val ppm = fakeSceneRuntime.virtualPixelDensity
+
+        assertThat(ppm).isGreaterThan(0f)
+    }
+
+    @Test
+    fun mainPanelEntity_atStartup_isParentedToActivitySpace() {
+        assertThat(fakeSceneRuntime.mainPanelEntity.parent)
+            .isSameInstanceAs(fakeSceneRuntime.activitySpace)
+        assertThat(fakeSceneRuntime.activitySpace.children)
+            .contains(fakeSceneRuntime.mainPanelEntity)
+    }
 }

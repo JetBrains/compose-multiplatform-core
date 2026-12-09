@@ -18,13 +18,13 @@ package androidx.camera.camera2.pipe.graph
 
 import android.hardware.camera2.CaptureResult
 import androidx.camera.camera2.pipe.FrameMetadata
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.RequestNumber
 import androidx.camera.camera2.pipe.Result3A
 import androidx.camera.camera2.pipe.testing.FakeFrameInfo
 import androidx.camera.camera2.pipe.testing.FakeFrameMetadata
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
+import androidx.camera.common.CameraFrameNumber
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.junit.Test
@@ -41,7 +41,11 @@ internal class Result3AStateListenerImplTest {
         frameMetadata: FrameMetadata,
     ) {
         val requestMetadata = FakeRequestMetadata(requestNumber = requestNumber)
-        this.onPartialCaptureResult(requestMetadata, frameMetadata.frameNumber, frameMetadata)
+        this.onPartialCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frameMetadata.frameNumber.value),
+            frameMetadata,
+        )
     }
 
     @Test
@@ -254,7 +258,7 @@ internal class Result3AStateListenerImplTest {
 
         val frameMetadata1 =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(1),
+                frameNumber = CameraFrameNumber(1),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -267,7 +271,7 @@ internal class Result3AStateListenerImplTest {
 
         val frameMetadata2 =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(2),
+                frameNumber = CameraFrameNumber(2),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -280,7 +284,7 @@ internal class Result3AStateListenerImplTest {
 
         val frameMetadata3 =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(3),
+                frameNumber = CameraFrameNumber(3),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -307,7 +311,7 @@ internal class Result3AStateListenerImplTest {
         val shouldRemove =
             listenerForKeys.onTotalCaptureResult(
                 requestMetadata,
-                frameMetadata3.frameNumber,
+                CameraFrameNumber(frameMetadata3.frameNumber.value),
                 frameInfo3,
             )
 
@@ -338,7 +342,7 @@ internal class Result3AStateListenerImplTest {
                             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
                         CaptureResult.SENSOR_TIMESTAMP to 400000000L,
                     ),
-                frameNumber = FrameNumber(1),
+                frameNumber = CameraFrameNumber(1),
             )
         listenerForKeys.simulatePartialUpdate(requestMetadata.requestNumber, frameMetadata1)
         assertThat(listenerForKeys.result.isCompleted).isFalse()
@@ -351,7 +355,7 @@ internal class Result3AStateListenerImplTest {
                             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
                         CaptureResult.SENSOR_TIMESTAMP to 900000000L,
                     ),
-                frameNumber = FrameNumber(3),
+                frameNumber = CameraFrameNumber(3),
             )
         listenerForKeys.simulatePartialUpdate(requestMetadata.requestNumber, frameMetadata2)
         assertThat(listenerForKeys.result.isCompleted).isFalse()
@@ -364,7 +368,7 @@ internal class Result3AStateListenerImplTest {
                             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
                         CaptureResult.SENSOR_TIMESTAMP to 1500000000L,
                     ),
-                frameNumber = FrameNumber(10),
+                frameNumber = CameraFrameNumber(10),
             )
         listenerForKeys.simulatePartialUpdate(requestMetadata.requestNumber, frameMetadata3)
         assertThat(listenerForKeys.result.isCompleted).isFalse()
@@ -377,7 +381,7 @@ internal class Result3AStateListenerImplTest {
                             CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
                         CaptureResult.SENSOR_TIMESTAMP to 1700000000L,
                     ),
-                frameNumber = FrameNumber(12),
+                frameNumber = CameraFrameNumber(12),
             )
 
         // This partial update crosses the frame limit threshold
@@ -398,7 +402,7 @@ internal class Result3AStateListenerImplTest {
         val shouldRemove =
             listenerForKeys.onTotalCaptureResult(
                 requestMetadata,
-                frameMetadata4.frameNumber,
+                CameraFrameNumber(frameMetadata4.frameNumber.value),
                 frameInfo4,
             )
 
@@ -502,10 +506,10 @@ internal class Result3AStateListenerImplTest {
         val requestMetadata = FakeRequestMetadata(requestNumber = requestNumber)
         listener.onRequestSequenceCreated(requestNumber)
 
-        val frameNumber = FrameNumber(100L)
+        val frameNumber = CameraFrameNumber(100L)
         val frameMetadata =
             FakeFrameMetadata(
-                frameNumber = frameNumber,
+                frameNumber = CameraFrameNumber(frameNumber.value),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -543,10 +547,10 @@ internal class Result3AStateListenerImplTest {
         val requestMetadata = FakeRequestMetadata(requestNumber = requestNumber)
         listener.onRequestSequenceCreated(requestNumber)
 
-        val frameNumber = FrameNumber(100L)
+        val frameNumber = CameraFrameNumber(100L)
         val frameMetadata =
             FakeFrameMetadata(
-                frameNumber = frameNumber,
+                frameNumber = CameraFrameNumber(frameNumber.value),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -601,7 +605,7 @@ internal class Result3AStateListenerImplTest {
 
         val frameMetadata =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(1),
+                frameNumber = CameraFrameNumber(1),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -611,8 +615,16 @@ internal class Result3AStateListenerImplTest {
         val frameInfo = FakeFrameInfo(metadata = frameMetadata)
 
         // Send a partial and total result that do NOT meet the exit condition
-        listener.onPartialCaptureResult(requestMetadata, frameMetadata.frameNumber, frameMetadata)
-        listener.onTotalCaptureResult(requestMetadata, frameMetadata.frameNumber, frameInfo)
+        listener.onPartialCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frameMetadata.frameNumber.value),
+            frameMetadata,
+        )
+        listener.onTotalCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frameMetadata.frameNumber.value),
+            frameInfo,
+        )
 
         // Now cancel the repeating request
         listener.onStopRepeating()
@@ -642,7 +654,7 @@ internal class Result3AStateListenerImplTest {
         // Update 1: Set the baseline time and provide a total capture result
         val frame1 =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(1),
+                frameNumber = CameraFrameNumber(1),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -651,13 +663,21 @@ internal class Result3AStateListenerImplTest {
                     ),
             )
         val frameInfo1 = FakeFrameInfo(metadata = frame1)
-        listener.onPartialCaptureResult(requestMetadata, frame1.frameNumber, frame1)
-        listener.onTotalCaptureResult(requestMetadata, frame1.frameNumber, frameInfo1)
+        listener.onPartialCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frame1.frameNumber.value),
+            frame1,
+        )
+        listener.onTotalCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frame1.frameNumber.value),
+            frameInfo1,
+        )
 
         // Update 2: Exceed the time limit
         val frame2 =
             FakeFrameMetadata(
-                frameNumber = FrameNumber(2),
+                frameNumber = CameraFrameNumber(2),
                 resultMetadata =
                     mapOf(
                         CaptureResult.CONTROL_AF_STATE to
@@ -667,7 +687,11 @@ internal class Result3AStateListenerImplTest {
             )
 
         // This partial update will trigger the timeout
-        listener.onPartialCaptureResult(requestMetadata, frame2.frameNumber, frame2)
+        listener.onPartialCaptureResult(
+            requestMetadata,
+            CameraFrameNumber(frame2.frameNumber.value),
+            frame2,
+        )
 
         assertThat(listener.result.isCompleted).isTrue()
         val result3A = listener.result.getCompleted()
@@ -680,11 +704,286 @@ internal class Result3AStateListenerImplTest {
         // Send the actual total result for the frame that caused the timeout
         val frameInfo2 = FakeFrameInfo(metadata = frame2)
         val shouldRemove =
-            listener.onTotalCaptureResult(requestMetadata, frame2.frameNumber, frameInfo2)
+            listener.onTotalCaptureResult(
+                requestMetadata,
+                CameraFrameNumber(frame2.frameNumber.value),
+                frameInfo2,
+            )
 
         assertThat(shouldRemove).isTrue()
         // It should successfully complete using frameInfo2, not frameInfo1
         assertThat(result3A.frameInfo.isCompleted).isTrue()
         assertThat(result3A.frameInfo.getCompleted()).isEqualTo(frameInfo2)
+    }
+
+    @Test
+    fun testOlderRequestNumberFramesEnforceFrameLimitAfterMismatchWithoutEvaluatingExitCondition() {
+        val listener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to
+                            listOf(CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                    ),
+                frameLimit = 2,
+            )
+        val triggerRequest = FakeRequestMetadata(requestNumber = RequestNumber(2))
+        val repeatingRequest = FakeRequestMetadata(requestNumber = RequestNumber(1))
+        listener.onRequestSequenceCreated(triggerRequest.requestNumber)
+
+        // Pre-anchor frame from older repeating request is ignored.
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(99),
+                resultMetadata =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to
+                            CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                    ),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Trigger frame arrives with mismatched mode, anchoring frameNumberOfFirstUpdate = 100.
+        listener.simulatePartialUpdate(
+            triggerRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(100),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_ON),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Subsequent repeating frames (< initialRequestNumber) must NOT satisfy exitCondition even
+        // if metadata matches, and out-of-order older frame (< 100) must be ignored.
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(98),
+                resultMetadata =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to
+                            CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                    ),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(102),
+                resultMetadata =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to
+                            CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                    ),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Frame 103 exceeds frameLimit = 2 (103 - 100 > 2).
+        val timeoutFrame =
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(103),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_ON),
+            )
+        val shouldRemove =
+            listener.onTotalCaptureResult(
+                repeatingRequest,
+                CameraFrameNumber(103),
+                FakeFrameInfo(metadata = timeoutFrame),
+            )
+
+        assertThat(shouldRemove).isTrue()
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.getCompleted().status)
+            .isEqualTo(Result3A.Status.FRAME_LIMIT_REACHED)
+    }
+
+    @Test
+    fun testOnFailedAnchorsLimitsForEmptyExitConditionWithoutFalseOk() {
+        val listener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys = emptyMap(),
+                frameLimit = 2,
+                timeLimitNs = 1_000_000_000L,
+            )
+        val triggerRequest = FakeRequestMetadata(requestNumber = RequestNumber(2))
+        val repeatingRequest = FakeRequestMetadata(requestNumber = RequestNumber(1))
+        listener.onRequestSequenceCreated(triggerRequest.requestNumber)
+
+        // Failed frame from an older request must NOT anchor the listener.
+        listener.onFailed(repeatingRequest, CameraFrameNumber(50))
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(frameNumber = CameraFrameNumber(60)),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Target trigger frame fails, anchoring frameNumberOfFirstUpdate = 100.
+        listener.onFailed(triggerRequest, CameraFrameNumber(100))
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Subsequent repeating frames must NOT trigger empty exitCondition (no false OK).
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(101),
+                resultMetadata = mapOf(CaptureResult.SENSOR_TIMESTAMP to 100_000_000L),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Frame 103 exceeds frameLimit = 2 (103 - 100 > 2) and completes with FRAME_LIMIT_REACHED.
+        val timeoutFrame =
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(103),
+                resultMetadata = mapOf(CaptureResult.SENSOR_TIMESTAMP to 200_000_000L),
+            )
+        val shouldRemove =
+            listener.onTotalCaptureResult(
+                repeatingRequest,
+                CameraFrameNumber(103),
+                FakeFrameInfo(metadata = timeoutFrame),
+            )
+
+        assertThat(shouldRemove).isTrue()
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.getCompleted().status)
+            .isEqualTo(Result3A.Status.FRAME_LIMIT_REACHED)
+    }
+
+    @Test
+    fun testOnFailedThenOlderRequestNumberFramesEnforceTimeLimit() {
+        val listener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys = emptyMap(),
+                frameLimit = 60,
+                timeLimitNs = 500_000_000L,
+            )
+        val triggerRequest = FakeRequestMetadata(requestNumber = RequestNumber(2))
+        val repeatingRequest = FakeRequestMetadata(requestNumber = RequestNumber(1))
+        listener.onRequestSequenceCreated(triggerRequest.requestNumber)
+
+        listener.onFailed(triggerRequest, CameraFrameNumber(100))
+
+        // First repeating frame after failure sets timestampOfFirstUpdateNs.
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(101),
+                resultMetadata = mapOf(CaptureResult.SENSOR_TIMESTAMP to 1_000_000_000L),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Next frame crosses timeLimitNs (1_600_000_000 - 1_000_000_000 > 500_000_000).
+        val timeoutFrame =
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(102),
+                resultMetadata = mapOf(CaptureResult.SENSOR_TIMESTAMP to 1_600_000_000L),
+            )
+        val shouldRemove =
+            listener.onTotalCaptureResult(
+                repeatingRequest,
+                CameraFrameNumber(102),
+                FakeFrameInfo(metadata = timeoutFrame),
+            )
+
+        assertThat(shouldRemove).isTrue()
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.getCompleted().status)
+            .isEqualTo(Result3A.Status.TIME_LIMIT_REACHED)
+    }
+
+    @Test
+    fun testOnFailedForRepeatingRequestStillSucceedsOnNextValidFrame() {
+        val listener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to listOf(CaptureResult.CONTROL_AE_MODE_OFF)
+                    ),
+                frameLimit = 5,
+            )
+        val repeatingRequest = FakeRequestMetadata(requestNumber = RequestNumber(1))
+        listener.onRequestSequenceCreated(repeatingRequest.requestNumber)
+
+        // First frame fails, anchoring frameNumberOfFirstUpdate = 100.
+        listener.onFailed(repeatingRequest, CameraFrameNumber(100))
+        assertThat(listener.result.isCompleted).isFalse()
+
+        // Next valid frame from the repeating request matches exitCondition -> OK.
+        listener.simulatePartialUpdate(
+            repeatingRequest.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(101),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_OFF),
+            ),
+        )
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.getCompleted().status).isEqualTo(Result3A.Status.OK)
+    }
+
+    @Test
+    fun testFrameLimitZeroEvaluatesFirstFrameAndTimesOutOnNextFrame() {
+        val okListener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to listOf(CaptureResult.CONTROL_AE_MODE_OFF)
+                    ),
+                frameLimit = 0,
+            )
+        val requestMetadata = FakeRequestMetadata(requestNumber = RequestNumber(1))
+        okListener.onRequestSequenceCreated(requestMetadata.requestNumber)
+
+        okListener.simulatePartialUpdate(
+            requestMetadata.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(10),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_OFF),
+            ),
+        )
+        assertThat(okListener.result.isCompleted).isTrue()
+        assertThat(okListener.result.getCompleted().status).isEqualTo(Result3A.Status.OK)
+
+        val timeoutListener =
+            Result3AStateListenerImpl(
+                exitConditionForKeys =
+                    mapOf(
+                        CaptureResult.CONTROL_AE_MODE to listOf(CaptureResult.CONTROL_AE_MODE_OFF)
+                    ),
+                frameLimit = 0,
+            )
+        timeoutListener.onRequestSequenceCreated(requestMetadata.requestNumber)
+
+        timeoutListener.simulatePartialUpdate(
+            requestMetadata.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(10),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_ON),
+            ),
+        )
+        assertThat(timeoutListener.result.isCompleted).isFalse()
+
+        timeoutListener.simulatePartialUpdate(
+            requestMetadata.requestNumber,
+            FakeFrameMetadata(
+                frameNumber = CameraFrameNumber(11),
+                resultMetadata =
+                    mapOf(CaptureResult.CONTROL_AE_MODE to CaptureResult.CONTROL_AE_MODE_ON),
+            ),
+        )
+        assertThat(timeoutListener.result.isCompleted).isTrue()
+        assertThat(timeoutListener.result.getCompleted().status)
+            .isEqualTo(Result3A.Status.FRAME_LIMIT_REACHED)
     }
 }

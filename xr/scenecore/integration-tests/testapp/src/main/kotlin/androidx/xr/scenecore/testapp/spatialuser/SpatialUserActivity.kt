@@ -21,13 +21,15 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
-import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.xr.arcore.ArDevice
 import androidx.xr.arcore.RenderViewpoint
 import androidx.xr.runtime.Config
@@ -45,7 +47,7 @@ import androidx.xr.scenecore.testapp.R
 import androidx.xr.scenecore.testapp.common.managers.SessionManager
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlin.math.tan
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.launch
 
 @SuppressLint("SetTextI18n", "RestrictedApi")
@@ -72,45 +74,58 @@ class SpatialUserActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        session = SessionManager(this).createSession()
-        if (session == null) this.finish()
-
-        enableEdgeToEdge()
+        // The content view must be installed before the Session is created. Creating a Session
+        // registers this Activity's window as an XR "window leash", and the platform reads
+        // Window.peekDecorView() without a null check when a compositor transform update
+        // arrives, which crashes the process if no content view has been set yet.
+        // See b/562983987.
+        WindowCompat.enableEdgeToEdge(window)
         setContentView(R.layout.common_test_panel)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
-            insets
-        }
 
-        session!!.configure(
-            Config(
-                planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                deviceTracking = DeviceTrackingMode.SPATIAL,
+        lifecycleScope.launch {
+            session = SessionManager(this@SpatialUserActivity).createSession()
+            if (session == null) {
+                this@SpatialUserActivity.finish()
+                return@launch
+            }
+
+            ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
+                val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+                insets
+            }
+
+            session!!.configure(
+                Config.Builder()
+                    .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                    .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                    .build()
             )
-        )
-        session?.scene?.keyEntity = null
-        device = ArDevice.getInstance(session!!)
-        cameraLeft = runCatching { RenderViewpoint.left(session!!) }.getOrNull()
-        cameraRight = runCatching { RenderViewpoint.right(session!!) }.getOrNull()
+            session?.scene?.keyEntity = null
+            device = ArDevice.getInstance(session!!)
+            cameraLeft = runCatching { RenderViewpoint.left(session!!) }.getOrNull()
+            cameraRight = runCatching { RenderViewpoint.right(session!!) }.getOrNull()
 
-        // toolbar
-        findViewById<Toolbar>(R.id.top_app_bar_activity_panel).also {
-            setSupportActionBar(it)
-            it.setTitle(R.string.cuj_spatial_user_test)
-            it.setNavigationOnClickListener { this.finish() }
+            // toolbar
+            findViewById<Toolbar>(R.id.top_app_bar_activity_panel).also {
+                setSupportActionBar(it)
+                it.setTitle(R.string.cuj_spatial_user_test)
+                it.setNavigationOnClickListener { this@SpatialUserActivity.finish() }
+            }
+
+            // Recreate button
+            findViewById<FloatingActionButton>(R.id.bottomCenterFab).also {
+                it.tooltipText = getString(R.string.fab_recreate_activity_tooltip)
+                it.setOnClickListener { ActivityCompat.recreate(this@SpatialUserActivity) }
+            }
+
+            // Hide the default button in the layout
+            findViewById<Button>(R.id.spawn_activity_panel_button).also {
+                it.visibility = View.GONE
+            }
+
+            createPanel()
         }
-
-        // Recreate button
-        findViewById<FloatingActionButton>(R.id.bottomCenterFab).also {
-            it.tooltipText = getString(R.string.fab_recreate_activity_tooltip)
-            it.setOnClickListener { ActivityCompat.recreate(this@SpatialUserActivity) }
-        }
-
-        // Hide the default button in the layout
-        findViewById<Button>(R.id.spawn_activity_panel_button).also { it.visibility = View.GONE }
-
-        createPanel()
     }
 
     private fun createPanel() {
@@ -152,14 +167,18 @@ class SpatialUserActivity : AppCompatActivity() {
         panelRightView: TextView,
     ) {
         lifecycleScope.launch {
-            while (true) {
-                delay(16L)
-                val leftVisible =
-                    cameraLeft?.let { isEntityInView(session.scene.mainPanelEntity, it) } ?: false
-                val rightVisible =
-                    cameraRight?.let { isEntityInView(session.scene.mainPanelEntity, it) } ?: false
-                panelLeftView.text = "$leftVisible"
-                panelRightView.text = "$rightVisible"
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    awaitFrame()
+                    val leftVisible =
+                        cameraLeft?.let { isEntityInView(session.scene.mainPanelEntity, it) }
+                            ?: false
+                    val rightVisible =
+                        cameraRight?.let { isEntityInView(session.scene.mainPanelEntity, it) }
+                            ?: false
+                    panelLeftView.text = "$leftVisible"
+                    panelRightView.text = "$rightVisible"
+                }
             }
         }
     }

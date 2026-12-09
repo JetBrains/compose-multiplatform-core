@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalInkCustomBrushApi::class)
-
 package androidx.ink.authoring.compose
 
 import android.os.Bundle
@@ -26,6 +24,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
@@ -40,9 +41,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.ink.brush.Brush
-import androidx.ink.brush.ExperimentalInkCustomBrushApi
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.brush.TextureBitmapStore
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import androidx.ink.strokes.StrokePaintAnimationClock
 import java.util.concurrent.TimeUnit
 
 /** An Activity to support [InProgressStrokesTest] by rendering a simple stroke. */
@@ -56,6 +59,17 @@ class InProgressStrokesTestActivity : ComponentActivity() {
 
     internal lateinit var rootView: View
         private set
+
+    internal var nextBrushState: () -> Brush? by mutableStateOf({ null })
+    internal var nextPointerEventToWorldTransformState: () -> Matrix by mutableStateOf({ Matrix() })
+    internal var nextStrokeToWorldTransformState: () -> Matrix by mutableStateOf({ Matrix() })
+    internal var textureBitmapStoreState: TextureBitmapStore by
+        mutableStateOf(TextureBitmapStore { null })
+    @OptIn(ExperimentalInkAnimationApi::class)
+    internal var strokePaintAnimationClockState: StrokePaintAnimationClock by
+        mutableStateOf(StrokePaintAnimationClock.STOPPED_CLOCK)
+    internal var onStrokesFinishedState: (List<Stroke>) -> Unit by
+        mutableStateOf({ finishedStrokes -> _finishedStrokeCohorts.add(finishedStrokes) })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,19 +91,51 @@ class InProgressStrokesTestActivity : ComponentActivity() {
         nextStrokeToWorldTransform: () -> Matrix = { Matrix() },
         maskPath: Path? = null,
         textureBitmapStore: TextureBitmapStore = TextureBitmapStore { null },
+        createCanvasStrokeRenderer: ((TextureBitmapStore) -> CanvasStrokeRenderer)? = null,
     ) {
+        @OptIn(ExperimentalInkAnimationApi::class)
+        init(
+            consumeMoveTouchEventOfPointerNumber = consumeMoveTouchEventOfPointerNumber,
+            nextBrush = nextBrush,
+            nextPointerEventToWorldTransform = nextPointerEventToWorldTransform,
+            nextStrokeToWorldTransform = nextStrokeToWorldTransform,
+            maskPath = maskPath,
+            textureBitmapStore = textureBitmapStore,
+            strokePaintAnimationClock = StrokePaintAnimationClock.STOPPED_CLOCK,
+            createCanvasStrokeRenderer = createCanvasStrokeRenderer,
+        )
+    }
+
+    @ExperimentalInkAnimationApi
+    fun init(
+        consumeMoveTouchEventOfPointerNumber: Int? = null,
+        nextBrush: () -> Brush? = { null },
+        nextPointerEventToWorldTransform: () -> Matrix = { Matrix() },
+        nextStrokeToWorldTransform: () -> Matrix = { Matrix() },
+        maskPath: Path? = null,
+        textureBitmapStore: TextureBitmapStore = TextureBitmapStore { null },
+        strokePaintAnimationClock: StrokePaintAnimationClock,
+        createCanvasStrokeRenderer: ((TextureBitmapStore) -> CanvasStrokeRenderer)? = null,
+    ) {
+        nextBrushState = nextBrush
+        nextPointerEventToWorldTransformState = nextPointerEventToWorldTransform
+        nextStrokeToWorldTransformState = nextStrokeToWorldTransform
+        textureBitmapStoreState = textureBitmapStore
+        strokePaintAnimationClockState = strokePaintAnimationClock
+        onStrokesFinishedState = { finishedStrokes -> _finishedStrokeCohorts.add(finishedStrokes) }
         setContent {
             Root(
                 consumeMoveTouchEventOfPointerNumber = consumeMoveTouchEventOfPointerNumber,
-                nextBrush = nextBrush,
-                nextPointerEventToWorldTransform = nextPointerEventToWorldTransform,
+                nextBrush = nextBrushState,
+                nextPointerEventToWorldTransform = nextPointerEventToWorldTransformState,
                 maskPath = maskPath,
-                textureBitmapStore = textureBitmapStore,
+                textureBitmapStore = textureBitmapStoreState,
+                strokePaintAnimationClock = strokePaintAnimationClockState,
+                createCanvasStrokeRenderer = createCanvasStrokeRenderer,
                 onSyncAvailable = { sync = it },
-                nextStrokeToWorldTransform = nextStrokeToWorldTransform,
-            ) { finishedStrokes ->
-                _finishedStrokeCohorts.add(finishedStrokes)
-            }
+                nextStrokeToWorldTransform = nextStrokeToWorldTransformState,
+                onStrokesFinished = onStrokesFinishedState,
+            )
         }
     }
 }
@@ -102,6 +148,7 @@ class InProgressStrokesTestActivity : ComponentActivity() {
  *   events - should have its move events consumed. If null, no events will be intercepted and
  *   consumed.
  */
+@OptIn(ExperimentalInkAnimationApi::class)
 @Composable
 private fun Root(
     consumeMoveTouchEventOfPointerNumber: Int?,
@@ -110,6 +157,8 @@ private fun Root(
     nextStrokeToWorldTransform: () -> Matrix,
     maskPath: Path?,
     textureBitmapStore: TextureBitmapStore,
+    strokePaintAnimationClock: StrokePaintAnimationClock,
+    createCanvasStrokeRenderer: ((TextureBitmapStore) -> CanvasStrokeRenderer)?,
     onSyncAvailable: ((Long, TimeUnit) -> Unit) -> Unit,
     onStrokesFinished: (List<Stroke>) -> Unit,
 ) {
@@ -150,6 +199,8 @@ private fun Root(
             maskPath = maskPath,
             textureBitmapStore = textureBitmapStore,
             onSyncAvailable = onSyncAvailable,
+            strokePaintAnimationClock = strokePaintAnimationClock,
+            createCanvasStrokeRenderer = createCanvasStrokeRenderer,
             onStrokesFinished = onStrokesFinished,
         )
     }

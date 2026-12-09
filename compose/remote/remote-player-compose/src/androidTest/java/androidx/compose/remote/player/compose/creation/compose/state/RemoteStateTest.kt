@@ -17,20 +17,23 @@
 package androidx.compose.remote.player.compose.creation.compose.state
 
 import androidx.compose.remote.creation.compose.ExperimentalRemoteCreationComposeApi
-import androidx.compose.remote.creation.compose.RemoteComposeCreationComposeFlags
+import androidx.compose.remote.creation.compose.RemoteCreationComposeFlags
 import androidx.compose.remote.creation.compose.capture.LocalRemoteComposeCreationState
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
 import androidx.compose.remote.creation.compose.layout.RemoteText
+import androidx.compose.remote.creation.compose.layout.remoteComponent
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.RemoteFloat.Companion.createNamedRemoteFloat
 import androidx.compose.remote.creation.compose.state.RemoteString
+import androidx.compose.remote.creation.compose.state.RemoteString.Companion.createNamedRemoteString
 import androidx.compose.remote.creation.compose.state.rdp
-import androidx.compose.remote.creation.compose.state.rememberNamedRemoteFloat
-import androidx.compose.remote.creation.compose.state.rememberNamedRemoteString
-import androidx.compose.remote.creation.compose.state.rememberRemoteFloatExpression
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.player.compose.SCREENSHOT_GOLDEN_DIRECTORY
-import androidx.compose.remote.player.compose.test.utils.screenshot.rule.RemoteComposeScreenshotTestRule
+import androidx.compose.remote.creation.compose.state.toRemoteString
+import androidx.compose.remote.testing.RemoteContentTestRule
+import androidx.compose.runtime.remember
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
@@ -47,18 +50,16 @@ import org.junit.runners.JUnit4
 @RunWith(JUnit4::class)
 @OptIn(ExperimentalRemoteCreationComposeApi::class)
 class RemoteStateTest {
-    @get:Rule
-    val composeTestRule =
-        RemoteComposeScreenshotTestRule(moduleDirectory = SCREENSHOT_GOLDEN_DIRECTORY)
+    @get:Rule val composeTestRule = RemoteContentTestRule()
 
     @Before
     fun setup() {
-        RemoteComposeCreationComposeFlags.isEnforceCleanRecompositionEnabled = false
+        RemoteCreationComposeFlags.isEnforceCleanRecompositionEnabled = false
     }
 
     @After
     fun cleanup() {
-        RemoteComposeCreationComposeFlags.isEnforceCleanRecompositionEnabled = true
+        RemoteCreationComposeFlags.isEnforceCleanRecompositionEnabled = true
     }
 
     @Test
@@ -67,17 +68,22 @@ class RemoteStateTest {
         var configurableWidthId = 0
         var configurableWidth2Id = 0
 
-        composeTestRule.runTest {
+        composeTestRule.setContent(
+            remoteCreationDisplayInfo =
+                createRemoteCreationDisplayInfo(ApplicationProvider.getApplicationContext())
+        ) {
             RemoteColumn(modifier = RemoteModifier.size(100.rdp)) {
                 val creationState = LocalRemoteComposeCreationState.current
 
-                val width = rememberRemoteFloatExpression { componentWidth() }
+                val width = remoteComponent().width
 
-                val configurableWidth =
-                    rememberNamedRemoteFloat(name = "configurableWidth") { width }
+                val configurableWidth = remember {
+                    createNamedRemoteFloat(name = "configurableWidth", defaultValue = width)
+                }
 
-                val configurableWidth2 =
-                    rememberNamedRemoteFloat(name = "configurableWidth2") { width }
+                val configurableWidth2 = remember {
+                    createNamedRemoteFloat(name = "configurableWidth2", defaultValue = width)
+                }
 
                 RemoteText(RemoteString("Width: ") + width.toRemoteString(DecimalFormat("###0")))
                 RemoteText(
@@ -107,13 +113,16 @@ class RemoteStateTest {
         var namedId1 = 0
         var namedId2 = 0
 
-        composeTestRule.runTest {
+        composeTestRule.setContent(
+            remoteCreationDisplayInfo =
+                createRemoteCreationDisplayInfo(ApplicationProvider.getApplicationContext())
+        ) {
             RemoteColumn(modifier = RemoteModifier.size(100.rdp)) {
                 val valString = "Hello".rs
 
-                val namedString1 = rememberNamedRemoteString(name = "named1", "Hello")
+                val namedString1 = remember { createNamedRemoteString(name = "named1", "Hello") }
 
-                val namedString2 = rememberNamedRemoteString(name = "named2", "Hello")
+                val namedString2 = remember { createNamedRemoteString(name = "named2", "Hello") }
 
                 RemoteText(RemoteString("val: ") + valString)
                 RemoteText(RemoteString("named1: ") + namedString1)
@@ -121,9 +130,9 @@ class RemoteStateTest {
 
                 val state = LocalRemoteComposeCreationState.current
 
-                valId = valString.getIdForCreationState(state)
-                namedId1 = namedString1.getIdForCreationState(state)
-                namedId2 = namedString2.getIdForCreationState(state)
+                valId = state.getId(valString)
+                namedId1 = state.getId(namedString1)
+                namedId2 = state.getId(namedString2)
             }
         }
 

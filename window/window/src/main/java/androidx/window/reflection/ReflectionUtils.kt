@@ -28,7 +28,7 @@ internal object ReflectionUtils {
 
     internal fun checkIsPresent(classLoader: () -> Class<*>): Boolean {
         return try {
-            classLoader()
+            val _ = classLoader()
             true
         } catch (noClass: ClassNotFoundException) {
             false
@@ -51,13 +51,13 @@ internal object ReflectionUtils {
             }
             result
         } catch (noClass: ClassNotFoundException) {
-            Log.e("ReflectionGuard", "ClassNotFound: ${errorMessage.orEmpty()}")
+            Log.e("ReflectionGuard", "ClassNotFound: $errorMessage")
             false
         } catch (noMethod: NoSuchMethodException) {
-            Log.e("ReflectionGuard", "NoSuchMethod: ${errorMessage.orEmpty()}")
+            Log.e("ReflectionGuard", "NoSuchMethod: $errorMessage")
             false
         } catch (noField: NoSuchFieldException) {
-            Log.e("ReflectionGuard", "NoSuchField: ${errorMessage.orEmpty()}")
+            Log.e("ReflectionGuard", "NoSuchField: $errorMessage")
             false
         }
     }

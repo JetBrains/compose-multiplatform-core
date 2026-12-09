@@ -20,13 +20,13 @@ import androidx.camera.camera2.pipe.CameraTimestamp
 import androidx.camera.camera2.pipe.Frame
 import androidx.camera.camera2.pipe.FrameId
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.OutputStatus
 import androidx.camera.camera2.pipe.RequestMetadata
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.core.Log
 import androidx.camera.camera2.pipe.media.OutputImage
+import androidx.camera.common.CameraFrameNumber
 import kotlinx.atomicfu.atomic
 
 /**
@@ -40,12 +40,47 @@ internal constructor(
     private val frameState: FrameState,
     override val imageStreams: Set<StreamId> = frameState.imageOutputs.map { it.streamId }.toSet(),
 ) : Frame {
-
     private val outputStreams = frameState.imageOutputs.map { it.outputId }.toSet()
-
     private val closed = atomic(false)
 
+    private val _isExternal = atomic(false)
+    /**
+     * Indicates whether this [FrameImpl] has been marked for external use.
+     *
+     * A [FrameImpl] can be marked for external use only once. Setting this to `false` has no
+     * effect.
+     */
+    internal var isExternal: Boolean
+        get() = _isExternal.value
+        set(value) {
+            if (!value) {
+                Log.warn {
+                    "Attempted to set isExternal to false on $this, which is not supported."
+                }
+                return
+            }
+            // A Frame can be marked for external use only once.
+            if (_isExternal.compareAndSet(expect = false, update = true)) {
+                for (streamResult in frameState.imageOutputs) {
+                    if (imageStreams.contains(streamResult.streamId)) {
+                        streamResult.incrementExternalUseCount()
+                    }
+                }
+            }
+        }
+
     override fun tryAcquire(streamFilter: Set<StreamId>?): FrameImpl? {
+        return tryAcquireForUsageType(streamFilter, forExternalUse = true)
+    }
+
+    internal fun tryAcquireForInternalUse(streamFilter: Set<StreamId>?): FrameImpl? {
+        return tryAcquireForUsageType(streamFilter = streamFilter, forExternalUse = false)
+    }
+
+    private fun tryAcquireForUsageType(
+        streamFilter: Set<StreamId>?,
+        forExternalUse: Boolean,
+    ): FrameImpl? {
         if (closed.value) return null
         if (!frameState.frameInfoOutput.increment()) return null
 
@@ -82,7 +117,11 @@ internal constructor(
         }
 
         // Return the new Frame instance
-        return FrameImpl(frameState, availableImageStreams)
+        val frame = FrameImpl(frameState, availableImageStreams)
+        if (forExternalUse) {
+            frame.isExternal = true
+        }
+        return frame
     }
 
     override fun close() {
@@ -98,8 +137,12 @@ internal constructor(
             // imageStreams that are held by this Frame.
             for (i in frameState.imageOutputs.indices) {
                 val streamResult = frameState.imageOutputs[i]
-                if (imageStreams.contains(streamResult.streamId)) {
-                    streamResult.decrement()
+                if (!imageStreams.contains(streamResult.streamId)) {
+                    continue
+                }
+                streamResult.decrement()
+                if (_isExternal.value) {
+                    streamResult.decrementExternalUseCount()
                 }
             }
             return true
@@ -113,7 +156,7 @@ internal constructor(
     override val frameId: FrameId
         get() = frameState.frameId
 
-    override val frameNumber: FrameNumber
+    override val frameNumber: CameraFrameNumber
         get() = frameState.frameNumber
 
     override val frameTimestamp: CameraTimestamp
@@ -157,7 +200,7 @@ internal constructor(
         }
         val outputs = frameState.imageOutputs.filter { it.streamId == streamId }
         for (output in outputs) {
-            output.await()?.let {
+            output.awaitForExternalUse()?.let {
                 return it
             }
         }
@@ -173,7 +216,7 @@ internal constructor(
         }
         val outputs = frameState.imageOutputs.filter { it.streamId == streamId }
         for (output in outputs) {
-            output.outputOrNull()?.let {
+            output.acquireOrNullForExternalUse()?.let {
                 return it
             }
         }
@@ -184,20 +227,22 @@ internal constructor(
         if (closed.value) return null
         if (!outputStreams.contains(outputId)) return null
         val output = frameState.imageOutputs.firstOrNull { it.outputId == outputId }
-        return output?.await()
+        return output?.awaitForExternalUse()
     }
 
     override fun getImage(outputId: OutputId): OutputImage? {
         if (closed.value) return null
         if (!outputStreams.contains(outputId)) return null
         val output = frameState.imageOutputs.firstOrNull { it.outputId == outputId }
-        return output?.outputOrNull()
+        return output?.acquireOrNullForExternalUse()
     }
 
     override suspend fun awaitImages(streamId: StreamId): List<OutputImage> {
         if (closed.value) return emptyList()
         if (!imageStreams.contains(streamId)) return emptyList()
-        return frameState.imageOutputs.filter { it.streamId == streamId }.mapNotNull { it.await() }
+        return frameState.imageOutputs
+            .filter { it.streamId == streamId }
+            .mapNotNull { it.awaitForExternalUse() }
     }
 
     override fun getImages(streamId: StreamId): List<OutputImage> {
@@ -205,7 +250,16 @@ internal constructor(
         if (!imageStreams.contains(streamId)) return emptyList()
         return frameState.imageOutputs
             .filter { it.streamId == streamId }
-            .mapNotNull { it.outputOrNull() }
+            .mapNotNull { it.acquireOrNullForExternalUse() }
+    }
+
+    /**
+     * Returns true if this frame holds an image on [streamId] that is not held for external use.
+     * Closing such a frame (when no other buffer holds it) closes the image and frees its slot.
+     */
+    internal fun hasEvictableImage(streamId: StreamId): Boolean {
+        if (closed.value || !imageStreams.contains(streamId)) return false
+        return frameState.imageOutputs.any { it.streamId == streamId && it.isImageEvictable }
     }
 
     override fun imageStatus(streamId: StreamId): OutputStatus {
@@ -234,7 +288,7 @@ internal constructor(
             return OutputStatus.AVAILABLE
         }
 
-        // If no output is available, but all the statues are the same, use the status.
+        // If no output is available, but all the statuses are the same, use the status.
         if (statuses.all { it == statuses.first() }) {
             return statuses.first()
         }
@@ -250,8 +304,17 @@ internal constructor(
     }
 
     override fun addListener(listener: Frame.Listener) {
-        check(!closed.value) { "Cannot add Frame.Listener, $this is closed!" }
+        check(tryAddListener(listener)) { "Cannot add Frame.Listener, $this is closed!" }
+    }
+
+    /**
+     * Attempts to attach [listener] if this [FrameImpl] is not closed. Returns `false` without
+     * attaching [listener] if this [FrameImpl] is already closed.
+     */
+    internal fun tryAddListener(listener: Frame.Listener): Boolean {
+        if (closed.value) return false
         frameState.addListener(listener)
+        return true
     }
 
     override fun toString(): String = frameState.toString()

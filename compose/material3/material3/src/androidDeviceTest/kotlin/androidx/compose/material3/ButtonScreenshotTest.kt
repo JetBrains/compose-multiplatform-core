@@ -42,7 +42,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,7 +51,7 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class ButtonScreenshotTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_MATERIAL3)
 
@@ -77,7 +76,7 @@ class ButtonScreenshotTest {
             @OptIn(ExperimentalMaterial3Api::class)
             CompositionLocalProvider(
                 LocalRippleThemeConfiguration provides
-                    RippleDefaults.InsetFocusRingRippleThemeConfiguration
+                    RippleDefaults.InsetFocusRingThemeConfiguration
             ) {
                 localInputModeManager = LocalInputModeManager.current
 
@@ -218,7 +217,7 @@ class ButtonScreenshotTest {
             @OptIn(ExperimentalMaterial3Api::class)
             CompositionLocalProvider(
                 LocalRippleThemeConfiguration provides
-                    RippleDefaults.InsetFocusRingRippleThemeConfiguration
+                    RippleDefaults.InsetFocusRingThemeConfiguration
             ) {
                 localInputModeManager = LocalInputModeManager.current
 
@@ -385,7 +384,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "button_withIcon_disabled_darkTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun button_withAnimatedShape_default_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -404,7 +402,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "button_withAnimatedShape_default_lightTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun button_withAnimatedShape_default_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -423,7 +420,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "button_withAnimatedShape_default_darkTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun elevatedButton_withAnimatedShape_default_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -445,7 +441,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun elevatedButton_withAnimatedShape_default_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -467,7 +462,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun filledTonalButton_withAnimatedShape_default_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -489,11 +483,10 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun filledTonalButton_withAnimatedShape_default_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
-            Button(
+            FilledTonalButton(
                 onClick = {},
                 shapes = ButtonDefaults.shapes(),
                 modifier = Modifier.testTag(buttonTestTag),
@@ -511,7 +504,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun outlinedButton_withAnimatedShape_default_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -533,7 +525,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun outlinedButton_withAnimatedShape_default_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -555,7 +546,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun textButton_withAnimatedShape_default_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -574,7 +564,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "textButton_withAnimatedShape_default_lightTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun textButton_withAnimatedShape_default_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -593,7 +582,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "textButton_withAnimatedShape_default_darkTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun button_withAnimatedShape_pressed_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -623,7 +611,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "button_withAnimatedShape_pressed_lightTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun button_withAnimatedShape_pressed_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -653,7 +640,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "button_withAnimatedShape_pressed_darkTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun elevatedButton_withAnimatedShape_pressed_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -686,7 +672,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun elevatedButton_withAnimatedShape_pressed_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -719,7 +704,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun filledTonalButton_withAnimatedShape_pressed_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -752,7 +736,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun filledTonalButton_withAnimatedShape_pressed_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -785,7 +768,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun outlinedButton_withAnimatedShape_pressed_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -818,7 +800,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun outlinedButton_withAnimatedShape_pressed_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {
@@ -851,7 +832,6 @@ class ButtonScreenshotTest {
             )
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun textButton_withAnimatedShape_pressed_lightTheme() {
         rule.setMaterialContent(lightColorScheme()) {
@@ -881,7 +861,6 @@ class ButtonScreenshotTest {
             .assertAgainstGolden(screenshotRule, "textButton_withAnimatedShape_pressed_lightTheme")
     }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test
     fun textButton_withAnimatedShape_pressed_darkTheme() {
         rule.setMaterialContent(darkColorScheme()) {

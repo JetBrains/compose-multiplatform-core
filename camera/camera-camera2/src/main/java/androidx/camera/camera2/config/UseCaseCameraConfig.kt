@@ -16,12 +16,15 @@
 
 package androidx.camera.camera2.config
 
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.SessionConfiguration.SESSION_HIGH_SPEED
 import android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR
 import androidx.camera.camera2.adapter.CameraStateAdapter
 import androidx.camera.camera2.adapter.GraphStateToCameraStateAdapter
 import androidx.camera.camera2.adapter.SessionConfigAdapter
 import androidx.camera.camera2.compat.workaround.CapturePipelineTorchCorrection
+import androidx.camera.camera2.impl.Camera2ImplConfig
 import androidx.camera.camera2.impl.Camera2Logger
 import androidx.camera.camera2.impl.CameraGraphConfigProvider
 import androidx.camera.camera2.impl.CapturePipeline
@@ -33,6 +36,7 @@ import androidx.camera.camera2.impl.UseCaseCameraRequestControlImpl
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraph.OperatingMode
 import androidx.camera.camera2.pipe.CameraStream
+import androidx.camera.camera2.pipe.OutputStream
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.core.UseCase
 import androidx.camera.core.impl.DeferrableSurface
@@ -42,6 +46,7 @@ import dagger.Provides
 import dagger.Subcomponent
 import javax.inject.Provider
 import javax.inject.Scope
+import kotlinx.coroutines.CancellationException
 
 @Scope public annotation class UseCaseCameraScope
 
@@ -158,14 +163,18 @@ public data class UseCaseCameraConfig(
             // preserving the identity of the StreamIds within the GraphConfig.
             val lazyGraphConfigBundle = lazy {
                 val sessionConfig = sessionConfigAdapter.getValidSessionConfigOrNull()
+                val effectiveSessionType =
+                    sessionConfig?.let {
+                        Camera2ImplConfig(it.implementationOptions).getSessionType(it.sessionType)
+                    } ?: sessionConfig?.sessionType
 
                 val operatingMode =
                     when {
                         extensionMode != null -> OperatingMode.EXTENSION
                         sessionConfig == null -> OperatingMode.NORMAL
-                        sessionConfig.sessionType == SESSION_HIGH_SPEED -> OperatingMode.HIGH_SPEED
-                        sessionConfig.sessionType == SESSION_REGULAR -> OperatingMode.NORMAL
-                        else -> OperatingMode.custom(sessionConfig.sessionType)
+                        effectiveSessionType == SESSION_HIGH_SPEED -> OperatingMode.HIGH_SPEED
+                        effectiveSessionType == SESSION_REGULAR -> OperatingMode.NORMAL
+                        else -> OperatingMode.custom(effectiveSessionType!!)
                     }
 
                 cameraGraphConfigProvider.create(
@@ -174,8 +183,7 @@ public data class UseCaseCameraConfig(
                     setOutputType = false,
                     graphStateToCameraStateAdapter = graphStateToCameraStateAdapter,
                     camera2ExtensionMode = extensionMode,
-                    surfaceToStreamUseCaseMap = sessionConfigAdapter.surfaceToStreamUseCaseMap,
-                    surfaceToStreamUseHintMap = sessionConfigAdapter.surfaceToStreamUseHintMap,
+                    surfaceConfigOptionsMap = sessionConfigAdapter.surfaceConfigOptionsMap,
                 )
             }
 
@@ -191,28 +199,134 @@ public data class UseCaseCameraConfig(
 }
 
 public class UseCaseCameraContext(
-    private val cameraGraphProvider: Provider<CameraGraph>,
+    cameraGraphProvider: Provider<CameraGraph>,
     private val cameraStateAdapter: CameraStateAdapter,
     private val graphStateToCameraStateAdapter: GraphStateToCameraStateAdapter,
-    private val streamConfigMapProvider: Provider<Map<CameraStream.Config, DeferrableSurface>>,
+    streamConfigMapProvider: Provider<Map<CameraStream.Config, DeferrableSurface>>,
     defaultSurfaceToStreamMap: Map<DeferrableSurface, StreamId>? = null,
 ) {
-    private val _graph = lazy { cameraGraphProvider.get() }
+    // Nulled out once _graph initializes or in closeGraph() so a closed context does not retain
+    // UseCaseCameraConfig (or its DeferrableSurfaces and UseCases) via the provider lambda.
+    @Volatile private var _cameraGraphProvider: Provider<CameraGraph>? = cameraGraphProvider
+
+    private val _graph = lazy {
+        checkNotNull(_cameraGraphProvider) { "UseCaseCameraContext is closed" }
+            .also { _cameraGraphProvider = null }
+            .get()
+    }
+
+    @Volatile
+    public var isGraphClosed: Boolean = false
+        private set
 
     public val graph: CameraGraph by _graph
 
-    public val surfaceToStreamMap: Map<DeferrableSurface, StreamId> by lazy {
+    // Nulled out in closeGraph() so a closed context releases both the cached maps and
+    // streamConfigMapProvider (which captures UseCaseCameraConfig and its DeferrableSurfaces).
+    @Volatile
+    private var lazyStreamConfigMap: Lazy<Map<CameraStream.Config, DeferrableSurface>>? = lazy {
+        if (isGraphClosed) {
+            emptyMap()
+        } else {
+            streamConfigMapProvider.get()
+        }
+    }
+
+    @Volatile
+    private var lazyMaximumResolutionSurfaces: Lazy<Set<DeferrableSurface>>? = lazy {
+        if (isGraphClosed) {
+            emptySet()
+        } else {
+            val surfaces = mutableSetOf<DeferrableSurface>()
+            (lazyStreamConfigMap?.value ?: emptyMap()).forEach { (streamConfig, deferrableSurface)
+                ->
+                if (
+                    streamConfig.outputs.any { output ->
+                        output.sensorPixelModes.size == 1 &&
+                            output.sensorPixelModes.contains(
+                                OutputStream.SensorPixelMode.MAXIMUM_RESOLUTION
+                            )
+                    }
+                ) {
+                    surfaces.add(deferrableSurface)
+                }
+            }
+            surfaces.toSet()
+        }
+    }
+
+    @Volatile
+    private var lazySurfaceToStreamMap: Lazy<Map<DeferrableSurface, StreamId>>? = lazy {
         defaultSurfaceToStreamMap
-            ?: run {
+            ?: if (isGraphClosed) {
+                emptyMap()
+            } else {
                 val map = mutableMapOf<DeferrableSurface, StreamId>()
-                streamConfigMapProvider.get().forEach { (streamConfig, deferrableSurface) ->
+                (lazyStreamConfigMap?.value ?: emptyMap()).forEach {
+                    (streamConfig, deferrableSurface) ->
                     graph.streams[streamConfig]?.let { map[deferrableSurface] = it.id }
                 }
                 map.toMap()
             }
     }
 
+    public val maximumResolutionSurfaces: Set<DeferrableSurface>
+        get() = lazyMaximumResolutionSurfaces?.value ?: emptySet()
+
+    public val surfaceToStreamMap: Map<DeferrableSurface, StreamId>
+        get() = lazySurfaceToStreamMap?.value ?: emptyMap()
+
+    private data class Regions3A(
+        val ae: List<MeteringRectangle>? = null,
+        val af: List<MeteringRectangle>? = null,
+        val awb: List<MeteringRectangle>? = null,
+    )
+
+    // Mirrors the latest 3A metering regions submitted through UseCaseCameraRequestControlImpl so
+    // CaptureConfigAdapter can rescale them to maximum-resolution active-array coordinates without
+    // introducing a Dagger cycle between RequestControl and CapturePipeline.
+    @Volatile private var active3aRegions = Regions3A()
+
+    public fun updateActive3aRegions(
+        aeRegions: List<MeteringRectangle>? = null,
+        afRegions: List<MeteringRectangle>? = null,
+        awbRegions: List<MeteringRectangle>? = null,
+    ) {
+        if (isGraphClosed) {
+            return
+        }
+        val current = active3aRegions
+        active3aRegions =
+            Regions3A(
+                ae = aeRegions?.ifEmpty { null } ?: current.ae,
+                af = afRegions?.ifEmpty { null } ?: current.af,
+                awb = awbRegions?.ifEmpty { null } ?: current.awb,
+            )
+    }
+
+    public fun getActive3aRegions(
+        key: CaptureRequest.Key<Array<MeteringRectangle>>
+    ): List<MeteringRectangle>? {
+        val current = active3aRegions
+        return when (key) {
+            CaptureRequest.CONTROL_AE_REGIONS -> current.ae
+            CaptureRequest.CONTROL_AF_REGIONS -> current.af
+            CaptureRequest.CONTROL_AWB_REGIONS -> current.awb
+            else -> null
+        }
+    }
+
+    public fun onClose() {
+        isGraphClosed = true
+    }
+
     public fun closeGraph() {
+        isGraphClosed = true
+        lazyStreamConfigMap = null
+        lazyMaximumResolutionSurfaces = null
+        lazySurfaceToStreamMap = null
+        active3aRegions = Regions3A()
+        _cameraGraphProvider = null
         if (_graph.isInitialized()) {
             val initializedGraph = graph
             initializedGraph.close()
@@ -235,8 +349,20 @@ public class UseCaseCameraContext(
         cameraStateAdapter.onGraphUpdated(graph)
     }
 
+    public suspend fun acquireSession(): CameraGraph.Session {
+        if (isGraphClosed) {
+            throw CancellationException("UseCaseCameraContext is closed")
+        }
+        val session = graph.acquireSession()
+        if (isGraphClosed) {
+            session.close()
+            throw CancellationException("UseCaseCameraContext is closed")
+        }
+        return session
+    }
+
     public suspend inline fun <T> useGraphSession(block: (CameraGraph.Session) -> T): T {
-        return graph.acquireSession().use { block(it) }
+        return acquireSession().use { block(it) }
     }
 }
 

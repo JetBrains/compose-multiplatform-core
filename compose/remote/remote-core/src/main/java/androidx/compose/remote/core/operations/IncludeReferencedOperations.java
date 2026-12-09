@@ -74,7 +74,9 @@ public class IncludeReferencedOperations extends Operation implements ModifierOp
                                 context.getMacroManager(),
                                 context.getDocument(),
                                 ctx,
-                                new java.util.HashMap<>());
+                                new java.util.HashMap<>(),
+                                context.isSafeMode(),
+                                context.getDepth() + 1);
                 childContext.expandRecursive(templateContent, result, loomManager);
                 return;
             }
@@ -105,8 +107,6 @@ public class IncludeReferencedOperations extends Operation implements ModifierOp
         buffer.start(OP_CODE);
         buffer.writeInt(id);
     }
-
-    /** Read the operation from the buffer */
 
     /**
      * Read the operation from the buffer

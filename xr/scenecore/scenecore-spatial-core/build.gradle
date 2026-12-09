@@ -52,6 +52,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric")
     testImplementation(project(":xr:runtime:runtime-testing"))
     testImplementation(project(":xr:scenecore:scenecore-testing"))
+    testImplementation("androidx.lifecycle:lifecycle-runtime-testing:2.3.1")
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.testExtJunit)
@@ -70,11 +71,16 @@ dependencies {
 
 }
 
-android {
-    defaultConfig {
-        minSdk { version = release(24) }
-        compileSdk { version = release(36) }
+dependencies {
+    constraints {
+        implementation(libs.guavaAndroid) {
+            because("upgrading to fix vulns")
+        }
     }
+}
+
+android {
+    compileSdk { version = release(36) }
     namespace = "androidx.xr.scenecore.spatial.core"
 }
 

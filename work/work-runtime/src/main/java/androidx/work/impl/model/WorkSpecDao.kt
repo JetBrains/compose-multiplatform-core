@@ -339,6 +339,13 @@ public interface WorkSpecDao {
     @Query("SELECT COUNT(*) > 0 FROM workspec WHERE state NOT IN $COMPLETED_STATES LIMIT 1")
     public fun hasUnfinishedWorkFlow(): Flow<Boolean>
 
+    /** @return `true` if there is unfinished work with content URI triggers. */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM workspec WHERE LENGTH(content_uri_triggers) > 0" +
+            " AND state NOT IN $COMPLETED_STATES)"
+    )
+    public fun hasUnfinishedContentUriTriggerWorkFlow(): Flow<Boolean>
+
     /**
      * Marks a [WorkSpec] as scheduled.
      *
@@ -432,12 +439,27 @@ public interface WorkSpecDao {
      */
     @Query(
         "SELECT * FROM workspec WHERE " + // Unfinished work
-            "state=" +
-            ENQUEUED + // We only want WorkSpecs which have been scheduled.
+            "state IN ($ENQUEUED, $RUNNING)" +
             " AND schedule_requested_at<>" +
             WorkSpec.SCHEDULE_NOT_REQUESTED_YET
     )
     public fun getScheduledWorkWithContentUris(): List<WorkSpec>
+
+    /**
+     * Determines if a [WorkSpec] is scheduled.
+     *
+     * @param id The identifier for the [WorkSpec]
+     * @return `true` if the [WorkSpec] with the given id is scheduled.
+     */
+    @Query(
+        "SELECT COUNT(*) > 0 FROM workspec WHERE " +
+            "id=:id" +
+            " AND state=" +
+            ENQUEUED +
+            " AND schedule_requested_at<>" +
+            WorkSpec.SCHEDULE_NOT_REQUESTED_YET
+    )
+    public fun isWorkSpecScheduled(id: String): Boolean
 
     /**
      * @return All [WorkSpec]s that are currently scheduled, excluding those with content URI
@@ -445,14 +467,33 @@ public interface WorkSpecDao {
      *   longer considered "representative".
      */
     @Query(
-        "SELECT * FROM workspec WHERE " + // Unfinished work
-            "state=" +
-            ENQUEUED + // We only want WorkSpecs which have been scheduled.
+        "SELECT * FROM workspec WHERE " +
+            "state IN ($ENQUEUED, $RUNNING)" +
             " AND schedule_requested_at<>" +
             WorkSpec.SCHEDULE_NOT_REQUESTED_YET +
             " AND LENGTH(content_uri_triggers)=0"
     )
     public fun getScheduledWork(): List<WorkSpec>
+
+    /**
+     * Retrieves work ids for unfinished, unscheduled work, ordered by last enqueue time descending.
+     *
+     * This excludes content URI triggers as they have their own max limit and pool.
+     *
+     * @param limit The maximum number of work ids to return
+     * @return A list of work ids
+     */
+    @Query(
+        "SELECT id FROM workspec WHERE " +
+            "state=" +
+            ENQUEUED +
+            " AND schedule_requested_at=" +
+            WorkSpec.SCHEDULE_NOT_REQUESTED_YET +
+            " AND LENGTH(content_uri_triggers)=0" +
+            " ORDER BY last_enqueue_time DESC" +
+            " LIMIT :limit"
+    )
+    public fun getLatestUnscheduledWorkIds(limit: Int): List<String>
 
     /** @return The List of [WorkSpec]s that are running. */
     @Query(
@@ -527,8 +568,11 @@ internal fun WorkSpecDao.getWorkInfos(ids: List<String>): List<WorkInfo> =
 
 internal fun Flow<List<WorkSpec.WorkInfoPojo>>.dedup(
     dispatcher: CoroutineDispatcher
-): Flow<List<WorkInfo>> =
-    map { list -> list.map { pojo -> pojo.toWorkInfo() } }.distinctUntilChanged().flowOn(dispatcher)
+): Flow<List<WorkInfo>> = map { list ->
+    list.map { pojo -> pojo.toWorkInfo() }
+}
+    .distinctUntilChanged()
+    .flowOn(dispatcher)
 
 private const val WORK_INFO_COLUMNS =
     "id, state, output, run_attempt_count, generation" +

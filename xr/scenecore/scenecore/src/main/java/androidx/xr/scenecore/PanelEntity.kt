@@ -20,8 +20,9 @@ import android.app.Activity
 import android.content.Context
 import android.view.View
 import androidx.xr.arcore.RenderViewpoint
+import androidx.xr.runtime.RequiresSpatialApi
 import androidx.xr.runtime.Session
-import androidx.xr.runtime.XrLog
+import androidx.xr.runtime.SpatialApiVersions
 import androidx.xr.runtime.math.FieldOfView
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.IntSize2d
@@ -43,16 +44,68 @@ import androidx.xr.scenecore.runtime.SceneRuntime
 public open class PanelEntity
 internal constructor(
     private val perceptionSpace: PerceptionSpace,
-    rtEntity: RtPanelEntity,
+    rtPanelEntity: RtPanelEntity,
     entityRegistry: EntityRegistry,
     @get:JvmName("isMainPanelEntity") public val isMainPanelEntity: Boolean = false,
-) : BaseEntity<RtPanelEntity>(rtEntity, entityRegistry) {
+) : Entity(rtPanelEntity, entityRegistry) {
+
+    /**
+     * Specifies the blending behavior of the [PanelEntity], determining how it interacts with the
+     * depth buffer and other objects in the scene.
+     */
+    public class BlendingMode private constructor(private val name: String) {
+        public companion object {
+            /**
+             * The [PanelEntity] content is alpha-blended with the background. The entity is
+             * rendered in the transparent pass and does not write to the depth buffer.
+             *
+             * This is the default mode.
+             */
+            @JvmField public val TRANSPARENT: BlendingMode = BlendingMode("TRANSPARENT")
+
+            /**
+             * The [PanelEntity] is treated as fully opaque. The alpha channel of the panel or
+             * [View] content is ignored for blending purposes.
+             *
+             * For panels with transparent content, using this setting is not recommended as it will
+             * cause artifacts on the transparent pixels.
+             *
+             * The entity is rendered in the opaque pass, writes to the depth buffer, and is
+             * depth-tested against other objects. This allows transparent objects rendered after it
+             * to be correctly sorted against this entity.
+             */
+            @JvmField public val OPAQUE: BlendingMode = BlendingMode("OPAQUE")
+        }
+
+        override fun toString(): String = name
+    }
+
+    private val rtPanelEntity: RtPanelEntity
+        get() = rtEntity as RtPanelEntity
+
+    /**
+     * The current [BlendingMode] for this [PanelEntity]. Defaults to [BlendingMode.TRANSPARENT].
+     *
+     * Changing this property affects how this entity is sorted and rendered within the scene. This
+     * setting applies only to this [PanelEntity] and is not inherited by child entities in the
+     * scene graph.
+     *
+     * @throws UnsupportedOperationException if set to a value other than [BlendingMode.TRANSPARENT]
+     *   on a device with [androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion] less than
+     *   [SpatialApiVersions.SPATIAL_API_V4].
+     */
+    public var blendingMode: BlendingMode
+        get() = rtPanelEntity.blendingMode.toPanelEntityBlendingMode()
+        @RequiresSpatialApi(SpatialApiVersions.SPATIAL_API_V4)
+        set(value) {
+            rtPanelEntity.blendingMode = value.toRtBlendingMode()
+        }
 
     /** The corner radius of the PanelEntity, in meters. */
     public var cornerRadius: Float
-        get() = rtEntity.cornerRadius
+        get() = rtPanelEntity.cornerRadius
         set(value) {
-            rtEntity.cornerRadius = value
+            rtPanelEntity.cornerRadius = value
         }
 
     /**
@@ -60,9 +113,9 @@ internal constructor(
      * Entity's parent.
      */
     public var size: FloatSize2d
-        get() = rtEntity.size.toFloatSize2d()
+        get() = rtPanelEntity.size.toFloatSize2d()
         set(value) {
-            rtEntity.size = value.toRtDimensions()
+            rtPanelEntity.size = value.toRtDimensions()
         }
 
     /**
@@ -72,18 +125,17 @@ internal constructor(
      * This API doesn't do any scale compensation to the pixel dimensions.
      */
     public var sizeInPixels: IntSize2d
-        get() = rtEntity.sizeInPixels.toIntSize2d()
+        get() = rtPanelEntity.sizeInPixels.toIntSize2d()
         set(value) {
-            rtEntity.sizeInPixels = value.toRtPixelDimensions()
+            rtPanelEntity.sizeInPixels = value.toRtPixelDimensions()
         }
 
     /**
      * Gets the perceived resolution of this Entity in the provided [RenderViewpoint].
      *
-     * This API is only intended for use in Full Space Mode and will return
-     * [PerceivedResolutionResult.InvalidRenderViewpoint] in Home Space Mode. For applications
-     * requiring perceived resolution in Home Space Mode, see
-     * [MainPanelEntity.getPerceivedResolution].
+     * This API is only intended for use in Full Space and will return
+     * [PerceivedResolutionResult.InvalidRenderViewpoint] in Home Space. For applications requiring
+     * perceived resolution in Home Space, see [MainPanelEntity.getPerceivedResolution].
      *
      * This value represents the dimensions of the Entity on the camera view if its largest surface
      * was facing the camera without changing the distance of the Entity to the camera. This can be
@@ -103,7 +155,7 @@ internal constructor(
      */
     public fun getPerceivedResolution(renderViewpoint: RenderViewpoint): PerceivedResolutionResult {
         val renderViewpointState = renderViewpoint.state.value
-        return rtEntity
+        return rtPanelEntity
             .getPerceivedResolution(
                 (perceptionSpace.getScenePoseFromPerceptionPose(renderViewpointState.pose)
                         as PerceptionScenePose)
@@ -138,7 +190,7 @@ internal constructor(
      * @see ScenePose.transformPositionTo to transform the position to a different coordinate space.
      */
     public fun transformPixelCoordinatesToLocalPosition(coordinates: Vector2): Vector3 {
-        return rtEntity.transformPixelCoordinatesToLocalPosition(coordinates)
+        return rtPanelEntity.transformPixelCoordinatesToLocalPosition(coordinates)
     }
 
     /**
@@ -162,7 +214,7 @@ internal constructor(
      * @see ScenePose.transformPositionTo to transform the position to a different coordinate space.
      */
     public fun transformNormalizedCoordinatesToLocalPosition(coordinates: Vector2): Vector3 {
-        return rtEntity.transformNormalizedCoordinatesToLocalPosition(coordinates)
+        return rtPanelEntity.transformNormalizedCoordinatesToLocalPosition(coordinates)
     }
 
     public companion object {
@@ -186,19 +238,11 @@ internal constructor(
                         view,
                         dimensions.toRtDimensions(),
                         name,
-                        if (parent != null && parent !is BaseEntity<*>) {
-                            XrLog.warn(
-                                "The provided parent is not a BaseEntity. The PanelEntity will be " +
-                                    "created without a parent."
-                            )
-                            null
-                        } else {
-                            parent?.rtEntity
-                        },
+                        parent?.rtEntity,
                     ),
                     entityRegistry,
                 )
-                .also { it.parent = parent as? BaseEntity<*> }
+                .also { it.parent = parent }
 
         @Suppress("RestrictedApiAndroidX")
         internal fun create(
@@ -220,19 +264,11 @@ internal constructor(
                         view,
                         pixelDimensions.toRtPixelDimensions(),
                         name,
-                        if (parent != null && parent !is BaseEntity<*>) {
-                            XrLog.warn(
-                                "The provided parent is not a BaseEntity. The PanelEntity will be " +
-                                    "created without a parent."
-                            )
-                            null
-                        } else {
-                            parent?.rtEntity
-                        },
+                        parent?.rtEntity,
                     ),
                     entityRegistry,
                 )
-                .also { it.parent = if (parent is BaseEntity<*>) parent else null }
+                .also { it.parent = parent }
 
         /**
          * Factory method for a spatialized PanelEntity.
@@ -243,8 +279,11 @@ internal constructor(
          *   in meters.
          * @param name Name of this PanelEntity.
          * @param pose [Pose] of this entity relative to its parent, default value is Identity.
-         * @param parent Parent entity. If `null`, the entity is created but not attached to the
-         *   scene graph and will not be visible until a parent is set. The default value is `null`.
+         * @param parent Parent entity. Defaults to `null`. If `null`, the entity is created but not
+         *   attached to the scene graph, meaning it will be invisible. If a parent entity (e.g.,
+         *   [ActivitySpace] or any other [Entity] already present in the scene) is assigned later,
+         *   the entity will become visible (provided it is enabled). This allows for [Entity]
+         *   pre-configuration before making it visible.
          * @return a PanelEntity instance.
          */
         @JvmOverloads
@@ -278,8 +317,11 @@ internal constructor(
          *   pixels.
          * @param name Name of the panel.
          * @param pose [Pose] of this PanelEntity relative to its parent, default value is Identity.
-         * @param parent Parent entity. If `null`, the entity is created but not attached to the
-         *   scene graph and will not be visible until a parent is set. The default value is `null`.
+         * @param parent Parent entity. Defaults to `null`. If `null`, the entity is created but not
+         *   attached to the scene graph, meaning it will be invisible. If a parent entity (e.g.,
+         *   [ActivitySpace] or any other [Entity] already present in the scene) is assigned later,
+         *   the entity will become visible (provided it is enabled). This allows for [Entity]
+         *   pre-configuration before making it visible.
          * @return a PanelEntity instance.
          */
         @JvmOverloads

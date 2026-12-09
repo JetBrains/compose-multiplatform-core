@@ -20,6 +20,7 @@ import androidx.annotation.RestrictTo
 import androidx.room3.migration.AutoMigrationSpec
 import androidx.sqlite.SQLiteDriver
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 
 /** Configuration class for a [RoomDatabase]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -37,8 +38,10 @@ public actual class DatabaseConfiguration(
     /* Whether Room will fallback to destructive migrations on downgrades only .*/
     public actual val allowDestructiveMigrationOnDowngrade: Boolean,
     internal actual val migrationNotRequiredFrom: Set<Int>?,
-    /* List of provided type converters. */
-    public actual val typeConverters: List<Any>,
+    /* List of provided column type converters. */
+    public actual val columnTypeConverters: List<Any>,
+    /* List of provided DAO return type converters. */
+    public actual val daoReturnTypeConverters: List<Any>,
     /* List of provided auto migration specs. */
     public actual val autoMigrationSpecs: List<AutoMigrationSpec>,
     /* Whether Room will delete all tables or only known tables during destructive migrations. */
@@ -49,4 +52,8 @@ public actual class DatabaseConfiguration(
     public actual val queryCoroutineContext: CoroutineContext,
     /* The connection pool configuration. */
     public actual val connectionPoolConfiguration: ConnectionPoolConfiguration,
+    /* The connection pool timeout. */
+    public actual val connectionPoolTimeout: Duration,
+    /* Whether Room is allowed to delete and recreate the database file during corruption recovery. */
+    public actual val allowDataLossOnRecovery: Boolean,
 )

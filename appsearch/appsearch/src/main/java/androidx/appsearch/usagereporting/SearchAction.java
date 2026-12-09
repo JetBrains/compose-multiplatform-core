@@ -50,10 +50,27 @@ public class SearchAction extends TakenAction {
     @Document.LongProperty
     private final int mFetchedResultCount;
 
-    SearchAction(@NonNull BuilderImpl<? extends BuilderImpl<?>> builder) {
-        super(builder);
+    /**
+     * Constructs a {@link SearchAction} from a {@link Builder}.
+     *
+     * @param builder The builder to construct the {@link SearchAction} from.
+     */
+    SearchAction(@NonNull Builder builder) {
+        super(builder.mTakenActionBuilder);
         mQuery = builder.mQuery;
         mFetchedResultCount = builder.mFetchedResultCount;
+    }
+
+    /**
+     * Constructs a {@link SearchAction} by copying existing values from the given
+     * {@link SearchAction}.
+     *
+     * @param searchAction An existing {@link SearchAction} object to copy fields from.
+     */
+    public SearchAction(@NonNull SearchAction searchAction) {
+        super(Preconditions.checkNotNull(searchAction));
+        mQuery = searchAction.mQuery;
+        mFetchedResultCount = searchAction.mFetchedResultCount;
     }
 
     /** Returns the user-entered search input (without any operators or rewriting). */
@@ -73,9 +90,16 @@ public class SearchAction extends TakenAction {
 
     /** Builder for {@link SearchAction}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final TakenAction.Builder mTakenActionBuilder;
+        private String mQuery;
+        private int mFetchedResultCount;
+
         /**
          * Constructor for {@link SearchAction.Builder}.
+         *
+         * <p>The {@link TakenAction.ActionType} for the Document returned from
+         * {@link TakenAction#getActionType()} will be {@link TakenAction#ACTION_TYPE_SEARCH}.
          *
          * @param namespace             Namespace for the Document. See {@link Document.Namespace}.
          * @param id                    Unique identifier for the Document. See {@link Document.Id}.
@@ -83,14 +107,18 @@ public class SearchAction extends TakenAction {
          *                              since Unix epoch.
          */
         public Builder(@NonNull String namespace, @NonNull String id, long actionTimestampMillis) {
-            super(namespace, id, actionTimestampMillis, ActionConstants.ACTION_TYPE_SEARCH);
+            this(namespace, id, actionTimestampMillis, TakenAction.ACTION_TYPE_SEARCH);
         }
 
         /**
          * Constructor for {@link SearchAction.Builder} with all the existing values.
+         *
+         * @param searchAction an existing {@link SearchAction} object.
          */
         public Builder(@NonNull SearchAction searchAction) {
-            super(searchAction);
+            mTakenActionBuilder = new TakenAction.Builder(Preconditions.checkNotNull(searchAction));
+            mQuery = searchAction.getQuery();
+            mFetchedResultCount = searchAction.getFetchedResultCount();
         }
 
         /**
@@ -107,29 +135,8 @@ public class SearchAction extends TakenAction {
          */
         Builder(@NonNull String namespace, @NonNull String id, long actionTimestampMillis,
                 @TakenAction.ActionType int actionType) {
-            super(namespace, id, actionTimestampMillis, actionType);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends TakenAction.BuilderImpl<T> {
-        private String mQuery;
-        private int mFetchedResultCount;
-
-        /**
-         * Constructs {@link BuilderImpl} with given {@code namespace}, {@code id},
-         * {@code actionTimestampMillis} and {@code actionType}.
-         *
-         * @param namespace             Namespace for the Document. See {@link Document.Namespace}.
-         * @param id                    Unique identifier for the Document. See {@link Document.Id}.
-         * @param actionTimestampMillis The timestamp when the user took the action, in milliseconds
-         *                              since Unix epoch.
-         * @param actionType            Action type enum for the Document. See
-         *                              {@link TakenAction.ActionType}.
-         */
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-                long actionTimestampMillis, @TakenAction.ActionType int actionType) {
-            super(namespace, id, actionTimestampMillis, actionType);
+            mTakenActionBuilder =
+                    new TakenAction.Builder(namespace, id, actionTimestampMillis, actionType);
 
             // Default for unset fetchedResultCount. Since negative number is invalid for fetched
             // result count, -1 is used as an unset value and AppSearch will ignore it.
@@ -137,20 +144,28 @@ public class SearchAction extends TakenAction {
         }
 
         /**
-         * Constructor for {@link BuilderImpl} with all the existing values.
+         * Sets the time-to-live (TTL) of the {@link TakenAction} document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires (since
+         * {@link TakenAction#getActionTimestampMillis()}).
+         *
+         * <p>The default TTL for {@link TakenAction} document is 60 days.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
          */
-        BuilderImpl(@NonNull SearchAction searchAction) {
-            super(Preconditions.checkNotNull(searchAction));
-
-            mQuery = searchAction.getQuery();
-            mFetchedResultCount = searchAction.getFetchedResultCount();
+        @CanIgnoreReturnValue
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mTakenActionBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
         }
 
         /** Sets the user-entered search input (without any operators or rewriting). */
         @CanIgnoreReturnValue
-        public @NonNull T setQuery(@Nullable String query) {
+        public @NonNull Builder setQuery(@Nullable String query) {
             mQuery = query;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -160,13 +175,12 @@ public class SearchAction extends TakenAction {
          * @see SearchAction#getFetchedResultCount
          */
         @CanIgnoreReturnValue
-        public @NonNull T setFetchedResultCount(int fetchedResultCount) {
+        public @NonNull Builder setFetchedResultCount(int fetchedResultCount) {
             mFetchedResultCount = fetchedResultCount;
-            return (T) this;
+            return this;
         }
 
         /** Builds a {@link SearchAction}. */
-        @Override
         public @NonNull SearchAction build() {
             return new SearchAction(this);
         }

@@ -33,7 +33,6 @@ internal class PdfViewSavedState : AbsSavedState {
     var contentCenterY: Float = 0F
     var zoom: Float = 1F
     var isFormFillingEnabled: Boolean = false
-    var isFormFillingTooltipEnabled: Boolean = false
     var isImageSelectionEnabled: Boolean = false
     var pagesPerRow: Int = PdfView.SINGLE_PAGE
     var horizontalPageSpacing: Int = 20
@@ -58,7 +57,10 @@ internal class PdfViewSavedState : AbsSavedState {
      */
     val hasEnoughStateToRestore: Boolean
         get() {
-            return documentUri != null && paginationModel != null && layoutStrategy != null
+            return viewWidth > 0 &&
+                documentUri != null &&
+                paginationModel != null &&
+                layoutStrategy != null
         }
 
     /**
@@ -74,7 +76,6 @@ internal class PdfViewSavedState : AbsSavedState {
         zoom = parcel.readFloat()
         viewWidth = parcel.readInt()
         isFormFillingEnabled = parcel.readInt() == 1
-        isFormFillingTooltipEnabled = parcel.readInt() == 1
         isImageSelectionEnabled = parcel.readInt() == 1
         pagesPerRow = parcel.readInt()
         horizontalPageSpacing = parcel.readInt()
@@ -96,7 +97,6 @@ internal class PdfViewSavedState : AbsSavedState {
         dest.writeFloat(zoom)
         dest.writeInt(viewWidth)
         dest.writeInt(if (isFormFillingEnabled) 1 else 0)
-        dest.writeInt(if (isFormFillingTooltipEnabled) 1 else 0)
         dest.writeInt(if (isImageSelectionEnabled) 1 else 0)
         dest.writeInt(pagesPerRow)
         dest.writeInt(horizontalPageSpacing)

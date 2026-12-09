@@ -21,78 +21,66 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.remote.creation.compose.action.HostAction
-import androidx.compose.remote.creation.compose.layout.RemoteAlignment
-import androidx.compose.remote.creation.compose.layout.RemoteBox
+import androidx.compose.remote.creation.compose.action.hostAction
+import androidx.compose.remote.creation.compose.capture.toRemoteImageVector
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
-import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
-import androidx.compose.remote.creation.compose.modifier.widthIn
-import androidx.compose.remote.creation.compose.state.rb
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.tooling.preview.RemotePreview
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.wear.compose.remote.material3.RemoteButtonDefaults
 import androidx.wear.compose.remote.material3.RemoteButtonGroup
-import androidx.wear.compose.remote.material3.RemoteButtonGroupDefaults
 import androidx.wear.compose.remote.material3.RemoteIcon
 import androidx.wear.compose.remote.material3.RemoteIconButton
 import androidx.wear.compose.remote.material3.RemoteIconButtonDefaults
-import androidx.wear.compose.remote.material3.RemoteMaterialTheme
+import androidx.wear.compose.remote.material3.previews.utils.RemoteComponentPreviewWrapper
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @Sampled
 @Composable
-fun RemoteButtonGroupThreeButtonSample(modifier: RemoteModifier = RemoteModifier) {
-    RemoteButtonGroup(modifier = modifier.fillMaxWidth()) {
-        Button(Icons.Filled.MailOutline, RemoteModifier.weight(1f))
-        Button(Icons.Filled.Favorite, RemoteModifier.weight(1f))
-        Button(Icons.Filled.Call, RemoteModifier.weight(1f))
-    }
-}
-
+@RemoteComposable
 @WearPreviewDevices
-@Composable
-fun RemoteButtonGroupThreeButtonSamplePreview() = RemotePreview {
-    Container { RemoteButtonGroupThreeButtonSample() }
-}
-
-@Composable
-@RemoteComposable
-private fun Button(imageVector: ImageVector, modifier: RemoteModifier) {
-    RemoteIconButton(
-        testAction,
-        modifier = modifier.widthIn(RemoteButtonGroupDefaults.MinWidth),
-        enabled = true.rb,
-        colors = tonalColors,
-        shape = RemoteButtonDefaults.shape,
-    ) {
-        RemoteIcon(imageVector = imageVector, contentDescription = null)
+@PreviewWrapper(RemoteComponentPreviewWrapper::class)
+fun RemoteButtonGroupThreeButtonSample(modifier: RemoteModifier = RemoteModifier) {
+    val icons = listOf(Icons.Filled.MailOutline, Icons.Filled.Favorite, Icons.Filled.Call)
+    RemoteButtonGroup(modifier = modifier.fillMaxWidth()) {
+        icons.forEach { icon ->
+            RemoteIconButton(
+                onClick = hostAction("button_click".rs),
+                modifier = RemoteModifier.weight(1f.rf),
+                colors = RemoteIconButtonDefaults.filledIconButtonColors(),
+                shapes = RemoteIconButtonDefaults.shapes(RemoteButtonDefaults.shape),
+            ) {
+                RemoteIcon(imageVector = icon.toRemoteImageVector(), contentDescription = null)
+            }
+        }
     }
 }
 
+@Sampled
 @Composable
 @RemoteComposable
-private fun Container(
-    modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
-    content: @Composable @RemoteComposable () -> Unit,
-) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+@WearPreviewDevices
+@PreviewWrapper(RemoteComponentPreviewWrapper::class)
+fun RemoteButtonGroupAnimatedSample(modifier: RemoteModifier = RemoteModifier) {
+    val buttons =
+        listOf(
+            Icons.Filled.MailOutline to 1f.rf,
+            Icons.Filled.Favorite to 1.5f.rf,
+            Icons.Filled.Call to 1f.rf,
+        )
+    RemoteButtonGroup(modifier = modifier.fillMaxWidth()) {
+        buttons.forEach { (icon, weight) ->
+            RemoteIconButton(
+                onClick = hostAction("button_click".rs),
+                modifier = RemoteModifier.weight(weight).animateWidth(),
+                colors = RemoteIconButtonDefaults.filledIconButtonColors(),
+                shapes = RemoteIconButtonDefaults.shapes(RemoteButtonDefaults.shape),
+            ) {
+                RemoteIcon(imageVector = icon.toRemoteImageVector(), contentDescription = null)
+            }
+        }
+    }
 }
-
-private val tonalColors
-    @Composable
-    get() =
-        RemoteIconButtonDefaults.iconButtonColors()
-            .copy(
-                containerColor = RemoteMaterialTheme.colorScheme.primary,
-                contentColor = RemoteMaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor =
-                    RemoteMaterialTheme.colorScheme.primary.copy(alpha = 0.12f.rf),
-                disabledContentColor = RemoteMaterialTheme.colorScheme.primary.copy(0.38f.rf),
-            )
-
-private val testAction = HostAction("testAction".rs, 1.rf)

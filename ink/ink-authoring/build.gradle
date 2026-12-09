@@ -38,7 +38,7 @@ androidXMultiplatform {
             implementation("androidx.graphics:graphics-core:1.0.4")
             implementation("androidx.fragment:fragment-ktx:1.5.7")
             implementation("androidx.test.espresso:espresso-idling-resource:3.5.0")
-            implementation("androidx.input:input-motionprediction:1.0.0")
+            implementation("androidx.input:input-motionprediction:1.0.1")
             implementation("androidx.core:core:1.16.0")
             implementation("androidx.core:core-ktx:1.16.0")
             implementation(project(":ink:ink-nativeloader"))
@@ -46,6 +46,8 @@ androidXMultiplatform {
             implementation(project(":ink:ink-brush"))
             implementation(project(":ink:ink-strokes"))
             implementation(project(":ink:ink-rendering"))
+            // Older versions of lifecycle-runtime lint checks use a deleted lint API
+            implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
         }
 
         androidDeviceTest.dependencies {
@@ -60,6 +62,7 @@ androidXMultiplatform {
             implementation(libs.mockitoKotlin)
             implementation(libs.dexmakerMockito)
             implementation(libs.truth)
+            implementation(project(":ink:ink-authoring:ink-authoring-samples"))
             implementation(project(":test:screenshot:screenshot"))
         }
     }
@@ -70,5 +73,6 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY
     inceptionYear = "2024"
     description = "Author beautiful strokes"
+    samples(project(":ink:ink-authoring:ink-authoring-samples"))
     addGoldenImageAssets()
 }

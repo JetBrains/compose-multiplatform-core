@@ -18,13 +18,13 @@ package androidx.xr.scenecore.spatial.rendering
 
 import android.view.Surface
 import androidx.annotation.VisibleForTesting
-import androidx.xr.scenecore.impl.impress.ImpressApi
-import androidx.xr.scenecore.impl.impress.ImpressNode
-import androidx.xr.scenecore.impl.impress.Texture
 import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.SurfaceEntity
 import androidx.xr.scenecore.runtime.SurfaceFeature
 import androidx.xr.scenecore.runtime.TextureResource
+import androidx.xr.scenecore.spatial.rendering.impress.ImpressApi
+import androidx.xr.scenecore.spatial.rendering.impress.ImpressNode
+import androidx.xr.scenecore.spatial.rendering.impress.Texture
 import com.android.extensions.xr.XrExtensions
 import com.google.androidxr.splitengine.SplitEngineSubspaceManager
 
@@ -59,10 +59,13 @@ internal class SurfaceFeatureImpl(
         }
 
     @get:SurfaceEntity.MediaBlendingMode
-    override var mediaBlendingMode: Int = SurfaceEntity.MediaBlendingMode.TRANSPARENT
+    override var mediaBlendingMode: Int = mediaBlendingMode
         set(value) {
             try {
-                impressApi.setBlendingModeForStereoSurfaceEntity(entityImpressNode, value)
+                impressApi.setBlendingModeForStereoSurfaceEntity(
+                    entityImpressNode,
+                    toImpressMediaBlendingMode(value),
+                )
             } catch (e: IllegalArgumentException) {
                 throw IllegalStateException(e)
             }

@@ -37,26 +37,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.perceptionState
 import androidx.xr.arcore.testapp.common.BackToMainActivityButton
 import androidx.xr.arcore.testapp.common.SessionLifecycleHelper
 import androidx.xr.arcore.testapp.common.TrackablesList
+import androidx.xr.arcore.testapp.common.asString
 import androidx.xr.arcore.testapp.helloar.rendering.AnchorRenderer
 import androidx.xr.arcore.testapp.helloar.rendering.PlaneRenderer
 import androidx.xr.arcore.testapp.ui.theme.GoogleYellow
 import androidx.xr.compose.spatial.Subspace
-import androidx.xr.compose.subspace.ResizePolicy
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.movable
+import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.size
-import androidx.xr.compose.subspace.layout.transformingMovable
 import androidx.xr.compose.unit.DpVolumeSize
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.DisplayBlendMode
-import androidx.xr.runtime.ExperimentalXrDeviceLifecycleApi
 import androidx.xr.runtime.GeospatialMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
@@ -77,15 +76,15 @@ class HelloArPlaneActivity : ComponentActivity() {
         sessionHelper =
             SessionLifecycleHelper(
                 this,
-                Config(
-                    planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                    deviceTracking = DeviceTrackingMode.SPATIAL,
-                ),
+                Config.Builder()
+                    .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                    .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                    .build(),
                 onSessionAvailable = { session ->
                     this.session = session
 
-                    planeRenderer = PlaneRenderer(session, lifecycleScope)
-                    anchorRenderer = AnchorRenderer(this, planeRenderer, session, lifecycleScope)
+                    planeRenderer = PlaneRenderer(session)
+                    anchorRenderer = AnchorRenderer(this, planeRenderer, session)
                     lifecycle.addObserver(planeRenderer)
                     lifecycle.addObserver(anchorRenderer)
 
@@ -94,8 +93,8 @@ class HelloArPlaneActivity : ComponentActivity() {
                             SpatialPanel(
                                 modifier =
                                     SubspaceModifier.size(DpVolumeSize(640.dp, 480.dp, 0.dp))
-                                        .transformingMovable(),
-                                resizePolicy = ResizePolicy(),
+                                        .movable()
+                                        .resizable()
                             ) {
                                 HelloPlanes(session)
                             }
@@ -106,7 +105,6 @@ class HelloArPlaneActivity : ComponentActivity() {
         sessionHelper.tryCreateSession()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Composable
     @Suppress("deprecation")
     fun HelloPlanes(session: Session) {
@@ -117,7 +115,8 @@ class HelloArPlaneActivity : ComponentActivity() {
         var title = intent.getStringExtra("TITLE")
         if (title == null) title = "Hello AR Plane"
         val blendMode = XrDevice.getCurrentDevice(applicationContext).getPreferredDisplayBlendMode()
-        val isGeospatialSupported = session.runtimes.first().isSupported(GeospatialMode.SPATIAL)
+        val isGeospatialSupported =
+            XrDevice.getCurrentDevice(this).isGeospatialModeSupported(GeospatialMode.SPATIAL)
         Scaffold(
             modifier = Modifier.fillMaxSize().padding(0.dp),
             topBar = {
@@ -162,7 +161,7 @@ class HelloArPlaneActivity : ComponentActivity() {
                     )
                     Text(
                         modifier = Modifier.padding(start = 10.dp).weight(3f),
-                        text = "${arDeviceState.trackingState}",
+                        text = arDeviceState.trackingState.asString(),
                         fontSize = 20.sp,
                     )
                 }

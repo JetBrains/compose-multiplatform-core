@@ -36,18 +36,16 @@ dependencies {
 
     androidTestImplementation(libs.testExtJunit)
     androidTestImplementation(libs.testCore)
-    androidTestImplementation(libs.testRules)
     androidTestImplementation(libs.testRunner)
     androidTestImplementation(libs.truth)
     androidTestImplementation(libs.mockitoCore)
     androidTestImplementation(libs.dexmakerMockito)
-    androidTestImplementation(libs.kotlinCoroutinesTest)
     androidTestImplementation(libs.mockitoKotlin4)
 }
 
 android {
     namespace = "androidx.text.vertical"
-    compileSdk { version = release(36) }
+    compileSdk { version = release(37) }
 }
 
 androidx {

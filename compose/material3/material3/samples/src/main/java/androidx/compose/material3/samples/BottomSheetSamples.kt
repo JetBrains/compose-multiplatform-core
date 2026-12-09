@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Menu
@@ -51,7 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetScaffoldState
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,7 +80,7 @@ fun ManualModalBottomSheetSample() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Button(onClick = { showSheet = true }) { Text("Show Manual Sheet") }
     }
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
 
     if (showSheet) {
         Scrim("scrim", onClick = { showSheet = false })
@@ -91,7 +92,7 @@ fun ManualModalBottomSheetSample() {
             LazyColumn {
                 items(25) {
                     ListItem(
-                        headlineContent = { Text("Item $it") },
+                        content = { Text("Item $it") },
                         leadingContent = {
                             Icon(
                                 Icons.Default.Favorite,
@@ -126,7 +127,12 @@ fun ModalBottomSheetSample() {
     var skipPartiallyExpanded by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bottomSheetState =
-        rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues =
+                if (skipPartiallyExpanded) setOf(SheetValue.Hidden, SheetValue.Expanded)
+                else setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded),
+        )
 
     // App content
     Column(
@@ -176,17 +182,15 @@ fun ModalBottomSheetSample() {
                     Text("Hide Bottom Sheet")
                 }
             }
-            var text by remember { mutableStateOf("") }
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
+                state = rememberTextFieldState(),
                 modifier = Modifier.padding(horizontal = 16.dp),
                 label = { Text("Text field") },
             )
             LazyColumn {
                 items(25) {
                     ListItem(
-                        headlineContent = { Text("Item $it") },
+                        content = { Text("Item $it") },
                         leadingContent = {
                             Icon(
                                 Icons.Default.Favorite,
@@ -266,7 +270,7 @@ fun BottomSheetScaffoldNestedScrollSample() {
             LazyColumn {
                 items(50) {
                     ListItem(
-                        headlineContent = { Text("Item $it") },
+                        content = { Text("Item $it") },
                         leadingContent = {
                             Icon(
                                 Icons.Default.Favorite,

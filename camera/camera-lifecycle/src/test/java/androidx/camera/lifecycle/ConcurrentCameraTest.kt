@@ -18,6 +18,7 @@ package androidx.camera.lifecycle
 
 import android.content.Context
 import android.content.pm.PackageManager.FEATURE_CAMERA_CONCURRENT
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraSelector.LENS_FACING_BACK
 import androidx.camera.core.CameraSelector.LENS_FACING_FRONT
@@ -28,6 +29,7 @@ import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.concurrent.CameraCoordinator.CAMERA_OPERATING_MODE_UNSPECIFIED
 import androidx.camera.core.impl.CameraFactory
+import androidx.camera.core.impl.ForwardingCameraInfo
 import androidx.camera.core.impl.UseCaseConfigFactory.CaptureType
 import androidx.camera.testing.fakes.FakeAppConfig
 import androidx.camera.testing.fakes.FakeCamera
@@ -48,6 +50,7 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
@@ -80,6 +83,54 @@ class ConcurrentCameraTest {
         assertThat(provider.availableConcurrentCameraInfos.size).isEqualTo(2)
         assertThat(provider.availableConcurrentCameraInfos[0].size).isEqualTo(2)
         assertThat(provider.availableConcurrentCameraInfos[1].size).isEqualTo(2)
+    }
+
+    @Test
+    fun getAvailableConcurrentCameraInfos_filtersNonSize2Combinations(): Unit = runBlocking {
+        val combination0 =
+            mapOf(
+                "0" to CameraSelector.Builder().requireLensFacing(LENS_FACING_BACK).build(),
+                "1" to CameraSelector.Builder().requireLensFacing(LENS_FACING_FRONT).build(),
+            )
+        // A combination with size 3 (which should be filtered out)
+        val combinationSize3 =
+            mapOf(
+                "0" to CameraSelector.Builder().requireLensFacing(LENS_FACING_BACK).build(),
+                "1" to CameraSelector.Builder().requireLensFacing(LENS_FACING_FRONT).build(),
+                "2" to CameraSelector.Builder().requireLensFacing(LENS_FACING_FRONT).build(),
+            )
+
+        val localCoordinator = FakeCameraCoordinator()
+        localCoordinator.addConcurrentCameraIdsAndCameraSelectors(combination0)
+        localCoordinator.addConcurrentCameraIdsAndCameraSelectors(combinationSize3)
+
+        val cameraFactoryProvider = CameraFactory.Provider { _, _, _, _, _, _ ->
+            val cameraFactory = FakeCameraFactory()
+            cameraFactory.insertCamera(LENS_FACING_BACK, "0") {
+                FakeCamera("0", null, FakeCameraInfoInternal("0", 0, LENS_FACING_BACK))
+            }
+            cameraFactory.insertCamera(LENS_FACING_FRONT, "1") {
+                FakeCamera("1", null, FakeCameraInfoInternal("1", 0, LENS_FACING_FRONT))
+            }
+            cameraFactory.insertCamera(LENS_FACING_FRONT, "2") {
+                FakeCamera("2", null, FakeCameraInfoInternal("2", 0, LENS_FACING_FRONT))
+            }
+            cameraFactory.cameraCoordinator = localCoordinator
+            cameraFactory
+        }
+        val appConfigBuilder =
+            CameraXConfig.Builder()
+                .setCameraFactoryProvider(cameraFactoryProvider)
+                .setDeviceSurfaceManagerProvider { _, _, _, _ -> FakeCameraDeviceSurfaceManager() }
+                .setUseCaseConfigFactoryProvider { _, _ -> FakeUseCaseConfigFactory() }
+
+        ProcessCameraProvider.configureInstance(appConfigBuilder.build())
+        provider = ProcessCameraProvider.getInstance(context).await()
+
+        // Verify that only the size 2 combination is returned, and the size 3 combination is
+        // filtered out
+        assertThat(provider.availableConcurrentCameraInfos.size).isEqualTo(1)
+        assertThat(provider.availableConcurrentCameraInfos[0].size).isEqualTo(2)
     }
 
     @Test
@@ -136,6 +187,43 @@ class ConcurrentCameraTest {
     }
 
     @Test
+    fun bindConcurrentCamera_withDifferentOrder(): Unit = runBlocking {
+        ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val useCase0 = Preview.Builder().build()
+        val useCase1 = Preview.Builder().build()
+
+        val singleCameraConfig0 =
+            SingleCameraConfig(
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                UseCaseGroup.Builder().addUseCase(useCase0).build(),
+                lifecycleOwner0,
+            )
+        val singleCameraConfig1 =
+            SingleCameraConfig(
+                CameraSelector.DEFAULT_FRONT_CAMERA,
+                UseCaseGroup.Builder().addUseCase(useCase1).build(),
+                lifecycleOwner1,
+            )
+
+        if (context.packageManager.hasSystemFeature(FEATURE_CAMERA_CONCURRENT)) {
+            val concurrentCamera =
+                provider.bindToLifecycle(listOf(singleCameraConfig1, singleCameraConfig0))
+
+            assertThat(concurrentCamera).isNotNull()
+            assertThat(concurrentCamera.cameras.size).isEqualTo(2)
+            assertThat(provider.isBound(useCase0)).isTrue()
+            assertThat(provider.isBound(useCase1)).isTrue()
+            assertThat(provider.isConcurrentCameraModeOn).isTrue()
+        } else {
+            assertThrows<UnsupportedOperationException> {
+                provider.bindToLifecycle(listOf(singleCameraConfig1, singleCameraConfig0))
+            }
+        }
+    }
+
+    @Test
     fun bindConcurrentPhysicalCamera_isBound() = runBlocking {
         ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
 
@@ -147,6 +235,7 @@ class ConcurrentCameraTest {
             SingleCameraConfig(
                 CameraSelector.Builder()
                     .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                    .setPhysicalCameraId("1")
                     .build(),
                 UseCaseGroup.Builder().addUseCase(useCase0).build(),
                 lifecycleOwner0,
@@ -155,6 +244,7 @@ class ConcurrentCameraTest {
             SingleCameraConfig(
                 CameraSelector.Builder()
                     .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                    .setPhysicalCameraId("2")
                     .build(),
                 UseCaseGroup.Builder().addUseCase(useCase1).build(),
                 lifecycleOwner0,
@@ -168,6 +258,118 @@ class ConcurrentCameraTest {
         assertThat(provider.isBound(useCase0)).isTrue()
         assertThat(provider.isBound(useCase1)).isTrue()
         assertThat(provider.isConcurrentCameraModeOn).isFalse()
+    }
+
+    @Test
+    fun bindSinglePhysicalCamera_setsPhysicalCameraIdOnUseCases(): Unit = runBlocking {
+        ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val useCase = Preview.Builder().build()
+        val physicalCameraId = "2"
+        val physicalSelector =
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                .setPhysicalCameraId(physicalCameraId)
+                .build()
+
+        provider.bindToLifecycle(lifecycleOwner0, physicalSelector, useCase)
+
+        assertThat(useCase.physicalCameraId).isEqualTo(physicalCameraId)
+    }
+
+    // Verifies that an explicit physical camera ID previously set on a UseCase (e.g. via
+    // Camera2Interop or prior configuration) is not overwritten by CameraSelector's physical ID.
+    @Test
+    fun bindSinglePhysicalCamera_doesNotOverwriteExistingPhysicalCameraIdOnUseCase(): Unit =
+        runBlocking {
+            ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+            provider = ProcessCameraProvider.getInstance(context).await()
+            val useCase = Preview.Builder().build()
+            useCase.setPhysicalCameraId("3")
+            val physicalSelector =
+                CameraSelector.Builder()
+                    .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                    .setPhysicalCameraId("2")
+                    .build()
+
+            provider.bindToLifecycle(lifecycleOwner0, physicalSelector, useCase)
+
+            assertThat(useCase.physicalCameraId).isEqualTo("3")
+        }
+
+    @Test
+    fun bindDualSelfiePhysicalCamera_doesNotOverwriteExistingPhysicalCameraIdOnUseCase(): Unit =
+        runBlocking {
+            ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+            provider = ProcessCameraProvider.getInstance(context).await()
+            val useCase0 = Preview.Builder().build()
+            useCase0.setPhysicalCameraId("3")
+            val useCase1 = Preview.Builder().build()
+
+            val singleCameraConfig0 =
+                SingleCameraConfig(
+                    CameraSelector.Builder()
+                        .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                        .setPhysicalCameraId("1")
+                        .build(),
+                    UseCaseGroup.Builder().addUseCase(useCase0).build(),
+                    lifecycleOwner0,
+                )
+            val singleCameraConfig1 =
+                SingleCameraConfig(
+                    CameraSelector.Builder()
+                        .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                        .setPhysicalCameraId("2")
+                        .build(),
+                    UseCaseGroup.Builder().addUseCase(useCase1).build(),
+                    lifecycleOwner0,
+                )
+
+            provider.bindToLifecycle(listOf(singleCameraConfig0, singleCameraConfig1))
+
+            assertThat(useCase0.physicalCameraId).isEqualTo("3")
+            assertThat(useCase1.physicalCameraId).isEqualTo("2")
+        }
+
+    @Test
+    fun bindConcurrentCamera_assignsPhysicalCameraIdToCorrespondingUseCases(): Unit = runBlocking {
+        shadowOf(context.packageManager).setSystemFeature(FEATURE_CAMERA_CONCURRENT, true)
+        ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+        provider = ProcessCameraProvider.getInstance(context).await()
+        val useCase0 = Preview.Builder().build()
+        val useCase1 = Preview.Builder().build()
+
+        val primarySelector =
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
+                .setPhysicalCameraId("2")
+                .build()
+        val secondarySelector =
+            CameraSelector.Builder().requireLensFacing(CameraSelector.LENS_FACING_BACK).build()
+
+        val singleCameraConfig0 =
+            SingleCameraConfig(
+                primarySelector,
+                UseCaseGroup.Builder().addUseCase(useCase0).build(),
+                lifecycleOwner0,
+            )
+        val singleCameraConfig1 =
+            SingleCameraConfig(
+                secondarySelector,
+                UseCaseGroup.Builder().addUseCase(useCase1).build(),
+                lifecycleOwner1,
+            )
+
+        provider.bindToLifecycle(listOf(singleCameraConfig0, singleCameraConfig1))
+
+        // useCase0 gets primarySelector's physicalCameraId, useCase1 is not contaminated by
+        // useCase0
+        assertThat(useCase0.physicalCameraId).isEqualTo("2")
+        assertThat(useCase1.physicalCameraId).isNull()
     }
 
     @Test
@@ -281,6 +483,41 @@ class ConcurrentCameraTest {
             )
         }
     }
+
+    @Test
+    fun bindConcurrentCamera_unsupportedCombinationThrowsIllegalArgumentException(): Unit =
+        runBlocking {
+            ProcessCameraProvider.configureInstance(createConcurrentCameraAppConfig())
+
+            provider = ProcessCameraProvider.getInstance(context).await()
+            val useCase0 = Preview.Builder().build()
+            val useCase1 = Preview.Builder().build()
+
+            val cameraSelector3 =
+                CameraSelector.Builder()
+                    .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                    .addCameraFilter { cameraInfos ->
+                        cameraInfos.filter { (it as? FakeCameraInfoInternal)?.cameraId == "3" }
+                    }
+                    .build()
+
+            val singleCameraConfig0 =
+                SingleCameraConfig(
+                    cameraSelector3,
+                    UseCaseGroup.Builder().addUseCase(useCase0).build(),
+                    lifecycleOwner0,
+                )
+            val singleCameraConfig1 =
+                SingleCameraConfig(
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    UseCaseGroup.Builder().addUseCase(useCase1).build(),
+                    lifecycleOwner1,
+                )
+
+            assertThrows<IllegalArgumentException> {
+                provider.bindToLifecycle(listOf(singleCameraConfig0, singleCameraConfig1))
+            }
+        }
 
     @Test
     fun bindConcurrentCamera_isDualRecording(): Unit = runBlocking {
@@ -457,27 +694,93 @@ class ConcurrentCameraTest {
 
         cameraCoordinator.addConcurrentCameraIdsAndCameraSelectors(combination0)
         cameraCoordinator.addConcurrentCameraIdsAndCameraSelectors(combination1)
-        val cameraFactoryProvider =
-            CameraFactory.Provider { _, _, _, _, _, _ ->
-                val cameraFactory = FakeCameraFactory()
-                cameraFactory.insertCamera(LENS_FACING_BACK, "0") {
-                    FakeCamera("0", null, FakeCameraInfoInternal("0", 0, LENS_FACING_BACK))
-                }
-                cameraFactory.insertCamera(LENS_FACING_FRONT, "1") {
-                    FakeCamera("1", null, FakeCameraInfoInternal("1", 0, LENS_FACING_FRONT))
-                }
-                cameraFactory.insertCamera(LENS_FACING_FRONT, "2") {
-                    FakeCamera("2", null, FakeCameraInfoInternal("2", 0, LENS_FACING_FRONT))
-                }
-                cameraFactory.cameraCoordinator = cameraCoordinator
-                cameraFactory
+        val cameraFactoryProvider = CameraFactory.Provider { _, _, _, _, _, _ ->
+            val cameraFactory = FakeCameraFactory()
+            cameraFactory.insertCamera(LENS_FACING_BACK, "0") {
+                FakeCamera("0", null, FakeCameraInfoInternal("0", 0, LENS_FACING_BACK))
             }
+            cameraFactory.insertCamera(LENS_FACING_FRONT, "1") {
+                val cameraInfo =
+                    FakePhysicalCameraInfo(
+                        "1",
+                        0,
+                        LENS_FACING_FRONT,
+                        physicalCameraInfos =
+                            setOf(
+                                FakePhysicalCameraInfo(
+                                    "1",
+                                    0,
+                                    LENS_FACING_FRONT,
+                                    physicalCameraId = "1",
+                                ),
+                                FakePhysicalCameraInfo(
+                                    "2",
+                                    0,
+                                    LENS_FACING_FRONT,
+                                    physicalCameraId = "2",
+                                ),
+                            ),
+                    )
+                FakeCamera("1", null, cameraInfo)
+            }
+            cameraFactory.insertCamera(LENS_FACING_FRONT, "2") {
+                val cameraInfo =
+                    FakePhysicalCameraInfo(
+                        "2",
+                        0,
+                        LENS_FACING_FRONT,
+                        physicalCameraInfos =
+                            setOf(
+                                FakePhysicalCameraInfo(
+                                    "1",
+                                    0,
+                                    LENS_FACING_FRONT,
+                                    physicalCameraId = "1",
+                                ),
+                                FakePhysicalCameraInfo(
+                                    "2",
+                                    0,
+                                    LENS_FACING_FRONT,
+                                    physicalCameraId = "2",
+                                ),
+                            ),
+                    )
+                FakeCamera("2", null, cameraInfo)
+            }
+            cameraFactory.insertCamera(LENS_FACING_BACK, "3") {
+                FakeCamera("3", null, FakeCameraInfoInternal("3", 0, LENS_FACING_BACK))
+            }
+            cameraFactory.cameraCoordinator = cameraCoordinator
+            cameraFactory
+        }
         val appConfigBuilder =
             CameraXConfig.Builder()
                 .setCameraFactoryProvider(cameraFactoryProvider)
-                .setDeviceSurfaceManagerProvider { _, _, _ -> FakeCameraDeviceSurfaceManager() }
-                .setUseCaseConfigFactoryProvider { FakeUseCaseConfigFactory() }
+                .setDeviceSurfaceManagerProvider { _, _, _, _ -> FakeCameraDeviceSurfaceManager() }
+                .setUseCaseConfigFactoryProvider { _, _ -> FakeUseCaseConfigFactory() }
 
         return appConfigBuilder.build()
+    }
+
+    private class FakePhysicalCameraInfo(
+        cameraId: String,
+        sensorRotationDegrees: Int = 0,
+        lensFacing: Int = CameraSelector.LENS_FACING_FRONT,
+        private val physicalCameraId: String? = null,
+        private val physicalCameraInfos: Set<CameraInfo> = emptySet(),
+    ) : ForwardingCameraInfo(FakeCameraInfoInternal(cameraId, sensorRotationDegrees, lensFacing)) {
+
+        override fun getCameraSelector(): CameraSelector {
+            val base = super.getCameraSelector()
+            return if (physicalCameraId != null) {
+                CameraSelector.Builder.fromSelector(base)
+                    .setPhysicalCameraId(physicalCameraId)
+                    .build()
+            } else {
+                base
+            }
+        }
+
+        override fun getPhysicalCameraInfos(): Set<CameraInfo> = physicalCameraInfos
     }
 }

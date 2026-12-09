@@ -21,9 +21,9 @@
  * modifying its settings.
  */
 
-import androidx.build.SoftwareType
+
 import androidx.build.PlatformIdentifier
-import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+import androidx.build.SoftwareType
 
 plugins {
     id("AndroidXPlugin")
@@ -32,12 +32,7 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk { version = release(37) }
         namespace = "androidx.lifecycle.runtime.compose"
-        optimization {
-            it.consumerKeepRules.publish = true
-            it.consumerKeepRules.files.add(new File("proguard-rules.pro"))
-        }
     }
     desktop()
     mingwX64()
@@ -59,7 +54,9 @@ androidXMultiplatform {
         }
 
         commonTest.dependencies {
+            implementation(project(":kruth:kruth"))
             implementation(libs.kotlinTest)
+            implementation(libs.kotlinCoroutinesTest)
         }
 
         androidMain.dependencies {
@@ -85,6 +82,7 @@ androidXMultiplatform {
 
         desktopMain.dependsOn(nonAndroidMain)
         desktopTest.dependsOn(nonAndroidTest)
+        desktopTest.dependsOn(nonJvmTest)
 
         nonJvmMain.dependsOn(nonAndroidMain)
         nonJvmTest.dependsOn(nonAndroidTest)
@@ -95,6 +93,12 @@ dependencies {
     lintPublish(project(":lifecycle:lifecycle-runtime-compose-lint"))
 
     constraints {
+        // Prevents runtime resolution failures. Ensures the runtime provides
+        // LocalHostDefaultProvider for resolving LocalLifecycleOwner.
+        androidMainImplementation("androidx.compose.ui:ui:1.11.0") {
+            because "Requires Compose 1.11+ to resolve LocalLifecycleOwner via LocalHostDefaultProvider"
+        }
+
         // Prevents symbols duplication with old versions of JetBrains' fork.
         // Starting with version 2.9.5, this module is published as empty artifact with dependency
         // to this androidx module.

@@ -29,8 +29,8 @@
 # Causes the text appearing between startStrip() and endStrip() to be removed during export:
 #   // @exportToFramework:startStrip() ... // @exportToFramework:endStrip()
 #
-# Replaced with @hide:
-#   <!--@exportToFramework:hide-->
+# Replaced with @Hide annotation in platform:
+#   @HideInPlatform
 #
 # Removes the text appearing between ifJetpack() and else(), and causes the text appearing between
 # else() and --> to become uncommented, to support framework-only Javadocs:
@@ -39,9 +39,6 @@
 #   <!--@exportToFramework:else()
 #   Framework-only Javadoc
 #   -->
-# Note: Using the above pattern, you can hide a method in Jetpack but unhide it in Framework like
-# this:
-#   <!--@exportToFramework:ifJetpack()-->@hide<!--@exportToFramework:else()-->
 
 import os
 import re
@@ -170,6 +167,7 @@ class ExportToFramework:
                     'androidx.appsearch.localstorage.',
                     'com.android.server.appsearch.external.localstorage.')
             .replace('androidx.appsearch.flags.FlaggedApi', 'android.annotation.FlaggedApi')
+            .replace('androidx.appsearch.flags.RequiresFlag', 'android.annotation.RequiresFlag')
             .replace('androidx.appsearch.flags.Flags', 'com.android.appsearch.flags.Flags')
             .replace(
                     'androidx.appsearch.annotation.CurrentTimeMillis',
@@ -177,6 +175,13 @@ class ExportToFramework:
             .replace(
                     'androidx.appsearch.annotation.SystemApi',
                     'android.annotation.SystemApi')
+            .replace(
+                    'androidx.appsearch.annotation.HideInPlatform',
+                    'android.annotation.Hide')
+            .replace('@HideInPlatform', '@Hide')
+            .replace(
+                    'androidx.appsearch.annotation.SdkExtensionApi',
+                    'android.annotation.SdkExtensionApi')
             .replace(
                     'androidx.appsearch.flags.appfunctions.Flags.',
                     'android.app.appfunctions.flags.Flags.')
@@ -203,15 +208,13 @@ class ExportToFramework:
             .replace('@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)', '')
             .replace('Preconditions.checkNotNull(', 'Objects.requireNonNull(')
             .replace('ObjectsCompat.', 'Objects.')
-            .replace('<!--@exportToFramework:hide-->', '@hide')
-            .replace('@exportToFramework:hide', '@hide')
             .replace('// @exportToFramework:skipFile()', '')
             .replace('@ExperimentalAppSearchApi', '')
-            .replace('@OptIn(markerClass = ExperimentalAppSearchApi.class)', '')
         )
         contents = re.sub(r'\/\/ @exportToFramework:copyToPath\([^)]+\)', '', contents)
         contents = re.sub(r'@RequiresFeature\([^)]*\)', '', contents, flags=re.DOTALL)
         contents = re.sub(r'@RequiresOptIn\([^)]+\)', '', contents)
+        contents = re.sub(r'@OptIn\([^)]+\)\n?', '', contents)
 
         # Jetpack methods have the Async suffix, but framework doesn't. Strip the Async suffix
         # to allow the same documentation to compile for both.

@@ -25,14 +25,12 @@ import androidx.camera.camera2.pipe.CameraController.ControllerState
 import androidx.camera.camera2.pipe.CameraError
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraSurfaceManager
 import androidx.camera.camera2.pipe.StreamGraph
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.StrictMode
 import androidx.camera.camera2.pipe.SurfaceTracker
 import androidx.camera.camera2.pipe.config.Camera2ControllerScope
-import androidx.camera.camera2.pipe.core.DurationNs
 import androidx.camera.camera2.pipe.core.Log
 import androidx.camera.camera2.pipe.core.Threads
 import androidx.camera.camera2.pipe.core.TimeSource
@@ -41,7 +39,9 @@ import androidx.camera.camera2.pipe.graph.GraphListener
 import androidx.camera.camera2.pipe.graph.StreamGraphImpl
 import androidx.camera.camera2.pipe.internal.CameraStatusMonitor
 import androidx.camera.camera2.pipe.internal.CameraStatusMonitor.CameraStatus
+import androidx.camera.common.CameraId
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -55,30 +55,42 @@ import kotlinx.coroutines.launch
  * A camera graph will receive start / stop signals from the application. When started, it will do
  * everything possible to bring up and maintain an active camera instance with the given
  * configuration.
- *
- * TODO: Reorganize these constructor parameters.
  */
 @Camera2ControllerScope
 internal class Camera2CameraController
 @Inject
 constructor(
+    // Config & Identifiers
+    override val cameraGraphId: CameraGraphId,
+    private val graphConfig: CameraGraph.Config,
+
+    // Execution Context
     private val scope: CoroutineScope,
     private val threads: Threads,
+
+    // Core Infrastructure
     private val strictMode: StrictMode,
-    private val graphConfig: CameraGraph.Config,
-    private val graphListener: GraphListener,
-    private val surfaceTracker: SurfaceTracker,
+    private val timeSource: TimeSource,
+    private val camera2Quirks: Camera2Quirks,
+
+    // Camera & Device Management
+    private val camera2DeviceManager: Camera2DeviceManager,
+    private val camera2SystemState: Camera2SystemState,
     private val cameraStatusMonitor: CameraStatusMonitor,
+    concurrentSessionSequencers: ConcurrentSessionSequencers,
+
+    // Stream & Surface Management
+    private val streamGraph: StreamGraphImpl,
+    private val cameraSurfaceManager: CameraSurfaceManager,
+    private val surfaceTracker: SurfaceTracker,
+
+    // Capture Session Factories
     private val captureSessionFactory: CaptureSessionFactory,
     private val captureSequenceProcessorFactory: Camera2CaptureSequenceProcessorFactory,
-    private val camera2DeviceManager: Camera2DeviceManager,
-    private val cameraSurfaceManager: CameraSurfaceManager,
-    private val camera2Quirks: Camera2Quirks,
-    private val timeSource: TimeSource,
-    override val cameraGraphId: CameraGraphId,
+
+    // Listeners
+    private val graphListener: GraphListener,
     private val shutdownListener: ShutdownListener,
-    private val streamGraph: StreamGraphImpl,
-    concurrentSessionSequencers: ConcurrentSessionSequencers,
 ) : CameraController {
     private val lock = Any()
 
@@ -119,28 +131,26 @@ constructor(
     private var cameraPrioritiesJob: Job? = null
 
     init {
-        cameraAvailabilityJob =
-            scope.launch {
-                cameraStatusMonitor.cameraAvailability.collect { cameraStatus ->
-                    when (cameraStatus) {
-                        is CameraStatus.CameraAvailable -> {
-                            check(cameraStatus.cameraId == cameraId)
-                            onCameraStatusChanged(cameraStatus)
-                        }
-                        is CameraStatus.CameraUnavailable -> {
-                            check(cameraStatus.cameraId == cameraId)
-                            onCameraStatusChanged(cameraStatus)
-                        }
+        cameraAvailabilityJob = scope.launch {
+            cameraStatusMonitor.cameraAvailability.collect { cameraStatus ->
+                when (cameraStatus) {
+                    is CameraStatus.CameraAvailable -> {
+                        check(cameraStatus.cameraId == cameraId)
+                        onCameraStatusChanged(cameraStatus)
+                    }
+                    is CameraStatus.CameraUnavailable -> {
+                        check(cameraStatus.cameraId == cameraId)
+                        onCameraStatusChanged(cameraStatus)
                     }
                 }
             }
+        }
 
-        cameraPrioritiesJob =
-            scope.launch {
-                cameraStatusMonitor.cameraPriorities.collect {
-                    onCameraStatusChanged(CameraStatus.CameraPrioritiesChanged)
-                }
+        cameraPrioritiesJob = scope.launch {
+            cameraStatusMonitor.cameraPriorities.collect {
+                onCameraStatusChanged(CameraStatus.CameraPrioritiesChanged)
             }
+        }
     }
 
     override fun start() {
@@ -175,25 +185,25 @@ constructor(
             return
         }
 
-        val delayMs =
-            if (graphConfig.flags.enableRestartDelays) RESTART_TIMEOUT_WHEN_ENABLED_MS else 0L
+        val restartDelay =
+            if (graphConfig.flags.enableRestartDelays) RESTART_TIMEOUT_WHEN_ENABLED
+            else 0.milliseconds
         restartJob?.cancel()
-        restartJob =
-            scope.launch {
-                delay(delayMs)
-                synchronized(lock) {
-                    if (
-                        !isClosed() &&
-                            controllerState != ControllerState.STOPPING &&
-                            controllerState != ControllerState.STOPPED
-                    ) {
-                        Log.debug { "Restarting ${this@Camera2CameraController}..." }
-                        surfaceTracker.registerAllSurfaces()
-                        stopLocked()
-                        startLocked()
-                    }
+        restartJob = scope.launch {
+            delay(restartDelay)
+            synchronized(lock) {
+                if (
+                    !isClosed() &&
+                        controllerState != ControllerState.STOPPING &&
+                        controllerState != ControllerState.STOPPED
+                ) {
+                    Log.debug { "Restarting ${this@Camera2CameraController}..." }
+                    surfaceTracker.registerAllSurfaces()
+                    stopLocked()
+                    startLocked()
                 }
             }
+        }
     }
 
     @GuardedBy("lock")
@@ -205,6 +215,11 @@ constructor(
             Log.warn { "Ignoring start(): $this is already started" }
             return
         }
+
+        // Before opening the camera, make sure the camera2SystemState knows that the graph
+        // is now in an active state.
+        camera2SystemState.onGraphStarting(cameraGraphId)
+
         lastCameraError = null
         val cameraId = graphConfig.camera
         val allCameraIds = graphConfig.concurrentCameraGraphs?.cameraIds ?: setOf(cameraId)
@@ -391,7 +406,8 @@ constructor(
                     }
                     is CameraStateClosed -> {
                         session.shutdown()
-                        onStateClosed(cameraState)
+                        camera.disconnect()
+                        onStateClosed(cameraState, camera, session)
                     }
                     else -> {
                         // Do nothing
@@ -401,11 +417,26 @@ constructor(
         }
     }
 
-    private fun onStateClosed(cameraState: CameraStateClosed) {
+    private fun onStateClosed(
+        cameraState: CameraStateClosed,
+        camera: VirtualCamera,
+        session: CaptureSessionState,
+    ) {
         synchronized(lock) {
             if (isClosed()) {
                 return
             }
+            if (currentCamera == null || currentSession == null) {
+                // Another transition (e.g. stop or close) is already in progress; ignore late
+                // events.
+                return
+            }
+            if (currentCamera != camera || currentSession != session) {
+                // Ignore stale callbacks from a previous camera/session after a newer start.
+                return
+            }
+            currentCamera = null
+            currentSession = null
             if (cameraState.cameraErrorCode != null) {
                 lastCameraError = cameraState.cameraErrorCode
                 if (cameraState.cameraErrorCode.isDisconnected()) {
@@ -426,11 +457,11 @@ constructor(
 
     @GuardedBy("lock")
     private fun detachSessionAndCamera(session: CaptureSessionState?, camera: VirtualCamera?) {
-        val job =
-            scope.launch {
-                session?.shutdown()
-                camera?.disconnect()
-            }
+        camera2SystemState.onGraphStopped(cameraGraphId)
+        val job = scope.launch {
+            session?.shutdown()
+            camera?.disconnect()
+        }
         if (controllerState == ControllerState.CLOSING) {
             job.invokeOnCompletion {
                 synchronized(lock) {
@@ -459,9 +490,9 @@ constructor(
 
     companion object {
         private const val DEBUG = false
-        private const val RESTART_TIMEOUT_WHEN_ENABLED_MS = 700L // 0.7s
+        private val RESTART_TIMEOUT_WHEN_ENABLED = 700.milliseconds
         private const val MS_TO_NS = 1_000_000
-        private val PRIORITIES_CHANGED_THRESHOLD_NS = DurationNs(200_000_000L) // 200ms
+        private val PRIORITIES_CHANGED_THRESHOLD = 200.milliseconds
 
         @VisibleForTesting
         internal fun shouldRestart(
@@ -482,7 +513,7 @@ constructor(
             // camera priorities changed if we've received such a signal within the last 200ms.
             val prioritiesChanged =
                 if (lastCameraPrioritiesChangedTs == null) false
-                else (currentTs - lastCameraPrioritiesChangedTs) <= PRIORITIES_CHANGED_THRESHOLD_NS
+                else (currentTs - lastCameraPrioritiesChangedTs) <= PRIORITIES_CHANGED_THRESHOLD
 
             when (controllerState) {
                 ControllerState.DISCONNECTED ->

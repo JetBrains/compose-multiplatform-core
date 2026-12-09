@@ -45,6 +45,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.media3.common.C
@@ -77,8 +77,8 @@ import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialColumn
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.size
-import androidx.xr.compose.subspace.layout.transformingMovable
 import androidx.xr.compose.testapp.R
 import androidx.xr.compose.testapp.common.isDrmSupported
 import androidx.xr.compose.testapp.common.isMvHevcSupported
@@ -101,7 +101,6 @@ import androidx.xr.scenecore.Texture
 import androidx.xr.scenecore.scene
 import java.io.File
 import java.nio.file.Paths
-import kotlinx.coroutines.launch
 
 private const val TAG = "JXR-SurfaceEntity-VideoPlayerActivity"
 
@@ -130,23 +129,48 @@ class VideoPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        session = (Session.create(this) as SessionCreateSuccess).session
-        session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
-        session.configure(Config(deviceTracking = DeviceTrackingMode.SPATIAL))
-        arDevice = ArDevice.getInstance(session)
-
-        checkExternalStoragePermission()
-
-        // Load texture
-        lifecycleScope.launch {
-            alphaMaskTexture = Texture.create(session, Paths.get("textures", "alpha_mask.png"))
-        }
-
         setContent {
-            if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
-                SpatialVideoPlayerUi()
-            } else {
-                VideoPlayerUi()
+            var sessionCreated by remember { mutableStateOf(false) }
+
+            if (sessionCreated) {
+                if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+                    SpatialVideoPlayerUi()
+                } else {
+                    VideoPlayerUi()
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                val sessionResult = Session.create(context = this@VideoPlayerActivity)
+                if (sessionResult is SessionCreateSuccess) {
+                    session = sessionResult.session
+                    session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
+                    session.configure(
+                        Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()
+                    )
+                    arDevice = ArDevice.getInstance(session)
+
+                    checkExternalStoragePermission()
+
+                    // Load texture if available
+                    val texturePath = Paths.get("textures", "alpha_mask.png")
+                    val assetExists = runCatching {
+                        assets.open(texturePath.toString()).close()
+                    }
+                        .isSuccess
+
+                    if (assetExists) {
+                        try {
+                            alphaMaskTexture = Texture.create(session, texturePath)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to load alpha mask texture: $texturePath", e)
+                        }
+                    }
+
+                    sessionCreated = true
+                } else {
+                    finish()
+                }
             }
         }
     }
@@ -156,9 +180,7 @@ class VideoPlayerActivity : ComponentActivity() {
         Subspace {
             SpatialColumn {
                 SpatialPanel(
-                    modifier =
-                        SubspaceModifier.size(DpVolumeSize(960.dp, 720.dp, 0.dp))
-                            .transformingMovable()
+                    modifier = SubspaceModifier.size(DpVolumeSize(960.dp, 720.dp, 0.dp)).movable()
                 ) {
                     VideoPlayerTestActivityUI(true, getString(R.string.video_player_test))
                 }
@@ -173,6 +195,7 @@ class VideoPlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        exoPlayer?.clearVideoSurface()
         exoPlayer?.release()
         exoPlayer = null
         if (alphaMaskTexture != null) {
@@ -217,13 +240,14 @@ class VideoPlayerActivity : ComponentActivity() {
 
     fun initializeExoPlayer(context: Context): ExoPlayer {
         if (exoPlayer == null) {
-            exoPlayer = ExoPlayer.Builder(context).build()
+            exoPlayer = ExoPlayer.Builder(context.applicationContext).build()
         }
         return exoPlayer!!
     }
 
     fun destroySurfaceEntity() {
         videoPlaying = false
+        exoPlayer?.clearVideoSurface()
         exoPlayer?.release()
         exoPlayer = null
         surfaceEntity!!.parent = null
@@ -254,14 +278,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun quad() {
-        surfaceEntity!!.shape = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f))
-        // Move the Quad-shaped canvas to a spot in front of the User.
-        surfaceEntity!!.setPose(
-            session.scene.perceptionSpace.transformPoseTo(
-                arDevice.state.value.devicePose.translate(Vector3(0.0f, 0.0f, -1.5f)),
-                session.scene.activitySpace,
-            )
-        )
+        surfaceEntity!!.shape = SurfaceEntity.Shape.Quad(FloatSize2d(0.8f, 0.8f))
     }
 
     @Composable
@@ -308,10 +325,10 @@ class VideoPlayerActivity : ComponentActivity() {
                     val modifier = Modifier.weight(1F)
                     ApiButton("Toggle Passthrough", modifier) { togglePassthrough(session) }
                     ApiButton("Switch to FSM", modifier) {
-                        session.scene.requestFullSpaceMode()
+                        session.scene.requestFullSpace()
                         checkExternalStoragePermission()
                     }
-                    ApiButton("Switch to HSM", modifier) { session.scene.requestHomeSpaceMode() }
+                    ApiButton("Switch to HSM", modifier) { session.scene.requestHomeSpace() }
                 }
             }
         }
@@ -475,6 +492,7 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Composable
     private fun FeatherRadius() {
         var featherRadiusX by remember { mutableFloatStateOf(0.0f) }
@@ -664,13 +682,13 @@ class VideoPlayerActivity : ComponentActivity() {
                     shape = canvasShape,
                     stereoMode = stereoMode,
                     surfaceProtection = surfaceContentLevel,
+                    parent = session.scene.activitySpace,
                 )
             // Make the video player movable (to make it easier to look at it from different
             // angles and distances)
-            movableComponent = MovableComponent.createSystemMovable(session)
-            // The quad has a radius of 1.0 meters
-            movableComponent!!.size = FloatSize3d(1.0f, 1.0f, 1.0f)
-            // component?.size = coordinates.size.toDimensionsInMeters(density)
+            movableComponent = MovableComponent.createSystemMovable(session, scaleInZ = false)
+            // The quad has a radius of 0.8 meters
+            movableComponent!!.size = FloatSize3d(0.8f, 0.8f, .001f)
             surfaceEntity!!.addComponent(movableComponent!!)
         }
     }
@@ -817,7 +835,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     companion object {
-        val defaultPose = Pose(Vector3(0.0f, 0.0f, -1.5f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f))
+        val defaultPose = Pose(Vector3(0.0f, -0.8f, 0.0f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f))
         val defaultShape = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f))
         var videoAttributesMap: IntObjectMap<VideoAttributes> =
             MutableIntObjectMap<VideoAttributes>(9).apply {

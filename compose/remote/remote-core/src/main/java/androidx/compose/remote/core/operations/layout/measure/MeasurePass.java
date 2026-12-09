@@ -16,9 +16,12 @@
 package androidx.compose.remote.core.operations.layout.measure;
 
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.RemoteContext;
 import androidx.compose.remote.core.operations.layout.Component;
+import androidx.compose.remote.core.operations.layout.managers.LayoutManager;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
 
@@ -29,10 +32,40 @@ import java.util.HashMap;
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class MeasurePass {
     @NonNull HashMap<Integer, ComponentMeasure> mList = new HashMap<>();
+    @Nullable RemoteContext mContext;
 
-    /** Clear the MeasurePass */
+    public void setContext(@Nullable RemoteContext context) {
+        mContext = context;
+    }
+
+    /** Clear the MeasurePass, returning active ComponentMeasure instances to the pool */
     public void clear() {
+        if (mContext != null) {
+            ComponentMeasurePool pool = mContext.getComponentMeasurePool();
+            for (ComponentMeasure measure : mList.values()) {
+                pool.recycle(measure);
+            }
+        }
         mList.clear();
+    }
+
+    /**
+     * Retrieve a ComponentMeasure instance from the context's pool if available,
+     * or instantiate a new one.
+     */
+    public @NonNull ComponentMeasure obtain(
+            int id, float x, float y, float w, float h, int visibility) {
+        if (mContext != null) {
+            return mContext.getComponentMeasurePool().obtain(id, x, y, w, h, visibility);
+        }
+        return new ComponentMeasure(id, x, y, w, h, visibility);
+    }
+
+    /** Recycle a ComponentMeasure instance back into the pool */
+    public void recycle(@NonNull ComponentMeasure measure) {
+        if (mContext != null) {
+            mContext.getComponentMeasurePool().recycle(measure);
+        }
     }
 
     /**
@@ -58,6 +91,32 @@ public class MeasurePass {
         return mList.containsKey(id);
     }
 
+    /** Returns true if this MeasurePass already contains a ComponentMeasure for {@code c}. */
+    public boolean contains(@NonNull Component c) {
+        return contains(c.getComponentId());
+    }
+
+    /** Returns true when a fresh measure slot should seed from authoritative {@code mLayout*}. */
+    protected boolean useCompositionalLayoutSeed(@NonNull Component c) {
+        return !c.mFirstLayout && LayoutManager.isCompositionalMeasure(mContext);
+    }
+
+    /**
+     * Retrieve or create a ComponentMeasure for a component.
+     *
+     * @param c the Component
+     * @param x the x position
+     * @param y the y position
+     * @param w the width
+     * @param h the height
+     * @param visibility the visibility state
+     * @return the ComponentMeasure instance
+     */
+    public @NonNull ComponentMeasure obtain(
+            @NonNull Component c, float x, float y, float w, float h, int visibility) {
+        return obtain(c.getComponentId(), x, y, w, h, visibility);
+    }
+
     /**
      * return the ComponentMeasure associated with a given component
      *
@@ -65,14 +124,19 @@ public class MeasurePass {
      * @return the associated ComponentMeasure
      */
     public @NonNull ComponentMeasure get(@NonNull Component c) {
-        if (!mList.containsKey(c.getComponentId())) {
-            ComponentMeasure measure =
-                    new ComponentMeasure(
-                            c.getComponentId(), c.getX(), c.getY(), c.getWidth(), c.getHeight());
-            mList.put(c.getComponentId(), measure);
-            return measure;
+        int id = c.getComponentId();
+        ComponentMeasure measure = mList.get(id);
+        if (measure == null) {
+            boolean useLayoutSeed = useCompositionalLayoutSeed(c);
+            float seedX = useLayoutSeed ? c.getLayoutX() : c.getX();
+            float seedY = useLayoutSeed ? c.getLayoutY() : c.getY();
+            float seedW = useLayoutSeed ? c.getLayoutWidth() : c.getWidth();
+            float seedH = useLayoutSeed ? c.getLayoutHeight() : c.getHeight();
+            int seedVis = useLayoutSeed ? c.getLayoutVis() : c.mVisibility;
+            measure = obtain(c, seedX, seedY, seedW, seedH, seedVis);
+            mList.put(id, measure);
         }
-        return mList.get(c.getComponentId());
+        return measure;
     }
 
     /**
@@ -82,12 +146,11 @@ public class MeasurePass {
      * @return the associated ComponentMeasure
      */
     public @NonNull ComponentMeasure get(int id) {
-        if (!mList.containsKey(id)) {
-            ComponentMeasure measure =
-                    new ComponentMeasure(id, 0f, 0f, 0f, 0f, Component.Visibility.GONE);
+        ComponentMeasure measure = mList.get(id);
+        if (measure == null) {
+            measure = obtain(id, 0f, 0f, 0f, 0f, Component.Visibility.GONE);
             mList.put(id, measure);
-            return measure;
         }
-        return mList.get(id);
+        return measure;
     }
 }

@@ -17,11 +17,15 @@ package androidx.xr.scenecore.spatial.core
 
 import android.content.Context
 import androidx.xr.runtime.math.BoundingBox
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Entity
+import androidx.xr.scenecore.runtime.GeometryAffordanceState
 import androidx.xr.scenecore.runtime.GltfAnimationFeature
 import androidx.xr.scenecore.runtime.GltfEntity
 import androidx.xr.scenecore.runtime.GltfFeature
 import androidx.xr.scenecore.runtime.GltfModelNodeFeature
+import androidx.xr.scenecore.runtime.ReformAffordanceFlag
 import com.android.extensions.xr.XrExtensions
 import java.util.concurrent.ScheduledExecutorService
 import java.util.function.Consumer
@@ -52,6 +56,22 @@ internal class GltfEntityImpl(
     override val animations: List<GltfAnimationFeature>
         get() = gltfFeature.getAnimations(scheduledExecutor)
 
+    @Volatile override var affordanceState: GeometryAffordanceState = GeometryAffordanceState.NONE
+
+    @Volatile override var recommendedAffordanceScale: Vector3 = getScale()
+
+    @Volatile override var recommendedAffordanceRotation: Quaternion = Quaternion.Identity
+
+    override fun applyGeometryAffordanceSnapshot(
+        affordanceState: GeometryAffordanceState,
+        recommendedScale: Vector3,
+        recommendedRotation: Quaternion,
+    ) {
+        this.affordanceState = affordanceState
+        recommendedAffordanceScale = recommendedScale
+        recommendedAffordanceRotation = recommendedRotation
+    }
+
     override fun setColliderEnabled(enabled: Boolean) {
         gltfFeature.setColliderEnabled(enabled)
     }
@@ -64,7 +84,10 @@ internal class GltfEntityImpl(
         gltfFeature.removeOnBoundsUpdateListener(listener)
     }
 
-    override fun setReformAffordanceEnabled(enabled: Boolean, systemMovable: Boolean) {
-        gltfFeature.setReformAffordanceEnabled(this, enabled, scheduledExecutor, systemMovable)
+    override fun setReformAffordanceEnabled(
+        enabled: Boolean,
+        reformAffordanceFlag: ReformAffordanceFlag,
+    ) {
+        gltfFeature.setReformAffordanceEnabled(this, enabled, reformAffordanceFlag)
     }
 }

@@ -19,32 +19,32 @@ package androidx.wear.compose.foundation.lazy
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState.Companion.OffsetToTriggerInitialPin
 import com.google.common.truth.Truth.assertThat
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -52,7 +52,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class TransformingLazyColumnStateTest {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val lazyListTag = "LazyList"
 
@@ -361,226 +361,126 @@ class TransformingLazyColumnStateTest {
     }
 
     @Test
-    fun requestAnchorItem_itemTop_keepsVisualTopEdgeFixed() {
-        var targetItemHeight by mutableStateOf(itemSizeDp)
+    fun scrollToItem_tallItemWithTopScaling_staysCenteredAfterRemeasure() {
         lateinit var state: TransformingLazyColumnState
-
-        rule.setContent {
-            state = rememberTransformingLazyColumnState()
-            scope = rememberCoroutineScope()
-            TransformingLazyColumn(state = state, modifier = Modifier.height(itemSizeDp * 3f)) {
-                items(10, key = { it }) { index ->
-                    val height = if (index == 5) targetItemHeight else itemSizeDp
-                    Box(Modifier.height(height).fillMaxWidth())
-                }
+        val containerHeightPx = 200
+        val tallItemIndex = 3
+        val tallItemHeightPx = 150
+        val smallItemHeightPx = 50
+        val heightProvider: (Int, TransformingLazyColumnItemScrollProgress) -> Int =
+            { height, progress ->
+                val scale = 0.6f + 0.4f * (progress.topOffsetFraction / 0.1f).coerceIn(0f, 1f)
+                (height * scale).roundToInt()
             }
-        }
-
-        scope.launch { state.scrollToItem(5) }
-        rule.waitForIdle()
-
-        var initialTopOffset = 0
-        rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            initialTopOffset = item.offset
-            state.requestAnchorItem(5, TransformingLazyColumnAnchorType.ItemTop)
-            targetItemHeight = itemSizeDp * 2f
-        }
-
-        rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            // Verify the visual top offset remains exactly the same
-            assertThat(item.offset).isEqualTo(initialTopOffset)
-            assertThat(state.anchorItemIndex).isEqualTo(item.index)
-            // Verify height actually changed
-            val expectedHeight = with(rule.density) { (itemSizeDp * 2f).roundToPx() }
-            assertThat(item.transformedHeight).isEqualTo(expectedHeight)
-        }
-    }
-
-    @Test
-    fun requestAnchorItem_itemBottom_keepsVisualBottomEdgeFixed() {
-        var targetItemHeight by mutableStateOf(itemSizeDp)
-        lateinit var state: TransformingLazyColumnState
-
-        rule.setContent {
-            state = rememberTransformingLazyColumnState()
-            scope = rememberCoroutineScope()
-            TransformingLazyColumn(state = state, modifier = Modifier.height(itemSizeDp * 3f)) {
-                items(10, key = { it }) { index ->
-                    val height = if (index == 5) targetItemHeight else itemSizeDp
-                    Box(Modifier.height(height).fillMaxWidth())
-                }
-            }
-        }
-
-        scope.launch { state.scrollToItem(5) }
-        rule.waitForIdle()
-
-        var initialBottomOffset = 0
-        rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            initialBottomOffset = item.offset + item.transformedHeight
-
-            state.requestAnchorItem(5, TransformingLazyColumnAnchorType.ItemBottom)
-            targetItemHeight = itemSizeDp * 2f
-        }
-
-        rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            val newBottomOffset = item.offset + item.transformedHeight
-            // Verify the visual bottom offset remains exactly the same
-            assertThat(newBottomOffset).isEqualTo(initialBottomOffset)
-            assertThat(state.anchorItemIndex).isEqualTo(item.index)
-        }
-    }
-
-    @Test
-    fun requestAnchorItem_itemTopAndReverseLayout_keepsVisualTopEdgeFixed() {
-        var targetItemHeight by mutableStateOf(itemSizeDp)
-        lateinit var state: TransformingLazyColumnState
-
         rule.setContent {
             state = rememberTransformingLazyColumnState()
             scope = rememberCoroutineScope()
             TransformingLazyColumn(
+                modifier = Modifier.requiredHeight(with(rule.density) { containerHeightPx.toDp() }),
                 state = state,
-                reverseLayout = true,
-                modifier = Modifier.height(itemSizeDp * 3f),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                items(10, key = { it }) { index ->
-                    val height = if (index == 5) targetItemHeight else itemSizeDp
-                    Box(Modifier.height(height).fillMaxWidth())
+                items(7) { index ->
+                    val heightPx =
+                        if (index == tallItemIndex) tallItemHeightPx else smallItemHeightPx
+                    Spacer(
+                        Modifier.transformedHeight(heightProvider)
+                            .requiredHeight(with(rule.density) { heightPx.toDp() })
+                            .testTag("item_$index")
+                    )
                 }
             }
         }
 
-        scope.launch { state.scrollToItem(5) }
-        rule.waitForIdle()
-
-        var initialVisualTop = 0
+        val expectedTopPx = (containerHeightPx - tallItemHeightPx) / 2
+        rule.runOnIdle { scope.launch { state.scrollToItem(tallItemIndex, scrollOffset = 0) } }
         rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            val viewportHeight = state.layoutInfo.viewportSize.height
-
-            // In reverseLayout, Visual Top = viewportHeight - logicalOffset - height
-            initialVisualTop = viewportHeight - item.offset - item.transformedHeight
-
-            // ItemTop always anchors the visual top edge, even in reverseLayout
-            state.requestAnchorItem(5, TransformingLazyColumnAnchorType.ItemTop)
-            targetItemHeight = itemSizeDp * 2f
+            val tallItem = state.layoutInfo.visibleItems.first { it.index == tallItemIndex }
+            assertThat(state.anchorItemIndex).isEqualTo(tallItemIndex)
+            assertThat(state.anchorItemScrollOffset).isEqualTo(0)
+            assertThat(tallItem.offset).isEqualTo(expectedTopPx)
+            assertThat(tallItem.transformedHeight).isEqualTo(tallItemHeightPx)
         }
+        // Remeasure to exercise restoring the anchor from its top offset and last measured height.
+        rule.runOnIdle { checkNotNull(state.remeasurement).forceRemeasure() }
 
         rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            val viewportHeight = state.layoutInfo.viewportSize.height
-            val newVisualTop = viewportHeight - item.offset - item.transformedHeight
-
-            // Verify the visual top offset remains exactly the same
-            assertThat(newVisualTop).isEqualTo(initialVisualTop)
-            assertThat(state.anchorItemIndex).isEqualTo(item.index)
+            val tallItem = state.layoutInfo.visibleItems.first { it.index == tallItemIndex }
+            assertThat(state.anchorItemIndex).isEqualTo(tallItemIndex)
+            assertThat(state.anchorItemScrollOffset).isEqualTo(0)
+            assertThat(tallItem.offset).isEqualTo(expectedTopPx)
+            assertThat(tallItem.transformedHeight).isEqualTo(tallItemHeightPx)
         }
+        rule
+            .onNodeWithTag("item_$tallItemIndex")
+            .assertTopPositionInRootIsEqualTo(with(rule.density) { expectedTopPx.toDp() })
     }
 
     @Test
-    fun requestAnchorItem_itemBottomAndReverseLayout_keepsVisualBottomEdgeFixed() {
-        var targetItemHeight by mutableStateOf(itemSizeDp)
+    fun stateRestoration_withTransformedHeightInTransitionArea_restoresExactLayout() {
+        val restorationTester = StateRestorationTester(rule)
+        val containerHeightPx = 300
+        val itemHeightPx = 160
+        val targetIndex = 8
+        val targetScrollOffset = 30
         lateinit var state: TransformingLazyColumnState
+        lateinit var scope: CoroutineScope
 
-        rule.setContent {
+        restorationTester.setContent {
             state = rememberTransformingLazyColumnState()
             scope = rememberCoroutineScope()
-            TransformingLazyColumn(
-                state = state,
-                reverseLayout = true,
-                modifier = Modifier.height(itemSizeDp * 3f),
-            ) {
-                items(10, key = { it }) { index ->
-                    val height = if (index == 5) targetItemHeight else itemSizeDp
-                    Box(Modifier.height(height).fillMaxWidth())
+            with(rule.density) {
+                TransformingLazyColumn(
+                    modifier = Modifier.requiredHeight(containerHeightPx.toDp()),
+                    state = state,
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    items(itemsCount) {
+                        Spacer(
+                            modifier =
+                                Modifier.requiredHeight(itemHeightPx.toDp()).transformedHeight {
+                                    height,
+                                    progress ->
+                                    val centerFraction =
+                                        (progress.topOffsetFraction +
+                                            progress.bottomOffsetFraction) / 2f
+                                    val edgeDist =
+                                        (abs(centerFraction - 0.5f) - 0.05f).coerceAtLeast(0f)
+                                    val scale = (1f - edgeDist * 2f).coerceIn(0.5f, 1f)
+                                    (height * scale).roundToInt().coerceAtLeast(1)
+                                }
+                        )
+                    }
                 }
             }
         }
 
-        scope.launch { state.scrollToItem(5) }
-        rule.waitForIdle()
+        rule.runOnIdle { scope.launch { state.scrollToItem(targetIndex, targetScrollOffset) } }
 
-        var initialVisualBottom = 0
+        var savedAnchorIndex = -1
+        var savedAnchorScrollOffset = Int.MIN_VALUE
+        var savedItemOffset = Int.MIN_VALUE
+        var savedTransformedHeight = Int.MIN_VALUE
         rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            val viewportHeight = state.layoutInfo.viewportSize.height
-
-            // In reverseLayout, Visual Bottom = viewportHeight - logicalOffset
-            initialVisualBottom = viewportHeight - item.offset
-
-            // ItemBottom always anchors the visual bottom edge, even in reverseLayout
-            state.requestAnchorItem(5, TransformingLazyColumnAnchorType.ItemBottom)
-            targetItemHeight = itemSizeDp * 2f
+            val item = state.layoutInfo.visibleItems.first { it.index == targetIndex }
+            assertThat(state.anchorItemIndex).isEqualTo(targetIndex)
+            assertThat(state.anchorItemScrollOffset).isEqualTo(targetScrollOffset)
+            assertThat(item.transformedHeight).isLessThan(itemHeightPx)
+            savedAnchorIndex = state.anchorItemIndex
+            savedAnchorScrollOffset = state.anchorItemScrollOffset
+            savedItemOffset = item.offset
+            savedTransformedHeight = item.transformedHeight
         }
 
-        rule.runOnIdle {
-            val item = state.layoutInfo.visibleItems.first { it.key == 5 }
-            val viewportHeight = state.layoutInfo.viewportSize.height
-            val newVisualBottom = viewportHeight - item.offset
-
-            // Verify the visual bottom offset remains exactly the same
-            assertThat(newVisualBottom).isEqualTo(initialVisualBottom)
-            assertThat(state.anchorItemIndex).isEqualTo(item.index)
-        }
-    }
-
-    @Test
-    fun requestAnchorItem_clearedOnScroll() {
-        lateinit var state: TransformingLazyColumnState
-
-        rule.setContent {
-            state = rememberTransformingLazyColumnState()
-            scope = rememberCoroutineScope()
-            TransformingLazyColumn(state = state, modifier = Modifier.height(itemSizeDp * 3f)) {
-                items(10, key = { it }) { Box(Modifier.height(itemSizeDp).fillMaxWidth()) }
-            }
-        }
+        restorationTester.emulateSavedInstanceStateRestore()
 
         rule.runOnIdle {
-            // Request an anchor
-            state.requestAnchorItem(5, TransformingLazyColumnAnchorType.ItemTop)
-            assertThat(state.requestedAnchorKey).isEqualTo(5)
+            val restoredItem = state.layoutInfo.visibleItems.first { it.index == targetIndex }
+            assertThat(state.anchorItemIndex).isEqualTo(savedAnchorIndex)
+            assertThat(state.anchorItemScrollOffset).isEqualTo(savedAnchorScrollOffset)
+            assertThat(restoredItem.offset).isEqualTo(savedItemOffset)
+            assertThat(restoredItem.transformedHeight).isEqualTo(savedTransformedHeight)
         }
-
-        scope.launch { state.scrollBy(10f) }
-        rule.waitForIdle()
-
-        rule.runOnIdle {
-            // Verify the anchor request was automatically cleared by the layout pass
-            assertThat(state.requestedAnchorKey).isNull()
-            assertThat(state.anchorItemIndex).isNotEqualTo(5)
-        }
-    }
-
-    @Test
-    fun requestAnchorItem_itemNotVisible_hasNoEffect() {
-        var targetItemHeight by mutableStateOf(itemSizeDp)
-        lateinit var state: TransformingLazyColumnState
-
-        rule.setContent {
-            state = rememberTransformingLazyColumnState()
-            scope = rememberCoroutineScope()
-            TransformingLazyColumn(state = state, modifier = Modifier.height(itemSizeDp * 3f)) {
-                items(50, key = { it }) { index ->
-                    val height = if (index == 49) targetItemHeight else itemSizeDp
-                    Box(Modifier.height(height).fillMaxWidth())
-                }
-            }
-        }
-
-        rule.runOnIdle {
-            // Item 49 is off-screen
-            state.requestAnchorItem(49, TransformingLazyColumnAnchorType.ItemTop)
-            // Trigger layout change
-            targetItemHeight = itemSizeDp * 2f
-        }
-
-        rule.runOnIdle { assertThat(state.layoutInfo.visibleItems.first().key).isEqualTo(0) }
     }
 
     private fun setupLazyColumn(itemsCount: Int, itemsPerPage: Int): TransformingLazyColumnState {

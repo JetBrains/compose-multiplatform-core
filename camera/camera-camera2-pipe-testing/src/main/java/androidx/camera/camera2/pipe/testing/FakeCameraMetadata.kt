@@ -24,27 +24,45 @@ import android.hardware.camera2.CaptureResult
 import android.util.Range
 import android.util.Size
 import androidx.camera.camera2.pipe.CameraExtensionMetadata
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
-import androidx.camera.camera2.pipe.Metadata
-import kotlin.reflect.KClass
+import androidx.camera.camera2.pipe.RequestTemplate
+import androidx.camera.common.CameraId
+import androidx.camera.common.Metadata
+import java.lang.Class
 
 /** Utility class for interacting with objects that require pre-populated Metadata. */
-public open class FakeMetadata(private val metadata: Map<Metadata.Key<*>, Any?> = emptyMap()) :
-    Metadata {
+public open class FakeMetadata(metadata: Map<Metadata.Key<*>, Any?> = emptyMap()) : Metadata {
+    private val commonMetadata: Map<Metadata.Key<*>, Any?> = metadata
+
     public companion object {
-        @JvmField public val TEST_KEY: Metadata.Key<Int> = Metadata.Key.create("test.key")
+        @JvmField public val TEST_KEY: Metadata.Key<Int> = Metadata.Key<Int>("test.key")
 
         @JvmField
-        public val TEST_KEY_ABSENT: Metadata.Key<Int> = Metadata.Key.create("test.key.absent")
+        public val TEST_KEY_ABSENT: Metadata.Key<Int> = Metadata.Key<Int>("test.key.absent")
     }
 
-    override fun <T> get(key: Metadata.Key<T>): T? = metadata[key] as T?
+    override fun <T : Any> get(key: Metadata.Key<T>): T? = commonMetadata[key] as T?
 
-    override fun <T> getOrDefault(key: Metadata.Key<T>, default: T): T {
-        val value = metadata[key]
+    override fun <T : Any> getOrDefault(key: Metadata.Key<T>, default: T): T {
+        val value = commonMetadata[key]
         return if (value == null) default else value as T
     }
+
+    override val metadataKeys: Set<Metadata.Key<*>>
+        get() = commonMetadata.keys
+}
+
+public interface DeviceTemplate {
+    public fun createCameraMetadata(
+        cameraId: CameraId = FakeCameraIds.default,
+        lensFacing: Int? = null,
+        characteristicsOverrides: Map<CameraCharacteristics.Key<*>, Any?> = emptyMap(),
+        metadataOverrides: Map<Metadata.Key<*>, Any?> = emptyMap(),
+        requestKeysOverrides: Set<CaptureRequest.Key<*>> = emptySet(),
+        resultKeysOverrides: Set<CaptureResult.Key<*>> = emptySet(),
+        extensionMetadata: Map<Int, FakeCameraExtensionMetadata> = emptyMap(),
+        physicalMetadata: Map<CameraId, FakeCameraMetadata> = emptyMap(),
+    ): FakeCameraMetadata
 }
 
 /** Utility class for interacting with objects require specific [CameraCharacteristics] metadata. */
@@ -52,27 +70,44 @@ public class FakeCameraMetadata(
     private val characteristics: Map<CameraCharacteristics.Key<*>, Any?> = emptyMap(),
     metadata: Map<Metadata.Key<*>, Any?> = emptyMap(),
     cameraId: CameraId = FakeCameraIds.default,
-    override val keys: Set<CameraCharacteristics.Key<*>> = emptySet(),
+    keys: Set<CameraCharacteristics.Key<*>>? = null,
     override val requestKeys: Set<CaptureRequest.Key<*>> = emptySet(),
     override val resultKeys: Set<CaptureResult.Key<*>> = emptySet(),
-    override val sessionKeys: Set<CaptureRequest.Key<*>> = emptySet(),
     override val sessionCharacteristicsKeys: Set<CameraCharacteristics.Key<*>> = emptySet(),
+    override val sessionCaptureRequestKeys: Set<CaptureRequest.Key<*>> = emptySet(),
     public val physicalMetadata: Map<CameraId, CameraMetadata> = emptyMap(),
     override val physicalRequestKeys: Set<CaptureRequest.Key<*>> = emptySet(),
-    private val extensions: Map<Int, FakeCameraExtensionMetadata> = emptyMap(),
+    private val extensionMetadata: Map<Int, FakeCameraExtensionMetadata> = emptyMap(),
+    override val isRedacted: Boolean = false,
+    override val restrictedKeys: Set<CameraCharacteristics.Key<*>> = emptySet(),
+    override val dynamicKeys: Set<CameraCharacteristics.Key<*>> = emptySet(),
+    public val requestTemplateParameters: Map<RequestTemplate, Map<CaptureRequest.Key<*>, Any?>> =
+        emptyMap(),
 ) : FakeMetadata(metadata), CameraMetadata {
 
-    override fun <T> get(key: CameraCharacteristics.Key<T>): T? = characteristics[key] as T?
+    override val keys: Set<CameraCharacteristics.Key<*>> = keys ?: characteristics.keys
 
-    override fun <T> getOrDefault(key: CameraCharacteristics.Key<T>, default: T): T =
+    override fun <T : Any> get(key: CameraCharacteristics.Key<T>): T? = characteristics[key] as T?
+
+    override fun <T : Any> getOrDefault(key: CameraCharacteristics.Key<T>, default: T): T =
         get(key) ?: default
 
+    override fun <T : Any> get(key: Metadata.Key<T>): T? {
+        return super<FakeMetadata>.get(key)
+    }
+
+    override fun <T : Any> getOrDefault(key: Metadata.Key<T>, default: T): T {
+        return super<FakeMetadata>.getOrDefault(key, default)
+    }
+
+    override val metadataKeys: Set<Metadata.Key<*>>
+        get() = super<FakeMetadata>.metadataKeys
+
     override val camera: CameraId = cameraId
-    override val isRedacted: Boolean = false
 
     override val physicalCameraIds: Set<CameraId> = physicalMetadata.keys
     override val supportedExtensions: Set<Int>
-        get() = extensions.keys
+        get() = extensionMetadata.keys
 
     override suspend fun getPhysicalMetadata(cameraId: CameraId): CameraMetadata =
         physicalMetadata[cameraId]!!
@@ -81,16 +116,55 @@ public class FakeCameraMetadata(
         physicalMetadata[cameraId]!!
 
     override suspend fun getExtensionMetadata(extension: Int): CameraExtensionMetadata {
-        return extensions[extension]!!
+        return extensionMetadata[extension]!!
     }
 
     override fun awaitExtensionMetadata(extension: Int): CameraExtensionMetadata {
-        return extensions[extension]!!
+        return extensionMetadata[extension]!!
     }
 
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? = null
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
+        if (type.isInstance(this)) this as T else null
 
     override fun toString(): String = "FakeCameraMetadata(camera: ${camera.value})"
+
+    public companion object {
+        /**
+         * Creates a [CameraMetadata] instance using a [DeviceTemplate], with optional overrides for
+         * fine-grained testing.
+         */
+        @JvmStatic
+        public fun fromTemplate(
+            template: DeviceTemplate = HighEndDeviceTemplate,
+            cameraId: CameraId = FakeCameraIds.default,
+            lensFacing: Int? = null,
+            characteristicsOverrides: Map<CameraCharacteristics.Key<*>, Any?> = emptyMap(),
+            metadataOverrides: Map<Metadata.Key<*>, Any?> = emptyMap(),
+            requestKeysOverrides: Set<CaptureRequest.Key<*>> = emptySet(),
+            resultKeysOverrides: Set<CaptureResult.Key<*>> = emptySet(),
+            extensionMetadata: Map<Int, FakeCameraExtensionMetadata> = emptyMap(),
+            physicalMetadata: Map<CameraId, FakeCameraMetadata> = emptyMap(),
+        ): FakeCameraMetadata {
+            val overrides =
+                if (lensFacing != null) {
+                    characteristicsOverrides +
+                        mapOf(CameraCharacteristics.LENS_FACING to lensFacing)
+                } else {
+                    characteristicsOverrides
+                }
+            return template.createCameraMetadata(
+                cameraId = cameraId,
+                lensFacing = lensFacing,
+                characteristicsOverrides = overrides,
+                metadataOverrides = metadataOverrides,
+                requestKeysOverrides = requestKeysOverrides,
+                resultKeysOverrides = resultKeysOverrides,
+                extensionMetadata = extensionMetadata,
+                physicalMetadata = physicalMetadata,
+            )
+        }
+    }
 }
 
 /** Utility class for interacting with objects require [CameraExtensionMetadata] */
@@ -128,15 +202,15 @@ public class FakeCameraExtensionMetadata(
         return estimatedCaptureLatencyRangeMillis[imageFormat]?.get(captureSize)
     }
 
-    override fun <T> get(key: CameraCharacteristics.Key<T>): T? = characteristics[key] as T?
+    override fun <T : Any> get(key: CameraCharacteristics.Key<T>): T? = characteristics[key] as T?
 
-    override fun <T> getOrDefault(key: CameraCharacteristics.Key<T>, default: T): T =
+    override fun <T : Any> getOrDefault(key: CameraCharacteristics.Key<T>, default: T): T =
         get(key) ?: default
 
     override val keys: Set<CameraCharacteristics.Key<*>>
         get() = characteristics.keys
 
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? = null
+    override fun <T : Any> unwrapAs(type: Class<T>): T? = null
 
     override fun toString(): String =
         "FakeCameraExtensionMetadata(camera: ${camera.value}, extension: $cameraExtension)"

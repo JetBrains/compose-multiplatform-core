@@ -20,8 +20,10 @@ import android.os.Build.VERSION.SDK_INT
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,10 +31,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isPopup
@@ -43,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +56,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class MenuTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun menu_canBeTriggered() {
@@ -173,5 +177,66 @@ class MenuTest {
         rule.onNodeWithTag("MenuItem").performClick()
 
         rule.runOnIdle { assertThat(clicked).isTrue() }
+    }
+
+    @Test
+    fun dropdownMenuItem_noLeadingIcon_trailingIconPosition() {
+        rule.setContent {
+            DropdownMenuItem(
+                text = { Box(Modifier.size(40.dp).testTag("Text")) },
+                trailingIcon = { Box(Modifier.size(20.dp).testTag("TrailingIcon")) },
+                onClick = {},
+                modifier = Modifier.testTag("MenuItem"),
+            )
+        }
+
+        val itemBounds = rule.onNodeWithTag("MenuItem").getUnclippedBoundsInRoot()
+        val textBounds =
+            rule.onNodeWithTag("Text", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val trailingIconBounds =
+            rule.onNodeWithTag("TrailingIcon", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        // Text starts near the beginning of the item
+        assertThat(textBounds.left.value).isLessThan(trailingIconBounds.left.value)
+        // Trailing icon is placed at the end of the item (right edge matches item's right edge
+        // minus padding)
+        val horizontalPadding =
+            MenuDefaults.DropdownMenuSelectableItemContentPadding.calculateLeftPadding(
+                androidx.compose.ui.unit.LayoutDirection.Ltr
+            )
+        assertThat(trailingIconBounds.right.value)
+            .isWithin(2f)
+            .of(itemBounds.right.value - horizontalPadding.value - 4.dp.value)
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test
+    fun expressiveDropdownMenuItem_longText_doesNotClipTrailingContent() {
+        rule.setContent {
+            Box(Modifier.width(200.dp)) {
+                DropdownMenuItem(
+                    onClick = {},
+                    // Text that wants more width than the item can offer, as with a long label
+                    // or a large font scale.
+                    text = { Box(Modifier.width(400.dp).height(20.dp).testTag("Text")) },
+                    shape = RectangleShape,
+                    leadingIcon = { Box(Modifier.size(24.dp).testTag("LeadingIcon")) },
+                    trailingContent = { Box(Modifier.size(24.dp).testTag("TrailingContent")) },
+                    modifier = Modifier.testTag("MenuItem"),
+                )
+            }
+        }
+
+        val itemBounds = rule.onNodeWithTag("MenuItem").getUnclippedBoundsInRoot()
+        val textBounds =
+            rule.onNodeWithTag("Text", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val trailingBounds =
+            rule.onNodeWithTag("TrailingContent", useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        // Trailing content keeps its full width and stays inside the item.
+        rule.onNodeWithTag("TrailingContent", useUnmergedTree = true).assertWidthIsEqualTo(24.dp)
+        assertThat(trailingBounds.right.value).isAtMost(itemBounds.right.value)
+        // Text is constrained to the space before the trailing content.
+        assertThat(textBounds.right.value).isAtMost(trailingBounds.left.value)
     }
 }

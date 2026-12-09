@@ -38,6 +38,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.MoreExecutors.directExecutor
 import java.util.function.Consumer
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Test
@@ -56,7 +57,7 @@ class SceneTest {
     lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         val testDispatcher = StandardTestDispatcher()
         val result = Session.create(activity, testDispatcher)
 
@@ -64,7 +65,9 @@ class SceneTest {
 
         session = (result as SessionCreateSuccess).session
         sceneRuntime = session.sceneRuntime
-        session.configure(Config(planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL))
+        session.configure(
+            Config.Builder().setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL).build()
+        )
     }
 
     @Test
@@ -113,6 +116,51 @@ class SceneTest {
     }
 
     @Test
+    fun getMainPanelEntity_atStartup_isParentedToActivitySpace() {
+        val mainPanelEntity = session.scene.mainPanelEntity
+
+        assertThat(mainPanelEntity.parent).isSameInstanceAs(session.scene.activitySpace)
+        assertThat(mainPanelEntity.rtEntity.parent).isSameInstanceAs(sceneRuntime.activitySpace)
+        assertThat(session.scene.activitySpace.children).contains(mainPanelEntity)
+    }
+
+    @Test
+    fun mainPanelEntity_setParentNull_detachesFromActivitySpaceAndSkipsSpaceChangeUpdates() {
+        val mainPanelEntity = session.scene.mainPanelEntity
+        val initialPose = Pose(Vector3(0.25f, 0.5f, 0.75f))
+        mainPanelEntity.setPose(initialPose)
+        val initialScale = mainPanelEntity.getScale()
+
+        mainPanelEntity.parent = null
+
+        assertThat(mainPanelEntity.parent).isNull()
+        assertThat(mainPanelEntity.rtEntity.parent).isNull()
+        assertThat(session.scene.activitySpace.children).doesNotContain(mainPanelEntity)
+
+        val detachedPose = Pose(Vector3(1f, 2f, 3f))
+        val detachedScale = Vector3(2f, 2f, 2f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(detachedPose, detachedScale)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(mainPanelEntity.getPose()).isEqualTo(initialPose)
+        assertThat(mainPanelEntity.getScale()).isEqualTo(initialScale)
+
+        mainPanelEntity.parent = session.scene.activitySpace
+        val reattachedPose = Pose(Vector3(3f, 4f, 5f))
+        val reattachedScale = Vector3(1.5f, 1.5f, 1.5f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(
+            reattachedPose,
+            reattachedScale,
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(mainPanelEntity.parent).isSameInstanceAs(session.scene.activitySpace)
+        assertThat(session.scene.activitySpace.children).contains(mainPanelEntity)
+        assertThat(mainPanelEntity.getPose(Space.ACTIVITY)).isEqualTo(reattachedPose)
+        assertThat(mainPanelEntity.getScale(Space.ACTIVITY)).isEqualTo(reattachedScale.x)
+    }
+
+    @Test
     fun getPanelEntityType_returnsAllPanelEntities() {
         val panelEntity =
             PanelEntity.create(
@@ -144,11 +192,11 @@ class SceneTest {
                 "test1",
                 parent = session.scene.activitySpace,
             )
-        val anchorEntity =
-            AnchorEntity.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
+        val anchorSpace =
+            AnchorSpace.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
 
         assertThat(session.scene.getEntitiesOfType(Entity::class.java))
-            .containsAtLeast(panelEntity, anchorEntity)
+            .containsAtLeast(panelEntity, anchorSpace)
     }
 
     private companion object {
@@ -158,31 +206,14 @@ class SceneTest {
     }
 
     @Test
-    fun setSpatialVisibilityChangedListener_receivesRuntimeSpatialVisibilityChangedEvent() {
-        testSpatialVisibilityChangedListener(TEST_METHOD_SET)
-    }
-
-    @Test
     fun addSpatialVisibilityChangedListener_receivesRuntimeSpatialVisibilityChangedEvent() {
-        testSpatialVisibilityChangedListener(TEST_METHOD_ADD)
-    }
-
-    // TODO - b/502272748: Once the deprecated set method is removed, this method body can
-    // be rolled into
-    // addSpatialVisibilityChangedListener_receivesRuntimeSpatialVisibilityChangedEvent
-    fun testSpatialVisibilityChangedListener(addOrSet: Int) {
         var listenerCalledWithValue = SpatialVisibility.UNKNOWN
         val listener =
             Consumer<SpatialVisibility> { visibility -> listenerCalledWithValue = visibility }
 
         // Test that it calls into the runtime and capture the runtime listener.
         val executor = directExecutor()
-        if (addOrSet == TEST_METHOD_ADD) {
-            session.scene.addSpatialVisibilityChangedListener(executor, listener)
-        } else {
-            assertThat(addOrSet).isEqualTo(TEST_METHOD_SET)
-            session.scene.setSpatialVisibilityChangedListener(executor, listener)
-        }
+        session.scene.addSpatialVisibilityChangedListener(executor, listener)
         val fakeSceneRuntime = sceneRuntime as FakeSceneRuntime
 
         // Simulate the runtime listener being called with any value.
@@ -220,29 +251,17 @@ class SceneTest {
     }
 
     @Test
-    fun setSpatialVisibilityChangedListener_withNoExecutor_callsRuntimeSetSpatialVisibilityChangedListenerWithMainThreadExecutor() {
-        val listener = Consumer<SpatialVisibility> { _ -> }
-        session.scene.setSpatialVisibilityChangedListener(listener)
-        val fakeSceneRuntime = sceneRuntime as FakeSceneRuntime
-
-        assertThat(fakeSceneRuntime.spatialVisibilityChangedMap).hasSize(1)
-
-        val storedExecutor = fakeSceneRuntime.spatialVisibilityChangedMap.values.first()
-        assertThat(storedExecutor).isEqualTo(HandlerExecutor.mainThreadExecutor)
-    }
-
-    @Test
     fun sceneInit_setsDefaultSpatialModeChangedListener() {
         // Verify that default handler is always set.
         check(sceneRuntime.spatialModeChangeListener != null)
     }
 
     @Test
-    fun setSpatialModeChangedListener_withExecutor_receivesEvent() {
-        var receivedEvent: SpatialModeChangeEvent? = null
-        val listener = Consumer<SpatialModeChangeEvent> { event -> receivedEvent = event }
+    fun setSpaceChangedListener_withExecutor_receivesEvent() {
+        var receivedEvent: SpaceChangeEvent? = null
+        val listener = Consumer<SpaceChangeEvent> { event -> receivedEvent = event }
         val executor = directExecutor()
-        session.scene.setSpatialModeChangedListener(executor, listener)
+        session.scene.setSpaceChangedListener(executor, listener)
 
         val pose = Pose.Identity
         val scale = Vector3(2f, 2f, 2f)
@@ -254,11 +273,11 @@ class SceneTest {
     }
 
     @Test
-    fun setSpatialModeChangedListener_withNoExecutor_receivesEvent() {
-        var receivedEvent: SpatialModeChangeEvent? = null
-        val listener = Consumer<SpatialModeChangeEvent> { event -> receivedEvent = event }
+    fun setSpaceChangedListener_withNoExecutor_receivesEvent() {
+        var receivedEvent: SpaceChangeEvent? = null
+        val listener = Consumer<SpaceChangeEvent> { event -> receivedEvent = event }
 
-        session.scene.setSpatialModeChangedListener(listener)
+        session.scene.setSpaceChangedListener(listener)
 
         val pose = Pose.Identity
         val scale = Vector3(2f, 2f, 2f)
@@ -271,14 +290,12 @@ class SceneTest {
     }
 
     @Test
-    fun clearSpatialModeChangedListener_removesListener() {
+    fun clearSpaceChangedListener_removesListener() {
         var listenerCalled = false
-        val listener = Consumer<SpatialModeChangeEvent> { _ -> listenerCalled = true }
+        val listener = Consumer<SpaceChangeEvent> { _ -> listenerCalled = true }
 
-        session.scene.setSpatialModeChangedListener(listener)
-        // Set keyEntity to null to avoid the IllegalStateException in FakeEntity
-        session.scene.keyEntity = null
-        session.scene.clearSpatialModeChangedListener()
+        session.scene.setSpaceChangedListener(listener)
+        session.scene.clearSpaceChangedListener()
 
         sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(Pose.Identity, Vector3.One)
         shadowOf(Looper.getMainLooper()).idle()
@@ -287,14 +304,12 @@ class SceneTest {
     }
 
     @Test
-    fun clearSpatialModeChangedListener_restoresDefaultKeyEntityBehavior() {
-        val keyEntity = Entity.create(session, "Test Entity")
-        // Parent the entity to activitySpace so setPose(..., Space.ACTIVITY) doesn't throw.
-        keyEntity.parent = session.scene.activitySpace
+    fun clearSpaceChangedListener_restoresDefaultKeyEntityBehavior() {
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
 
         // Set a custom listener that does nothing
-        session.scene.setSpatialModeChangedListener {}
+        session.scene.setSpaceChangedListener {}
 
         val initialPose = keyEntity.getPose()
         val initialScale = keyEntity.getScale()
@@ -311,7 +326,7 @@ class SceneTest {
         assertThat(keyEntity.getScale()).isNotEqualTo(scale1.x) // Ensure scale1 was different
 
         // Clear the listener
-        session.scene.clearSpatialModeChangedListener()
+        session.scene.clearSpaceChangedListener()
 
         // Trigger change again, keyEntity should now be updated
         val pose2 = Pose(Vector3(2f, 2f, 2f))
@@ -324,13 +339,13 @@ class SceneTest {
     }
 
     @Test
-    fun setSpatialModeChangedListener_overridesDefaultBehavior() {
-        val keyEntity = Entity.create(session, "Test Entity")
+    fun setSpaceChangedListener_overridesDefaultBehavior() {
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
 
         var listenerCalled = false
-        val listener = Consumer<SpatialModeChangeEvent> { _ -> listenerCalled = true }
-        session.scene.setSpatialModeChangedListener(listener)
+        val listener = Consumer<SpaceChangeEvent> { _ -> listenerCalled = true }
+        session.scene.setSpaceChangedListener(listener)
 
         val pose1 = Pose(Vector3(1f, 1f, 1f))
         val scale1 = Vector3(0.5f, 0.5f, 0.5f)
@@ -360,10 +375,10 @@ class SceneTest {
     }
 
     @Test
-    fun requestFullSpaceMode_callsThrough() {
+    fun requestFullSpace_callsThrough() {
         val capabilitiesListener = TestSpatialCapabilitiesListener()
         sceneRuntime.addSpatialCapabilitiesChangedListener(directExecutor(), capabilitiesListener)
-        session.scene.requestFullSpaceMode()
+        session.scene.requestFullSpace()
 
         assertThat(capabilitiesListener.callCount).isEqualTo(1)
         assertThat(capabilitiesListener.lastCapabilities?.capabilities)
@@ -371,10 +386,10 @@ class SceneTest {
     }
 
     @Test
-    fun requestHomeSpaceMode_callsThrough() {
+    fun requestHomeSpace_callsThrough() {
         val capabilitiesListener = TestSpatialCapabilitiesListener()
         sceneRuntime.addSpatialCapabilitiesChangedListener(directExecutor(), capabilitiesListener)
-        session.scene.requestHomeSpaceMode()
+        session.scene.requestHomeSpace()
 
         assertThat(capabilitiesListener.callCount).isEqualTo(1)
         assertThat(capabilitiesListener.lastCapabilities?.capabilities).isEqualTo(0)
@@ -421,21 +436,21 @@ class SceneTest {
 
     @Test
     fun keyEntity_setWithValidEntity_succeeds() {
-        val keyEntity = Entity.create(session, "Test Entity")
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
         assertThat(session.scene.keyEntity).isEqualTo(keyEntity)
     }
 
     @Test
-    fun keyEntity_setWithAnchorEntity_throwsIllegalArgumentException() {
-        val anchorEntity =
-            AnchorEntity.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
+    fun keyEntity_setWithAnchorSpace_throwsIllegalArgumentException() {
+        val anchorSpace =
+            AnchorSpace.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
 
         val exception =
-            assertFailsWith<IllegalArgumentException> { session.scene.keyEntity = anchorEntity }
+            assertFailsWith<IllegalArgumentException> { session.scene.keyEntity = anchorSpace }
         assertThat(exception)
             .hasMessageThat()
-            .isEqualTo("AnchorEntity cannot be set as the keyEntity.")
+            .isEqualTo("AnchorSpace cannot be set as the keyEntity.")
     }
 
     @Test
@@ -451,7 +466,7 @@ class SceneTest {
 
     @Test
     fun keyEntity_setWithNull_clearsKeyEntity() {
-        val keyEntity = Entity.create(session, "Test Entity")
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity // Set it first
         assertThat(session.scene.keyEntity).isEqualTo(keyEntity)
 
@@ -461,7 +476,7 @@ class SceneTest {
 
     @Test
     fun keyEntity_setNewEntity_setsNewRtKeyEntity() {
-        val entity = Entity.create(session, "Entity")
+        val entity = Entity.create(session, "Entity", parent = session.scene.activitySpace)
         val fakeSceneRuntime = sceneRuntime as FakeSceneRuntime
 
         session.scene.keyEntity = entity
@@ -474,8 +489,8 @@ class SceneTest {
     }
 
     @Test
-    fun defaultSpatialModeChangedListener_withKeyEntity_updatesPoseAndScale() {
-        val keyEntity = Entity.create(session, "Test Entity")
+    fun defaultSpaceChangedListener_withKeyEntity_updatesPoseAndScale() {
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
 
         val recommendedPose = Pose(Vector3(1f, 2f, 3f))
@@ -492,7 +507,7 @@ class SceneTest {
     }
 
     @Test
-    fun defaultSpatialModeChangedListener_withNullKeyEntity_isNoOp() {
+    fun defaultSpaceChangedListener_withNullKeyEntity_isNoOp() {
         // Ensure keyEntity is null.
         session.scene.keyEntity = null
         assertThat(session.scene.keyEntity).isNull()
@@ -525,7 +540,7 @@ class SceneTest {
     @Test
     fun sceneClose_clearsSpatialVisibilityListener() {
         val visibilityListener = Consumer<SpatialVisibility> {}
-        session.scene.setSpatialVisibilityChangedListener(visibilityListener)
+        session.scene.addSpatialVisibilityChangedListener(visibilityListener)
         val fakeSceneRuntime = sceneRuntime as FakeSceneRuntime
 
         assertThat(fakeSceneRuntime.spatialVisibilityChangedMap).hasSize(1)
@@ -537,11 +552,10 @@ class SceneTest {
     }
 
     @Test
-    fun sceneClose_clearsSpatialModeChangeListener() {
+    fun sceneClose_clearsSpaceChangeListener() {
         var modeChangeListenerCalled = false
-        val modeChangeListener =
-            Consumer<SpatialModeChangeEvent> { modeChangeListenerCalled = true }
-        session.scene.setSpatialModeChangedListener(modeChangeListener)
+        val modeChangeListener = Consumer<SpaceChangeEvent> { modeChangeListenerCalled = true }
+        session.scene.setSpaceChangedListener(modeChangeListener)
 
         session.scene.close()
         shadowOf(Looper.getMainLooper()).idle()
@@ -552,8 +566,8 @@ class SceneTest {
 
     @Test
     fun sceneClose_clearsKeyEntity() {
-        val modeChangeListener = Consumer<SpatialModeChangeEvent> {}
-        session.scene.setSpatialModeChangedListener(modeChangeListener)
+        val modeChangeListener = Consumer<SpaceChangeEvent> {}
+        session.scene.setSpaceChangedListener(modeChangeListener)
 
         session.scene.close()
         shadowOf(Looper.getMainLooper()).idle()
@@ -562,7 +576,7 @@ class SceneTest {
     }
 
     @Test
-    fun keyEntity_setNonNullAfterNull_invokesSpatialModeChangeListenersWithLastRecommendedValues() {
+    fun keyEntity_setNonNullAfterNull_invokesSpaceChangeListenersWithLastRecommendedValues() {
         val recommendedPose = Pose(Vector3(1f, 2f, 3f))
         val recommendedScale = Vector3(5f, 5f, 5f)
 
@@ -575,7 +589,7 @@ class SceneTest {
         // Reset keyEntity to null so that setting it next triggers immediate invocation
         session.scene.keyEntity = null
 
-        val keyEntity = Entity.create(session, "Test Entity")
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
 
         shadowOf(Looper.getMainLooper()).idle()
@@ -585,10 +599,10 @@ class SceneTest {
     }
 
     @Test
-    fun keyEntity_setNonNullAfterNull_invokesCustomSpatialModeChangeListenersWithLastRecommendedValues() {
+    fun keyEntity_setNonNullAfterNull_invokesCustomSpaceChangeListenersWithLastRecommendedValues() {
         val recommendedPose = Pose(Vector3(1f, 2f, 3f))
         val recommendedScale = Vector3(5f, 5f, 5f)
-        var testSpatialModeChangeCount = 0
+        var testSpaceChangeCount = 0
 
         // Trigger a mode change to set lastRecommended values
         sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(
@@ -599,15 +613,15 @@ class SceneTest {
         // Reset keyEntity to null so that setting it next triggers immediate invocation
         session.scene.keyEntity = null
 
-        val keyEntity = Entity.create(session, "Test Entity")
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
         session.scene.keyEntity = keyEntity
-        session.scene.setSpatialModeChangedListener { _ -> testSpatialModeChangeCount++ }
+        session.scene.setSpaceChangedListener { _ -> testSpaceChangeCount++ }
 
         shadowOf(Looper.getMainLooper()).idle()
 
         // Check that spatial mode change listener was invoked twice, once on spatial mode change
         // and later when keyEntity was set.
-        assertThat(testSpatialModeChangeCount).isEqualTo(2)
+        assertThat(testSpaceChangeCount).isEqualTo(2)
     }
 
     @Test
@@ -657,5 +671,135 @@ class SceneTest {
         session.scene.removeBoundaryConsentChangedListener(listener)
 
         assertThat(fakeSceneRuntime.boundaryConsentChangedMap).hasSize(0)
+    }
+
+    @Test
+    fun defaultPixelsPerMeter_getValueFromRuntime() {
+        val ppmFromRuntime = sceneRuntime.virtualPixelDensity
+        val ppm = session.scene.virtualPixelDensity.pixelsPerMeter
+
+        assertThat(ppm).isEqualTo(ppmFromRuntime)
+    }
+
+    @Test
+    fun virtualPixelDensity_convertMetersToPixels_returnsCorrectValue() {
+        val ppm = session.scene.virtualPixelDensity.pixelsPerMeter
+        val meters = 2.0f
+        val expectedPixels = meters * ppm
+
+        assertThat(session.scene.virtualPixelDensity.convertMetersToPixels(meters))
+            .isEqualTo(expectedPixels)
+    }
+
+    @Test
+    fun keyEntity_detachedFromScene_defaultListenerSkipsUpdateUntilReattached() {
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
+        val initialPose = Pose(Vector3(0.25f, 0.5f, 0.75f))
+        keyEntity.setPose(initialPose)
+        val initialScale = keyEntity.getScale()
+        session.scene.keyEntity = keyEntity
+
+        keyEntity.parent = null
+        assertThat(session.scene.keyEntity).isEqualTo(keyEntity)
+
+        val detachedPose = Pose(Vector3(1f, 2f, 3f))
+        val detachedScale = Vector3(2f, 2f, 2f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(detachedPose, detachedScale)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(keyEntity.getPose()).isEqualTo(initialPose)
+        assertThat(keyEntity.getScale()).isEqualTo(initialScale)
+
+        keyEntity.parent = session.scene.activitySpace
+        val reattachedPose = Pose(Vector3(3f, 4f, 5f))
+        val reattachedScale = Vector3(1.5f, 1.5f, 1.5f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(
+            reattachedPose,
+            reattachedScale,
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(keyEntity.getPose(Space.ACTIVITY)).isEqualTo(reattachedPose)
+        assertThat(keyEntity.getScale(Space.ACTIVITY)).isEqualTo(reattachedScale.x)
+    }
+
+    @Test
+    fun keyEntity_ancestorDetachedFromScene_defaultListenerSkipsUpdateUntilReattached() {
+        val parentEntity =
+            Entity.create(session, "Parent Entity", parent = session.scene.activitySpace)
+        val keyEntity = Entity.create(session, "Child Entity", parent = parentEntity)
+        val initialPose = Pose(Vector3(0.5f, 0.25f, 0f))
+        keyEntity.setPose(initialPose)
+        val initialScale = keyEntity.getScale()
+        session.scene.keyEntity = keyEntity
+
+        parentEntity.parent = null
+        assertThat(session.scene.keyEntity).isEqualTo(keyEntity)
+
+        val detachedPose = Pose(Vector3(2f, 3f, 4f))
+        val detachedScale = Vector3(2.5f, 2.5f, 2.5f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(detachedPose, detachedScale)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(keyEntity.getPose()).isEqualTo(initialPose)
+        assertThat(keyEntity.getScale()).isEqualTo(initialScale)
+
+        parentEntity.parent = session.scene.activitySpace
+        val reattachedPose = Pose(Vector3(4f, 5f, 6f))
+        val reattachedScale = Vector3(1.25f, 1.25f, 1.25f)
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(
+            reattachedPose,
+            reattachedScale,
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertThat(keyEntity.getPose(Space.ACTIVITY)).isEqualTo(reattachedPose)
+        assertThat(keyEntity.getScale(Space.ACTIVITY)).isEqualTo(reattachedScale.x)
+    }
+
+    @Test
+    fun keyEntity_whenDisposed_clearsKeyEntityAndSkipsSpaceChangeUpdate() {
+        val keyEntity = Entity.create(session, "Test Entity", parent = session.scene.activitySpace)
+        session.scene.keyEntity = keyEntity
+        assertThat(session.scene.keyEntity).isEqualTo(keyEntity)
+
+        keyEntity.dispose()
+
+        assertThat(keyEntity.isDisposed).isTrue()
+        assertThat(session.scene.keyEntity).isNull()
+        assertThat((sceneRuntime as FakeSceneRuntime).keyEntity).isNull()
+
+        sceneRuntime.spatialModeChangeListener?.onSpatialModeChanged(
+            Pose(Vector3(1f, 2f, 3f)),
+            Vector3(2f, 2f, 2f),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun keyEntity_setDisposedEntity_throwsAndRetainsPreviousKeyEntity() {
+        val activeKeyEntity =
+            Entity.create(session, "Active Entity", parent = session.scene.activitySpace)
+        session.scene.keyEntity = activeKeyEntity
+
+        val disposedEntity =
+            Entity.create(session, "Disposed Entity", parent = session.scene.activitySpace)
+        disposedEntity.dispose()
+
+        assertFailsWith<Entity.DisposedException> { session.scene.keyEntity = disposedEntity }
+
+        assertThat(session.scene.keyEntity).isSameInstanceAs(activeKeyEntity)
+        assertThat((sceneRuntime as FakeSceneRuntime).keyEntity)
+            .isSameInstanceAs(activeKeyEntity.rtEntity)
+    }
+
+    @Test
+    fun virtualPixelDensity_convertPixelsToMeters_returnsCorrectValue() {
+        val ppm = session.scene.virtualPixelDensity.pixelsPerMeter
+        val pixels = 1000.0f
+        val expectedMeters = pixels / ppm
+
+        assertThat(session.scene.virtualPixelDensity.convertPixelsToMeters(pixels))
+            .isEqualTo(expectedMeters)
     }
 }

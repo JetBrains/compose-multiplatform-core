@@ -19,6 +19,7 @@ package androidx.camera.camera2.impl
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.adapter.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.pipe.Result3A
+import androidx.camera.camera2.testing.FakeCameraGraphSession
 import androidx.camera.core.impl.CaptureConfig
 import androidx.camera.core.impl.Config
 import androidx.camera.core.impl.utils.executor.CameraXExecutors
@@ -82,14 +83,13 @@ class DeferredUseCaseCameraRequestControlImplTest {
     }
 
     @Test
-    fun initializationFailure_propagatesException() =
-        testScope.runTest {
-            `when`(mockImplProvider.get()).thenThrow(RuntimeException("Init failed"))
-            val deferred = deferredControl.setTorchOnAsync()
-            advanceUntilIdle()
-            assertThat(deferred.isCompleted).isTrue()
-            assertThat(deferred.getCompletionExceptionOrNull()).isNotNull()
-        }
+    fun initializationFailure_propagatesException() = testScope.runTest {
+        `when`(mockImplProvider.get()).thenThrow(RuntimeException("Init failed"))
+        val deferred = deferredControl.setTorchOnAsync()
+        advanceUntilIdle()
+        assertThat(deferred.isCompleted).isTrue()
+        assertThat(deferred.getCompletionExceptionOrNull()).isNotNull()
+    }
 
     @Test
     fun constructor_doesNotInitializeImpl() {
@@ -98,166 +98,219 @@ class DeferredUseCaseCameraRequestControlImplTest {
     }
 
     @Test
-    fun setParametersAsync_initializesImplAndDelegates() =
-        testScope.runTest {
-            // Arrange
-            val values =
-                mapOf<CaptureRequest.Key<*>, Any>(
-                    CaptureRequest.CONTROL_AE_MODE to CaptureRequest.CONTROL_AE_MODE_ON
-                )
-            val deferredResult = CompletableDeferred(Unit)
+    fun setParametersAsync_initializesImplAndDelegates() = testScope.runTest {
+        // Arrange
+        val values =
+            mapOf<CaptureRequest.Key<*>, Any>(
+                CaptureRequest.CONTROL_AE_MODE to CaptureRequest.CONTROL_AE_MODE_ON
+            )
+        val deferredResult = CompletableDeferred(Unit)
 
-            `when`(mockImpl.setParametersAsync(anyMap(), any(), any())).thenReturn(deferredResult)
+        `when`(mockImpl.setParametersAsync(anyMap(), any(), any())).thenReturn(deferredResult)
 
-            // Act
-            deferredControl.setParametersAsync(
+        // Act
+        deferredControl.setParametersAsync(
+            values,
+            UseCaseCameraRequestControl.Type.DEFAULT,
+            Config.OptionPriority.OPTIONAL,
+        )
+
+        advanceUntilIdle() // Ensure the sequential coroutine runs
+
+        // Assert
+        verify(mockImplProvider, times(1)).get()
+        verify(mockImpl)
+            .setParametersAsync(
                 values,
                 UseCaseCameraRequestControl.Type.DEFAULT,
                 Config.OptionPriority.OPTIONAL,
             )
+    }
 
-            advanceUntilIdle() // Ensure the sequential coroutine runs
+    @Test
+    fun subsequentCalls_doNotReinitializeImpl() = testScope.runTest {
+        // Arrange
+        `when`(mockImpl.setTorchOnAsync())
+            .thenReturn(CompletableDeferred(Result3A(Result3A.Status.OK)))
 
-            // Assert
+        // Act
+        deferredControl.setTorchOnAsync()
+        advanceUntilIdle()
+
+        deferredControl.setTorchOnAsync()
+        advanceUntilIdle()
+
+        // Assert
+        verify(mockImplProvider, times(1)).get()
+        verify(mockImpl, times(2)).setTorchOnAsync()
+    }
+
+    @Test
+    fun updateRepeatingRequestAsync_delegatesWithCorrectArguments() = testScope.runTest {
+        // Arrange
+        val fakeUseCase = FakeUseCase()
+        val runningUseCases = listOf(fakeUseCase)
+
+        `when`(mockImpl.updateRepeatingRequestAsync(anyBoolean(), anyList()))
+            .thenReturn(CompletableDeferred(Unit))
+
+        // Act
+        deferredControl.updateRepeatingRequestAsync(
+            isPrimary = true,
+            runningUseCases = runningUseCases,
+        )
+        advanceUntilIdle()
+
+        // Assert
+        verify(mockImpl).updateRepeatingRequestAsync(true, runningUseCases)
+    }
+
+    @Test
+    fun issueSingleCaptureAsync_delegatesAndReturnsMappedDeferreds() = testScope.runTest {
+        // Arrange
+        val captureConfig = CaptureConfig.Builder().build()
+        val sequence = listOf(captureConfig, captureConfig)
+
+        val mockDeferred1 = CompletableDeferred<Void?>().apply { complete(null) }
+        val mockDeferred2 = CompletableDeferred<Void?>().apply { complete(null) }
+        val implDeferreds = listOf(mockDeferred1, mockDeferred2)
+
+        `when`(mockImpl.issueSingleCaptureAsync(anyList(), anyInt(), anyInt(), anyInt()))
+            .thenReturn(implDeferreds)
+
+        // Act
+        val resultDeferreds = deferredControl.issueSingleCaptureAsync(sequence, 0, 0, 0)
+        advanceUntilIdle()
+
+        // Assert
+        verify(mockImplProvider).get()
+        verify(mockImpl).issueSingleCaptureAsync(sequence, 0, 0, 0)
+
+        assertThat(resultDeferreds).hasSize(2)
+        assertThat(resultDeferreds[0].isCompleted).isTrue()
+    }
+
+    @Test
+    fun close_callsCloseOnImpl_onlyIfInitialized() = testScope.runTest {
+        // Arrange: Initialize it first
+        `when`(mockImpl.setTorchOnAsync())
+            .thenReturn(CompletableDeferred(Result3A(Result3A.Status.OK)))
+        deferredControl.setTorchOnAsync()
+        advanceUntilIdle()
+
+        // Act
+        deferredControl.close()
+        advanceUntilIdle()
+
+        // Assert
+        verify(mockImpl).close()
+    }
+
+    @Test
+    fun close_doesNotInitializeImpl_ifNotCalledBefore() = testScope.runTest {
+        // Act
+        deferredControl.close()
+        advanceUntilIdle()
+
+        // Assert
+        verify(mockImplProvider, never()).get()
+    }
+
+    @Test
+    fun awaitSurfaceSetup_initializesAndDelegates() = testScope.runTest {
+        // Arrange
+        `when`(mockImpl.awaitSurfaceSetup()).thenReturn(true)
+
+        // Act
+        val result = deferredControl.awaitSurfaceSetup()
+
+        // Assert
+        verify(mockImplProvider).get()
+        verify(mockImpl).awaitSurfaceSetup()
+        assertThat(result).isTrue()
+    }
+
+    @Test
+    fun submitParameters_runsOnSequentialThread() = testScope.runTest {
+        val values = mapOf<CaptureRequest.Key<*>, Any>()
+
+        `when`(mockImpl.submitParameters(anyMap(), any(), any()))
+            .thenReturn(CompletableDeferred(Unit))
+
+        deferredControl.submitParameters(
+            values,
+            UseCaseCameraRequestControl.Type.DEFAULT,
+            Config.OptionPriority.OPTIONAL,
+        )
+        advanceUntilIdle()
+
+        verify(mockImplProvider).get()
+        verify(mockImpl)
+            .submitParameters(
+                values,
+                UseCaseCameraRequestControl.Type.DEFAULT,
+                Config.OptionPriority.OPTIONAL,
+            )
+    }
+
+    @Test
+    fun sessionMethods_whenUninitialized_executeUndispatchedBeforeSessionClose() =
+        testScope.runTest {
+            val session = FakeCameraGraphSession().apply { onAcquired() }
+            val values =
+                mapOf<CaptureRequest.Key<*>, Any>(
+                    CaptureRequest.CONTROL_AE_MODE to CaptureRequest.CONTROL_AE_MODE_ON
+                )
+            `when`(mockImpl.setParametersAsync(anyMap(), any(), any(), any()))
+                .thenReturn(CompletableDeferred(Unit))
+
+            // Act: invoke with non-null session and immediately close session BEFORE
+            // advanceUntilIdle()
+            deferredControl.setParametersAsync(
+                values,
+                UseCaseCameraRequestControl.Type.DEFAULT,
+                Config.OptionPriority.OPTIONAL,
+                session,
+            )
+
+            // Assert: impl was initialized and called synchronously (undispatched) while session
+            // was open
             verify(mockImplProvider, times(1)).get()
             verify(mockImpl)
                 .setParametersAsync(
                     values,
                     UseCaseCameraRequestControl.Type.DEFAULT,
                     Config.OptionPriority.OPTIONAL,
+                    session,
                 )
+            session.close()
         }
 
     @Test
-    fun subsequentCalls_doNotReinitializeImpl() =
-        testScope.runTest {
-            // Arrange
-            `when`(mockImpl.setTorchOnAsync())
-                .thenReturn(CompletableDeferred(Result3A(Result3A.Status.OK)))
-
-            // Act
-            deferredControl.setTorchOnAsync()
-            advanceUntilIdle()
-
-            deferredControl.setTorchOnAsync()
-            advanceUntilIdle()
-
-            // Assert
-            verify(mockImplProvider, times(1)).get()
-            verify(mockImpl, times(2)).setTorchOnAsync()
+    fun runOnSequential_cancelledBeforeExecution_doesNotInitializeOrCallImpl() = testScope.runTest {
+        useCaseThreads.sequentialExecutor.execute {
+            val outerDeferred = deferredControl.setTorchOnAsync()
+            outerDeferred.cancel()
         }
+        advanceUntilIdle()
+
+        verify(mockImplProvider, never()).get()
+        verify(mockImpl, never()).setTorchOnAsync()
+    }
 
     @Test
-    fun updateRepeatingRequestAsync_delegatesWithCorrectArguments() =
+    fun runOnSequential_cancelledWhileAwaitingOnSlowPath_cancelsUnderlyingDeferred() =
         testScope.runTest {
-            // Arrange
-            val fakeUseCase = FakeUseCase()
-            val runningUseCases = listOf(fakeUseCase)
+            val innerDeferred = CompletableDeferred<Result3A>()
+            `when`(mockImpl.setTorchOnAsync()).thenReturn(innerDeferred)
 
-            `when`(mockImpl.updateRepeatingRequestAsync(anyBoolean(), anyList()))
-                .thenReturn(CompletableDeferred(Unit))
+            val outerDeferred = deferredControl.setTorchOnAsync()
+            advanceUntilIdle()
+            assertThat(innerDeferred.isActive).isTrue()
 
-            // Act
-            deferredControl.updateRepeatingRequestAsync(
-                isPrimary = true,
-                runningUseCases = runningUseCases,
-            )
+            outerDeferred.cancel()
             advanceUntilIdle()
 
-            // Assert
-            verify(mockImpl).updateRepeatingRequestAsync(true, runningUseCases)
-        }
-
-    @Test
-    fun issueSingleCaptureAsync_delegatesAndReturnsMappedDeferreds() =
-        testScope.runTest {
-            // Arrange
-            val captureConfig = CaptureConfig.Builder().build()
-            val sequence = listOf(captureConfig, captureConfig)
-
-            val mockDeferred1 = CompletableDeferred<Void?>().apply { complete(null) }
-            val mockDeferred2 = CompletableDeferred<Void?>().apply { complete(null) }
-            val implDeferreds = listOf(mockDeferred1, mockDeferred2)
-
-            `when`(mockImpl.issueSingleCaptureAsync(anyList(), anyInt(), anyInt(), anyInt()))
-                .thenReturn(implDeferreds)
-
-            // Act
-            val resultDeferreds = deferredControl.issueSingleCaptureAsync(sequence, 0, 0, 0)
-            advanceUntilIdle()
-
-            // Assert
-            verify(mockImplProvider).get()
-            verify(mockImpl).issueSingleCaptureAsync(sequence, 0, 0, 0)
-
-            assertThat(resultDeferreds).hasSize(2)
-            assertThat(resultDeferreds[0].isCompleted).isTrue()
-        }
-
-    @Test
-    fun close_callsCloseOnImpl_onlyIfInitialized() =
-        testScope.runTest {
-            // Arrange: Initialize it first
-            `when`(mockImpl.setTorchOnAsync())
-                .thenReturn(CompletableDeferred(Result3A(Result3A.Status.OK)))
-            deferredControl.setTorchOnAsync()
-            advanceUntilIdle()
-
-            // Act
-            deferredControl.close()
-            advanceUntilIdle()
-
-            // Assert
-            verify(mockImpl).close()
-        }
-
-    @Test
-    fun close_doesNotInitializeImpl_ifNotCalledBefore() =
-        testScope.runTest {
-            // Act
-            deferredControl.close()
-            advanceUntilIdle()
-
-            // Assert
-            verify(mockImplProvider, never()).get()
-        }
-
-    @Test
-    fun awaitSurfaceSetup_initializesAndDelegates() =
-        testScope.runTest {
-            // Arrange
-            `when`(mockImpl.awaitSurfaceSetup()).thenReturn(true)
-
-            // Act
-            val result = deferredControl.awaitSurfaceSetup()
-
-            // Assert
-            verify(mockImplProvider).get()
-            verify(mockImpl).awaitSurfaceSetup()
-            assertThat(result).isTrue()
-        }
-
-    @Test
-    fun submitParameters_runsOnSequentialThread() =
-        testScope.runTest {
-            val values = mapOf<CaptureRequest.Key<*>, Any>()
-
-            `when`(mockImpl.submitParameters(anyMap(), any(), any()))
-                .thenReturn(CompletableDeferred(Unit))
-
-            deferredControl.submitParameters(
-                values,
-                UseCaseCameraRequestControl.Type.DEFAULT,
-                Config.OptionPriority.OPTIONAL,
-            )
-            advanceUntilIdle()
-
-            verify(mockImplProvider).get()
-            verify(mockImpl)
-                .submitParameters(
-                    values,
-                    UseCaseCameraRequestControl.Type.DEFAULT,
-                    Config.OptionPriority.OPTIONAL,
-                )
+            assertThat(innerDeferred.isCancelled).isTrue()
         }
 }

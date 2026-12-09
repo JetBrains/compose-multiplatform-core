@@ -44,6 +44,7 @@ import java.lang.annotation.Target;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /**
  * Utility class for checking which WebView Support Library features are supported on the device.
@@ -141,6 +142,22 @@ public class WebViewFeature {
             SET_MAX_PRERENDERS_V1,
             JS_INJECTION_IN_FRAME_AND_WORLD,
             NAVIGATION_LISTENER,
+            WEBVIEW_NAVIGATE_EXPERIMENTAL_V1,
+            WEBVIEW_NAVIGATE_REFERRER,
+            DOWNLOAD_FAVICONS_ENABLED,
+            HTTP_CACHE_MANAGER,
+            CROSS_ORIGIN_ISOLATED_ALLOWLIST,
+            ADD_QUIC_HINTS_WILDCARDS,
+            NAVIGATION_GET_RESPONSE_HEADERS,
+            NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS,
+            NAVIGATION_LISTENER_NAVIGATION_STATE,
+            NAVIGATION_LISTENER_NAVIGATION_VISIBLE,
+            GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1,
+            WEB_MESSAGE_SHARED_ARRAY_BUFFER,
+            PROFILE_SELECTED_SITE_ISOLATION_EXPERIMENTAL_V1,
+            HEADER_INTERCEPTOR,
+            DOWNLOAD_HANDLER_EXPERIMENTAL_V1,
+            PAGE_GET_CANONICAL_URL,
     })
     @Retention(RetentionPolicy.SOURCE)
     @Target({ElementType.PARAMETER, ElementType.METHOD})
@@ -558,7 +575,7 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isStartupFeatureSupported(Context, String)}.
      * This feature covers
-     * {@link ProcessGlobalConfig#setPartitionedCookiesEnabled(Context, Boolean)}
+     * {@link ProcessGlobalConfig#setPartitionedCookiesEnabled(Context, boolean)}
      */
     public static final String STARTUP_FEATURE_CONFIGURE_PARTITIONED_COOKIES =
             "STARTUP_FEATURE_CONFIGURE_PARTITIONED_COOKIES";
@@ -617,7 +634,11 @@ public class WebViewFeature {
      * This feature covers
      * {@link WebSettingsCompat#setAttributionRegistrationBehavior(WebSettings, int)}
      * {@link WebSettingsCompat#getAttributionRegistrationBehavior(WebSettings)}
+     *
+     * @deprecated In WebView version 152 and later, Attribution Reporting is no longer supported
+     * by WebView.
      */
+    @Deprecated
     public static final String ATTRIBUTION_REGISTRATION_BEHAVIOR =
             "ATTRIBUTION_REGISTRATION_BEHAVIOR";
 
@@ -666,7 +687,7 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isFeatureSupported(String)}.
      * This feature covers
-     * {@link WebSettingsCompat#setBackForwardCacheSettings(WebSettings, BackForwardCacheSettings)}
+     * {@link WebSettingsCompat#setBackForwardCacheEnabled(WebSettings, boolean)}
      * {@link WebSettingsCompat#getBackForwardCacheSettings(WebSettings)}
      */
     public static final String BACK_FORWARD_CACHE_SETTINGS = "BACK_FORWARD_CACHE_SETTINGS";
@@ -694,8 +715,8 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isFeatureSupported(String)}.
      * This feature covers
-     * {@link Profile#prefetchUrlAsync(String, CancellationSignal, Executor, SpeculativeLoadingParameters, WebViewOutcomeReceiver)}
-     * {@link Profile#prefetchUrlAsync(String, CancellationSignal, Executor, WebViewOutcomeReceiver)}
+     * {@link PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, PrefetchParameters, WebViewOutcomeReceiver)}
+     * {@link PrefetchCache#prefetchUrlAsync(String, CancellationSignal, Executor, WebViewOutcomeReceiver)}
      */
     @Profile.ExperimentalUrlPrefetch
     public static final String PROFILE_URL_PREFETCH = "PREFETCH_URL_V5";
@@ -719,7 +740,7 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isFeatureSupported(String)}.
      * This feature covers
-     * {@link androidx.webkit.WebViewCompat#prerenderUrlAsync(WebView, String, CancellationSignal, Executor, PrerenderOperationCallback)}}
+     * {@link androidx.webkit.WebViewCompat#prerenderUrlAsync(WebView, String, CancellationSignal, Executor, PrerenderOperationCallback)}
      */
     public static final String PRERENDER_WITH_URL = "PRERENDER_URL_V2";
 
@@ -734,7 +755,7 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isFeatureSupported(String)}.
      * This feature covers
-     * {@link PrefetchCache#setMaxPrefetches(Integer)},{@link PrefetchCache#setPrefetchTtlSeconds(Integer)}
+     * {@link PrefetchCache#setMaxPrefetches(int)}, {@link PrefetchCache#setPrefetchTtlSeconds(int)}
      */
     @Profile.ExperimentalUrlPrefetch
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -743,7 +764,7 @@ public class WebViewFeature {
     /**
      * Feature for {@link #isFeatureSupported(String)}.
      * This feature covers
-     * {@link Profile#setMaxPrerenders(Integer)}
+     * {@link Profile#setMaxPrerenders(int)}
      */
     @Profile.ExperimentalUrlPrefetch
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -925,10 +946,23 @@ public class WebViewFeature {
     public static final String PRECONNECT = "PRECONNECT";
 
     /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers {@link Profile#enqueuePreconnect(String)}
+     */
+    @Profile.ExperimentalPreconnect
+    public static final String ENQUEUE_PRECONNECT = "ENQUEUE_PRECONNECT";
+
+    /**
      * Feature for {@link Profile#addQuicHints(Set)}.
      */
     @Profile.ExperimentalAddQuicHints
     public static final String ADD_QUIC_HINTS_V1 = "ADD_QUIC_HINTS";
+
+    /**
+     * Feature for {@link Profile#addQuicHints(Set)} with wildcards.
+     */
+    @Profile.ExperimentalAddQuicHints
+    public static final String ADD_QUIC_HINTS_WILDCARDS = "ADD_QUIC_HINTS_WILDCARDS";
 
     /**
      * This feature covers
@@ -953,6 +987,167 @@ public class WebViewFeature {
      * {@link JavaScriptReplyProxy#executeJavaScript(String, WebViewOutcomeReceiver)}.
      */
     public static final String JS_INJECTION_IN_FRAME_AND_WORLD = "JS_INJECTION_IN_FRAME_AND_WORLD";
+
+    /**
+     * This feature covers
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}.
+     */
+    @WebViewCompat.ExperimentalNavigate
+    public static final String WEBVIEW_NAVIGATE_EXPERIMENTAL_V1 =
+            "WEBVIEW_NAVIGATE_EXPERIMENTAL_V1";
+
+    /**
+     * When this feature is enabled,
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}
+     * will drain the prefetch queue before navigating.
+     * <p>
+     * This will become the default behavior of
+     * {@link WebViewCompat#navigate(WebView, String, NavigationParameters)}.
+     */
+    @WebViewCompat.ExperimentalNavigate
+    public static final String WEBVIEW_NAVIGATE_DRAIN_PREFETCH =
+            "WEBVIEW_NAVIGATE_DRAIN_PREFETCH";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationParameters.Builder#setReferrer(String)}.
+     */
+    @WebViewCompat.ExperimentalNavigate
+    public static final String WEBVIEW_NAVIGATE_REFERRER = "WEBVIEW_NAVIGATE_REFERRER";
+
+    /**
+     * Feature for
+     * {@link WebSettingsCompat#setDownloadFaviconsEnabled(WebSettings, boolean)},
+     * {@link WebSettingsCompat#getDownloadFaviconsEnabled(WebSettings)}
+     */
+    public static final String DOWNLOAD_FAVICONS_ENABLED = "DOWNLOAD_FAVICONS_ENABLED";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#getHttpCache()}
+     * {@link HttpCache#getDefaultQuotaBytes()}
+     * {@link HttpCache#isUsingDefaultQuota()}
+     * {@link HttpCache#useDefaultQuota()}
+     * {@link HttpCache#getQuotaBytes()}
+     * {@link HttpCache#setQuotaBytes(long)}
+     */
+    public static final String HTTP_CACHE_MANAGER = "HTTP_CACHE_MANAGER";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#setCrossOriginIsolatedAllowlist(Set)}
+     * {@link Profile#getCrossOriginIsolatedAllowlist()}
+     */
+    public static final String CROSS_ORIGIN_ISOLATED_ALLOWLIST =
+            "CROSS_ORIGIN_ISOLATED_ALLOWLIST";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationState#getResponseHeaders()}
+     * {@link NavigationRedirectParameters#getResponseHeaders()}
+     * {@link NavigationRedirectParameters#getStatusCode()}
+     */
+    public static final String NAVIGATION_GET_RESPONSE_HEADERS = "NAVIGATION_GET_RESPONSE_HEADERS";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link NavigationState#getNavigationStartUptimeMillis()}
+     */
+    public static final String NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS =
+            "NAVIGATION_GET_NAVIGATION_START_UPTIME_MILLIS";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Navigation#captureState()}
+     * {@link Page#captureState()}
+     */
+    public static final String NAVIGATION_LISTENER_NAVIGATION_STATE =
+            "NAVIGATION_LISTENER_NAVIGATION_STATE";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}
+     * This feature covers
+     * {@link NavigationListener#onNavigationVisible(NavigationState)}
+     */
+    @NavigationListener.ExperimentalOnNavigationVisible
+    public static final String NAVIGATION_LISTENER_NAVIGATION_VISIBLE =
+            "WEB_VIEW_NAVIGATION_LISTENER_NAVIGATION_VISIBLE";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link WebViewCompat#setGoogleAccountsCallback(WebView, String, Executor, Consumer)},
+     * {@link WebViewCompat#setGoogleAccountsCallback(WebView, String, Consumer)},
+     * {@link WebViewCompat#clearGoogleAccountsCallback(WebView)},
+     * {@link GoogleAccountsEvent#getActionType()},
+     * {@link GoogleAccountsEvent#getContinueUrl()},
+     * {@link GoogleAccountsEvent#isOutermostMainFrame()}, and
+     * {@link GoogleAccountsEvent#isNavigationRequest()}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @WebViewCompat.ExperimentalGoogleAccountsCallback
+    public static final String GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1 =
+            "GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link SharedArrayBuffer#allocate(String, int)},
+     * {@link WebMessageCompat#WebMessageCompat(SharedArrayBuffer)},
+     * {@link WebMessageCompat#WebMessageCompat(SharedArrayBuffer, WebMessagePortCompat[])},
+     * {@link WebMessageCompat#getSharedArrayBuffer()},
+     * {@link SharedArrayBuffer#mapAndCreateByteBuffer()},
+     * {@link SharedArrayBuffer#getSize()},
+     * {@link JavaScriptReplyProxy#postMessage(SharedArrayBuffer)}.
+     */
+    public static final String WEB_MESSAGE_SHARED_ARRAY_BUFFER =
+            "WEB_MESSAGE_SHARED_ARRAY_BUFFER";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#configureIsolatedSites(Set)} and
+     * {@link Profile#canConfigureIsolatedSites()}.
+     */
+    @Profile.ExperimentalSelectedSiteIsolation
+    public static final String PROFILE_SELECTED_SITE_ISOLATION_EXPERIMENTAL_V1 =
+            "PROFILE_SELECTED_SITE_ISOLATION_EXPERIMENTAL_V1";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link Profile#addHeaderInterceptor(RequestMatcher, HeaderInterceptor)} and
+     * {@link WebViewCompat#addHeaderInterceptor(WebView, RequestMatcher, HeaderInterceptor)}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static final String HEADER_INTERCEPTOR = "HEADER_INTERCEPTOR";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers
+     * {@link WebViewCompat#setDownloadHandler(WebView, DownloadHandler)},
+     * {@link WebViewCompat#setDownloadHandler(WebView, Executor, DownloadHandler)},
+     * {@link WebViewCompat#clearDownloadHandler(WebView)}, {@link DownloadHandler},
+     * {@link WebDownload} and {@link DownloadException}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @WebViewCompat.ExperimentalDownloadHandler
+    public static final String DOWNLOAD_HANDLER_EXPERIMENTAL_V1 =
+            "DOWNLOAD_HANDLER_EXPERIMENTAL_V1";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}.
+     * This feature covers {@link Page#getCanonicalUrl(Executor, Consumer)} and
+     * {@link Page#getCanonicalUrl(Consumer)}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static final String PAGE_GET_CANONICAL_URL = "PAGE_GET_CANONICAL_URL";
 
     /**
      * Return whether a feature is supported at run-time. This will check whether a feature is

@@ -71,8 +71,6 @@ internal class FakeActivitySpace : FakeSystemSpaceEntity(), ActivitySpace {
      * For test purposes only.
      *
      * The set of listeners to be called when the bounds of the primary Activity change.
-     *
-     * @param bounds The new bounds of the primary Activity in Meters
      */
     val onBoundsChangedListeners: Set<ActivitySpace.OnBoundsChangedListener>
         get() = _onBoundsChangedListeners
@@ -132,10 +130,9 @@ internal class FakeActivitySpace : FakeSystemSpaceEntity(), ActivitySpace {
         scenePose: ScenePose,
     ): HitTestResult = activitySpaceHitTestResult
 
-    override val recommendedContentBoxInFullSpace: BoundingBox
-        get() =
-            BoundingBox.fromMinMax(
-                min = Vector3(-1.73f / 2, -1.61f / 2, -0.5f / 2),
-                max = Vector3(1.73f / 2, 1.61f / 2, 0.5f / 2),
-            )
+    override var recommendedContentBoxInFullSpace: BoundingBox =
+        BoundingBox.fromMinMax(
+            min = Vector3(-1.73f / 2, -1.61f / 2, -0.5f / 2),
+            max = Vector3(1.73f / 2, 1.61f / 2, 0.5f / 2),
+        )
 }

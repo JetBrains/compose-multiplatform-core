@@ -28,26 +28,32 @@ import androidx.room3.compiler.processing.util.XTestInvocation
 import androidx.room3.compiler.processing.util.runKspTest
 import androidx.room3.compiler.processing.util.runProcessorTest
 import androidx.room3.ext.CommonTypeNames
+import androidx.room3.ext.KotlinTypeNames
 import androidx.room3.ext.RoomTypeNames.STRING_UTIL
 import androidx.room3.ext.implementsEqualsAndHashcode
 import androidx.room3.parser.SQLTypeAffinity
+import androidx.room3.parser.SqlParser
 import androidx.room3.processor.Context
-import androidx.room3.processor.CustomConverterProcessor
+import androidx.room3.processor.CustomColumnConverterProcessor
 import androidx.room3.processor.ProcessorErrors
 import androidx.room3.solver.query.parameter.CollectionQueryParameterAdapter
+import androidx.room3.solver.query.result.DataClassRowAdapter
+import androidx.room3.solver.query.result.SingleNamedColumnRowAdapter
 import androidx.room3.solver.types.BoxedPrimitiveColumnTypeAdapter
 import androidx.room3.solver.types.ByteBufferColumnTypeAdapter
 import androidx.room3.solver.types.ColumnTypeAdapter
+import androidx.room3.solver.types.ColumnTypeConverter
 import androidx.room3.solver.types.CompositeAdapter
-import androidx.room3.solver.types.CustomTypeConverterWrapper
+import androidx.room3.solver.types.CustomColumnTypeConverterWrapper
 import androidx.room3.solver.types.EnumColumnTypeAdapter
 import androidx.room3.solver.types.PrimitiveColumnTypeAdapter
 import androidx.room3.solver.types.SingleStatementTypeConverter
 import androidx.room3.solver.types.StringColumnTypeAdapter
-import androidx.room3.solver.types.TypeConverter
 import androidx.room3.solver.types.UuidColumnTypeAdapter
 import androidx.room3.solver.types.ValueClassConverterWrapper
 import androidx.room3.testing.context
+import androidx.room3.verifier.ColumnInfo
+import androidx.room3.verifier.QueryResultInfo
 import androidx.room3.vo.BuiltInConverterFlags
 import org.hamcrest.CoreMatchers.instanceOf
 import org.hamcrest.CoreMatchers.`is`
@@ -79,7 +85,7 @@ class TypeAdapterStoreTest {
                         GREEN
                     }
                     public class ColorTypeConverter {
-                        @TypeConverter
+                        @ColumnTypeConverter
                         public Color fromIntToColorEnum(int colorInt) {
                             if (colorInt == 1) {
                                 return Color.RED;
@@ -99,7 +105,7 @@ class TypeAdapterStoreTest {
                 package foo.bar;
                 import androidx.room3.*;
                 @Entity
-                @TypeConverters(EmptyClass.ColorTypeConverter.class)
+                @ColumnTypeConverters(EmptyClass.ColorTypeConverter.class)
                 public class EntityWithOneWayEnum {
                     public enum Color {
                         RED,
@@ -115,7 +121,7 @@ class TypeAdapterStoreTest {
             val typeElement =
                 invocation.processingEnv.requireTypeElement("foo.bar.EntityWithOneWayEnum")
             val context = Context(invocation.processingEnv)
-            CustomConverterProcessor.Companion.findConverters(context, typeElement)
+            CustomColumnConverterProcessor.Companion.findConverters(context, typeElement)
             invocation.assertCompilationResult {
                 hasErrorContaining(ProcessorErrors.INNER_CLASS_TYPE_CONVERTER_MUST_BE_STATIC)
             }
@@ -215,7 +221,7 @@ class TypeAdapterStoreTest {
                 )
             val subject = invocation.processingEnv.requireTypeElement("EntityWithValueClass")
             results =
-                subject.getAllFieldsIncludingPrivateSupers().associate { field ->
+                subject.getAllPropertiesIncludingPrivateSupers().associate { field ->
                     val columnAdapter =
                         typeAdapterStore.findColumnTypeAdapter(
                             out = field.type,
@@ -338,6 +344,97 @@ class TypeAdapterStoreTest {
     }
 
     @Test
+    fun testValueClassRowAdapter() {
+        val source =
+            Source.kotlin(
+                "Foo.kt",
+                """
+                @JvmInline
+                value class Foo(val value: String)
+                """
+                    .trimIndent(),
+            )
+
+        runKspTest(sources = listOf(source)) { invocation ->
+            val store =
+                TypeAdapterStore.create(
+                    context = invocation.context,
+                    builtInConverterFlags = BuiltInConverterFlags.DEFAULT,
+                )
+            val typeElement = invocation.processingEnv.requireTypeElement("Foo")
+            val query =
+                SqlParser.parse("SELECT value, otherValue FROM MyTable").apply {
+                    resultInfo =
+                        QueryResultInfo(
+                            listOf(
+                                ColumnInfo("value", SQLTypeAffinity.TEXT, "MyTable"),
+                                ColumnInfo("otherValue", SQLTypeAffinity.TEXT, "MyTable"),
+                            )
+                        )
+                }
+            val result =
+                store.findRowAdapter(
+                    typeMirror = typeElement.type,
+                    query = query,
+                    columnName = "otherValue",
+                )
+            assertThat(result).isInstanceOf<SingleNamedColumnRowAdapter>()
+            assertThat((result as SingleNamedColumnRowAdapter).columnName).isEqualTo("otherValue")
+        }
+    }
+
+    @Test
+    fun testDataClassWithColumnTypeConverterRowAdapter() {
+        val source =
+            Source.kotlin(
+                "Result.kt",
+                """
+                package foo.bar
+                import androidx.room3.*
+
+                data class Result(val data: String)
+
+                object ResultConverters {
+                    @ColumnTypeConverter
+                    fun toResult(text: String) = Result("result is: ${'$'}text")
+                }
+                """
+                    .trimIndent(),
+            )
+
+        runKspTest(sources = listOf(source)) { invocation ->
+            val context = invocation.context
+            val converters =
+                CustomColumnConverterProcessor(
+                        context = context,
+                        element =
+                            invocation.processingEnv.requireTypeElement("foo.bar.ResultConverters"),
+                    )
+                    .process()
+                    .map(::CustomColumnTypeConverterWrapper)
+            val store =
+                TypeAdapterStore.create(
+                    context,
+                    BuiltInConverterFlags.DEFAULT,
+                    converters,
+                )
+            val typeElement = invocation.processingEnv.requireTypeElement("foo.bar.Result")
+            val query =
+                SqlParser.parse("SELECT data FROM Foo").apply {
+                    resultInfo =
+                        QueryResultInfo(listOf(ColumnInfo("data", SQLTypeAffinity.TEXT, "Foo")))
+                }
+            val result =
+                store.findRowAdapter(
+                    typeMirror = typeElement.type,
+                    query = query,
+                    columnName = "data",
+                )
+            assertThat(result).isInstanceOf<DataClassRowAdapter>()
+        }
+    }
+
+    @Test
     fun testJavaLangByteBufferCompilesWithoutError() {
         runProcessorTest { invocation ->
             val store =
@@ -365,6 +462,27 @@ class TypeAdapterStoreTest {
             val adapter =
                 store.findColumnTypeAdapter(
                     out = uuid,
+                    affinity = null,
+                    skipDefaultConverter = false,
+                )
+
+            assertThat(adapter).isNotNull()
+            assertThat(adapter).isInstanceOf<UuidColumnTypeAdapter>()
+        }
+    }
+
+    @Test
+    fun testKotlinUuidCompilesWithoutError() {
+        runProcessorTest { invocation ->
+            val store =
+                TypeAdapterStore.create(
+                    Context(invocation.processingEnv),
+                    BuiltInConverterFlags.DEFAULT,
+                )
+            val uuidKt = invocation.processingEnv.requireType(KotlinTypeNames.UUID)
+            val adapter =
+                store.findColumnTypeAdapter(
+                    out = uuidKt,
                     affinity = null,
                     skipDefaultConverter = false,
                 )
@@ -431,11 +549,11 @@ class TypeAdapterStoreTest {
                     this.x = x;
                     this.y = y;
                 }
-                @TypeConverter
+                @ColumnTypeConverter
                 public static Point fromBoolean(boolean val) {
                     return val ? new Point(1, 1) : new Point(0, 0);
                 }
-                @TypeConverter
+                @ColumnTypeConverter
                 public static boolean toBoolean(Point point) {
                     return point.x > 0;
                 }
@@ -445,12 +563,12 @@ class TypeAdapterStoreTest {
         runKspTest(sources = listOf(point)) { invocation ->
             val context = Context(invocation.processingEnv)
             val converters =
-                CustomConverterProcessor(
+                CustomColumnConverterProcessor(
                         context = context,
                         element = invocation.processingEnv.requireTypeElement("foo.bar.Point"),
                     )
                     .process()
-                    .map(::CustomTypeConverterWrapper)
+                    .map(::CustomColumnTypeConverterWrapper)
             val store = TypeAdapterStore.create(context, BuiltInConverterFlags.DEFAULT, converters)
             val pointType = invocation.processingEnv.requireType("foo.bar.Point")
             val adapter = store.findColumnTypeAdapter(pointType, null, skipDefaultConverter = false)
@@ -472,7 +590,7 @@ class TypeAdapterStoreTest {
             )
 
             val cursorScope = testCodeGenScope()
-            adapter.readFromStatement("res", "curs", "11", cursorScope).toString()
+            adapter.readFromStatement("res", "curs", "11", cursorScope)
             assertThat(
                 cursorScope.generate().toString(CodeLanguage.KOTLIN).trim(),
                 `is`(
@@ -565,12 +683,12 @@ class TypeAdapterStoreTest {
                 )
 
             val converter =
-                store.typeConverterStore.findTypeConverter(
+                store.columnTypeConverterStore.findColumnTypeConverter(
                     binders[0].from,
                     invocation.context.processingEnv.requireType(CommonTypeNames.STRING),
                 )
             assertThat(converter).isNotNull()
-            assertThat(store.typeConverterStore.reverse(converter!!)).isEqualTo(binders[1])
+            assertThat(store.columnTypeConverterStore.reverse(converter!!)).isEqualTo(binders[1])
         }
     }
 
@@ -592,12 +710,12 @@ class TypeAdapterStoreTest {
             assertThat(stmtBinder, notNullValue())
 
             val converter =
-                store.typeConverterStore.findTypeConverter(
+                store.columnTypeConverterStore.findColumnTypeConverter(
                     binders[0].from,
                     invocation.context.processingEnv.requireType(CommonTypeNames.STRING),
                 )
             assertThat(converter, notNullValue())
-            assertThat(store.typeConverterStore.reverse(converter!!), nullValue())
+            assertThat(store.columnTypeConverterStore.reverse(converter!!), nullValue())
         }
     }
 
@@ -653,9 +771,9 @@ class TypeAdapterStoreTest {
                 typealias MyClassNullableAlias = MyClass?
 
                 object MyConverters {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun myClassToString(myClass : MyClass): String = TODO()
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun nullableMyClassToString(myClass : MyClass?): String? = TODO()
                 }
                 class Subject {
@@ -674,12 +792,12 @@ class TypeAdapterStoreTest {
             )
         runKspTest(sources = listOf(source)) { invocation ->
             val converters =
-                CustomConverterProcessor(
+                CustomColumnConverterProcessor(
                         context = invocation.context,
                         element = invocation.processingEnv.requireTypeElement("MyConverters"),
                     )
                     .process()
-                    .map(::CustomTypeConverterWrapper)
+                    .map(::CustomColumnTypeConverterWrapper)
             val typeAdapterStore =
                 TypeAdapterStore.create(
                     context = invocation.context,
@@ -688,7 +806,7 @@ class TypeAdapterStoreTest {
                 )
             val subject = invocation.processingEnv.requireTypeElement("Subject")
             val results =
-                subject.getAllFieldsIncludingPrivateSupers().associate { field ->
+                subject.getAllPropertiesIncludingPrivateSupers().associate { field ->
                     val binder =
                         typeAdapterStore.findStatementValueBinder(
                             input = field.type,
@@ -703,7 +821,8 @@ class TypeAdapterStoreTest {
                             is CompositeAdapter -> {
                                 when (val converter = binder.intoStatementConverter) {
                                     null -> "composite null"
-                                    is CustomTypeConverterWrapper -> converter.custom.function.name
+                                    is CustomColumnTypeConverterWrapper ->
+                                        converter.custom.function.name
                                     else -> "composite unknown"
                                 }
                             }
@@ -791,6 +910,16 @@ class TypeAdapterStoreTest {
                 """
                     .trimIndent(),
             )
+        val valueClass =
+            Source.kotlin(
+                "foo/bar/Value.kt",
+                """
+                package foo.bar
+                @JvmInline
+                value class Value(val value: Int)
+                """
+                    .trimIndent(),
+            )
         val classWithWrongFncs =
             Source.java(
                 "foo.bar.UsernameWithWrongFncs",
@@ -815,16 +944,19 @@ class TypeAdapterStoreTest {
                     classWithFncs,
                     classWithoutFncs,
                     enumClass,
+                    valueClass,
                     classWithWrongFncs,
                 )
         ) { invocation ->
             val enumCase = invocation.processingEnv.requireTypeElement("foo.bar.Names")
+            val valueCase = invocation.processingEnv.requireTypeElement("foo.bar.Value")
             val inheritedCase = invocation.processingEnv.requireTypeElement("foo.bar.Human")
             val wrongFunctionsCase =
                 invocation.processingEnv.requireTypeElement("foo.bar.UsernameWithWrongFncs")
             val noEqualsOrHashcodeCase =
                 invocation.processingEnv.requireTypeElement("foo.bar.Person")
             assertThat(enumCase.type.implementsEqualsAndHashcode()).isTrue()
+            assertThat(valueCase.type.implementsEqualsAndHashcode()).isTrue()
             assertThat(inheritedCase.type.implementsEqualsAndHashcode()).isTrue()
             assertThat(wrongFunctionsCase.type.implementsEqualsAndHashcode()).isFalse()
             assertThat(noEqualsOrHashcodeCase.type.implementsEqualsAndHashcode()).isFalse()
@@ -861,7 +993,7 @@ class TypeAdapterStoreTest {
                 )
         ) { invocation ->
             val subjectTypeElement = invocation.processingEnv.requireTypeElement("foo.bar.Subject")
-            subjectTypeElement.getAllFieldsIncludingPrivateSupers().forEach { field ->
+            subjectTypeElement.getAllPropertiesIncludingPrivateSupers().forEach { field ->
                 assertThat(field.type.implementsEqualsAndHashcode()).isTrue()
             }
         }
@@ -886,13 +1018,104 @@ class TypeAdapterStoreTest {
         runKspTest(sources = listOf(source)) { invocation ->
             val subjectTypeElement = invocation.processingEnv.requireTypeElement("Subject")
 
-            subjectTypeElement.getDeclaredFields().forEach {
+            subjectTypeElement.getDeclaredProperties().forEach {
                 assertThat(it.type.implementsEqualsAndHashcode()).isTrue()
             }
         }
     }
 
-    private fun createIntListToStringBinders(invocation: XTestInvocation): List<TypeConverter> {
+    @Test
+    fun testExtensionFunction_objectConverter() =
+        checkExtensionFunctionConverter(
+            converterDeclaration = "object PointConverter",
+            expectedTarget = "foo.bar.PointConverter",
+        )
+
+    @Test
+    fun testExtensionFunction_classConverter() =
+        checkExtensionFunctionConverter(
+            converterDeclaration = "class PointConverter",
+            expectedTarget = "__pointConverter",
+        )
+
+    @Test
+    fun testExtensionFunction_providedConverter() =
+        checkExtensionFunctionConverter(
+            converterDeclaration = "@ProvidedColumnTypeConverter\nclass PointConverter",
+            expectedTarget = "__pointConverter()",
+        )
+
+    private fun checkExtensionFunctionConverter(
+        converterDeclaration: String,
+        expectedTarget: String,
+    ) {
+        val point =
+            Source.kotlin(
+                "foo/bar/Point.kt",
+                """
+                package foo.bar
+                import androidx.room3.*
+
+                class Point(val x: Int)
+
+                $converterDeclaration {
+                    @ColumnTypeConverter
+                    fun Point.toInt(): Int = this.x
+
+                    @ColumnTypeConverter
+                    fun Int.toPoint(): Point = Point(this)
+                }
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(point)) { invocation ->
+            val context = Context(invocation.processingEnv)
+            val converters =
+                CustomColumnConverterProcessor(
+                        context = context,
+                        element =
+                            invocation.processingEnv.requireTypeElement("foo.bar.PointConverter"),
+                    )
+                    .process()
+                    .map(::CustomColumnTypeConverterWrapper)
+            val store = TypeAdapterStore.create(context, BuiltInConverterFlags.DEFAULT, converters)
+            val pointType = invocation.processingEnv.requireType("foo.bar.Point")
+            val adapter = store.findColumnTypeAdapter(pointType, null, skipDefaultConverter = false)
+            assertThat(adapter, notNullValue())
+            assertThat(adapter, instanceOf(CompositeAdapter::class.java))
+
+            val bindScope = testCodeGenScope()
+            adapter!!.bindToStmt("stmt", "41", "fooVar", bindScope)
+            assertThat(
+                bindScope.generate().toString(CodeLanguage.KOTLIN).trim(),
+                `is`(
+                    """
+                    val ${tmp(0)}: kotlin.Int = $expectedTarget.run { fooVar.toInt() }
+                    stmt.bindLong(41, ${tmp(0)}.toLong())
+                    """
+                        .trimIndent()
+                ),
+            )
+
+            val cursorScope = testCodeGenScope()
+            adapter.readFromStatement("res", "curs", "11", cursorScope)
+            assertThat(
+                cursorScope.generate().toString(CodeLanguage.KOTLIN).trim(),
+                `is`(
+                    """
+                    val ${tmp(0)}: kotlin.Int
+                    ${tmp(0)} = curs.getLong(11).toInt()
+                    res = $expectedTarget.run { ${tmp(0)}.toPoint() }
+                    """
+                        .trimIndent()
+                ),
+            )
+        }
+    }
+
+    private fun createIntListToStringBinders(
+        invocation: XTestInvocation
+    ): List<ColumnTypeConverter> {
         val intType = invocation.processingEnv.requireType(Integer::class)
         val listElement = invocation.processingEnv.requireTypeElement(java.util.List::class)
         val listOfInts = invocation.processingEnv.getDeclaredType(listElement, intType)
@@ -920,7 +1143,7 @@ class TypeAdapterStoreTest {
         return listOf(intListConverter, stringToIntListConverter)
     }
 
-    private fun dateTypeConverters(env: XProcessingEnv): List<TypeConverter> {
+    private fun dateTypeConverters(env: XProcessingEnv): List<ColumnTypeConverter> {
         val tDate = env.requireType("java.util.Date").makeNullable()
         val tLong = env.requireType("java.lang.Long").makeNullable()
         return listOf(

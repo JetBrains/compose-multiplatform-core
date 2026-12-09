@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.layout.LazyLayout
 import androidx.compose.foundation.lazy.layout.LazyLayoutIntervalContent
 import androidx.compose.foundation.lazy.layout.LazyLayoutItemProvider
+import androidx.compose.foundation.lazy.layout.LazyLayoutPinnableItem
 import androidx.compose.foundation.lazy.layout.getDefaultLazyLayoutKey
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
@@ -59,6 +60,7 @@ import androidx.wear.compose.foundation.ExperimentalWearFoundationApi
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.WearComposeFoundationFlags
 import androidx.wear.compose.foundation.lazy.layout.LazyLayoutKeyIndexMap
+import androidx.wear.compose.foundation.lazy.layout.lazyLayoutItemAnimator
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.foundation.rotary.RotaryScrollableBehavior
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
@@ -75,6 +77,11 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
  * Example of a [TransformingLazyColumn] that snaps items to the center of the viewport:
  *
  * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnWithSnapSample
+ *
+ * Example of a [TransformingLazyColumn] that uses [androidx.compose.ui.layout.PinnableContainer] to
+ * pin items:
+ *
+ * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnPinnableContainerSample
  * @param modifier The modifier to be applied to the layout.
  * @param state The state object to be used to control the list and the applied layout.
  * @param contentPadding The padding around the whole content. This will add padding for the content
@@ -91,7 +98,7 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
  * @param verticalArrangement The vertical arrangement of the items, to be used when there is enough
  *   space to show all the items. Note that only [Arrangement.Top], [Arrangement.Center] and
  *   [Arrangement.Bottom] arrangements (including their spacedBy variants, i.e., using spacedBy with
- *   [Alignment.Top], [Alignment.CenterVertically] and [Alignment.Bottom]) are supported, The
+ *   [Alignment.Top], [Alignment.CenterVertically] and [Alignment.Bottom]) are supported. The
  *   default is [Arrangement.Top] when [reverseLayout] is false and [Arrangement.Bottom] when
  *   [reverseLayout] is true.
  * @param horizontalAlignment The horizontal alignment of the items.
@@ -106,8 +113,8 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
  *   scrolling with rotary.
  * @param rotaryScrollableBehavior Parameter for changing rotary scrollable behavior. Supports
  *   scroll [RotaryScrollableDefaults.behavior] and snap [RotaryScrollableDefaults.snapBehavior].
- *   Note that when configuring fling or snap behavior, this rotaryBehavior parameter and the
- *   [flingBehavior] parameter that controls touch scroll are expected to produce similar list
+ *   Note that when configuring fling or snap behavior, this rotaryScrollableBehavior parameter and
+ *   the [flingBehavior] parameter that controls touch scroll are expected to produce similar list
  *   scrolling. For example, if [rotaryScrollableBehavior] is set for snap (using
  *   [RotaryScrollableDefaults.snapBehavior]), [flingBehavior] should be set for snap as well (using
  *   [TransformingLazyColumnDefaults.snapFlingBehavior]). Can be null if rotary support is not
@@ -116,9 +123,13 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
  * @param overscrollEffect the [OverscrollEffect] that will be used to render overscroll for this
  *   layout. Note that the [OverscrollEffect.node] will be applied internally as well - you do not
  *   need to use Modifier.overscroll separately.
+ * @param firstLayoutItemProvider Optional provider to customize the first layout item. When
+ *   specified, this provider defines the item and its edge used as the initial placement reference,
+ *   overriding the default behavior of starting layout from the item closest to the center of the
+ *   viewport. Useful for controlling the direction of content shifting when items are dynamically
+ *   updated.
  * @param content The content of the list.
  */
-@OptIn(ExperimentalWearFoundationApi::class)
 @Composable
 public fun TransformingLazyColumn(
     modifier: Modifier = Modifier,
@@ -135,6 +146,7 @@ public fun TransformingLazyColumn(
     userScrollEnabled: Boolean = true,
     rotaryScrollableBehavior: RotaryScrollableBehavior? = RotaryScrollableDefaults.behavior(state),
     overscrollEffect: OverscrollEffect? = rememberOverscrollEffect(),
+    firstLayoutItemProvider: TransformingLazyColumnFirstLayoutItemProvider? = null,
     content: TransformingLazyColumnScope.() -> Unit,
 ) {
     val graphicsContext = LocalGraphicsContext.current
@@ -142,11 +154,12 @@ public fun TransformingLazyColumn(
     val density = LocalDensity.current
     val reduceMotionEnabled = LocalReduceMotion.current
 
+    val currentFirstLayoutItemProvider = rememberUpdatedState(firstLayoutItemProvider)
     // Use derivedStateOf to ensure remeasure is only triggered when the scroll state *changes*,
     // preventing unnecessary work during an active scroll.
-    val isScrollingState = remember { derivedStateOf { state.isScrollInProgress } }
+    val isScrollingState = remember(state) { derivedStateOf { state.isScrollInProgress } }
     val measurementStrategy =
-        remember(contentPadding, reverseLayout, density) {
+        remember(contentPadding, reverseLayout, density, layoutDirection, graphicsContext, state) {
             TransformingLazyColumnContentPaddingMeasurementStrategy(
                 contentPadding = contentPadding,
                 layoutDirection = layoutDirection,
@@ -154,12 +167,8 @@ public fun TransformingLazyColumn(
                 graphicsContext = graphicsContext,
                 itemAnimator = state.animator,
                 isScrollInProgress = { isScrollingState.value },
-                requestedAnchorKey = { state.requestedAnchorKey },
-                requestedAnchorType = { state.requestedAnchorType },
-                onClearRequestedAnchor = {
-                    state.requestAnchorItem(null, TransformingLazyColumnAnchorType.ItemTop)
-                },
                 reverseLayout = reverseLayout,
+                firstLayoutItemProvider = { currentFirstLayoutItemProvider.value },
             )
         }
 
@@ -204,14 +213,14 @@ public fun TransformingLazyColumn(
 
     val semanticState = remember(state) { TransformingLazyColumnSemanticState(state) }
     val focusRequester = remember { FocusRequester() }
-    val minimumHeightPx = remember { with(density) { VISIBLE_THRESHOLD_EDGE_ITEM.toPx() } }
+    val minimumHeightPx = remember(density) { with(density) { VISIBLE_THRESHOLD_EDGE_ITEM.toPx() } }
     LazyLayout(
         itemProvider = itemProviderLambda,
         modifier =
             modifier
                 .then(state.awaitLayoutModifier)
                 .then(state.remeasurementModifier)
-                .then(state.animator.modifier)
+                .lazyLayoutItemAnimator(state.animator, reverseLayout)
                 .then(
                     if (rotaryScrollableBehavior != null && userScrollEnabled)
                         Modifier.requestFocusOnHierarchyActive()
@@ -239,47 +248,131 @@ public fun TransformingLazyColumn(
                     flingBehavior = flingBehavior,
                     overscrollEffect = overscrollEffect,
                 )
-                .then(
-                    if (
-                        WearComposeFoundationFlags.isTransformingLazyColumnClickableThresholdEnabled
-                    ) {
-                        Modifier.pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val startPosition = event.changes.first().position
+                .pointerInput(state, minimumHeightPx) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val startPosition = event.changes.first().position
 
-                                    // Wait for up event
-                                    var upEvent: PointerInputChange? = null
-                                    while (upEvent == null) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val change = event.changes.first()
+                            // Wait for up event
+                            var upEvent: PointerInputChange? = null
+                            while (upEvent == null) {
+                                val change =
+                                    awaitPointerEvent(PointerEventPass.Initial).changes.first()
 
-                                        if (change.changedToUp()) {
-                                            upEvent = change
-                                        }
-                                    }
-
-                                    val pointerDistance =
-                                        (upEvent.position - startPosition).getDistance()
-                                    // Check if pointer's drag distance is smaller than touch slop
-                                    // and there is any item in edge item that smaller than
-                                    // threshold when pointer leaves screen then consume it.
-                                    if (
-                                        pointerDistance < viewConfiguration.touchSlop &&
-                                            !state.isItemClickableAt(startPosition, minimumHeightPx)
-                                    ) {
-                                        upEvent.consume()
-                                    }
+                                if (change.changedToUp()) {
+                                    upEvent = change
                                 }
                             }
+
+                            val pointerDistance = (upEvent.position - startPosition).getDistance()
+                            // Check if pointer's drag distance is smaller than touch slop
+                            // and there is any item in edge item that smaller than
+                            // threshold when pointer leaves screen then consume it.
+                            if (
+                                pointerDistance < viewConfiguration.touchSlop &&
+                                    !state.isItemClickableAt(startPosition, minimumHeightPx)
+                            ) {
+                                upEvent.consume()
+                            }
                         }
-                    } else {
-                        Modifier
                     }
-                ),
+                },
         measurePolicy = measurePolicy,
         prefetchState = state.prefetchState,
+    )
+}
+
+/**
+ * The vertically scrolling list that only composes and lays out the currently visible items. This
+ * is a wear specific version of LazyColumn that adds support for scaling and morphing animations.
+ *
+ * Example of a [TransformingLazyColumn] with default parameters:
+ *
+ * @sample androidx.wear.compose.foundation.samples.SimpleTransformingLazyColumnSample
+ *
+ * Example of a [TransformingLazyColumn] that snaps items to the center of the viewport:
+ *
+ * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnWithSnapSample
+ * @param modifier The modifier to be applied to the layout.
+ * @param state The state object to be used to control the list and the applied layout.
+ * @param contentPadding The padding around the whole content. This will add padding for the content
+ *   after it has been clipped, which is not possible via [modifier] param. You can use it to add
+ *   padding before the first item or after the last one. Note that if the first or last item uses
+ *   [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope.minimumVerticalContentPadding],
+ *   the effective vertical padding at that edge will be the maximum of the value provided here and
+ *   the value calculated by
+ *   [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope.minimumVerticalContentPadding].
+ *   This allows enforcing a minimum padding (e.g. for global screen insets) while still allowing
+ *   specific items to request larger padding at the screen edge for specific items.
+ * @param reverseLayout reverse the direction of scrolling and layout, when `true` items will be
+ *   composed from the bottom to the top
+ * @param verticalArrangement The vertical arrangement of the items, to be used when there is enough
+ *   space to show all the items. Note that only [Arrangement.Top], [Arrangement.Center] and
+ *   [Arrangement.Bottom] arrangements (including their spacedBy variants, i.e., using spacedBy with
+ *   [Alignment.Top], [Alignment.CenterVertically] and [Alignment.Bottom]) are supported. The
+ *   default is [Arrangement.Top] when [reverseLayout] is false and [Arrangement.Bottom] when
+ *   [reverseLayout] is true.
+ * @param horizontalAlignment The horizontal alignment of the items.
+ * @param flingBehavior Logic describing fling behavior for touch scroll. If snapping is required
+ *   use [TransformingLazyColumnDefaults.snapFlingBehavior]. Note that when configuring fling or
+ *   snap behavior, this flingBehavior parameter and the [rotaryScrollableBehavior] parameter that
+ *   controls rotary scroll are expected to produce similar list scrolling. For example, if
+ *   [rotaryScrollableBehavior] is set for snap (using [RotaryScrollableDefaults.snapBehavior]),
+ *   [flingBehavior] should be set for snap as well (using
+ *   [TransformingLazyColumnDefaults.snapFlingBehavior])
+ * @param userScrollEnabled Whether the user should be able to scroll the list. This also affects
+ *   scrolling with rotary.
+ * @param rotaryScrollableBehavior Parameter for changing rotary scrollable behavior. Supports
+ *   scroll [RotaryScrollableDefaults.behavior] and snap [RotaryScrollableDefaults.snapBehavior].
+ *   Note that when configuring fling or snap behavior, this rotaryScrollableBehavior parameter and
+ *   the [flingBehavior] parameter that controls touch scroll are expected to produce similar list
+ *   scrolling. For example, if [rotaryScrollableBehavior] is set for snap (using
+ *   [RotaryScrollableDefaults.snapBehavior]), [flingBehavior] should be set for snap as well (using
+ *   [TransformingLazyColumnDefaults.snapFlingBehavior]). Can be null if rotary support is not
+ *   required or when it should be handled externally - with a separate [Modifier.rotaryScrollable]
+ *   modifier.
+ * @param overscrollEffect the [OverscrollEffect] that will be used to render overscroll for this
+ *   layout. Note that the [OverscrollEffect.node] will be applied internally as well - you do not
+ *   need to use Modifier.overscroll separately.
+ * @param content The content of the list.
+ */
+@Deprecated(
+    "This overload is deprecated. Please use the new overload with the firstLayoutItemProvider parameter.",
+    level = DeprecationLevel.HIDDEN,
+)
+@Composable
+public fun TransformingLazyColumn(
+    modifier: Modifier = Modifier,
+    state: TransformingLazyColumnState = rememberTransformingLazyColumnState(),
+    contentPadding: PaddingValues = PaddingValues(),
+    reverseLayout: Boolean = false,
+    verticalArrangement: Arrangement.Vertical =
+        Arrangement.spacedBy(
+            space = 4.dp,
+            alignment = if (!reverseLayout) Alignment.Top else Alignment.Bottom,
+        ),
+    horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
+    flingBehavior: FlingBehavior = ScrollableDefaults.flingBehavior(),
+    userScrollEnabled: Boolean = true,
+    rotaryScrollableBehavior: RotaryScrollableBehavior? = RotaryScrollableDefaults.behavior(state),
+    overscrollEffect: OverscrollEffect? = rememberOverscrollEffect(),
+    content: TransformingLazyColumnScope.() -> Unit,
+) {
+    TransformingLazyColumn(
+        modifier = modifier,
+        state = state,
+        contentPadding = contentPadding,
+        reverseLayout = reverseLayout,
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = horizontalAlignment,
+        flingBehavior = flingBehavior,
+        userScrollEnabled = userScrollEnabled,
+        rotaryScrollableBehavior = rotaryScrollableBehavior,
+        overscrollEffect = overscrollEffect,
+        // Forward to the new overload with the default value for firstLayoutItemProvider.
+        firstLayoutItemProvider = null,
+        content = content,
     )
 }
 
@@ -318,8 +411,8 @@ public fun TransformingLazyColumn(
  *   scrolling with rotary.
  * @param rotaryScrollableBehavior Parameter for changing rotary scrollable behavior. Supports
  *   scroll [RotaryScrollableDefaults.behavior] and snap [RotaryScrollableDefaults.snapBehavior].
- *   Note that when configuring fling or snap behavior, this rotaryBehavior parameter and the
- *   [flingBehavior] parameter that controls touch scroll are expected to produce similar list
+ *   Note that when configuring fling or snap behavior, this rotaryScrollableBehavior parameter and
+ *   the [flingBehavior] parameter that controls touch scroll are expected to produce similar list
  *   scrolling. For example, if [rotaryScrollableBehavior] is set for snap (using
  *   [RotaryScrollableDefaults.snapBehavior]), [flingBehavior] should be set for snap as well (using
  *   [TransformingLazyColumnDefaults.snapFlingBehavior]). Can be null if rotary support is not
@@ -331,7 +424,7 @@ public fun TransformingLazyColumn(
  * @param content The content of the list.
  */
 @Deprecated(
-    "This overload is deprecated. Please use the new overload with the reverseLayout parameter.",
+    "This overload is deprecated. Please use the new overload with the firstLayoutItemProvider parameter.",
     level = DeprecationLevel.HIDDEN,
 )
 @Composable
@@ -352,7 +445,6 @@ public fun TransformingLazyColumn(
         modifier = modifier,
         state = state,
         contentPadding = contentPadding,
-        // Forward to the new overload with the default value for reverseLayout.
         reverseLayout = false,
         verticalArrangement = verticalArrangement,
         horizontalAlignment = horizontalAlignment,
@@ -360,6 +452,8 @@ public fun TransformingLazyColumn(
         userScrollEnabled = userScrollEnabled,
         rotaryScrollableBehavior = rotaryScrollableBehavior,
         overscrollEffect = overscrollEffect,
+        // Forward to the new overload with the default value for firstLayoutItemProvider.
+        firstLayoutItemProvider = null,
         content = content,
     )
 }
@@ -368,26 +462,54 @@ public fun TransformingLazyColumn(
 public object TransformingLazyColumnDefaults {
 
     /**
-     * Create and remember a [FlingBehavior] that will represent natural fling curve with snap to
-     * central item as the fling decays.
+     * Create and remember a [FlingBehavior] that will represent a natural fling curve which snaps
+     * to the nearest snap point as the fling decays. Items taller than their snap segment threshold
+     * are split into equal segments, each with its own snap point; see
+     * [TransformingLazyColumnItemScope.snapSegmentThreshold] to customize or disable splitting for
+     * an item.
+     *
+     * Positive thresholds below an item's measured height (read from
+     * [TransformingLazyColumnVisibleItemInfo.snapSegmentThreshold]) are coerced to between 20% and
+     * 100% of the viewport height; values at least the measured height keep the item whole with a
+     * single snap point at its center, and `0` uses the default threshold.
      *
      * @param state the state of the [TransformingLazyColumn]
-     * @param snapOffset an optional offset to be applied when snapping the item. Defines the
-     *   distance from the center of the scrollable to the center of the snapped item.
+     * @param snapOffset an optional offset to be applied when snapping. Defines the distance from
+     *   the center of the scrollable to the center of the snapped item or segment.
      * @param decay the decay to use
      */
+    @OptIn(ExperimentalWearFoundationApi::class)
     @Composable
     public fun snapFlingBehavior(
         state: TransformingLazyColumnState,
         snapOffset: Dp = 0.dp,
         decay: DecayAnimationSpec<Float> = exponentialDecay(),
     ): FlingBehavior {
-        val snapOffsetPx = with(LocalDensity.current) { snapOffset.roundToPx() }
-        return remember(state, snapOffsetPx, decay) {
+        val density = LocalDensity.current
+        val snapOffsetPx = with(density) { snapOffset.roundToPx() }
+        if (!WearComposeFoundationFlags.isTransformingLazyColumnSnapSegmentsEnabled) {
+            return remember(state, snapOffsetPx, decay) {
+                LegacyTransformingLazyColumnSnapFlingBehavior(
+                    state = state,
+                    snapOffset = snapOffsetPx,
+                    decay = decay,
+                )
+            }
+        }
+        val minFlingVelocityPx =
+            with(density) { TransformingLazyColumnSnapFlingBehavior.MinFlingVelocity.toPx() }
+        val springSnapSpeedThresholdPx =
+            with(density) {
+                TransformingLazyColumnSnapFlingBehavior.SpringSnapSpeedThreshold.toPx()
+            }
+        val snapPoints = rememberTransformingLazyColumnSnapPoints(state, snapOffsetPx)
+        return remember(state, decay, snapPoints, minFlingVelocityPx, springSnapSpeedThresholdPx) {
             TransformingLazyColumnSnapFlingBehavior(
                 state = state,
-                snapOffset = snapOffsetPx,
+                snapPoints = snapPoints,
                 decay = decay,
+                minFlingVelocity = minFlingVelocityPx,
+                springSnapSpeedThreshold = springSnapSpeedThresholdPx,
             )
         }
     }
@@ -405,15 +527,18 @@ internal class TransformingLazyColumnItemProvider(
     @Composable
     override fun Item(index: Int, key: Any) {
         val itemScope =
-            remember(index, reduceMotionEnabled) {
+            remember(key, index, state, reduceMotionEnabled) {
                 TransformingLazyColumnItemScopeImpl(
-                    index,
+                    key = key,
+                    index = index,
                     state = state,
                     reduceMotionEnabled = reduceMotionEnabled,
                 )
             }
-        intervalContent.withInterval(index) { localIndex, content ->
-            content.item(itemScope, localIndex)
+        LazyLayoutPinnableItem(key, index, state.pinnedItems) {
+            intervalContent.withInterval(index) { localIndex, content ->
+                content.item(itemScope, localIndex)
+            }
         }
     }
 
@@ -428,13 +553,19 @@ internal class TransformingLazyColumnItemProvider(
         if (this === other) return true
         if (other !is TransformingLazyColumnItemProvider) return false
 
-        // the identity of this class is represented by intervalContent object.
-        // having equals() allows us to skip items recomposition when intervalContent didn't change
-        return intervalContent == other.intervalContent
+        // the identity of this class is represented by intervalContent, state, and
+        // reduceMotionEnabled.
+        // having equals() allows us to skip items recomposition when none of these changed
+        return intervalContent == other.intervalContent &&
+            state == other.state &&
+            reduceMotionEnabled == other.reduceMotionEnabled
     }
 
     override fun hashCode(): Int {
-        return intervalContent.hashCode()
+        var result = intervalContent.hashCode()
+        result = 31 * result + state.hashCode()
+        result = 31 * result + reduceMotionEnabled.hashCode()
+        return result
     }
 }
 
@@ -487,31 +618,42 @@ private fun TransformingLazyColumnState.isItemClickableAt(
     position: Offset,
     minimumHeightPx: Float,
 ): Boolean {
-    // 1. Check if click event is on edge item
-    val edgeItems =
-        layoutInfo.visibleItems.let { items ->
-            if (items.size > 1) {
-                listOf(items.first(), items.last())
-            } else {
-                items
-            }
+    val layoutInfo = layoutInfo
+    val viewportHeight = layoutInfo.viewportSize.height
+    val logicalY = if (layoutInfo.reverseLayout) viewportHeight - position.y else position.y
+    val items = layoutInfo.visibleItems
+
+    // 1. Find the first and last items that actually intersect the viewport (ignoring off-screen
+    // items retained during animations), and check if the click event is on an edge item.
+    val firstEdgeItem =
+        items.fastFirstOrNull { it.offset + it.transformedHeight > 0 && it.offset < viewportHeight }
+            ?: return true
+    var lastEdgeItem = firstEdgeItem
+    for (i in items.lastIndex downTo 0) {
+        val candidate = items[i]
+        if (
+            candidate.offset + candidate.transformedHeight > 0 && candidate.offset < viewportHeight
+        ) {
+            lastEdgeItem = candidate
+            break
         }
+    }
     val foundItem =
-        edgeItems.fastFirstOrNull { info ->
-            info.offset <= position.y && position.y <= info.offset + info.transformedHeight
+        when {
+            firstEdgeItem.offset <= logicalY &&
+                logicalY <= firstEdgeItem.offset + firstEdgeItem.transformedHeight -> firstEdgeItem
+            lastEdgeItem !== firstEdgeItem &&
+                lastEdgeItem.offset <= logicalY &&
+                logicalY <= lastEdgeItem.offset + lastEdgeItem.transformedHeight -> lastEdgeItem
+            else -> return true
         }
+
     // 2. Check if found item has visible area that is big enough. If click is not on edge items,
-    // the function will return true since the visible check should be done only on edge items and
+    // the function returns true above since the visible check should be done only on edge items and
     // other items are considered clickable.
-    return foundItem?.let {
-        return if (it.offset > 0) {
-            it.offset + minimumHeightPx <= layoutInfo.viewportSize.height &&
-                it.transformedHeight >= minimumHeightPx
-        } else {
-            // Item was clipped at upper bound
-            it.transformedHeight + it.offset >= minimumHeightPx
-        }
-    } ?: true
+    val visibleTop = maxOf(0, foundItem.offset)
+    val visibleBottom = minOf(viewportHeight, foundItem.offset + foundItem.transformedHeight)
+    return visibleBottom - visibleTop >= minimumHeightPx
 }
 
 // Minimum visible height of edge item to be eligible for click.

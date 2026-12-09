@@ -30,6 +30,7 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -44,6 +45,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class RenderViewpointTest {
 
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
@@ -66,7 +68,7 @@ class RenderViewpointTest {
     }
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -76,18 +78,20 @@ class RenderViewpointTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
-        session.configure(Config(deviceTracking = DeviceTrackingMode.SPATIAL))
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
+        session.configure(Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build())
 
-        arCoreTestRule.device.pose = Pose()
+        arCoreTestRule.deviceTester.pose = Pose()
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_returnsPoseAndFov() =
         runTest(testDispatcher) {
-            arCoreTestRule.leftRenderViewpoint.pose = EXPECTED_POSE
-            arCoreTestRule.leftRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.leftRenderViewpointTester.pose = EXPECTED_POSE
+            arCoreTestRule.leftRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 
@@ -103,12 +107,11 @@ class RenderViewpointTest {
                 .isEqualTo(EXPECTED_FOV.angleDown)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_returnsPoseAndFov() =
         runTest(testDispatcher) {
-            arCoreTestRule.rightRenderViewpoint.pose = EXPECTED_POSE
-            arCoreTestRule.rightRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.rightRenderViewpointTester.pose = EXPECTED_POSE
+            arCoreTestRule.rightRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 
@@ -124,12 +127,11 @@ class RenderViewpointTest {
                 .isEqualTo(EXPECTED_FOV.angleDown)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun mono_returnsPoseAndFov() =
         runTest(testDispatcher) {
-            arCoreTestRule.monoRenderViewpoint.pose = EXPECTED_POSE
-            arCoreTestRule.monoRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.monoRenderViewpointTester.pose = EXPECTED_POSE
+            arCoreTestRule.monoRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 
@@ -145,13 +147,12 @@ class RenderViewpointTest {
                 .isEqualTo(EXPECTED_FOV.angleDown)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_returnsPoseAndFovInPerceptionSpace() =
         runTest(testDispatcher) {
-            arCoreTestRule.device.pose = EXPECTED_DEVICE_POSE
-            arCoreTestRule.leftRenderViewpoint.pose = EXPECTED_OBJECT_POSE
-            arCoreTestRule.leftRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.deviceTester.pose = EXPECTED_DEVICE_POSE
+            arCoreTestRule.leftRenderViewpointTester.pose = EXPECTED_OBJECT_POSE
+            arCoreTestRule.leftRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 
@@ -168,13 +169,12 @@ class RenderViewpointTest {
                 .isEqualTo(EXPECTED_FOV.angleDown)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_returnsPoseAndFovInPerceptionSpace() =
         runTest(testDispatcher) {
-            arCoreTestRule.device.pose = EXPECTED_DEVICE_POSE
-            arCoreTestRule.rightRenderViewpoint.pose = EXPECTED_OBJECT_POSE
-            arCoreTestRule.rightRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.deviceTester.pose = EXPECTED_DEVICE_POSE
+            arCoreTestRule.rightRenderViewpointTester.pose = EXPECTED_OBJECT_POSE
+            arCoreTestRule.rightRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 
@@ -191,13 +191,12 @@ class RenderViewpointTest {
                 .isEqualTo(EXPECTED_FOV.angleDown)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun mono_returnsPoseAndFovInPerceptionSpace() =
         runTest(testDispatcher) {
-            arCoreTestRule.device.pose = EXPECTED_DEVICE_POSE
-            arCoreTestRule.monoRenderViewpoint.pose = EXPECTED_OBJECT_POSE
-            arCoreTestRule.monoRenderViewpoint.fieldOfView = EXPECTED_FOV
+            arCoreTestRule.deviceTester.pose = EXPECTED_DEVICE_POSE
+            arCoreTestRule.monoRenderViewpointTester.pose = EXPECTED_OBJECT_POSE
+            arCoreTestRule.monoRenderViewpointTester.fieldOfView = EXPECTED_FOV
 
             advanceUntilIdle()
 

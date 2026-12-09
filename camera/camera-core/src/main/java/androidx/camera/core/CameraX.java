@@ -431,7 +431,8 @@ public final class CameraX {
                                     + "UseCaseConfigFactory."));
                 }
 
-                mDefaultConfigFactory = configFactoryProvider.newInstance(appContext);
+                mDefaultConfigFactory = configFactoryProvider.newInstance(appContext,
+                        mCameraXConfig.isPreviewResolutionBypassEnabled());
 
                 mStreamSpecsCalculator = new StreamSpecsCalculatorImpl(mDefaultConfigFactory, null);
 
@@ -450,7 +451,8 @@ public final class CameraX {
                 }
                 mSurfaceManager = surfaceManagerProvider.newInstance(appContext,
                         mCameraFactory.getCameraManager(),
-                        mCameraFactory.getAvailableCameraIds());
+                        mCameraFactory.getAvailableCameraIds(),
+                        mCameraXConfig.getExtraSupportedSurfaceCombinations());
                 mStreamSpecsCalculator.setCameraDeviceSurfaceManager(mSurfaceManager);
 
                 if (cameraExecutor instanceof CameraExecutor) {
@@ -470,7 +472,8 @@ public final class CameraX {
                         mCameraRepository,
                         cameraCoordinator,
                         mDefaultConfigFactory,
-                        mStreamSpecsCalculator);
+                        mStreamSpecsCalculator,
+                        appContext);
                 for (CameraInternal camera : mCameraRepository.getCameras()) {
                     camera.getCameraInfoInternal().setCameraUseCaseAdapterProvider(
                             mCameraUseCaseAdapterProvider);
@@ -577,14 +580,14 @@ public final class CameraX {
                                 future.addListener(() -> {
                                     mCameraFactory.shutdown();
 
+                                    // Ensure we shutdown the camera executor before
+                                    // exiting the scheduler thread
+                                    if (mCameraExecutor instanceof CameraExecutor) {
+                                        CameraExecutor executor =
+                                                (CameraExecutor) mCameraExecutor;
+                                        executor.deinit();
+                                    }
                                     if (mSchedulerThread != null) {
-                                        // Ensure we shutdown the camera executor before
-                                        // exiting the scheduler thread
-                                        if (mCameraExecutor instanceof CameraExecutor) {
-                                            CameraExecutor executor =
-                                                    (CameraExecutor) mCameraExecutor;
-                                            executor.deinit();
-                                        }
                                         mSchedulerThread.quit();
                                     }
                                     completer.set(null);

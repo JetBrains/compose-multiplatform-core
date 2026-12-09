@@ -17,8 +17,12 @@
 package androidx.xr.arcore.runtime
 
 import androidx.annotation.RestrictTo
+import androidx.xr.runtime.ExperimentalSpatialAnnotationsApi
+import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quad
 import androidx.xr.runtime.math.Ray
+import java.nio.ByteBuffer
 import java.util.UUID
 
 /**
@@ -46,7 +50,7 @@ import java.util.UUID
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public interface PerceptionManager {
     /**
-     * Defines a tracked location in the physical world.
+     * Tracked location in the physical world.
      *
      * @param pose the [Pose] of the anchor
      * @return the created [Anchor]
@@ -54,7 +58,7 @@ public interface PerceptionManager {
     public fun createAnchor(pose: Pose): Anchor
 
     /**
-     * Performs a ray cast in the direction of the given [ray] in the latest camera view.
+     * Performs a ray cast in direction of [ray].
      *
      * @param ray the [Ray] to cast
      * @return a list of [HitResult] objects
@@ -90,11 +94,101 @@ public interface PerceptionManager {
      *   positive values representing clockwise rotations
      * @param width the new display width after rotation
      * @param height the new display width after rotation
-     * @throws UnsupportedOperationException if the current runtime does not support display
+     * @throws [UnsupportedOperationException] if the current runtime does not support display
      *   rotation
      */
-    public fun setDisplayRotation(rotation: Int, width: Int, height: Int): Unit =
+    public fun setDisplayRotation(rotation: Int, width: Int, height: Int) {
         throw UnsupportedOperationException()
+    }
+
+    /**
+     * Starts tracking a [SpatialAnnotation]
+     *
+     * Suspends until the underlying perception engine initializes tracking for the annotations.
+     *
+     * @param imageBuffer the [ByteBuffer] containing the input image data
+     * @param imageSize the [IntSize2d] of the input image
+     * @param rowStride the row stride of the input image in bytes
+     * @param format the format of the input image
+     * @param alignment the requested tracking alignment
+     * @param quads a map of SpatialAnnotationIds to bounding quads
+     * @param timestampNanos the system timestamp of the input image in nanoseconds (typically
+     *   provided via [System.nanoTime])
+     * @throws IllegalStateException if tracking cannot be started or is cancelled by the runtime
+     * @throws [UnsupportedOperationException] if the current runtime does not support spatial
+     *   annotation tracking
+     * @throws [IllegalArgumentException] if any of the provided [quads] violate the geometric
+     *   constraints of the specified [alignment]
+     */
+    @OptIn(ExperimentalSpatialAnnotationsApi::class)
+    public suspend fun startSpatialAnnotationTracking(
+        imageBuffer: ByteBuffer,
+        imageSize: IntSize2d,
+        rowStride: Int,
+        format: SpatialAnnotationImageFormat,
+        alignment: SpatialAnnotationQuadAlignment,
+        quads: Map<SpatialAnnotationId, Quad>,
+        timestampNanos: Long,
+    ) {
+        throw UnsupportedOperationException()
+    }
+
+    /**
+     * Starts tracking [SpatialAnnotation]s and returns per-annotation initialization outcomes.
+     *
+     * Suspends until every annotation in [quads] finishes initializing:
+     * - [SpatialAnnotationTrackingSuccess]: every ID in [quads] is tracked.
+     * - [SpatialAnnotationTrackingFailure]: IDs in [SpatialAnnotationTrackingFailure.failedIds]
+     *   failed to start; every other ID in [quads] is tracked.
+     * - [SpatialAnnotationTrackingRuntimeFailure]: nothing from this request is tracked.
+     * - Coroutine cancellation: nothing from this request stays tracked.
+     *
+     * If an ID in [quads] is already tracked from an earlier request, its existing annotation is
+     * replaced only if the new attempt succeeds; if it fails or the request is cancelled, the
+     * previously tracked annotation remains unchanged.
+     *
+     * @param imageBuffer direct [ByteBuffer] containing the reference image data
+     * @param imageSize dimensions of the reference image in pixels
+     * @param rowStride row stride of the reference image in bytes
+     * @param format pixel format of the reference image
+     * @param alignment requested tracking alignment for the annotations
+     * @param quads map of [SpatialAnnotationId]s to bounding [Quad]s
+     * @param timestampNanos reference image timestamp in nanoseconds (from [System.nanoTime])
+     * @return [SpatialAnnotationTrackingResult] describing whether all annotations initialized,
+     *   specific annotations failed, or the runtime rejected or cancelled the request
+     * @throws IllegalStateException if tracking is disabled or the session is destroyed
+     * @throws UnsupportedOperationException if this runtime does not support spatial annotation
+     *   tracking
+     * @throws IllegalArgumentException if the image or [quads] violate runtime constraints
+     */
+    public suspend fun startSpatialAnnotationTrackingWithResult(
+        imageBuffer: ByteBuffer,
+        imageSize: IntSize2d,
+        rowStride: Int,
+        format: SpatialAnnotationImageFormat,
+        alignment: SpatialAnnotationQuadAlignment,
+        quads: Map<SpatialAnnotationId, Quad>,
+        timestampNanos: Long,
+    ): SpatialAnnotationTrackingResult {
+        throw UnsupportedOperationException()
+    }
+
+    /**
+     * Maximum number of [SpatialAnnotation] instances this runtime can track simultaneously, or `0`
+     * if unavailable or unsupported.
+     */
+    public val maxSpatialAnnotationCount: Int
+        get() = 0
+
+    /**
+     * Tells the engine to stop tracking specific SpatialAnnotations by ID. If no IDs are provided,
+     * all SpatialAnnotations will be stopped.
+     *
+     * @param ids the list of unique SpatialAnnotationIds to stop tracking
+     */
+    public fun stopSpatialAnnotationTracking(ids: List<SpatialAnnotationId>) {
+        throw UnsupportedOperationException()
+    }
 
     /**
      * Returns the maximum number of images that can be added to an
@@ -104,6 +198,9 @@ public interface PerceptionManager {
 
     /** Returns if the device support physical size estimation. Used for image tracking. */
     public val isPhysicalSizeEstimationSupported: Boolean
+
+    /** Returns if the device supports QR code size estimation. Used for QR code tracking. */
+    public val isQrCodeSizeEstimationSupported: Boolean
 
     public val trackables: Collection<Trackable>
     public val leftEye: Eye?

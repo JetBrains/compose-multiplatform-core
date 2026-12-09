@@ -13,22 +13,49 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_11_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
+
 package androidx.compose.material3.tokens
+
 internal object TextButtonTokens {
-    val DisabledContainerColor = ColorSchemeKeyTokens.OnSurface
-    val DisabledContainerOpacity = 0.1f
-    val DisabledIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val DisabledIconOpacity = 0.38f
-    val DisabledLabelColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val DisabledLabelOpacity = 0.38f
-    val FocusedIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val FocusedLabelColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val HoveredIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val HoveredLabelColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val IconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val LabelColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val PressedIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val PressedLabelColor = ColorSchemeKeyTokens.OnSurfaceVariant
+    // References
+    inline val DisabledContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val DisabledIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    // TODO(b/588071802): This value is outdated, but updating it is a breaking visual change
+    inline val DisabledLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val FocusedIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val FocusedLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val HoveredIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val HoveredLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val IconColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val LabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val PressedIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val PressedLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    // Values
+    const val DisabledContainerOpacity: Float = 0.1f
+    const val DisabledIconOpacity: Float = 0.38f
+    const val DisabledLabelTextOpacity: Float = 0.38f
 }

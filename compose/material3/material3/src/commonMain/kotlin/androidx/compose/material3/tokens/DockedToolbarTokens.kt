@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: 14_0_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,11 +21,23 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object DockedToolbarTokens {
-    val ContainerColor = ColorSchemeKeyTokens.SurfaceContainer
-    val ContainerHeight = 64.0.dp
-    val ContainerLeadingSpace = 16.0.dp
-    val ContainerMaxSpacing = 32.0.dp
-    val ContainerMinSpacing = 4.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerNone
-    val ContainerTrailingSpace = 16.0.dp
+    // References
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerNone
+
+    // Values
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 64.0.dp
+
+    inline val ContainerLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space200
+
+    inline val ContainerMaxSpacing: androidx.compose.ui.unit.Dp
+        get() = 32.0.dp
+
+    inline val ContainerMinSpacing: androidx.compose.ui.unit.Dp
+        get() = 4.0.dp
+
+    inline val ContainerTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space200
 }

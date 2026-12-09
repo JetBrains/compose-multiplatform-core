@@ -30,8 +30,9 @@ import android.provider.Settings
 import android.view.View
 import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
-import androidx.xr.runtime.NodeHolder
-import androidx.xr.runtime.TypeHolder
+import androidx.lifecycle.LifecycleOwner
+import androidx.xr.arcore.Trackable
+import androidx.xr.runtime.Config
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.runtime.ActivityPanelEntity
 import androidx.xr.scenecore.runtime.AnchorEntity
@@ -44,11 +45,11 @@ import androidx.xr.scenecore.runtime.GltfEntity
 import androidx.xr.scenecore.runtime.GltfFeature
 import androidx.xr.scenecore.runtime.InputEventListener
 import androidx.xr.scenecore.runtime.InteractableComponent
-import androidx.xr.scenecore.runtime.LoggingEntity
 import androidx.xr.scenecore.runtime.MediaPlayerExtensionsWrapper
 import androidx.xr.scenecore.runtime.MeshEntity
 import androidx.xr.scenecore.runtime.MeshFeature
 import androidx.xr.scenecore.runtime.MovableComponent
+import androidx.xr.scenecore.runtime.NodeHolder
 import androidx.xr.scenecore.runtime.PanelEntity
 import androidx.xr.scenecore.runtime.PerceptionSpaceScenePose
 import androidx.xr.scenecore.runtime.PixelDimensions
@@ -59,6 +60,7 @@ import androidx.xr.scenecore.runtime.PointerCaptureComponent
 import androidx.xr.scenecore.runtime.PositionalAudioComponent
 import androidx.xr.scenecore.runtime.RenderingEntityFactory
 import androidx.xr.scenecore.runtime.ResizableComponent
+import androidx.xr.scenecore.runtime.RotatableComponent
 import androidx.xr.scenecore.runtime.ScenePose
 import androidx.xr.scenecore.runtime.SceneRuntime
 import androidx.xr.scenecore.runtime.SoundEffectPool
@@ -75,11 +77,15 @@ import androidx.xr.scenecore.runtime.SpatialVisibility
 import androidx.xr.scenecore.runtime.SubspaceNodeEntity
 import androidx.xr.scenecore.runtime.SurfaceEntity
 import androidx.xr.scenecore.runtime.SurfaceFeature
-import androidx.xr.scenecore.runtime.impl.OpenXrScenePose
+import androidx.xr.scenecore.runtime.SystemSpaceEntity
+import androidx.xr.scenecore.runtime.TrackableComponent
+import androidx.xr.scenecore.runtime.TypeHolder
 import androidx.xr.scenecore.runtime.impl.PerceptionSpaceScenePoseImpl
+import androidx.xr.scenecore.runtime.impl.PlatformReferenceScenePose
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.convertPerceivedResolution
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.convertSpatialCapabilities
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.convertSpatialVisibility
+import androidx.xr.scenecore.spatial.core.RuntimeUtils.getDefaultPixelsPerMeter
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.getMatrix
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.getPositionFromTransform
 import androidx.xr.scenecore.spatial.core.RuntimeUtils.getRotationFromTransform
@@ -119,22 +125,44 @@ private constructor(
     private val perceivedResolutionChangedListeners =
         ConcurrentHashMap<Consumer<PixelDimensions>, Executor>()
     private val boundaryConsentListeners = ConcurrentHashMap<Consumer<Boolean>, Executor>()
+
     // TODO b/373481538: remove lazy initialization once XR Extensions bug is fixed. This will allow
     // us to remove the lazySpatialStateProvider instance and pass the spatialState directly.
     private val spatialState = AtomicReference<SpatialState?>(null)
+
     // Returns the currently-known spatial state, or fetches it from the extensions if it has never
     // been set. The spatial state is kept updated in the SpatialStateCallback.
     private val lazySpatialStateProvider: Supplier<SpatialState>
+
     /** Returns the PerceptionSpaceScenePose for the Session. */
     private val perceptionSpaceScenePose: PerceptionSpaceScenePoseImpl
     private val isBoundaryConsentGrantedCache: AtomicBoolean
     private val spatialApiVersion: Int
-    private var activity: Activity?
-    private var isDestroyed = false
+    @Volatile private var activity: Activity?
+    @Volatile private var isDestroyed = false
     private var spatialVisibilityHandler: Pair<Executor, Consumer<SpatialVisibility>>? = null
     private var boundaryConsentObserver: ContentObserver? = null
     @VisibleForTesting internal var isExtensionVisibilityStateCallbackRegistered: Boolean = false
-    @VisibleForTesting internal var keyEntityTransformCloseable: Closeable? = null
+    private val keyEntitySubscriptionLock = Any()
+    @VisibleForTesting internal val continuityHintLock = Any()
+    private var subscribedKeyEntityNode: Node? = null
+    @Volatile private var keyEntitySubscriptionGeneration: Long = 0L
+    @Volatile private var lastKeyEntityReconcileFailed: Boolean = false
+    @VisibleForTesting @Volatile internal var keyEntityTransformCloseable: Closeable? = null
+    @VisibleForTesting
+    internal var setSpatialContinuityHintCallback:
+        (Activity, android.extensions.xr.node.Vec3, android.extensions.xr.node.Quatf) -> Unit =
+        { targetActivity, position, rotation ->
+            xrExtensions.underlyingObject.setSpatialContinuityHint(
+                targetActivity,
+                position,
+                rotation,
+            )
+        }
+    @VisibleForTesting
+    internal var clearSpatialContinuityHintCallback: (Activity) -> Unit = { targetActivity ->
+        xrExtensions.underlyingObject.clearSpatialContinuityHint(targetActivity)
+    }
     override val activitySpace: ActivitySpaceImpl
     override val mainPanelEntity: PanelEntity
         get() {
@@ -147,9 +175,11 @@ private constructor(
     @VisibleForTesting
     override val soundPoolExtensionsWrapper: SoundPoolExtensionsWrapper =
         SoundPoolExtensionsWrapperImpl(xrExtensions.xrSpatialAudioExtensions.soundPoolExtensions)
+
     @VisibleForTesting
     override val audioTrackExtensionsWrapper: AudioTrackExtensionsWrapper =
         AudioTrackExtensionsWrapperImpl(xrExtensions.xrSpatialAudioExtensions.audioTrackExtensions)
+
     @VisibleForTesting
     override val mediaPlayerExtensionsWrapper: MediaPlayerExtensionsWrapper =
         MediaPlayerExtensionsWrapperImpl(
@@ -173,19 +203,18 @@ private constructor(
             activitySpace.setSpatialModeChangeListener(value)
         }
 
+    @Volatile
     override var keyEntity: Entity? = null
         set(value) {
-            if (field == value) {
+            if (field == value && !lastKeyEntityReconcileFailed) {
                 return
             }
-            clearKeyEntitySubscription(true)
             field = value
-
-            // If the new entity is valid, set up a new subscription.
-            if (value is AndroidXrEntity) {
-                setupKeyEntitySubscription(value)
-            }
+            reconcileKeyEntitySubscription(throwExceptionOnCloseFailure = true)
         }
+
+    override var config: Config = Config.Builder().build()
+        private set
 
     init {
         this.activity = activity
@@ -193,10 +222,9 @@ private constructor(
         lazySpatialStateProvider =
             Supplier<SpatialState> {
                 spatialState.updateAndGet { oldState ->
-                    oldState ?: xrExtensions.getSpatialState(activity)
+                    oldState ?: this.activity?.let { xrExtensions.getSpatialState(it) }
                 }!!
             }
-        setSpatialStateCallback()
 
         spatialEnvironmentImpl =
             SpatialEnvironmentImpl(activity, xrExtensions, sceneRootNode, lazySpatialStateProvider)
@@ -227,21 +255,34 @@ private constructor(
         isBoundaryConsentGrantedCache = AtomicBoolean(calculateBoundaryConsentState())
         registerBoundaryConsentStateListener()
         spatialApiVersion = SpatialCoreApiVersionProvider().spatialApiVersion
+        sceneNodeRegistry.onNodeHierarchyChanged = {
+            reconcileKeyEntitySubscription(throwExceptionOnCloseFailure = false)
+        }
+
+        setSpatialStateCallback()
+    }
+
+    override fun configure(config: Config) {
+        this.config = config
     }
 
     override fun destroy() {
         if (isDestroyed) {
             return
         }
+        isDestroyed = true
 
         // Dispose entities first while extensions and activity are still valid.
         sceneNodeRegistry.getAllEntities().forEach(Entity::dispose)
         sceneNodeRegistry.clear()
 
         spatialEnvironmentImpl.dispose()
-        clearKeyEntitySubscription(false)
+        reconcileKeyEntitySubscription(throwExceptionOnCloseFailure = false, forceClear = true)
         spatialModeChangeListener = null
-        xrExtensions.clearSpatialStateCallback(activity)
+        activity?.let {
+            // TODO: b/540038561 - XrExtensions should deregister callbacks on Activity teardown
+            xrExtensions.clearSpatialStateCallback(it)
+        }
 
         unregisterBoundaryConsentStateListener()
         boundaryConsentListeners.clear()
@@ -252,14 +293,25 @@ private constructor(
         updateExtensionsVisibilityCallback()
 
         // TODO: b/376934871 - Check async results.
-        xrExtensions.detachSpatialScene(activity, { it.run() }) { _: XrExtensionResult -> }
+        activity?.let {
+            xrExtensions.detachSpatialScene(it, { runnable -> runnable.run() }) {
+                _: XrExtensionResult ->
+            }
+        }
+
+        // Guarantee a valid state snapshot is preserved before clearing activity so late accesses
+        // never crash lazySpatialStateProvider
+        if (spatialState.get() == null) {
+            activity?.let { spatialState.set(xrExtensions.getSpatialState(it)) }
+        }
+
+        // TODO: b/540037068 - Ensure Activity is garbage collected even if destroy() isn't called.
         activity = null
-        isDestroyed = true
         scheduledExecutorService.shutdown()
     }
 
     override fun getScenePoseFromPerceptionPose(pose: Pose): ScenePose {
-        return OpenXrScenePose(activitySpace, pose)
+        return PlatformReferenceScenePose(activitySpace, pose)
     }
 
     override fun createPanelEntity(
@@ -463,23 +515,16 @@ private constructor(
         return entity
     }
 
-    @Deprecated("Use createEntity instead.")
-    override fun createGroupEntity(pose: Pose, name: String, parent: Entity?): Entity {
-        return createEntity(pose, name, parent)
-    }
-
-    override fun createLoggingEntity(pose: Pose): LoggingEntity {
-        val entity = LoggingEntityImpl(checkNotNull(activity))
-        entity.setPose(pose, Space.PARENT)
-        return entity
-    }
-
     // Note that this is called on the Activity's UI thread so we should be careful to not block it.
     // It is synchronized because we assume this.spatialState cannot be updated elsewhere during the
     // execution of this method.
     @VisibleForTesting
     @Synchronized
     public fun onSpatialStateChanged(newSpatialState: SpatialState) {
+
+        if (isDestroyed) {
+            return
+        }
         val previousSpatialState = spatialState.getAndSet(newSpatialState)
         val spatialCapabilitiesChanged =
             previousSpatialState == null ||
@@ -506,17 +551,18 @@ private constructor(
             spatialEnvironmentImpl.firePassthroughOpacityChangedEvent()
         }
 
-        // Get the scene parent transform and update the activity space.
-        if (newSpatialState.sceneParentTransform != null) {
+        // If the activity is in FSM, get the scene parent transform and update the activity space.
+        val newSpatialCapabilities = convertSpatialCapabilities(newSpatialState.spatialCapabilities)
+        if (
+            (newSpatialCapabilities.hasCapability(SpatialCapabilities.SPATIAL_CAPABILITY_UI)) and
+                (newSpatialState.sceneParentTransform != null)
+        ) {
             activitySpace.handleOriginUpdate(getMatrix(newSpatialState.sceneParentTransform))
         }
 
         if (spatialCapabilitiesChanged) {
-            val spatialCapabilities =
-                convertSpatialCapabilities(newSpatialState.spatialCapabilities)
-
             spatialCapabilitiesChangedListeners.forEach { (listener, executor) ->
-                executor.execute { listener.accept(spatialCapabilities) }
+                executor.execute { listener.accept(newSpatialCapabilities) }
             }
         }
 
@@ -571,14 +617,35 @@ private constructor(
 
     @Synchronized
     private fun updateExtensionsVisibilityCallback() {
+        val currentActivity = activity
+        if (
+            isDestroyed ||
+                currentActivity == null ||
+                currentActivity.isDestroyed ||
+                currentActivity.isFinishing
+        ) {
+            if (isExtensionVisibilityStateCallbackRegistered) {
+                try {
+                    currentActivity?.let { xrExtensions.clearVisibilityStateCallback(it) }
+                } catch (_: RuntimeException) {
+                    // Safe to ignore during teardown: the activity is being destroyed, so a
+                    // failure to clear the callback is harmless.
+                }
+                isExtensionVisibilityStateCallbackRegistered = false
+            }
+            return
+        }
+
         val shouldHaveCallback =
             spatialVisibilityHandler != null || perceivedResolutionChangedListeners.isNotEmpty()
 
         if (shouldHaveCallback && !isExtensionVisibilityStateCallbackRegistered) {
             // Register the combined callback
             try {
-                xrExtensions.setVisibilityStateCallback(activity, scheduledExecutorService) {
-                    visibilityStateEvent ->
+                xrExtensions.setVisibilityStateCallback(
+                    currentActivity,
+                    scheduledExecutorService,
+                ) { visibilityStateEvent ->
                     // Dispatch to SpatialVisibility listener
                     spatialVisibilityHandler?.let { (executor, listener) ->
                         visibilityStateEvent?.let { event ->
@@ -608,7 +675,7 @@ private constructor(
         } else if (!shouldHaveCallback && isExtensionVisibilityStateCallbackRegistered) {
             // Clear the combined callback
             try {
-                xrExtensions.clearVisibilityStateCallback(activity)
+                xrExtensions.clearVisibilityStateCallback(currentActivity)
                 isExtensionVisibilityStateCallbackRegistered = false
             } catch (e: RuntimeException) {
                 throw RuntimeException("Could not clear VisibilityStateCallback: " + e.message)
@@ -618,22 +685,26 @@ private constructor(
 
     override fun requestFullSpaceMode() {
         // TODO: b/376934871 - Check async results.
-        xrExtensions.requestFullSpaceMode(
-            activity,
-            /* requestEnter= */ true,
-            { it.run() },
-            { _: XrExtensionResult -> },
-        )
+        activity?.let {
+            xrExtensions.requestFullSpaceMode(
+                it,
+                /* requestEnter= */ true,
+                { runnable -> runnable.run() },
+                { _: XrExtensionResult -> },
+            )
+        }
     }
 
     override fun requestHomeSpaceMode() {
         // TODO: b/376934871 - Check async results.
-        xrExtensions.requestFullSpaceMode(
-            activity,
-            /* requestEnter= */ false,
-            { it.run() },
-            { _: XrExtensionResult -> },
-        )
+        activity?.let {
+            xrExtensions.requestFullSpaceMode(
+                it,
+                /* requestEnter= */ false,
+                { runnable -> runnable.run() },
+                { _: XrExtensionResult -> },
+            )
+        }
     }
 
     override fun setFullSpaceMode(bundle: Bundle): Bundle {
@@ -645,10 +716,13 @@ private constructor(
     }
 
     override fun enablePanelDepthTest(enabled: Boolean) {
-        xrExtensions.enablePanelDepthTest(activity, enabled)
+        activity?.let { xrExtensions.enablePanelDepthTest(it, enabled) }
     }
 
     override fun setPreferredAspectRatio(activity: Activity, preferredRatio: Float) {
+        if (isDestroyed) {
+            return
+        }
         // TODO: b/376934871 - Check async results.
         xrExtensions.setPreferredAspectRatio(
             activity,
@@ -699,6 +773,14 @@ private constructor(
         )
     }
 
+    override fun createTrackableComponent(
+        lifecycleOwner: LifecycleOwner,
+        trackable: Trackable<Trackable.State>,
+        poseExtractor: ((Any?) -> Pose?),
+    ): TrackableComponent {
+        return TrackableComponentImpl(activitySpace, lifecycleOwner, trackable, poseExtractor)
+    }
+
     override fun createResizableComponent(
         minimumSize: Dimensions,
         maximumSize: Dimensions,
@@ -709,6 +791,10 @@ private constructor(
             minimumSize,
             maximumSize,
         )
+    }
+
+    override fun createRotatableComponent(): RotatableComponent {
+        return RotatableComponentImpl(scheduledExecutorService)
     }
 
     // Suppress warnings for factory function
@@ -750,7 +836,11 @@ private constructor(
         boundaryConsentObserver =
             object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
+                    if (isDestroyed) {
+                        return
+                    }
                     scheduledExecutorService.execute {
+                        if (isDestroyed) return@execute
                         // Recalculate the current state
                         val newGrantedState = calculateBoundaryConsentState()
 
@@ -808,42 +898,133 @@ private constructor(
         return BoundsComponentImpl()
     }
 
-    /** Clears any existing subscription for the current key entity. */
-    private fun clearKeyEntitySubscription(throwException: Boolean) {
-        if (keyEntityTransformCloseable == null) {
-            return
-        }
-        if (spatialApiVersion >= 2) {
-            try {
-                keyEntityTransformCloseable!!.close()
-                xrExtensions.underlyingObject.clearSpatialContinuityHint(activity)
-            } catch (e: IOException) {
-                if (throwException) {
-                    // Re-throw as an unchecked exception but include the original cause.
-                    throw RuntimeException(
-                        "Could not close the key entity's transform subscription.",
-                        e,
-                    )
-                }
-            } finally {
-                // Ensure the reference is cleared even if closing fails.
-                keyEntityTransformCloseable = null
+    private fun isAttachedToSystemSpace(entity: AndroidXrEntity): Boolean {
+        var current: Entity? = entity
+        val visited = HashSet<Entity>()
+        while (current != null && visited.add(current)) {
+            if (current is AndroidXrEntity && !sceneNodeRegistry.containsNode(current.getNode())) {
+                return false
             }
+            if (current is SystemSpaceEntity) {
+                return current !is AnchorEntity || current.state == AnchorEntity.State.ANCHORED
+            }
+            current = current.parent
         }
+        return false
     }
 
-    /** Creates a new subscription to the transform of the given key entity. */
-    private fun setupKeyEntitySubscription(entity: AndroidXrEntity) {
-        if (spatialApiVersion >= 2) {
-            keyEntityTransformCloseable =
-                entity.getNode().subscribeToTransform(scheduledExecutorService) { nodeTransform ->
-                    val transform = getMatrix(nodeTransform!!.transform)
-                    xrExtensions.underlyingObject.setSpatialContinuityHint(
-                        activity,
-                        getPositionFromTransform(transform),
-                        getRotationFromTransform(transform),
-                    )
+    /**
+     * Reconciles the continuity hint subscription with [keyEntity] attachment and disposal state.
+     * Invoked globally on entity parent/disposal changes and short-circuits when unchanged.
+     */
+    private fun reconcileKeyEntitySubscription(
+        throwExceptionOnCloseFailure: Boolean = false,
+        forceClear: Boolean = false,
+    ) {
+        if (spatialApiVersion < 2) {
+            return
+        }
+
+        val closeableToClose: Closeable?
+        val hadActiveTarget: Boolean
+        val desiredNode: Node?
+        val generation: Long
+        synchronized(keyEntitySubscriptionLock) {
+            desiredNode =
+                if (forceClear || isDestroyed) {
+                    null
+                } else {
+                    (keyEntity as? AndroidXrEntity)
+                        ?.takeIf { isAttachedToSystemSpace(it) }
+                        ?.getNode()
                 }
+            if (desiredNode === subscribedKeyEntityNode) {
+                lastKeyEntityReconcileFailed = false
+                return
+            }
+            hadActiveTarget = subscribedKeyEntityNode != null || keyEntityTransformCloseable != null
+            closeableToClose = keyEntityTransformCloseable
+            keyEntityTransformCloseable = null
+            subscribedKeyEntityNode = desiredNode
+            generation = ++keyEntitySubscriptionGeneration
+        }
+
+        var closeFailure: IOException? = null
+        if (closeableToClose != null) {
+            try {
+                closeableToClose.close()
+            } catch (e: IOException) {
+                if (throwExceptionOnCloseFailure) {
+                    synchronized(keyEntitySubscriptionLock) {
+                        if (keyEntitySubscriptionGeneration == generation) {
+                            subscribedKeyEntityNode = null
+                            lastKeyEntityReconcileFailed = true
+                        }
+                    }
+                    closeFailure = e
+                }
+            }
+        }
+        if (hadActiveTarget) {
+            synchronized(continuityHintLock) {
+                if (keyEntitySubscriptionGeneration == generation) {
+                    activity?.let { clearSpatialContinuityHintCallback(it) }
+                }
+            }
+        }
+        if (closeFailure != null) {
+            // Re-throw as an unchecked exception but include the original cause.
+            throw RuntimeException(
+                "Could not close the key entity's transform subscription.",
+                closeFailure,
+            )
+        }
+
+        val newCloseable =
+            try {
+                desiredNode?.subscribeToTransform(scheduledExecutorService) { nodeTransform ->
+                    if (isDestroyed || keyEntitySubscriptionGeneration != generation) {
+                        return@subscribeToTransform
+                    }
+                    val transform = getMatrix(nodeTransform!!.transform)
+                    val position = getPositionFromTransform(transform)
+                    val rotation = getRotationFromTransform(transform)
+                    synchronized(continuityHintLock) {
+                        if (isDestroyed || keyEntitySubscriptionGeneration != generation) {
+                            return@subscribeToTransform
+                        }
+                        activity?.let { setSpatialContinuityHintCallback(it, position, rotation) }
+                    }
+                }
+            } catch (t: Throwable) {
+                synchronized(keyEntitySubscriptionLock) {
+                    if (keyEntitySubscriptionGeneration == generation) {
+                        subscribedKeyEntityNode = null
+                        lastKeyEntityReconcileFailed = true
+                    }
+                }
+                throw t
+            }
+
+        var staleCloseable: Closeable? = null
+        synchronized(keyEntitySubscriptionLock) {
+            if (keyEntitySubscriptionGeneration == generation) {
+                lastKeyEntityReconcileFailed = false
+            }
+            if (newCloseable != null) {
+                if (!isDestroyed && keyEntitySubscriptionGeneration == generation) {
+                    keyEntityTransformCloseable = newCloseable
+                } else {
+                    staleCloseable = newCloseable
+                }
+            }
+        }
+        if (staleCloseable != null) {
+            try {
+                staleCloseable.close()
+            } catch (_: IOException) {
+                // Best-effort cleanup if superseded before storage.
+            }
         }
     }
 
@@ -870,6 +1051,8 @@ private constructor(
         }
         return SoundEffectPoolComponentImpl(soundEffectPool)
     }
+
+    override val virtualPixelDensity: Float by lazy { getDefaultPixelsPerMeter(xrExtensions) }
 
     public companion object {
         private const val GUARDIAN_CONSENT_GRANTED = "guardian_consent_granted"

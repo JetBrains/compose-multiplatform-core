@@ -35,13 +35,9 @@ import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.wear.compose.material3.internal.Strings
-import androidx.wear.compose.material3.samples.DatePickerFutureOnlySample
-import androidx.wear.compose.material3.samples.DatePickerSample
-import androidx.wear.compose.material3.samples.DatePickerYearMonthDaySample
 import com.google.common.truth.Truth.assertThat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
@@ -51,7 +47,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class DatePickerTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun supports_testtag() {
@@ -64,15 +60,6 @@ class DatePickerTest {
         }
 
         rule.onNodeWithTag(TEST_TAG).assertExists()
-    }
-
-    @Test
-    fun samples_build() {
-        rule.setContentWithTheme {
-            DatePickerSample()
-            DatePickerYearMonthDaySample()
-            DatePickerFutureOnlySample()
-        }
     }
 
     @Test
@@ -851,7 +838,13 @@ class DatePickerTest {
         resources: Resources,
         selectedValue: Int,
         contentDescriptionResource: Strings,
-    ): String = "${resources.getString(contentDescriptionResource.value)}, $selectedValue"
+    ): String =
+        String.format(
+            resources.configuration.locales[0],
+            resources.getString(Strings.DatePickerContentDescription.value),
+            resources.getString(contentDescriptionResource.value),
+            selectedValue,
+        )
 
     private enum class SelectionMode(val contentDescriptionResource: Strings) {
         Day(Strings.DatePickerDay),

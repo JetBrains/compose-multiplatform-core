@@ -15,6 +15,7 @@
  */
 package androidx.compose.remote.core.operations;
 
+import static androidx.compose.remote.core.Limits.MAX_PARTICLE_COUNT;
 import static androidx.compose.remote.core.documentation.DocumentedOperation.FLOAT_ARRAY;
 import static androidx.compose.remote.core.documentation.DocumentedOperation.INT;
 import static androidx.compose.remote.core.operations.utilities.AnimatedFloatExpression.VAR1;
@@ -58,6 +59,49 @@ public class ParticlesCreate extends PaintOperation implements VariableSupport, 
     private static final int MAX_FLOAT_ARRAY = 2000;
     private static final int MAX_EQU_LENGTH = 32;
     @NonNull AnimatedFloatExpression mExp = new AnimatedFloatExpression();
+
+    /**
+     * Policy for a particle value that is still non-finite (NaN/Inf) after the soft-domain retry
+     * (see {@link AnimatedFloatExpression#softDomEval}). When true the offending expression throws
+     * (loud failure, surfaces author bugs like {@code sqrt} of a negative); when false the value is
+     * sanitized to 0 (the document keeps running with a glitched particle).
+     *
+     * <p>This is a temporary global toggle shared by {@link ParticlesCreate} and
+     * {@link ParticlesLoop}; it is expected to be replaced by a product-vs-debug policy once the
+     * team agrees on how that is wired.
+     */
+    public static boolean sThrowOnNonFinite = true;
+
+    /** True iff {@code v} is neither {@code NaN} nor {@code ±Inf} (API-level safe). */
+    static boolean isFiniteValue(float v) {
+        return !Float.isNaN(v) && !Float.isInfinite(v);
+    }
+
+    /**
+     * Handle a particle value that survived the soft-domain retry still non-finite: log a
+     * diagnosis naming the variable, particle, and decoded equation, then either throw or sanitize
+     * to 0 per {@link #sThrowOnNonFinite}.
+     */
+    static float onNonFiniteParticleValue(
+            @NonNull String opTag,
+            int varIndex,
+            int particleIndex,
+            float @NonNull [] resolvedEquation) {
+        String msg =
+                opTag
+                        + " non-finite particle value (NaN/Inf) survived soft-domain eval:"
+                        + " var#"
+                        + varIndex
+                        + " particle#"
+                        + particleIndex
+                        + " eqn="
+                        + AnimatedFloatExpression.toString(resolvedEquation, null);
+        System.out.println(msg);
+        if (sThrowOnNonFinite) {
+            throw new RuntimeException(msg);
+        }
+        return 0f;
+    }
 
     @Override
     public int getId() {
@@ -180,6 +224,10 @@ public class ParticlesCreate extends PaintOperation implements VariableSupport, 
     public static void read(@NonNull WireBuffer buffer, @NonNull List<Operation> operations) {
         int id = buffer.readId();
         int particleCount = buffer.readInt();
+        if (MAX_PARTICLE_COUNT < particleCount) {
+            throw new RuntimeException(
+                    particleCount + " particles more than max = " + MAX_PARTICLE_COUNT);
+        }
         int varLen = buffer.readInt();
         if (varLen > MAX_FLOAT_ARRAY) {
             throw new RuntimeException(varLen + " map entries more than max = " + MAX_FLOAT_ARRAY);
@@ -256,7 +304,20 @@ public class ParticlesCreate extends PaintOperation implements VariableSupport, 
                 int kIndex = pos % mOutEquations.length;
                 mOutEquations[jIndex][kIndex] = pNo;
             }
-            mParticles[pNo][j] = mExp.eval(mOutEquations[j], mOutEquations[j].length);
+            float r = mExp.eval(mOutEquations[j], mOutEquations[j].length);
+            if (!isFiniteValue(r)) {
+                // Optimistic exact eval failed: retry softening divide/modulo by (near-)zero.
+                r = mExp.softDomEval(mOutEquations[j], mOutEquations[j].length);
+                if (!isFiniteValue(r)) {
+                    r =
+                            onNonFiniteParticleValue(
+                                    "ParticlesCreate[" + Utils.idString(mId) + "]",
+                                    j,
+                                    pNo,
+                                    mOutEquations[j]);
+                }
+            }
+            mParticles[pNo][j] = r;
         }
     }
 

@@ -56,7 +56,6 @@ import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.xr.glimmer.testutils.captureToImage
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,7 +67,7 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.TIRAMISU)
 class TextTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val expectedTextStyle =
         TextStyle(
@@ -165,11 +164,8 @@ class TextTest {
                 Text(
                     testString,
                     modifier =
-                        Modifier.surface(
-                                color = Color.Blue,
-                                contentColor = Color.Blue,
-                                border = null,
-                            )
+                        Modifier.background(Color.Blue)
+                            .contentColorProvider(Color.Blue)
                             .testTag("test"),
                 )
             }
@@ -187,13 +183,9 @@ class TextTest {
             Box(Modifier.fillMaxSize().background(Color.Blue).padding(20.dp)) {
                 Text(
                     testAnnotatedString,
-                    modifier =
-                        Modifier.surface(
-                                color = Color.Blue,
-                                contentColor = Color.Blue,
-                                border = null,
-                            )
-                            .testTag("test"),
+                    Modifier.background(Color.Blue)
+                        .contentColorProvider(Color.Blue)
+                        .testTag("test"),
                 )
             }
         }
@@ -537,10 +529,11 @@ class TextTest {
             .assert(
                 SemanticsMatcher("") {
                     val textLayoutResult = ArrayList<TextLayoutResult>()
-                    it.config
-                        .getOrNull(SemanticsActions.GetTextLayoutResult)
-                        ?.action
-                        ?.invoke(textLayoutResult)
+                    val _ =
+                        it.config
+                            .getOrNull(SemanticsActions.GetTextLayoutResult)
+                            ?.action
+                            ?.invoke(textLayoutResult)
                     val color = textLayoutResult.first().layoutInput.style.color
                     color == expectedColor
                 }
@@ -559,10 +552,11 @@ class TextTest {
             .assert(
                 SemanticsMatcher("") {
                     val textLayoutResult = ArrayList<TextLayoutResult>()
-                    it.config
-                        .getOrNull(SemanticsActions.GetTextLayoutResult)
-                        ?.action
-                        ?.invoke(textLayoutResult)
+                    val _ =
+                        it.config
+                            .getOrNull(SemanticsActions.GetTextLayoutResult)
+                            ?.action
+                            ?.invoke(textLayoutResult)
                     val color = textLayoutResult.first().layoutInput.style.color
                     color == expectedColor
                 }
@@ -612,7 +606,7 @@ class TextTest {
     private fun getTextLayoutResults(tag: String): TextLayoutResult? {
         val textLayoutResults = mutableListOf<TextLayoutResult>()
         rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-            it(textLayoutResults)
+            val _ = it(textLayoutResults)
         }
         return textLayoutResults.firstOrNull()
     }

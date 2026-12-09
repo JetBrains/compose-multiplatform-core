@@ -18,7 +18,6 @@
 
 package androidx.xr.scenecore.spatial.core
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -27,7 +26,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
-import androidx.xr.runtime.NodeHolder
 import androidx.xr.runtime.math.Matrix4
 import androidx.xr.runtime.math.Matrix4.Companion.fromTrs
 import androidx.xr.runtime.math.Pose
@@ -47,6 +45,8 @@ import androidx.xr.scenecore.runtime.GltfEntity
 import androidx.xr.scenecore.runtime.GltfFeature
 import androidx.xr.scenecore.runtime.InputEvent
 import androidx.xr.scenecore.runtime.InputEventListener
+import androidx.xr.scenecore.runtime.MovableComponent
+import androidx.xr.scenecore.runtime.NodeHolder
 import androidx.xr.scenecore.runtime.PanelEntity
 import androidx.xr.scenecore.runtime.PixelDimensions
 import androidx.xr.scenecore.runtime.PlaneSemantic
@@ -55,7 +55,6 @@ import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.runtime.SpatialModeChangeListener
 import androidx.xr.scenecore.runtime.SpatialVisibility
 import androidx.xr.scenecore.testing.FakeComponent
-import androidx.xr.scenecore.testing.FakeGltfFeature.Companion.createWithMockFeature
 import androidx.xr.scenecore.testing.FakeScheduledExecutorService
 import androidx.xr.scenecore.testing.FakeSurfaceFeature
 import androidx.xr.scenecore.testing.MemoryUtils
@@ -77,13 +76,18 @@ import com.android.extensions.xr.space.PerceivedResolution
 import com.android.extensions.xr.space.ShadowSpatialCapabilities
 import com.android.extensions.xr.space.ShadowSpatialState
 import com.android.extensions.xr.space.SpatialCapabilities
+import com.android.extensions.xr.space.SpatialState
 import com.android.extensions.xr.space.VisibilityState
 import com.google.common.collect.ImmutableList
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.MoreExecutors
+import java.io.Closeable
+import java.io.IOException
 import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.function.Consumer
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,7 +105,6 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /** Tests for [SpatialSceneRuntimeFactory]. */
-@SuppressLint("NewApi") // TODO: b/413661481 - Remove this suppression prior to JXR stable release.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Config.TARGET_SDK])
 class SpatialSceneRuntimeTest {
@@ -133,10 +136,10 @@ class SpatialSceneRuntimeTest {
     private fun createGltfEntity(): GltfEntityImpl {
         val nodeHolder: NodeHolder<*> =
             NodeHolder<Node>(xrExtensions.createNode(), Node::class.java)
-        val fakeGltfFeature = createWithMockFeature(mockGltfFeature, nodeHolder)
+        whenever(mockGltfFeature.getNodeHolder()).thenReturn(nodeHolder)
         return GltfEntityImpl(
             activity!!,
-            fakeGltfFeature,
+            mockGltfFeature,
             testRuntime.activitySpace,
             xrExtensions,
             sceneNodeRegistry,
@@ -156,6 +159,42 @@ class SpatialSceneRuntimeTest {
             fakeExecutor = FakeScheduledExecutorService()
         }
         return SpatialSceneRuntime.create(activity!!, fakeExecutor, xrExtensions, sceneNodeRegistry)
+    }
+
+    /**
+     * Runs [block] while the fake XrExtensions delivers [spatialState] from within
+     * `XrExtensions.setSpatialStateCallback()`, before the registering call returns.
+     *
+     * On device, XrExtensions posts the first [SpatialState] to the main thread as soon as the
+     * callback is registered, so the callback can run before [SpatialSceneRuntime.create] returns
+     * when the runtime is created off the main thread. The fake XrExtensions has no hook for this,
+     * so its callback registry is temporarily wrapped to deliver [spatialState] on registration.
+     */
+    private fun <T> withSpatialStateDeliveredOnCallbackRegistration(
+        spatialState: SpatialState,
+        block: () -> T,
+    ): T {
+        val fakeExtensions = xrExtensions.underlyingObject
+        val callbacksField =
+            fakeExtensions.javaClass.getDeclaredField("mSpatialStateCallbacks").apply {
+                isAccessible = true
+            }
+        @Suppress("UNCHECKED_CAST")
+        val callbacks = callbacksField.get(fakeExtensions) as MutableMap<Activity, Any>
+        callbacksField.set(
+            fakeExtensions,
+            object : MutableMap<Activity, Any> by callbacks {
+                override fun put(key: Activity, value: Any): Any? =
+                    callbacks.put(key, value).also {
+                        ShadowXrExtensions.extract(xrExtensions).sendSpatialState(key, spatialState)
+                    }
+            },
+        )
+        try {
+            return block()
+        } finally {
+            callbacksField.set(fakeExtensions, callbacks)
+        }
     }
 
     @Test
@@ -183,6 +222,21 @@ class SpatialSceneRuntimeTest {
         assertThat(activitySpaceImpl).isNotNull()
         // Verify that there is an underlying extension node.
         assertThat(activitySpaceImpl.getNode()).isNotNull()
+    }
+
+    @Test
+    fun create_spatialStateDeliveredOnCallbackRegistration_appliesStateWithoutCrashing() {
+        testRuntime.destroy()
+        val spatialState = ShadowSpatialState.create()
+        ShadowSpatialState.extract(spatialState)
+            .setEnvironmentVisibilityState(
+                ShadowEnvironmentVisibilityState.create(EnvironmentVisibilityState.APP_VISIBLE)
+            )
+
+        testRuntime =
+            withSpatialStateDeliveredOnCallbackRegistration(spatialState) { createRuntime() }
+
+        assertThat(testRuntime.spatialEnvironment.isPreferredSpatialEnvironmentActive).isTrue()
     }
 
     @Test
@@ -512,81 +566,6 @@ class SpatialSceneRuntimeTest {
     }
 
     @Test
-    fun createLoggingEntity_returnsEntity() {
-        val pose = Pose()
-        val loggingEntity = testRuntime.createLoggingEntity(pose)
-        val updatedPose = Pose(Vector3(1f, pose.translation.y, pose.translation.z), pose.rotation)
-        loggingEntity.setPose(updatedPose)
-    }
-
-    @Test
-    fun loggingEntitySetParent() {
-        val pose = Pose()
-        val childEntity = testRuntime.createLoggingEntity(pose)
-        val parentEntity = testRuntime.createLoggingEntity(pose)
-
-        childEntity.parent = parentEntity
-        parentEntity.addChild(childEntity)
-
-        assertThat(childEntity.parent).isEqualTo(parentEntity)
-        assertThat(parentEntity.parent).isEqualTo(null)
-        assertThat(childEntity.children).isEmpty()
-        assertThat(parentEntity.children).containsExactly(childEntity)
-    }
-
-    @Test
-    fun loggingEntityUpdateParent() {
-        val pose = Pose()
-        val childEntity = testRuntime.createLoggingEntity(pose)
-        val parentEntity1 = testRuntime.createLoggingEntity(pose)
-        val parentEntity2 = testRuntime.createLoggingEntity(pose)
-
-        childEntity.parent = parentEntity1
-
-        assertThat(childEntity.parent).isEqualTo(parentEntity1)
-        assertThat(parentEntity1.children).containsExactly(childEntity)
-        assertThat(parentEntity2.children).isEmpty()
-
-        childEntity.parent = parentEntity2
-
-        assertThat(childEntity.parent).isEqualTo(parentEntity2)
-        assertThat(parentEntity2.children).containsExactly(childEntity)
-        assertThat(parentEntity1.children).isEmpty()
-    }
-
-    @Test
-    fun loggingEntity_getActivitySpacePose_returnsIdentityPose() {
-        val identityPose = Pose()
-        val loggingEntity = testRuntime.createLoggingEntity(identityPose)
-        assertPose(loggingEntity.activitySpacePose, identityPose)
-    }
-
-    @Test
-    fun loggingEntity_transformPoseTo_returnsIdentityPose() {
-        val identityPose = Pose()
-        val loggingEntity = testRuntime.createLoggingEntity(identityPose)
-        assertPose(loggingEntity.transformPoseTo(identityPose, loggingEntity), identityPose)
-    }
-
-    @Test
-    fun loggingEntityAddChildren() {
-        val pose = Pose()
-        val childEntity1 = testRuntime.createLoggingEntity(pose)
-        val childEntity2 = testRuntime.createLoggingEntity(pose)
-        val parentEntity = testRuntime.createLoggingEntity(pose)
-
-        parentEntity.addChild(childEntity1)
-
-        assertThat(parentEntity.children).containsExactly(childEntity1)
-
-        parentEntity.addChildren(ImmutableList.of(childEntity2))
-
-        assertThat(childEntity1.parent).isEqualTo(parentEntity)
-        assertThat(childEntity2.parent).isEqualTo(parentEntity)
-        assertThat(parentEntity.children).containsExactly(childEntity1, childEntity2)
-    }
-
-    @Test
     fun createAnchorEntity_returnsUnanchoredAnchorEntity() {
         val anchorEntity = testRuntime.createAnchorEntity()
 
@@ -605,17 +584,123 @@ class SpatialSceneRuntimeTest {
     }
 
     @Test
-    fun spatialStateChangeHandler_invokedWhenSpatialStateChangesToFSM() {
-        val spatialState = ShadowSpatialState.create()
+    fun onSpatialStateChanged_HSMToFSM_invokesHandleOriginUpdate() {
+        // Initial state is HSM (no capabilities)
+        val hsmState = ShadowSpatialState.create()
+        ShadowSpatialState.extract(hsmState)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.create(*byteArrayOf()))
+        testRuntime.onSpatialStateChanged(hsmState)
+
+        val fsmState = ShadowSpatialState.create()
         val mockSpatialModeChangeListener = mock<SpatialModeChangeListener>()
         testRuntime.spatialModeChangeListener = mockSpatialModeChangeListener
-        ShadowSpatialState.extract(spatialState)
+        ShadowSpatialState.extract(fsmState)
             .setSpatialCapabilities(ShadowSpatialCapabilities.createAll())
-        ShadowSpatialState.extract(spatialState)
-            .setSceneParentTransform(Mat4f(Matrix4.Identity.data))
-        testRuntime.onSpatialStateChanged(spatialState)
+        // Use a non-identity transform to avoid early return in handleOriginUpdate
+        val nonIdentityTransform = Matrix4.fromTranslation(Vector3(1f, 2f, 3f))
+        ShadowSpatialState.extract(fsmState)
+            .setSceneParentTransform(Mat4f(nonIdentityTransform.data))
+
+        testRuntime.onSpatialStateChanged(fsmState)
 
         verify(mockSpatialModeChangeListener).onSpatialModeChanged(any(), any())
+    }
+
+    @Test
+    fun onSpatialStateChanged_FSMToFSM_invokesHandleOriginUpdateIfTransformChanges() {
+        // Initial state is FSM
+        val fsmState1 = ShadowSpatialState.create()
+        ShadowSpatialState.extract(fsmState1)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.createAll())
+        testRuntime.onSpatialStateChanged(fsmState1)
+
+        val fsmState2 = ShadowSpatialState.create()
+        val mockSpatialModeChangeListener = mock<SpatialModeChangeListener>()
+        testRuntime.spatialModeChangeListener = mockSpatialModeChangeListener
+        ShadowSpatialState.extract(fsmState2)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.createAll())
+        // Different transform, same capabilities - should trigger because it's in FSM
+        val nonIdentityTransform = Matrix4.fromTranslation(Vector3(1f, 2f, 3f))
+        ShadowSpatialState.extract(fsmState2)
+            .setSceneParentTransform(Mat4f(nonIdentityTransform.data))
+
+        testRuntime.onSpatialStateChanged(fsmState2)
+
+        verify(mockSpatialModeChangeListener).onSpatialModeChanged(any(), any())
+    }
+
+    @Test
+    fun onSpatialStateChanged_HSMToHSM_doesNotInvokeHandleOriginUpdate() {
+        // Initial state is HSM
+        val hsmState1 = ShadowSpatialState.create()
+        ShadowSpatialState.extract(hsmState1)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.create(*byteArrayOf()))
+        testRuntime.onSpatialStateChanged(hsmState1)
+
+        val hsmState2 = ShadowSpatialState.create()
+        val mockSpatialModeChangeListener = mock<SpatialModeChangeListener>()
+        testRuntime.spatialModeChangeListener = mockSpatialModeChangeListener
+        ShadowSpatialState.extract(hsmState2)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.create(*byteArrayOf()))
+        // Different transform, but in HSM - should not trigger
+        val nonIdentityTransform = Matrix4.fromTranslation(Vector3(1f, 2f, 3f))
+        ShadowSpatialState.extract(hsmState2)
+            .setSceneParentTransform(Mat4f(nonIdentityTransform.data))
+
+        testRuntime.onSpatialStateChanged(hsmState2)
+
+        verify(mockSpatialModeChangeListener, never()).onSpatialModeChanged(any(), any())
+    }
+
+    @Test
+    fun onSpatialStateChanged_HSMToHSMWithOtherCapChange_doesNotInvokeHandleOriginUpdate() {
+        // Initial state is HSM with no caps
+        val hsmState1 = ShadowSpatialState.create()
+        ShadowSpatialState.extract(hsmState1)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.create(*byteArrayOf()))
+        testRuntime.onSpatialStateChanged(hsmState1)
+
+        // New state is HSM with 3D content cap (but still no UI cap)
+        val hsmState2 = ShadowSpatialState.create()
+        ShadowSpatialState.extract(hsmState2)
+            .setSpatialCapabilities(
+                ShadowSpatialCapabilities.create(SpatialCapabilities.SPATIAL_3D_CONTENTS_CAPABLE)
+            )
+        val nonIdentityTransform = Matrix4.fromTranslation(Vector3(1f, 2f, 3f))
+        ShadowSpatialState.extract(hsmState2)
+            .setSceneParentTransform(Mat4f(nonIdentityTransform.data))
+
+        val mockSpatialModeChangeListener = mock<SpatialModeChangeListener>()
+        testRuntime.spatialModeChangeListener = mockSpatialModeChangeListener
+
+        testRuntime.onSpatialStateChanged(hsmState2)
+
+        // spatialCapabilitiesChanged is true, but hasCapability(UI) is false.
+        verify(mockSpatialModeChangeListener, never()).onSpatialModeChanged(any(), any())
+    }
+
+    @Test
+    fun onSpatialStateChanged_FSMToHSM_doesNotInvokeHandleOriginUpdate() {
+        // Initial state is FSM
+        val fsmState = ShadowSpatialState.create()
+        ShadowSpatialState.extract(fsmState)
+            .setSpatialCapabilities(
+                ShadowSpatialCapabilities.create(SpatialCapabilities.SPATIAL_UI_CAPABLE)
+            )
+        testRuntime.onSpatialStateChanged(fsmState)
+
+        val hsmState = ShadowSpatialState.create()
+        val mockSpatialModeChangeListener = mock<SpatialModeChangeListener>()
+        testRuntime.spatialModeChangeListener = mockSpatialModeChangeListener
+        ShadowSpatialState.extract(hsmState)
+            .setSpatialCapabilities(ShadowSpatialCapabilities.create(*byteArrayOf()))
+        val nonIdentityTransform = Matrix4.fromTranslation(Vector3(1f, 2f, 3f))
+        ShadowSpatialState.extract(hsmState)
+            .setSceneParentTransform(Mat4f(nonIdentityTransform.data))
+
+        testRuntime.onSpatialStateChanged(hsmState)
+
+        verify(mockSpatialModeChangeListener, never()).onSpatialModeChanged(any(), any())
     }
 
     private fun sendVisibilityState(
@@ -1220,22 +1305,18 @@ class SpatialSceneRuntimeTest {
         val identityPose = Pose()
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(identityPose)
         val entity = createEntity()
 
         assertPose(panelEntity.getPose(), identityPose)
         assertPose(gltfEntity.getPose(), identityPose)
-        assertPose(loggingEntity.getPose(), identityPose)
         assertPose(entity.getPose(), identityPose)
 
         panelEntity.setPose(pose)
         gltfEntity.setPose(pose)
-        loggingEntity.setPose(pose)
         entity.setPose(pose)
 
         assertPose(panelEntity.getPose(), pose)
         assertPose(gltfEntity.getPose(), pose)
-        assertPose(loggingEntity.getPose(), pose)
         assertPose(entity.getPose(), pose)
     }
 
@@ -1245,12 +1326,10 @@ class SpatialSceneRuntimeTest {
         val pose = Pose(Vector3(1f, 2f, 3f), Quaternion(1f, 2f, 3f, 4f))
         val panelEntity = createPanelEntity(pose)
         val gltfEntity = createGltfEntity(pose)
-        val loggingEntity = testRuntime.createLoggingEntity(pose)
         val entity = createEntity(pose)
 
         assertPose(panelEntity.getPose(), pose)
         assertPose(gltfEntity.getPose(), pose)
-        assertPose(loggingEntity.getPose(), pose)
         assertPose(entity.getPose(), pose)
     }
 
@@ -1266,7 +1345,7 @@ class SpatialSceneRuntimeTest {
         val gltfEntity = createGltfEntity(pose) as GltfEntityImpl
         val entity = createEntity(pose) as AndroidXrEntity
         val activitySpace: ActivitySpace = testRuntime.activitySpace
-        (activitySpace as ActivitySpaceImpl).setOpenXrReferenceSpaceTransform(
+        (activitySpace as ActivitySpaceImpl).setPlatformReferenceSpaceTransform(
             fromTrs(Vector3(5f, 6f, 7f), fromEulerAngles(22f, 33f, 44f), Vector3(2f, 2f, 2f))
         )
         panelEntity.parent = activitySpace
@@ -1628,7 +1707,6 @@ class SpatialSceneRuntimeTest {
     fun addComponent_callsOnAttach() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component = mock<Component>()
         whenever(component.onAttach(any<Entity>())).thenReturn(true)
 
@@ -1637,16 +1715,12 @@ class SpatialSceneRuntimeTest {
 
         assertThat(gltfEntity.addComponent(component)).isTrue()
         verify(component).onAttach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component)).isTrue()
-        verify(component).onAttach(loggingEntity)
     }
 
     @Test
     fun addComponent_failsIfOnAttachFails() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component = mock<Component>()
         whenever(component.onAttach(any<Entity>())).thenReturn(false)
 
@@ -1655,16 +1729,12 @@ class SpatialSceneRuntimeTest {
 
         assertThat(gltfEntity.addComponent(component)).isFalse()
         verify(component).onAttach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component)).isFalse()
-        verify(component).onAttach(loggingEntity)
     }
 
     @Test
     fun removeComponent_callsOnDetach() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component = mock<Component>()
         whenever(component.onAttach(any<Entity>())).thenReturn(true)
 
@@ -1681,20 +1751,12 @@ class SpatialSceneRuntimeTest {
         gltfEntity.removeComponent(component)
 
         verify(component).onDetach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component)).isTrue()
-        verify(component).onAttach(loggingEntity)
-
-        loggingEntity.removeComponent(component)
-
-        verify(component).onDetach(loggingEntity)
     }
 
     @Test
     fun addingSameComponentTypeAgain_addsComponent() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component1 = mock<Component>()
         val component2 = mock<Component>()
         whenever(component1.onAttach(any<Entity>())).thenReturn(true)
@@ -1709,18 +1771,12 @@ class SpatialSceneRuntimeTest {
         assertThat(gltfEntity.addComponent(component2)).isTrue()
         verify(component1).onAttach(gltfEntity)
         verify(component2).onAttach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component1)).isTrue()
-        assertThat(loggingEntity.addComponent(component2)).isTrue()
-        verify(component1).onAttach(loggingEntity)
-        verify(component2).onAttach(loggingEntity)
     }
 
     @Test
     fun addingDifferentComponentType_addComponentSucceeds() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component1 = mock<Component>()
         val component2: Component = mock<FakeComponent>()
         whenever(component1.onAttach(any<Entity>())).thenReturn(true)
@@ -1735,18 +1791,12 @@ class SpatialSceneRuntimeTest {
         assertThat(gltfEntity.addComponent(component2)).isTrue()
         verify(component1).onAttach(gltfEntity)
         verify(component2).onAttach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component1)).isTrue()
-        assertThat(loggingEntity.addComponent(component2)).isTrue()
-        verify(component1).onAttach(loggingEntity)
-        verify(component2).onAttach(loggingEntity)
     }
 
     @Test
     fun removeAll_callsOnDetachOnAll() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component1 = mock<Component>()
         val component2: Component = mock<FakeComponent>()
         whenever(component1.onAttach(any<Entity>())).thenReturn(true)
@@ -1771,23 +1821,12 @@ class SpatialSceneRuntimeTest {
 
         verify(component1).onDetach(gltfEntity)
         verify(component2).onDetach(gltfEntity)
-
-        assertThat(loggingEntity.addComponent(component1)).isTrue()
-        assertThat(loggingEntity.addComponent(component2)).isTrue()
-        verify(component1).onAttach(loggingEntity)
-        verify(component2).onAttach(loggingEntity)
-
-        loggingEntity.removeAllComponents()
-
-        verify(component1).onDetach(loggingEntity)
-        verify(component2).onDetach(loggingEntity)
     }
 
     @Test
     fun addSameComponentTwice_callsOnAttachTwice() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component = mock<Component>()
         whenever(component.onAttach(any<Entity>())).thenReturn(true)
 
@@ -1798,16 +1837,12 @@ class SpatialSceneRuntimeTest {
         assertThat(gltfEntity.addComponent(component)).isTrue()
         assertThat(gltfEntity.addComponent(component)).isTrue()
         verify(component, times(2)).onAttach(gltfEntity)
-        assertThat(loggingEntity.addComponent(component)).isTrue()
-        assertThat(loggingEntity.addComponent(component)).isTrue()
-        verify(component, times(2)).onAttach(loggingEntity)
     }
 
     @Test
     fun removeSameComponentTwice_callsOnDetachOnce() {
         val panelEntity = createPanelEntity()
         val gltfEntity: GltfEntity = createGltfEntity()
-        val loggingEntity = testRuntime.createLoggingEntity(Pose())
         val component = mock<Component>()
         whenever(component.onAttach(any<Entity>())).thenReturn(true)
 
@@ -1825,13 +1860,6 @@ class SpatialSceneRuntimeTest {
         gltfEntity.removeComponent(component)
 
         verify(component).onDetach(gltfEntity)
-        assertThat(loggingEntity.addComponent(component)).isTrue()
-        verify(component).onAttach(loggingEntity)
-
-        loggingEntity.removeComponent(component)
-        loggingEntity.removeComponent(component)
-
-        verify(component).onDetach(loggingEntity)
     }
 
     @Test
@@ -2125,6 +2153,142 @@ class SpatialSceneRuntimeTest {
 
         assertThat(nodeRepository.getReformOptions(getNode(testEntity)).enabledReform)
             .isEqualTo(ReformOptions.ALLOW_MOVE)
+    }
+
+    @Test
+    fun setHidden_falseAfterReformComponentsRemoved_keepsReformDisabled() {
+        val testEntity = createPanelEntity()
+        val movableComponent =
+            testRuntime.createMovableComponent(
+                systemMovable = true,
+                scaleInZ = true,
+                userAnchorable = false,
+            )
+        val resizableComponent =
+            testRuntime.createResizableComponent(Dimensions(0f, 0f, 0f), Dimensions(5f, 5f, 5f))
+
+        assertThat(testEntity.addComponent(movableComponent)).isTrue()
+        assertThat(testEntity.addComponent(resizableComponent)).isTrue()
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity)).enabledReform)
+            .isEqualTo(ReformOptions.ALLOW_MOVE or ReformOptions.ALLOW_RESIZE)
+
+        // Removing only one component keeps the remaining reform option across hide/unhide.
+        testEntity.removeComponent(resizableComponent)
+        testEntity.setHidden(true)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+        testEntity.setHidden(false)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity)).enabledReform)
+            .isEqualTo(ReformOptions.ALLOW_MOVE)
+
+        // Removing the last reform component leaves enabledReform == 0; unhiding must not
+        // re-enable reform on the node.
+        testEntity.removeComponent(movableComponent)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(true)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(false)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+    }
+
+    @Test
+    fun addMovableComponent_whileEntityHidden_keepsReformDisabledUntilUnhidden() {
+        val testEntity = createPanelEntity()
+        val movableComponent =
+            testRuntime.createMovableComponent(
+                systemMovable = true,
+                scaleInZ = true,
+                userAnchorable = false,
+            )
+
+        testEntity.setHidden(true)
+        assertThat(testEntity.addComponent(movableComponent)).isTrue()
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(false)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity)).enabledReform)
+            .isEqualTo(ReformOptions.ALLOW_MOVE)
+    }
+
+    @Test
+    fun addMovableComponent_whenOnlyParentIsHidden_enablesReformOnChild() {
+        val parentEntity = createPanelEntity()
+        val childEntity = createPanelEntity()
+        childEntity.parent = parentEntity
+        val movableComponent =
+            testRuntime.createMovableComponent(
+                systemMovable = true,
+                scaleInZ = true,
+                userAnchorable = false,
+            )
+
+        parentEntity.setHidden(true)
+        assertThat(childEntity.addComponent(movableComponent)).isTrue()
+        assertThat(nodeRepository.getReformOptions(getNode(childEntity)).enabledReform)
+            .isEqualTo(ReformOptions.ALLOW_MOVE)
+    }
+
+    @Test
+    fun removeReformComponents_whileHidden_thenUnhide_keepsExpectedReformState() {
+        val testEntity = createPanelEntity()
+        val movableComponent =
+            testRuntime.createMovableComponent(
+                systemMovable = true,
+                scaleInZ = true,
+                userAnchorable = false,
+            )
+        val resizableComponent =
+            testRuntime.createResizableComponent(Dimensions(0f, 0f, 0f), Dimensions(5f, 5f, 5f))
+
+        assertThat(testEntity.addComponent(movableComponent)).isTrue()
+        assertThat(testEntity.addComponent(resizableComponent)).isTrue()
+
+        // Detach one of two co-attached components while hidden; unhiding should re-enable only
+        // the remaining component.
+        testEntity.setHidden(true)
+        testEntity.removeComponent(resizableComponent)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(false)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity)).enabledReform)
+            .isEqualTo(ReformOptions.ALLOW_MOVE)
+
+        // Detach the last remaining component while hidden; unhiding must keep reform disabled.
+        testEntity.setHidden(true)
+        testEntity.removeComponent(movableComponent)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(false)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+    }
+
+    @Test
+    fun mutateMovableComponentProperties_whileHidden_keepsReformDisabledUntilUnhidden() {
+        val testEntity = createPanelEntity()
+        val movableComponent =
+            testRuntime.createMovableComponent(
+                systemMovable = true,
+                scaleInZ = true,
+                userAnchorable = false,
+            )
+        assertThat(testEntity.addComponent(movableComponent)).isTrue()
+
+        testEntity.setHidden(true)
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        movableComponent.size = Dimensions(2f, 3f, 4f)
+        movableComponent.scaleWithDistanceMode = MovableComponent.ScaleWithDistanceMode.DMM
+        assertThat(nodeRepository.getReformOptions(getNode(testEntity))).isNull()
+
+        testEntity.setHidden(false)
+        val options = nodeRepository.getReformOptions(getNode(testEntity))
+        assertThat(options.enabledReform).isEqualTo(ReformOptions.ALLOW_MOVE)
+        assertThat(options.currentSize.x).isEqualTo(2f)
+        assertThat(options.currentSize.y).isEqualTo(3f)
+        assertThat(options.currentSize.z).isEqualTo(4f)
+        assertThat(options.scaleWithDistanceMode)
+            .isEqualTo(ReformOptions.SCALE_WITH_DISTANCE_MODE_DMM)
     }
 
     @Test
@@ -2485,6 +2649,243 @@ class SpatialSceneRuntimeTest {
     }
 
     @Test
+    @Throws(Exception::class)
+    fun setKeyEntity_apiV2_unparentedEntity_subscribesOnlyWhenAttachedAndUnsubscribesOnDetach() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val entity = testRuntime.createEntity(Pose(), "test", null)
+        testRuntime.keyEntity = entity
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+
+        entity.parent = testRuntime.activitySpace
+        val closeable1 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable1.isClosed).isFalse()
+        val staleListener =
+            ShadowNode.extract((entity as AndroidXrEntity).getNode()).transformListener
+        assertThat(staleListener).isNotNull()
+
+        entity.parent = null
+        assertThat(closeable1.isClosed).isTrue()
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+
+        // Invoking the stale transform listener after detach short-circuits before reading
+        // transform.
+        staleListener.accept(ShadowNodeTransform.create(null))
+
+        entity.parent = testRuntime.activitySpace
+        val closeable2 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable2).isNotSameInstanceAs(closeable1)
+        assertThat(closeable2.isClosed).isFalse()
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun setKeyEntity_apiV2_ancestorDetached_unsubscribesAndResubscribesOnReattach() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val parentEntity = testRuntime.createEntity(Pose(), "parent", testRuntime.activitySpace)
+        val childEntity = testRuntime.createEntity(Pose(), "child", parentEntity)
+        testRuntime.keyEntity = childEntity
+
+        val closeable1 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable1.isClosed).isFalse()
+
+        parentEntity.parent = null
+        assertThat(closeable1.isClosed).isTrue()
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+
+        parentEntity.parent = testRuntime.activitySpace
+        val closeable2 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable2).isNotSameInstanceAs(closeable1)
+        assertThat(closeable2.isClosed).isFalse()
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun setKeyEntity_apiV2_disposedEntity_unsubscribes() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val entity = createEntity()
+        testRuntime.keyEntity = entity
+        val closeable = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable.isClosed).isFalse()
+
+        entity.dispose()
+
+        assertThat(closeable.isClosed).isTrue()
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun setKeyEntity_apiV2_closeFailure_allowsSubsequentReattachAndReassignment() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val entity1 = testRuntime.createEntity(Pose(), "entity1", testRuntime.activitySpace)
+        val entity2 = testRuntime.createEntity(Pose(), "entity2", testRuntime.activitySpace)
+        val entity3 = testRuntime.createEntity(Pose(), "entity3", testRuntime.activitySpace)
+
+        testRuntime.keyEntity = entity1
+        testRuntime.keyEntityTransformCloseable = Closeable { throw IOException("close failed") }
+
+        assertThrows(RuntimeException::class.java) { testRuntime.keyEntity = entity2 }
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+
+        // Detaching and reattaching entity2 recovers subscription without getting stuck.
+        entity2.parent = null
+        entity2.parent = testRuntime.activitySpace
+        val closeable2 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable2.isClosed).isFalse()
+
+        // Injecting another close failure also allows direct reassignment of the same entity.
+        testRuntime.keyEntityTransformCloseable = Closeable { throw IOException("close failed 2") }
+        assertThrows(RuntimeException::class.java) { testRuntime.keyEntity = entity3 }
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+
+        testRuntime.keyEntity = entity3
+        val closeable3 = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable3.isClosed).isFalse()
+    }
+
+    @Test
+    fun setKeyEntity_apiV2_ancestorRemovedFromRegistryBeforeParentCleared_unsubscribes() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        var clearCount = 0
+        testRuntime.clearSpatialContinuityHintCallback = { _ -> clearCount++ }
+
+        val parentEntity = testRuntime.createEntity(Pose(), "parent", testRuntime.activitySpace)
+        val childEntity = testRuntime.createEntity(Pose(), "child", parentEntity)
+        testRuntime.keyEntity = childEntity
+
+        val closeable = testRuntime.keyEntityTransformCloseable as FakeCloseable
+        assertThat(closeable.isClosed).isFalse()
+
+        // BaseEntity.dispose() removes the node from SceneNodeRegistry before clearing parent.
+        sceneNodeRegistry.removeEntityForNode((parentEntity as AndroidXrEntity).getNode())
+
+        assertThat(closeable.isClosed).isTrue()
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+        assertThat(clearCount).isEqualTo(1)
+    }
+
+    @Test
+    fun setKeyEntity_apiV2_closeThrowsIOException_stillClearsSpatialContinuityHint() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        var clearCount = 0
+        testRuntime.clearSpatialContinuityHintCallback = { _ -> clearCount++ }
+
+        val entity = testRuntime.createEntity(Pose(), "entity", testRuntime.activitySpace)
+        testRuntime.keyEntity = entity
+        testRuntime.keyEntityTransformCloseable = Closeable { throw IOException("close failed") }
+
+        entity.parent = null
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+        assertThat(clearCount).isEqualTo(1)
+
+        entity.parent = testRuntime.activitySpace
+        testRuntime.keyEntityTransformCloseable = Closeable { throw IOException("close failed 2") }
+
+        assertThrows(RuntimeException::class.java) { testRuntime.keyEntity = null }
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+        assertThat(clearCount).isEqualTo(2)
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun setKeyEntity_apiV2_concurrentCallbackPreemptedBeforeHintLock_doesNotRestoreStaleHintAfterDetach() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val events = CopyOnWriteArrayList<String>()
+        testRuntime.setSpatialContinuityHintCallback = { _, _, _ -> events.add("set") }
+        testRuntime.clearSpatialContinuityHintCallback = { _ -> events.add("clear") }
+
+        val entity = createEntity()
+        testRuntime.keyEntity = entity
+        val listener = ShadowNode.extract((entity as AndroidXrEntity).getNode()).transformListener
+        assertThat(listener).isNotNull()
+
+        var workerError: Throwable? = null
+        lateinit var worker: Thread
+        synchronized(testRuntime.continuityHintLock) {
+            worker =
+                Thread {
+                    try {
+                        val identityMatrix =
+                            floatArrayOf(
+                                1f,
+                                0f,
+                                0f,
+                                0f,
+                                0f,
+                                1f,
+                                0f,
+                                0f,
+                                0f,
+                                0f,
+                                1f,
+                                0f,
+                                0f,
+                                0f,
+                                0f,
+                                1f,
+                            )
+                        listener.accept(ShadowNodeTransform.create(Mat4f(identityMatrix)))
+                    } catch (t: Throwable) {
+                        workerError = t
+                    }
+                }
+                    .apply { start() }
+
+            val deadlineMs = System.currentTimeMillis() + 5_000L
+            while (
+                worker.state != Thread.State.BLOCKED && System.currentTimeMillis() < deadlineMs
+            ) {
+                Thread.yield()
+            }
+            assertThat(worker.state).isEqualTo(Thread.State.BLOCKED)
+
+            // Detaching while the worker is blocked waiting on continuityHintLock bumps
+            // generation and clears the hint on this thread via re-entrant lock acquisition.
+            entity.parent = null
+        }
+
+        worker.join(5_000L)
+        assertThat(worker.isAlive).isFalse()
+        assertThat(workerError).isNull()
+        assertThat(events).containsExactly("clear")
+    }
+
+    @Test
+    fun setKeyEntity_apiV2_childOfUnanchoredAnchor_doesNotSubscribe() {
+        testRuntime.destroy()
+        ShadowXrExtensions.extract(xrExtensions).setApiVersion(2)
+        testRuntime = createRuntime()
+
+        val anchorEntity = testRuntime.createAnchorEntity()
+        val childEntity = testRuntime.createEntity(Pose(), "child", anchorEntity)
+        testRuntime.keyEntity = childEntity
+
+        assertThat(anchorEntity.state).isEqualTo(AnchorEntity.State.UNANCHORED)
+        assertThat(testRuntime.keyEntityTransformCloseable).isNull()
+    }
+
+    @Test
     fun genericEntity_garbageCollection_disposesEntity() {
         fun createEntity(): WeakReference<Entity> {
             val entity = testRuntime.createEntity(Pose(), "test", null)
@@ -2495,6 +2896,94 @@ class SpatialSceneRuntimeTest {
         assertThat(entityRef.get()).isNotNull()
 
         MemoryUtils.assertGarbageCollected(entityRef)
+    }
+
+    @Test
+    fun defaultPixelsPerMeter_getDefaultValue() {
+        val ppmFromSource = xrExtensions.config.underlyingObject.defaultPixelsPerMeter()
+        val ppm = testRuntime.virtualPixelDensity
+
+        assertThat(ppm).isGreaterThan(0f)
+        assertThat(ppm).isEqualTo(ppmFromSource)
+    }
+
+    @Test
+    fun defaultPixelsPerMeter_getDefaultValueFromLegacy() {
+        val ppmFromLegacySource = xrExtensions.config.defaultPixelsPerMeter(1f)
+        val ppm = testRuntime.virtualPixelDensity
+
+        assertThat(ppm).isGreaterThan(0f)
+        assertThat(ppm).isEqualTo(ppmFromLegacySource)
+    }
+
+    @Test
+    fun destroy_clearsVisibilityCallbacksAndListeners() {
+        testRuntime.destroy()
+
+        // Verify that visibility changes triggered via ShadowXrExtensions are ignored after destroy
+        val shadowXrExtensions = ShadowXrExtensions.extract(xrExtensions)
+        sendVisibilityState(shadowXrExtensions, SpatialVisibility.WITHIN_FOV, 10, 20)
+
+        // Assert spatial state and resources are cleanly unlinked
+        assertThat(shadowXrExtensions.getSpatialStateCallback(activity!!)).isNull()
+    }
+
+    @Test
+    fun spatialCapabilities_afterDestroy_returnsCachedSnapshotWithoutCrashing() {
+        // Populate state before destruction
+        val spatialState = ShadowSpatialState.create()
+        testRuntime.onSpatialStateChanged(spatialState)
+
+        testRuntime.destroy()
+
+        // Accessing spatialCapabilities post-destruction must succeed using the cached snapshot
+        assertThat(testRuntime.spatialCapabilities).isNotNull()
+    }
+
+    @Test
+    fun onSpatialStateChanged_afterDestroy_ignoresLateCallback() {
+        testRuntime.destroy()
+        val lateSpatialState = ShadowSpatialState.create()
+
+        // Delivering a callback after destruction should complete gracefully without throwing
+        testRuntime.onSpatialStateChanged(lateSpatialState)
+    }
+
+    @Test
+    fun modeRequestsAndAspectRatio_afterDestroy_areIgnoredWithoutCrashing() {
+        testRuntime.destroy()
+
+        // Attempting these operations post-destroy must return safely without throwing exceptions
+        testRuntime.requestFullSpaceMode()
+        testRuntime.requestHomeSpaceMode()
+        testRuntime.enablePanelDepthTest(true)
+        testRuntime.setPreferredAspectRatio(activity!!, 1.5f)
+    }
+
+    @Test
+    fun destroy_onUninitializedRuntime_preservesSnapshotForSafePostDestroyAccess() {
+        // Immediately destroy without ever evaluating lazySpatialStateProvider or triggering events
+        testRuntime.destroy()
+
+        // Accessing properties backed by lazySpatialStateProvider post-destruction must return
+        // the preserved snapshot without throwing a NullPointerException
+        assertThat(testRuntime.spatialCapabilities).isNotNull()
+    }
+
+    @Test
+    fun onSpatialStateChanged_afterDestroy_doesNotThrow() {
+        testRuntime.destroy()
+        val lateSpatialState = ShadowSpatialState.create()
+        // Must complete without throwing
+        testRuntime.onSpatialStateChanged(lateSpatialState)
+    }
+
+    @Test
+    fun modeRequests_afterDestroy_doNotThrow() {
+        testRuntime.destroy()
+        // Must complete without throwing
+        testRuntime.requestFullSpaceMode()
+        testRuntime.requestHomeSpaceMode()
     }
 
     companion object {

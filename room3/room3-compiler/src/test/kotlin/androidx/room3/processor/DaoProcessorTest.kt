@@ -323,7 +323,7 @@ class DaoProcessorTest(private val enableVerification: Boolean) {
             """
                 @Dao interface MyDao {
                     static class Merged extends User {
-                       @Relation(parentColumn = "name", entityColumn = "lastName",
+                       @Relation(parentColumns = {"name"}, entityColumns = {"lastName"},
                                  entity = User.class)
                        java.util.List<User> users;
                     }
@@ -352,7 +352,7 @@ class DaoProcessorTest(private val enableVerification: Boolean) {
             """
                 @Dao interface MyDao {
                     static class Merged extends User {
-                       @Relation(parentColumn = "name", entityColumn = "lastName",
+                       @Relation(parentColumns = {"name"}, entityColumns = {"lastName"},
                                  entity = User.class)
                        java.util.List<User> users;
                     }
@@ -380,7 +380,7 @@ class DaoProcessorTest(private val enableVerification: Boolean) {
             """
                 @Dao interface MyDao {
                     static class Merged extends User {
-                       @Relation(parentColumn = "name", entityColumn = "lastName",
+                       @Relation(parentColumns = {"name"}, entityColumns = {"lastName"},
                                  entity = User.class)
                        java.util.List<User> users;
                     }
@@ -869,6 +869,283 @@ class DaoProcessorTest(private val enableVerification: Boolean) {
                 .process()
             invocation.assertCompilationResult {
                 hasErrorContaining(ProcessorErrors.INVALID_NULLABLE_DAO_CONSTRUCTOR_PARAM)
+            }
+        }
+    }
+
+    @Test
+    fun argsMapParamAllowsUnusedQueryParameters() {
+        val converter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        args: Map<String, Any?>,
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+
+                class Foo<T>
+                """
+                    .trimIndent(),
+            )
+        val dao =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                @Dao
+                abstract class MyDao(private val db: RoomDatabase) {
+                  @Query("SELECT * FROM MyEntity")
+                  abstract suspend fun getFoo(keyColumn: String): Foo<MyEntity>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(converter, dao)) { invocation ->
+            val daoElm = invocation.processingEnv.requireTypeElement("MyDao")
+            val dbType = invocation.context.processingEnv.requireType(ROOM_DB)
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = daoElm,
+                    dbType = dbType,
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult { hasErrorCount(0) }
+        }
+    }
+
+    @Test
+    fun unusedQueryParameterWithoutArgsConverterReportsError() {
+        val converter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+
+                class Foo<T>
+                """
+                    .trimIndent(),
+            )
+        val dao =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                @Dao
+                abstract class MyDao(private val db: RoomDatabase) {
+                  @Query("SELECT * FROM MyEntity")
+                  abstract suspend fun getFoo(keyColumn: String): Foo<MyEntity>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(converter, dao)) { invocation ->
+            val daoElm = invocation.processingEnv.requireTypeElement("MyDao")
+            val dbType = invocation.context.processingEnv.requireType(ROOM_DB)
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = daoElm,
+                    dbType = dbType,
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult {
+                hasErrorContaining(
+                    ProcessorErrors.unusedQueryFunctionParameter(listOf("keyColumn"))
+                )
+            }
+        }
+    }
+
+    @Test
+    fun argsMapParamAllowsUnboundCustomTypeParameters() {
+        val converter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        args: Map<String, Any?>,
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+
+                class Foo<T>
+                """
+                    .trimIndent(),
+            )
+        val dao =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                class CustomParam(val id: String)
+
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                @Dao
+                abstract class MyDao(private val db: RoomDatabase) {
+                  @Query("SELECT * FROM MyEntity")
+                  abstract suspend fun getFoo(custom: CustomParam): Foo<MyEntity>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(converter, dao)) { invocation ->
+            val daoElm = invocation.processingEnv.requireTypeElement("MyDao")
+            val dbType = invocation.context.processingEnv.requireType(ROOM_DB)
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = daoElm,
+                    dbType = dbType,
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult { hasErrorCount(0) }
+        }
+    }
+
+    @Test
+    fun daoReturnTypeConverterOnFunction_scopesToAnnotatedFunction() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                interface MyDao {
+                  @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getAnnotated(): Foo<MyEntity>
+
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getUnannotated(): Foo<MyEntity>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+
+                class Foo<T>(val data: T)
+
+                object FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> = Foo(executeAndConvert())
+                }
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(src)) { invocation ->
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = invocation.processingEnv.requireTypeElement("MyDao"),
+                    dbType = invocation.context.processingEnv.requireType(ROOM_DB),
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult {
+                hasErrorCount(1)
+                hasErrorContaining(ProcessorErrors.cannotFindQueryResultAdapter("Foo<MyEntity>"))
+            }
+        }
+    }
+
+    @Test
+    fun daoReturnTypeConverterOnConcreteFunction() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                abstract class MyDao {
+                    @DaoReturnTypeConverters(Any::class)
+                    @Transaction
+                    open suspend fun wrapper() {}
+                }
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(src)) { invocation ->
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = invocation.processingEnv.requireTypeElement("MyDao"),
+                    dbType = invocation.context.processingEnv.requireType(ROOM_DB),
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult {
+                hasErrorCount(1)
+                hasErrorContaining(ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_ON_NON_DAO_OPERATION)
+            }
+        }
+    }
+
+    @Test
+    fun daoReturnTypeConverterOnUnannotatedAbstractFunction() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                abstract class MyDao {
+                    @DaoReturnTypeConverters(Any::class)
+                    abstract suspend fun unannotated()
+                }
+                """
+                    .trimIndent(),
+            )
+        runKspTest(sources = listOf(src)) { invocation ->
+            DaoProcessor(
+                    baseContext = invocation.context,
+                    element = invocation.processingEnv.requireTypeElement("MyDao"),
+                    dbType = invocation.context.processingEnv.requireType(ROOM_DB),
+                    dbVerifier = null,
+                )
+                .process()
+            invocation.assertCompilationResult {
+                hasErrorCount(1)
+                hasErrorContaining(ProcessorErrors.INVALID_ANNOTATION_COUNT_IN_DAO_FUNCTION)
             }
         }
     }

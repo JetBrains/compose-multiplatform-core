@@ -51,14 +51,16 @@ internal fun Project.publishInspectionConfiguration(
     configuration: Configuration,
     dirName: String,
 ) {
-    project.dependencies.add(configuration.name, project)
+    project.dependencies.add(
+        configuration.name,
+        dependencyFactory.createProjectDependency(project.path),
+    )
     val sync =
-        tasks.register(name, SingleFileCopy::class.java) {
-            it.dependsOn(configuration)
-            it.sourceFile.set(project.files(configuration).singleFile)
+        tasks.register(name, SingleFileCopy::class.java) { task ->
+            task.sourceFile.fileProvider(configuration.elements.map { it.single().asFile })
             val extension = project.extensions.getByType(InspectionExtension::class.java)
             val fileName = extension.name ?: "${project.name}.jar"
-            it.destinationFile.set(getDistributionDirectory().file("$dirName/$fileName"))
+            task.destinationFile.set(getDistributionDirectory().file("$dirName/$fileName"))
         }
     addToBuildOnServer(sync)
 }

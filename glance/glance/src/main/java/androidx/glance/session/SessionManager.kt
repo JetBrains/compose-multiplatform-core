@@ -87,13 +87,11 @@ public interface SessionManagerScope {
 @get:RestrictTo(LIBRARY_GROUP)
 public val GlanceSessionManager: SessionManager = SessionManagerImpl(SessionWorker::class.java)
 
-@Suppress("TypealiasDefinition")
-public typealias InputDataFactory = SessionManagerImpl.(Session) -> Data
-
+@Suppress("HiddenSuperclass") // b/562498575
 @RestrictTo(LIBRARY_GROUP)
 public open class SessionManagerImpl(
     private val workerClass: Class<out ListenableWorker>,
-    private val inputDataFactory: InputDataFactory = { session ->
+    private val inputDataFactory: SessionManagerImpl.(Session) -> Data = { session ->
         workDataOf(keyParam to session.key)
     },
     private val workManagerProxy: WorkManagerProxy = WorkManagerProxy.Default,
@@ -168,7 +166,9 @@ public open class SessionManagerImpl(
         }
 
     override suspend fun <T> runWithLock(block: suspend SessionManagerScope.() -> T): T =
-        mutex.withLock { scope.block() }
+        mutex.withLock {
+            scope.block()
+        }
 
     /** Workaround worker to fix b/119920965 */
     private suspend fun enqueueDelayedWorker(context: Context) {

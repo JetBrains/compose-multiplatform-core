@@ -28,6 +28,7 @@
 package androidx.collection
 
 import androidx.collection.internal.EMPTY_OBJECTS
+import androidx.collection.internal.checkPrecondition
 import androidx.collection.internal.requirePrecondition
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
@@ -221,23 +222,20 @@ public actual sealed class ScatterMap<K, V> {
         val m = metadata
         val lastIndex = m.size - 2 // We always have 0 or at least 2 entries
 
-        for (i in 0..lastIndex) {
-            var slot = m[i]
-            if (slot.maskEmptyOrDeleted() != BitmaskMsb) {
-                // Branch-less if (i == lastIndex) 7 else 8
-                // i - lastIndex returns a negative value when i < lastIndex,
-                // so 1 is set as the MSB. By inverting and shifting we get
-                // 0 when i < lastIndex, 1 otherwise.
-                val bitCount = 8 - ((i - lastIndex).inv() ushr 31)
-                for (j in 0 until bitCount) {
-                    if (isFull(slot and 0xffL)) {
-                        val index = (i shl 3) + j
-                        block(index)
-                    }
-                    slot = slot shr 8
-                }
-                if (bitCount != 8) return
+        var i = 0
+        while (i <= lastIndex) {
+            val slot = m[i]
+            // In metadata, Empty (0x80), Deleted (0xFE), and Sentinel (0xFF) all have bit 7
+            // set; Full slots have bit 7 unset (< 0x80). Inverting the word and masking
+            // with BitmaskMsb sets bit (8j + 7) if slot j is Full. Sentinel (0xFF) at
+            // capacity index is naturally skipped since its bit 7 is set.
+            var mask = slot.inv() and BitmaskMsb
+            while (mask != 0L) {
+                val index = (i shl 3) + mask.lowestBitSet()
+                block(index)
+                mask = mask and (mask - 1L)
             }
+            i++
         }
     }
 
@@ -245,19 +243,25 @@ public actual sealed class ScatterMap<K, V> {
         val k = keys
         val v = values
 
-        forEachIndexed { index -> @Suppress("UNCHECKED_CAST") block(k[index] as K, v[index] as V) }
+        forEachIndexed { index ->
+            @Suppress("UNCHECKED_CAST") block(k[index] as K, v[index] as V)
+        }
     }
 
     public actual inline fun forEachKey(block: (key: K) -> Unit) {
         val k = keys
 
-        forEachIndexed { index -> @Suppress("UNCHECKED_CAST") block(k[index] as K) }
+        forEachIndexed { index ->
+            @Suppress("UNCHECKED_CAST") block(k[index] as K)
+        }
     }
 
     public actual inline fun forEachValue(block: (value: V) -> Unit) {
         val v = values
 
-        forEachIndexed { index -> @Suppress("UNCHECKED_CAST") block(v[index] as V) }
+        forEachIndexed { index ->
+            @Suppress("UNCHECKED_CAST") block(v[index] as V)
+        }
     }
 
     public actual inline fun all(predicate: (K, V) -> Boolean): Boolean {
@@ -320,6 +324,7 @@ public actual sealed class ScatterMap<K, V> {
         append(postfix)
     }
 
+    @Suppress("ACTUAL_IGNORABILITY_NOT_MATCH_EXPECT")
     public actual override fun hashCode(): Int {
         var hash = 0
 
@@ -328,6 +333,7 @@ public actual sealed class ScatterMap<K, V> {
         return hash
     }
 
+    @Suppress("ACTUAL_IGNORABILITY_NOT_MATCH_EXPECT")
     public actual override fun equals(other: Any?): Boolean {
         if (other === this) {
             return true
@@ -343,11 +349,8 @@ public actual sealed class ScatterMap<K, V> {
         @Suppress("UNCHECKED_CAST") val o = other as ScatterMap<Any?, Any?>
 
         forEach { key, value ->
-            if (value == null) {
-                if (o[key] != null || !o.containsKey(key)) {
-                    return false
-                }
-            } else if (value != o[key]) {
+            val index = o.findKeyIndex(key)
+            if (index < 0 || value != o.values[index]) {
                 return false
             }
         }
@@ -355,6 +358,7 @@ public actual sealed class ScatterMap<K, V> {
         return true
     }
 
+    @Suppress("ACTUAL_IGNORABILITY_NOT_MATCH_EXPECT")
     public actual override fun toString(): String {
         if (isEmpty()) {
             return "{}"
@@ -364,7 +368,7 @@ public actual sealed class ScatterMap<K, V> {
         var i = 0
         forEach { key, value ->
             s.append(if (key === this) "(this)" else key)
-            s.append("=")
+            s.append('=')
             s.append(if (value === this) "(this)" else value)
             i++
             if (i < _size) {
@@ -416,15 +420,17 @@ public actual sealed class ScatterMap<K, V> {
 
         while (true) {
             val g = group(metadata, probeOffset)
-            var m = g.match(hash2)
-            while (m.hasNext()) {
-                val index = (probeOffset + m.get()) and probeMask
+            var match = g.match(hash2)
+
+            while (match.hasNext()) {
+                val index = (probeOffset + match.get()) and probeMask
                 if (keys[index] == key) {
                     return index
                 }
-                m = m.next()
+                match = match.next()
             }
 
+            // An Empty slot indicates the key cannot be present further along the probe chain.
             if (g.maskEmpty() != 0L) {
                 break
             }
@@ -487,56 +493,60 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
 
     public actual inline fun getOrPut(key: K, defaultValue: () -> V): V {
         val index = findInsertIndex(key)
-        return if (index < 0)
-            defaultValue().also {
-                val insertIndex = index.inv()
-                keys[insertIndex] = key
-                values[insertIndex] = it
+        if (index >= 0) {
+            @Suppress("UNCHECKED_CAST") val oldValue = values[index] as V?
+            if (oldValue != null) {
+                return oldValue
             }
-        else
-            @Suppress("UNCHECKED_CAST")
-            values[index] as V?
-                ?: defaultValue().also {
-                    keys[index] = key
-                    values[index] = it
-                }
+            val value = defaultValue()
+            values[index] = value
+            return value
+        } else {
+            val value = defaultValue()
+            val insertionIndex = index.inv()
+            keys[insertionIndex] = key
+            values[insertionIndex] = value
+            return value
+        }
     }
 
     public actual inline fun compute(key: K, computeBlock: (key: K, value: V?) -> V): V {
         val index = findInsertIndex(key)
-        val inserting = index < 0
-
-        @Suppress("UNCHECKED_CAST")
-        val computedValue = computeBlock(key, if (inserting) null else values[index] as V)
-
-        // Skip Array.set() if key is already there
-        if (inserting) {
+        if (index >= 0) {
+            @Suppress("UNCHECKED_CAST") val oldValue = values[index] as V?
+            val computedValue = computeBlock(key, oldValue)
+            values[index] = computedValue
+            return computedValue
+        } else {
+            val computedValue = computeBlock(key, null)
             val insertionIndex = index.inv()
             keys[insertionIndex] = key
             values[insertionIndex] = computedValue
-        } else {
-            values[index] = computedValue
+            return computedValue
         }
-        return computedValue
     }
 
     public actual operator fun set(key: K, value: V) {
-        val index = findInsertIndex(key).let { index -> if (index < 0) index.inv() else index }
-        keys[index] = key
-        values[index] = value
+        val index = findInsertIndex(key)
+        val i = if (index < 0) index.inv() else index
+        keys[i] = key
+        values[i] = value
     }
 
     public actual fun put(key: K, value: V): V? {
-        val index = findInsertIndex(key).let { index -> if (index < 0) index.inv() else index }
-        val oldValue = values[index]
-        keys[index] = key
-        values[index] = value
+        val index = findInsertIndex(key)
+        val i = if (index < 0) index.inv() else index
+        val oldValue = values[i]
+        keys[i] = key
+        values[i] = value
 
         @Suppress("UNCHECKED_CAST")
         return oldValue as V?
     }
 
     public actual fun putAll(@Suppress("ArrayReturn") pairs: Array<out Pair<K, V>>) {
+        val newCapacity = normalizeCapacity(unloadedCapacity(_size))
+        if (newCapacity < _capacity) resizeStorage(newCapacity)
         for ((key, value) in pairs) {
             this[key] = value
         }
@@ -555,10 +565,14 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
     }
 
     public actual fun putAll(from: Map<K, V>) {
+        val newCapacity = normalizeCapacity(unloadedCapacity(_size))
+        if (newCapacity < _capacity) resizeStorage(newCapacity)
         from.forEach { (key, value) -> this[key] = value }
     }
 
     public actual fun putAll(from: ScatterMap<K, V>) {
+        val newCapacity = normalizeCapacity(unloadedCapacity(_size))
+        if (newCapacity < _capacity) resizeStorage(newCapacity)
         from.forEach { key, value -> this[key] = value }
     }
 
@@ -640,9 +654,21 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
     internal fun removeValueAt(index: Int): V? {
         _size -= 1
 
-        // TODO: We could just mark the entry as empty if there's a group
-        //       window around this entry that was already empty
-        writeMetadata(metadata, _capacity, index, Deleted)
+        // If the group of size GroupWidth around the entry we are deleting is already empty,
+        // we can just mark the entry as empty instead of marking it Deleted. This will avoid
+        // unnecessary and expensive cleanup (dropDeletes()) and resize phases
+        val m = metadata
+        val capacity = _capacity
+        val groupEmptyAfter = group(m, index).maskEmpty()
+        val groupEmptyBefore = group(m, (index - GroupWidth) and capacity).maskEmpty()
+        val trigger =
+            (groupEmptyAfter != 0L) and
+                (groupEmptyBefore != 0L) and
+                (((groupEmptyAfter.countTrailingZeroBits() +
+                    groupEmptyBefore.countLeadingZeroBits()) ushr 3) < GroupWidth)
+        writeMetadata(m, capacity, index, if (trigger) Empty else Deleted)
+        growthLimit += if (trigger) 1 else 0
+
         keys[index] = null
         val oldValue = values[index]
         values[index] = null
@@ -653,6 +679,11 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
 
     public actual fun clear() {
         _size = 0
+        // When the map was never allocated (or capacity is 0), avoid redundant array fill calls
+        if (_capacity == 0) {
+            growthLimit = 0
+            return
+        }
         if (metadata !== EmptyGroup) {
             metadata.fill(AllEmpty)
             writeRawMetadata(metadata, _capacity, Sentinel)
@@ -667,67 +698,96 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
      * the key already exists in the table, its index will be returned, otherwise the `index.inv()`
      * of an empty slot will be returned. Calling this function may cause the internal storage to be
      * reallocated if the table is full.
+     *
+     * This method executes a single-pass probe: as candidate slots matching H2 are checked for
+     * [key], the first available (Empty or Deleted) slot encountered along the probe sequence is
+     * tracked in `firstAvail`. Probing terminates as soon as a group containing an Empty slot is
+     * encountered (as guaranteed by quadratic probing invariants), avoiding a second probe pass to
+     * find a slot.
+     *
+     * Only the storage-adjusting path, [insertSlowPath], is kept out of line.
      */
     @PublishedApi
     internal fun findInsertIndex(key: K): Int {
         val hash = hash(key)
         val hash1 = h1(hash)
-        val hash2 = h2(hash)
+        val hash2 = h2(hash).toLong()
 
+        // There is no `probeMask == 0` early return: an unallocated table uses [EmptyGroup]
+        // (Sentinel, Empty x7) as metadata, so the probe below terminates in its first group and
+        // the insertion sees growthLimit == 0, routing to [insertSlowPath]. No hash value is live
+        // across the probe loop: insertion takes H2 from the low byte of h2Pattern, and only the
+        // cold [insertSlowPath] recomputes the hash, which avoids register spills around equals().
         val probeMask = _capacity
+
+        val h2Pattern = BitmaskLsb * hash2
         var probeOffset = hash1 and probeMask
         var probeIndex = 0
+        var firstAvail = -1
 
         while (true) {
             val g = group(metadata, probeOffset)
-            var m = g.match(hash2)
-            while (m.hasNext()) {
-                val index = (probeOffset + m.get()) and probeMask
+            var match = g.matchWithPattern(h2Pattern)
+            while (match.hasNext()) {
+                val index = (probeOffset + match.get()) and probeMask
                 if (keys[index] == key) {
                     return index
                 }
-                m = m.next()
+                match = match.next()
             }
 
-            if (g.maskEmpty() != 0L) {
-                break
+            // Test for empty or deleted slots in the current group
+            val emptyOrDeleted = g.maskEmptyOrDeleted()
+            if (emptyOrDeleted != 0L) {
+                if (firstAvail == -1) {
+                    firstAvail = (probeOffset + emptyOrDeleted.lowestBitSet()) and probeMask
+                }
+                if (g.maskEmpty() != 0L) {
+                    break
+                }
             }
 
             probeIndex += GroupWidth
             probeOffset = (probeOffset + probeIndex) and probeMask
         }
 
-        var index = findFirstAvailableSlot(hash1)
-        if (growthLimit == 0 && !isDeleted(metadata, index)) {
-            adjustStorage()
-            index = findFirstAvailableSlot(hash1)
+        val growthLimit = growthLimit
+        // `firstAvail` is guaranteed to be `Empty` or `Deleted` when `_capacity > 0`, and wraps to
+        // slot 0 (`Sentinel`) when `_capacity == 0` (`EmptyGroup`, where `growthLimit == 0`).
+        // In both cases `!isDeleted` is equivalent to `isEmpty` (or unallocated), allowing a single
+        // metadata read to serve both the `growthLimit == 0` check and the decrement below.
+        val isDeleted = isDeleted(metadata, firstAvail)
+        if (growthLimit == 0 && !isDeleted) {
+            return insertSlowPath(key).inv()
         }
-
-        _size += 1
-        growthLimit -= if (isEmpty(metadata, index)) 1 else 0
-        writeMetadata(metadata, _capacity, index, hash2.toLong())
-
-        return index.inv()
+        // H2 is the low byte of h2Pattern (BitmaskLsb * h2, with h2 <= 0x7F)
+        writeMetadata(metadata, _capacity, firstAvail, h2Pattern and 0x7FL)
+        _size++
+        this.growthLimit = growthLimit - if (isDeleted) 0 else 1
+        return firstAvail.inv()
     }
 
     /**
-     * Finds the first empty or deleted slot in the table in which we can store a value without
-     * resizing the internal storage.
+     * Cold reallocation helper for [findInsertIndex]: resizes or compacts storage via
+     * [adjustStorage], finds a newly available slot, and claims it with the H2 bits of [key]'s
+     * hash.
      */
-    private fun findFirstAvailableSlot(hash1: Int): Int {
-        val probeMask = _capacity
-        var probeOffset = hash1 and probeMask
-        var probeIndex = 0
-
-        while (true) {
-            val g = group(metadata, probeOffset)
-            val m = g.maskEmptyOrDeleted()
-            if (m != 0L) {
-                return (probeOffset + m.lowestBitSet()) and probeMask
-            }
-            probeIndex += GroupWidth
-            probeOffset = (probeOffset + probeIndex) and probeMask
-        }
+    private fun insertSlowPath(key: K): Int {
+        // Recomputing the hash here (only when storage must be adjusted) keeps it out of the
+        // probe loop's live set in the caller.
+        val hash = hash(key)
+        adjustStorage()
+        val m = metadata
+        val capacity = _capacity
+        val index = findFirstAvailableSlot(m, capacity, h1(hash))
+        // After `adjustStorage()`, `capacity > 0`, so `index` is guaranteed to be `Empty` (0x80) or
+        // `Deleted` (0xFE) (never `Full` or `Sentinel`), making `!isDeleted` equivalent to
+        // `isEmpty`.
+        val notDeleted = if (isDeleted(m, index)) 0 else 1
+        writeMetadata(m, capacity, index, h2(hash).toLong())
+        _size++
+        growthLimit -= notDeleted
+        return index
     }
 
     public actual fun trim(): Int {
@@ -747,8 +807,16 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
      * detailed in the implementation of abseil's `raw_hash_set`.
      */
     internal fun adjustStorage() { // Internal to prevent inlining
-        if (_capacity > GroupWidth && _size.toULong() * 32UL <= _capacity.toULong() * 25UL) {
-            dropDeletes()
+        if (_capacity > GroupWidth && _size.toLong() * 32L <= _capacity.toLong() * 25L) {
+            // Fast-path when size is 0: directly reset metadata to AllEmpty and restore Sentinel
+            // without slot-by-slot rehashing.
+            if (_size == 0) {
+                metadata.fill(AllEmpty)
+                writeRawMetadata(metadata, _capacity, Sentinel)
+                initializeGrowth()
+            } else {
+                dropDeletes()
+            }
         } else {
             resizeStorage(nextCapacity(_capacity))
         }
@@ -764,6 +832,9 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
         // Converts Sentinel and Deleted to Empty, and Full to Deleted
         convertMetadataForCleanup(metadata, capacity)
 
+        // Track remaining live elements so iteration terminates early as soon as all active
+        // entries are placed, skipping remaining empty and deleted slots.
+        var remaining = _size
         var index = 0
 
         // Drop deleted items and re-hashes surviving entries
@@ -784,7 +855,7 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
 
             val hash = hash(keys[index])
             val hash1 = h1(hash)
-            val targetIndex = findFirstAvailableSlot(hash1)
+            val targetIndex = findFirstAvailableSlot(metadata, capacity, hash1)
 
             // Test if the current index (i) and the new index (targetIndex) fall
             // within the same group based on the hash. If the group doesn't change,
@@ -800,6 +871,8 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
                 // Copies the metadata into the clone area
                 metadata[metadata.lastIndex] = metadata[0]
 
+                remaining--
+                if (remaining == 0) break
                 index++
                 continue
             }
@@ -838,6 +911,8 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
             // Copies the metadata into the clone area
             metadata[metadata.lastIndex] = metadata[0]
 
+            remaining--
+            if (remaining == 0) break
             index++
         }
 
@@ -849,7 +924,6 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
         val previousMetadata = metadata
         val previousKeys = keys
         val previousValues = values
-        val previousCapacity = _capacity
 
         initializeStorage(newCapacity)
 
@@ -858,16 +932,26 @@ public actual class MutableScatterMap<K, V> @JvmOverloads actual constructor(ini
         val newValues = values
         val capacity = _capacity
 
-        for (i in 0 until previousCapacity) {
-            if (isFull(previousMetadata, i)) {
-                val previousKey = previousKeys[i]
+        // Scans previous metadata in 8-slot groups using bitmasks (`slot.inv() and BitmaskMsb`)
+        // rather than probing slot-by-slot. Empty groups produce 0L and are skipped in one check.
+        val lastIndex = previousMetadata.size - 2 // We always have 0 or at least 2 entries
+        var i = 0
+        while (i <= lastIndex) {
+            val slot = previousMetadata[i]
+            var mask = slot.inv() and BitmaskMsb
+            while (mask != 0L) {
+                val previousIndex = (i shl 3) + mask.lowestBitSet()
+                val previousKey = previousKeys[previousIndex]
                 val hash = hash(previousKey)
-                val index = findFirstAvailableSlot(h1(hash))
+                val index = findFirstAvailableSlot(newMetadata, capacity, h1(hash))
 
                 writeMetadata(newMetadata, capacity, index, h2(hash).toLong())
                 newKeys[index] = previousKey
-                newValues[index] = previousValues[i]
+                newValues[index] = previousValues[previousIndex]
+
+                mask = mask and (mask - 1L)
             }
+            i++
         }
     }
 
@@ -894,10 +978,11 @@ private class Entries<K, V>(private val parent: ScatterMap<K, V>) : Set<Map.Entr
         }
     }
 
-    override fun containsAll(elements: Collection<Map.Entry<K, V>>): Boolean =
-        elements.all { parent[it.key] == it.value }
+    override fun containsAll(elements: Collection<Map.Entry<K, V>>): Boolean = elements.all {
+        parent.containsEntry(it)
+    }
 
-    override fun contains(element: Map.Entry<K, V>): Boolean = parent[element.key] == element.value
+    override fun contains(element: Map.Entry<K, V>): Boolean = parent.containsEntry(element)
 
     override fun toString(): String = joinToString(prefix = "[", postfix = "]")
 }
@@ -910,8 +995,9 @@ private class Keys<K, V>(private val parent: ScatterMap<K, V>) : Set<K> {
 
     override fun iterator(): Iterator<K> = iterator { parent.forEachKey { key -> yield(key) } }
 
-    override fun containsAll(elements: Collection<K>): Boolean =
-        elements.all { parent.containsKey(it) }
+    override fun containsAll(elements: Collection<K>): Boolean = elements.all {
+        parent.containsKey(it)
+    }
 
     override fun contains(element: K): Boolean = parent.containsKey(element)
 
@@ -928,8 +1014,9 @@ private class Values<K, V>(private val parent: ScatterMap<K, V>) : Collection<V>
         parent.forEachValue { value -> yield(value) }
     }
 
-    override fun containsAll(elements: Collection<V>): Boolean =
-        elements.all { parent.containsValue(it) }
+    override fun containsAll(elements: Collection<V>): Boolean = elements.all {
+        parent.containsValue(it)
+    }
 
     override fun contains(element: V): Boolean = parent.containsValue(element)
 
@@ -968,11 +1055,19 @@ private open class MapWrapper<K, V>(private val parent: ScatterMap<K, V>) : Map<
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other == null || this::class != other::class) return false
 
-        other as MapWrapper<*, *>
+        if (other is MapWrapper<*, *>) return parent == other.parent
+        if (other is Map<*, *>) {
+            if (parent._size != other.size) return false
+            parent.forEach { key, value ->
+                if (value == null) {
+                    if (!(other[key] == null && other.containsKey(key))) return false
+                } else if (value != other[key]) return false
+            }
+            return true
+        }
 
-        return parent == other.parent
+        return false
     }
 
     override fun hashCode(): Int = parent.hashCode()
@@ -1029,7 +1124,9 @@ private class MutableEntries<K, V>(private val parent: MutableScatterMap<K, V>) 
             override fun next(): MutableMap.MutableEntry<K, V> = iterator.next()
 
             override fun remove() {
-                check(current != -1) { "Call next() before removing element from the iterator." }
+                checkPrecondition(current != -1) {
+                    "Call next() before removing element from the iterator."
+                }
                 parent.removeValueAt(current)
                 current = -1
             }
@@ -1038,11 +1135,11 @@ private class MutableEntries<K, V>(private val parent: MutableScatterMap<K, V>) 
     override fun clear() = parent.clear()
 
     override fun containsAll(elements: Collection<MutableMap.MutableEntry<K, V>>): Boolean {
-        return elements.all { parent[it.key] == it.value }
+        return elements.all { parent.containsEntry(it) }
     }
 
     override fun contains(element: MutableMap.MutableEntry<K, V>): Boolean =
-        parent[element.key] == element.value
+        parent.containsEntry(element)
 
     override fun addAll(elements: Collection<MutableMap.MutableEntry<K, V>>): Boolean {
         throw UnsupportedOperationException()
@@ -1114,7 +1211,9 @@ private class MutableKeys<K, V>(private val parent: MutableScatterMap<K, V>) : M
             }
 
             override fun remove() {
-                check(current != -1) { "Call next() before removing element from the iterator." }
+                checkPrecondition(current != -1) {
+                    "Call next() before removing element from the iterator."
+                }
                 parent.removeValueAt(current)
                 current = -1
             }
@@ -1161,8 +1260,9 @@ private class MutableKeys<K, V>(private val parent: MutableScatterMap<K, V>) : M
         return false
     }
 
-    override fun containsAll(elements: Collection<K>): Boolean =
-        elements.all { parent.containsKey(it) }
+    override fun containsAll(elements: Collection<K>): Boolean = elements.all {
+        parent.containsKey(it)
+    }
 
     override fun contains(element: K): Boolean = parent.containsKey(element)
 }
@@ -1188,7 +1288,9 @@ private class MutableValues<K, V>(private val parent: MutableScatterMap<K, V>) :
             }
 
             override fun remove() {
-                check(current != -1) { "Call next() before removing element from the iterator." }
+                checkPrecondition(current != -1) {
+                    "Call next() before removing element from the iterator."
+                }
                 parent.removeValueAt(current)
                 current = -1
             }
@@ -1236,8 +1338,9 @@ private class MutableValues<K, V>(private val parent: MutableScatterMap<K, V>) :
         return false
     }
 
-    override fun containsAll(elements: Collection<V>): Boolean =
-        elements.all { parent.containsValue(it) }
+    override fun containsAll(elements: Collection<V>): Boolean = elements.all {
+        parent.containsValue(it)
+    }
 
     override fun contains(element: V): Boolean = parent.containsValue(element)
 }
@@ -1266,4 +1369,9 @@ private class MutableMapWrapper<K, V>(private val parent: MutableScatterMap<K, V
     }
 
     override fun put(key: K, value: V): V? = parent.put(key, value)
+}
+
+private fun <K, V> ScatterMap<K, V>.containsEntry(entry: Map.Entry<K, V>): Boolean {
+    val index = findKeyIndex(entry.key)
+    return index >= 0 && values[index] == entry.value
 }

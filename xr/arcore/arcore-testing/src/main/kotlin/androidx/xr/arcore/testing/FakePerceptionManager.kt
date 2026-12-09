@@ -16,7 +16,6 @@
 
 package androidx.xr.arcore.testing
 
-import android.annotation.SuppressLint
 import androidx.annotation.RestrictTo
 import androidx.xr.arcore.runtime.Anchor
 import androidx.xr.arcore.runtime.AnchorInvalidUuidException
@@ -66,18 +65,14 @@ public class FakePerceptionManager : PerceptionManager, AnchorHolder {
     override val leftHand: Hand? = FakeRuntimeHand()
     override val rightHand: Hand? = FakeRuntimeHand()
 
-    @get:SuppressLint("HiddenTypeParameter", "UnavailableSymbol")
     override val arDevice: FakeRuntimeArDevice = FakeRuntimeArDevice()
 
-    @get:SuppressLint("HiddenTypeParameter", "UnavailableSymbol")
     override val leftRenderViewpoint: FakeRuntimeRenderViewpoint? =
         FakeRuntimeRenderViewpoint(Pose(Vector3(1f, 0f, 0f), Quaternion.Companion.Identity))
 
-    @get:SuppressLint("HiddenTypeParameter", "UnavailableSymbol")
     override val rightRenderViewpoint: FakeRuntimeRenderViewpoint? =
         FakeRuntimeRenderViewpoint(Pose(Vector3(0f, 1f, 0f), Quaternion.Companion.Identity))
 
-    @get:SuppressLint("HiddenTypeParameter", "UnavailableSymbol")
     override val monoRenderViewpoint: FakeRuntimeRenderViewpoint? =
         FakeRuntimeRenderViewpoint(Pose(Vector3(0f, 0f, 1f), Quaternion.Companion.Identity))
 
@@ -96,6 +91,7 @@ public class FakePerceptionManager : PerceptionManager, AnchorHolder {
     private val hitResults = mutableListOf<HitResult>()
     private val anchorUuids = mutableListOf<UUID>()
     public var isSizeEstimationSupported: Boolean = true
+    public var isQrSizeEstimationSupported: Boolean = true
     public var isTrackingAvailable: Boolean = true
 
     override fun createAnchor(pose: Pose): Anchor {
@@ -135,6 +131,8 @@ public class FakePerceptionManager : PerceptionManager, AnchorHolder {
     override val imageDatabaseMaxLoadedImageCount: Int = 5
 
     override val isPhysicalSizeEstimationSupported: Boolean = isSizeEstimationSupported
+
+    override val isQrCodeSizeEstimationSupported: Boolean = isQrSizeEstimationSupported
 
     /**
      * Adds a [HitResult] to the list that is returned when calling [hitTest] with any pose.

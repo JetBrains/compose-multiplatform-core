@@ -27,6 +27,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.biometric.internal.data.FakeAuthenticationStateRepository
 import androidx.biometric.internal.data.FakePromptConfigRepository
 import androidx.biometric.internal.viewmodel.AuthenticationViewModel
+import androidx.biometric.internal.viewmodel.FingerprintDialogModel
 import androidx.biometric.utils.DeviceUtils
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,7 +46,16 @@ class AuthenticationHandlerTest {
     private val promptRepository = FakePromptConfigRepository()
     private val authRepository = FakeAuthenticationStateRepository()
     private val viewModel: AuthenticationViewModel =
-        AuthenticationViewModel(promptRepository, authRepository)
+        AuthenticationViewModel(
+            promptRepository,
+            authRepository,
+            // These tests verify handler selection, not sensor availability. Robolectric has no
+            // fingerprint hardware, so a real pre-auth check would fail with ERROR_HW_NOT_PRESENT
+            // and immediately dismiss the handler under test.
+            FingerprintDialogModel(
+                fingerprintPreAuthChecker = { BiometricPrompt.BIOMETRIC_SUCCESS }
+            ),
+        )
     private val testLifecycleOwner = TestLifecycleOwner()
 
     private val bioAndCredentialInfo =
@@ -105,18 +115,17 @@ class AuthenticationHandlerTest {
     @Test
     fun onAuthenticationResult_multipleHandlers_dispatchedToCorrectHandler() {
         var authResult1: BiometricPrompt.AuthenticationResult? = null
-        val handler1 =
-            createHandler(
-                mainExecutor = { it.run() },
-                authenticationCallback =
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(
-                            result: BiometricPrompt.AuthenticationResult
-                        ) {
-                            authResult1 = result
-                        }
-                    },
-            )
+        createHandler(
+            mainExecutor = { it.run() },
+            authenticationCallback =
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult
+                    ) {
+                        authResult1 = result
+                    }
+                },
+        )
 
         var authResult2: BiometricPrompt.AuthenticationResult? = null
         val handler2 =
@@ -143,9 +152,162 @@ class AuthenticationHandlerTest {
     }
 
     @Test
+    fun onAuthenticationResult_afterFirstHandlerCompletesAndLifecycleRestarts_dispatchedToSecondHandler() {
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+
+        var authResult1Count = 0
+        val handler1 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult1Count++
+                        }
+                    },
+            )
+
+        var authResult2: BiometricPrompt.AuthenticationResult? = null
+        val handler2 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult2 = result
+                        }
+                    },
+            )
+
+        // 1. Trigger and complete authentication via handler2 (transient)
+        handler2.authenticate(bioAndCredentialInfo, null)
+        viewModel.setAuthenticationResult(BiometricPrompt.AuthenticationResult(null, 0))
+        assertThat(authResult2).isNotNull()
+        authResult2 = null
+
+        // 2. Unregister/destroy handler2 (simulating transient composable leaving composition)
+        handler2.destroy()
+
+        // 3. Background and foreground the host Activity (ON_STOP -> ON_START)
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+
+        // 4. Trigger authentication via handler1 (persistent)
+        handler1.authenticate(bioAndCredentialInfo, null)
+        val expectedResult = BiometricPrompt.AuthenticationResult(null, 0)
+        viewModel.setAuthenticationResult(expectedResult)
+
+        assertThat(authResult1Count).isEqualTo(1)
+        assertThat(authResult2).isNull()
+    }
+
+    @Test
+    fun destroy_whileAuthenticationActive_cancelsAndDoesNotInterceptSubsequentHandler() {
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+        val cancellationSignal = viewModel.cancellationSignalProvider.biometricCancellationSignal
+
+        var authResult1Count = 0
+        val handler1 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult1Count++
+                        }
+                    },
+            )
+
+        var authResult2Count = 0
+        val handler2 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult2Count++
+                        }
+                    },
+            )
+
+        handler2.authenticate(bioAndCredentialInfo, null)
+        handler2.assertInternalHandlerIsNotNull()
+
+        // Destroy while active (e.g. Composable disposed without configuration change)
+        handler2.destroy()
+        handler2.assertInternalHandlerIsNull()
+        assertThat(cancellationSignal.isCanceled).isTrue()
+        assertThat(viewModel.isPromptShowing).isFalse()
+
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+
+        handler1.authenticate(bioAndCredentialInfo, null)
+        viewModel.setAuthenticationResult(BiometricPrompt.AuthenticationResult(null, 0))
+
+        assertThat(authResult1Count).isEqualTo(1)
+        assertThat(authResult2Count).isEqualTo(0)
+    }
+
+    @Test
+    fun cancelAuthentication_thenDestroy_clearsObserversAndDoesNotInterceptSubsequentHandler() {
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+
+        var authResult1Count = 0
+        val handler1 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult1Count++
+                        }
+                    },
+            )
+
+        var authResult2Count = 0
+        val handler2 =
+            createHandler(
+                mainExecutor = { it.run() },
+                authenticationCallback =
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: BiometricPrompt.AuthenticationResult
+                        ) {
+                            authResult2Count++
+                        }
+                    },
+            )
+
+        handler2.authenticate(bioAndCredentialInfo, null)
+        // Cancel (async ERROR_CANCELED has not arrived yet) and immediately destroy
+        handler2.cancelAuthentication(androidx.biometric.internal.data.CanceledFrom.CLIENT)
+        handler2.destroy()
+
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
+        testLifecycleOwner.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_START)
+
+        handler1.authenticate(bioAndCredentialInfo, null)
+        viewModel.setAuthenticationResult(BiometricPrompt.AuthenticationResult(null, 0))
+
+        assertThat(authResult1Count).isEqualTo(1)
+        assertThat(authResult2Count).isEqualTo(0)
+    }
+
+    @Test
     fun init_reconnectsToHandler_onlyValidForCorrectKey() {
         // create two handlers and authenticate with the second one
-        val handler1Initial = createHandler()
+        createHandler()
         val handler2Initial = createHandler()
 
         handler2Initial.authenticate(bioAndCredentialInfo, null)
@@ -158,6 +320,38 @@ class AuthenticationHandlerTest {
 
         val handler2Recreated = createHandler()
         handler2Recreated.assertInternalHandlerIsNotNull()
+    }
+
+    @Test
+    fun init_resetsHandlerKeyOnDestroy_whenRotatedBeforeAuthenticate() {
+        val lifecycleOwner1 = TestLifecycleOwner()
+        lifecycleOwner1.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_CREATE)
+
+        val handler1Initial = createHandler(lifecycleOwner = lifecycleOwner1)
+        val handler2Initial = createHandler(lifecycleOwner = lifecycleOwner1)
+        assertThat(handler1Initial.key).isEqualTo(1)
+        assertThat(handler2Initial.key).isEqualTo(2)
+
+        // Rotate before authenticate() is ever called
+        lifecycleOwner1.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+
+        // Recreate handlers on new lifecycleOwner; keys should start from 1 again
+        val lifecycleOwner2 = TestLifecycleOwner()
+        lifecycleOwner2.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_CREATE)
+        val handler1Recreated = createHandler(lifecycleOwner = lifecycleOwner2)
+        val handler2Recreated = createHandler(lifecycleOwner = lifecycleOwner2)
+        assertThat(handler1Recreated.key).isEqualTo(1)
+        assertThat(handler2Recreated.key).isEqualTo(2)
+
+        // Start authentication on handler2Recreated and rotate again
+        handler2Recreated.authenticate(bioAndCredentialInfo, null)
+        lifecycleOwner2.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_DESTROY)
+
+        val lifecycleOwner3 = TestLifecycleOwner()
+        val handler1AfterSecondRotation = createHandler(lifecycleOwner = lifecycleOwner3)
+        val handler2AfterSecondRotation = createHandler(lifecycleOwner = lifecycleOwner3)
+        handler1AfterSecondRotation.assertInternalHandlerIsNull()
+        handler2AfterSecondRotation.assertInternalHandlerIsNotNull()
     }
 
     @Test
@@ -296,6 +490,7 @@ class AuthenticationHandlerTest {
         whenever(mockContext.packageManager).thenReturn(packageManager)
         whenever(mockContext.applicationContext).thenReturn(mockContext)
         whenever(mockContext.resources).thenReturn(resources)
+        whenever(mockContext.getString(anyInt())).thenReturn("")
         whenever(resources.getStringArray(anyInt())).thenReturn(emptyArray())
 
         whenever(mockContext.getSystemService(KeyguardManager::class.java))
@@ -313,13 +508,14 @@ class AuthenticationHandlerTest {
 
     private fun createHandler(
         context: Context = this.context,
+        lifecycleOwner: androidx.lifecycle.LifecycleOwner = this.testLifecycleOwner,
         onConfirmButtonClicked: () -> Unit = {},
         mainExecutor: Executor? = null,
         authenticationCallback: BiometricPrompt.AuthenticationCallback? = null,
     ): AuthenticationHandler =
         AuthenticationHandler.create(
             context,
-            testLifecycleOwner,
+            lifecycleOwner,
             viewModel,
             onConfirmButtonClicked,
             mainExecutor,

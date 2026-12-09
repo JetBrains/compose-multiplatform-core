@@ -1,9 +1,9 @@
 package com.testdata
 
-import androidx.appfunctions.service.AppFunctionEntryPoint
-import androidx.appfunctions.service.AppFunction
+import androidx.appfunctions.AppFunctionServiceEntryPoint
+import androidx.appfunctions.AppFunctionDeclaration
 
-@AppFunctionEntryPoint("MySimpleService", "app_functions_v2.xml")
+@AppFunctionServiceEntryPoint("MySimpleService", "app_functions_v2.xml")
 abstract class MissingSuperClassEntryPoint {
-  @AppFunction fun simpleFunction() {}
+  @AppFunctionDeclaration(isDescribedByKDoc = false) fun simpleFunction() {}
 }

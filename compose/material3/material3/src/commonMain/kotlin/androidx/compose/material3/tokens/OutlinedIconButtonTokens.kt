@@ -13,31 +13,71 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: 14_1_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
 
 internal object OutlinedIconButtonTokens {
-    val DisabledColor = ColorSchemeKeyTokens.OnSurface
-    val DisabledOpacity = 0.38f
-    val DisabledOutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val FocusedColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val HoveredColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val Color = ColorSchemeKeyTokens.OnSurfaceVariant
-    val OutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val PressedColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val SelectedContainerColor = ColorSchemeKeyTokens.InverseSurface
-    val SelectedDisabledContainerColor = ColorSchemeKeyTokens.OnSurface
-    val SelectedDisabledContainerOpacity = 0.1f
-    val SelectedFocusedColor = ColorSchemeKeyTokens.InverseOnSurface
-    val SelectedHoveredColor = ColorSchemeKeyTokens.InverseOnSurface
-    val SelectedColor = ColorSchemeKeyTokens.InverseOnSurface
-    val SelectedPressedColor = ColorSchemeKeyTokens.InverseOnSurface
-    val UnselectedDisabledOutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val UnselectedFocusedColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val UnselectedHoveredColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val UnselectedColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val UnselectedOutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val UnselectedPressedColor = ColorSchemeKeyTokens.OnSurfaceVariant
+    // References
+    inline val Color: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val DisabledColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val DisabledOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val FocusedColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val HoveredColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val OutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val PressedColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val SelectedColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseOnSurface
+
+    inline val SelectedContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseSurface
+
+    inline val SelectedDisabledContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val SelectedFocusedColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseOnSurface
+
+    inline val SelectedHoveredColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseOnSurface
+
+    inline val SelectedPressedColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseOnSurface
+
+    inline val UnselectedColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val UnselectedDisabledOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val UnselectedFocusedColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val UnselectedHoveredColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val UnselectedOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val UnselectedPressedColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    // Values
+    const val DisabledOpacity: Float = 0.38f
+    const val SelectedDisabledContainerOpacity: Float = 0.1f
 }

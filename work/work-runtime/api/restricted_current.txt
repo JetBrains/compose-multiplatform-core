@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.work {
 
   public final class ArrayCreatingInputMerger extends androidx.work.InputMerger {
@@ -34,6 +35,8 @@ package androidx.work {
     method @InaccessibleFromKotlin public androidx.core.util.Consumer<androidx.work.WorkerExceptionInfo>? getWorkerExecutionExceptionHandler();
     method @InaccessibleFromKotlin public androidx.work.WorkerFactory getWorkerFactory();
     method @InaccessibleFromKotlin public androidx.core.util.Consumer<androidx.work.WorkerExceptionInfo>? getWorkerInitializationExceptionHandler();
+    method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public boolean isGreedySchedulerEnabled();
+    method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public boolean isJobSchedulerPersistenceEnabled();
     method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public boolean isMarkingJobsAsImportantWhileForeground();
     property public androidx.work.Clock clock;
     property public int contentUriTriggerWorkersLimit;
@@ -63,9 +66,11 @@ package androidx.work {
     method public androidx.work.Configuration.Builder setDefaultProcessName(String processName);
     method @SuppressCompatibility @androidx.work.ExperimentalEventsApi public androidx.work.Configuration.Builder setExecutionEventListener(androidx.work.ExecutionEventListener listener);
     method public androidx.work.Configuration.Builder setExecutor(java.util.concurrent.Executor executor);
+    method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public androidx.work.Configuration.Builder setGreedySchedulerEnabled(boolean enabled);
     method public androidx.work.Configuration.Builder setInitializationExceptionHandler(androidx.core.util.Consumer<java.lang.Throwable> exceptionHandler);
     method public androidx.work.Configuration.Builder setInputMergerFactory(androidx.work.InputMergerFactory inputMergerFactory);
     method public androidx.work.Configuration.Builder setJobSchedulerJobIdRange(int minJobSchedulerId, int maxJobSchedulerId);
+    method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public androidx.work.Configuration.Builder setJobSchedulerPersistenceEnabled(boolean enabled);
     method @SuppressCompatibility @androidx.work.ExperimentalConfigurationApi public androidx.work.Configuration.Builder setMarkingJobsAsImportantWhileForeground(boolean markAsImportant);
     method public androidx.work.Configuration.Builder setMaxSchedulerLimit(int maxSchedulerLimit);
     method public androidx.work.Configuration.Builder setMinimumLoggingLevel(int loggingLevel);
@@ -94,21 +99,21 @@ package androidx.work {
     ctor @androidx.room.Ignore public Constraints(optional androidx.work.NetworkType requiredNetworkType, optional boolean requiresCharging, optional boolean requiresBatteryNotLow, optional boolean requiresStorageNotLow);
     ctor @androidx.room.Ignore public Constraints(optional androidx.work.NetworkType requiredNetworkType, optional boolean requiresCharging, optional boolean requiresDeviceIdle, optional boolean requiresBatteryNotLow, optional boolean requiresStorageNotLow);
     ctor @BytecodeOnly @androidx.room.Ignore public Constraints(androidx.work.NetworkType!, boolean, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    ctor @BytecodeOnly @RequiresApi(24) @androidx.room.Ignore public Constraints(androidx.work.NetworkType!, boolean, boolean, boolean, boolean, long, long, java.util.Set!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    ctor @RequiresApi(24) @androidx.room.Ignore public Constraints(optional androidx.work.NetworkType requiredNetworkType, optional boolean requiresCharging, optional boolean requiresDeviceIdle, optional boolean requiresBatteryNotLow, optional boolean requiresStorageNotLow, optional long contentTriggerUpdateDelayMillis, optional long contentTriggerMaxDelayMillis, optional java.util.Set<androidx.work.Constraints.ContentUriTrigger> contentUriTriggers);
+    ctor @BytecodeOnly @androidx.room.Ignore public Constraints(androidx.work.NetworkType!, boolean, boolean, boolean, boolean, long, long, java.util.Set!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @androidx.room.Ignore public Constraints(optional androidx.work.NetworkType requiredNetworkType, optional boolean requiresCharging, optional boolean requiresDeviceIdle, optional boolean requiresBatteryNotLow, optional boolean requiresStorageNotLow, optional long contentTriggerUpdateDelayMillis, optional long contentTriggerMaxDelayMillis, optional java.util.Set<androidx.work.Constraints.ContentUriTrigger> contentUriTriggers);
     ctor @BytecodeOnly @androidx.room.Ignore public Constraints(androidx.work.NetworkType!, boolean, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    method @InaccessibleFromKotlin @RequiresApi(24) public long getContentTriggerMaxDelayMillis();
-    method @InaccessibleFromKotlin @RequiresApi(24) public long getContentTriggerUpdateDelayMillis();
-    method @InaccessibleFromKotlin @RequiresApi(24) public java.util.Set<androidx.work.Constraints.ContentUriTrigger> getContentUriTriggers();
+    method @InaccessibleFromKotlin public long getContentTriggerMaxDelayMillis();
+    method @InaccessibleFromKotlin public long getContentTriggerUpdateDelayMillis();
+    method @InaccessibleFromKotlin public java.util.Set<androidx.work.Constraints.ContentUriTrigger> getContentUriTriggers();
     method @InaccessibleFromKotlin public android.net.NetworkRequest? getRequiredNetworkRequest();
     method @InaccessibleFromKotlin public androidx.work.NetworkType getRequiredNetworkType();
     method public boolean requiresBatteryNotLow();
     method public boolean requiresCharging();
     method public boolean requiresDeviceIdle();
     method public boolean requiresStorageNotLow();
-    property @RequiresApi(24) public long contentTriggerMaxDelayMillis;
-    property @RequiresApi(24) public long contentTriggerUpdateDelayMillis;
-    property @RequiresApi(24) public java.util.Set<androidx.work.Constraints.ContentUriTrigger> contentUriTriggers;
+    property public long contentTriggerMaxDelayMillis;
+    property public long contentTriggerUpdateDelayMillis;
+    property public java.util.Set<androidx.work.Constraints.ContentUriTrigger> contentUriTriggers;
     property public android.net.NetworkRequest? requiredNetworkRequest;
     property public androidx.work.NetworkType requiredNetworkType;
     field public static final androidx.work.Constraints.Companion Companion;
@@ -117,7 +122,7 @@ package androidx.work {
 
   public static final class Constraints.Builder {
     ctor public Constraints.Builder();
-    method @RequiresApi(24) public androidx.work.Constraints.Builder addContentUriTrigger(android.net.Uri uri, boolean triggerForDescendants);
+    method public androidx.work.Constraints.Builder addContentUriTrigger(android.net.Uri uri, boolean triggerForDescendants);
     method public androidx.work.Constraints build();
     method public androidx.work.Constraints.Builder setRequiredNetworkRequest(android.net.NetworkRequest networkRequest, androidx.work.NetworkType networkType);
     method public androidx.work.Constraints.Builder setRequiredNetworkType(androidx.work.NetworkType networkType);
@@ -126,9 +131,13 @@ package androidx.work {
     method public androidx.work.Constraints.Builder setRequiresDeviceIdle(boolean requiresDeviceIdle);
     method public androidx.work.Constraints.Builder setRequiresStorageNotLow(boolean requiresStorageNotLow);
     method @RequiresApi(26) public androidx.work.Constraints.Builder setTriggerContentMaxDelay(java.time.Duration duration);
-    method @RequiresApi(24) public androidx.work.Constraints.Builder setTriggerContentMaxDelay(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @KotlinOnly public androidx.work.Constraints.Builder setTriggerContentMaxDelay(kotlin.time.Duration duration);
+    method public androidx.work.Constraints.Builder setTriggerContentMaxDelay(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @BytecodeOnly public androidx.work.Constraints.Builder setTriggerContentMaxDelay-LRDsOJo(long);
     method @RequiresApi(26) public androidx.work.Constraints.Builder setTriggerContentUpdateDelay(java.time.Duration duration);
-    method @RequiresApi(24) public androidx.work.Constraints.Builder setTriggerContentUpdateDelay(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @KotlinOnly public androidx.work.Constraints.Builder setTriggerContentUpdateDelay(kotlin.time.Duration duration);
+    method public androidx.work.Constraints.Builder setTriggerContentUpdateDelay(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @BytecodeOnly public androidx.work.Constraints.Builder setTriggerContentUpdateDelay-LRDsOJo(long);
   }
 
   public static final class Constraints.Companion {
@@ -372,12 +381,20 @@ package androidx.work {
   }
 
   public static final class PeriodicWorkRequest.Builder extends androidx.work.WorkRequest.Builder<androidx.work.PeriodicWorkRequest.Builder,androidx.work.PeriodicWorkRequest> {
+    ctor @BytecodeOnly public PeriodicWorkRequest.Builder(Class!, long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public PeriodicWorkRequest.Builder(Class!, long, long, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @RequiresApi(26) public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker> workerClass, java.time.Duration repeatInterval);
     ctor @RequiresApi(26) public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker?> workerClass, java.time.Duration repeatInterval, java.time.Duration flexInterval);
+    ctor @KotlinOnly public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker> workerClass, kotlin.time.Duration repeatInterval);
+    ctor @KotlinOnly public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker> workerClass, kotlin.time.Duration repeatInterval, kotlin.time.Duration flexInterval);
     ctor public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker?> workerClass, long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit);
     ctor public PeriodicWorkRequest.Builder(Class<? extends androidx.work.ListenableWorker?> workerClass, long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit, long flexInterval, java.util.concurrent.TimeUnit flexIntervalTimeUnit);
+    ctor @BytecodeOnly public PeriodicWorkRequest.Builder(kotlin.reflect.KClass!, long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public PeriodicWorkRequest.Builder(kotlin.reflect.KClass!, long, long, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @RequiresApi(26) public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, java.time.Duration repeatInterval);
     ctor @RequiresApi(26) public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, java.time.Duration repeatInterval, java.time.Duration flexInterval);
+    ctor @KotlinOnly public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, kotlin.time.Duration repeatInterval);
+    ctor @KotlinOnly public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, kotlin.time.Duration repeatInterval, kotlin.time.Duration flexInterval);
     ctor public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit);
     ctor public PeriodicWorkRequest.Builder(kotlin.reflect.KClass<? extends androidx.work.ListenableWorker> workerClass, long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit, long flexInterval, java.util.concurrent.TimeUnit flexIntervalTimeUnit);
     method public androidx.work.PeriodicWorkRequest.Builder clearNextScheduleTimeOverride();
@@ -392,6 +409,8 @@ package androidx.work {
   public final class PeriodicWorkRequestKt {
     method @KotlinOnly @RequiresApi(26) public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(java.time.Duration repeatInterval);
     method @KotlinOnly @RequiresApi(26) public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(java.time.Duration repeatInterval, java.time.Duration flexTimeInterval);
+    method @KotlinOnly public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(kotlin.time.Duration repeatInterval);
+    method @KotlinOnly public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(kotlin.time.Duration repeatInterval, kotlin.time.Duration flexTimeInterval);
     method @KotlinOnly public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit);
     method @KotlinOnly public static inline <reified W extends androidx.work.ListenableWorker> androidx.work.PeriodicWorkRequest.Builder PeriodicWorkRequestBuilder(long repeatInterval, java.util.concurrent.TimeUnit repeatIntervalTimeUnit, long flexTimeInterval, java.util.concurrent.TimeUnit flexTimeIntervalUnit);
   }
@@ -646,15 +665,21 @@ package androidx.work {
     method public final B addTag(String tag);
     method public final W build();
     method @RequiresApi(26) public final B keepResultsForAtLeast(java.time.Duration duration);
+    method @KotlinOnly public final B keepResultsForAtLeast(kotlin.time.Duration duration);
     method public final B keepResultsForAtLeast(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @BytecodeOnly public final B keepResultsForAtLeast-LRDsOJo(long);
     method @RequiresApi(26) public final B setBackoffCriteria(androidx.work.BackoffPolicy backoffPolicy, java.time.Duration duration);
+    method @KotlinOnly public final B setBackoffCriteria(androidx.work.BackoffPolicy backoffPolicy, kotlin.time.Duration duration);
     method public final B setBackoffCriteria(androidx.work.BackoffPolicy backoffPolicy, long backoffDelay, java.util.concurrent.TimeUnit timeUnit);
+    method @BytecodeOnly public final B setBackoffCriteria-HG0u8IE(androidx.work.BackoffPolicy, long);
     method @SuppressCompatibility @androidx.work.ExperimentalWorkRequestBuilderApi public final B setBackoffForSystemInterruptions();
     method public final B setConstraints(androidx.work.Constraints constraints);
     method public B setExpedited(androidx.work.OutOfQuotaPolicy policy);
     method public final B setId(java.util.UUID id);
     method @RequiresApi(26) public B setInitialDelay(java.time.Duration duration);
+    method @KotlinOnly public final B setInitialDelay(kotlin.time.Duration duration);
     method public B setInitialDelay(long duration, java.util.concurrent.TimeUnit timeUnit);
+    method @BytecodeOnly public final B setInitialDelay-LRDsOJo(long);
     method public final B setInputData(androidx.work.Data inputData);
     method public final B setTraceTag(String traceTag);
   }

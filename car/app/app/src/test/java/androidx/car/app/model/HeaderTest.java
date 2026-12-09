@@ -212,8 +212,8 @@ public class HeaderTest {
     @Test
     public void createInstance_background() {
         Background background = new Background.Builder()
-                .setImage(new CarIcon.Builder(
-                        IconCompat.createWithContentUri(Uri.parse("content://test"))).build())
+                .setImage(CarIcon.createOriginalIcon(
+                        IconCompat.createWithContentUri(Uri.parse("content://test"))))
                 .build();
         Header component = new Header.Builder()
                 .setTitle("Title")
@@ -225,12 +225,12 @@ public class HeaderTest {
     @Test
     public void notEquals_differentBackground() {
         Background background1 = new Background.Builder()
-                .setImage(new CarIcon.Builder(
-                        IconCompat.createWithContentUri(Uri.parse("content://test1"))).build())
+                .setImage(CarIcon.createOriginalIcon(
+                        IconCompat.createWithContentUri(Uri.parse("content://test1"))))
                 .build();
         Background background2 = new Background.Builder()
-                .setImage(new CarIcon.Builder(
-                        IconCompat.createWithContentUri(Uri.parse("content://test2"))).build())
+                .setImage(CarIcon.createOriginalIcon(
+                        IconCompat.createWithContentUri(Uri.parse("content://test2"))))
                 .build();
         Header component = new Header.Builder()
                 .setTitle("title")
@@ -242,4 +242,41 @@ public class HeaderTest {
                 .setBackground(background2)
                 .build());
     }
+
+    @Test
+    public void createInstance_startHeaderImage() {
+        CarIcon startHeaderImage = CarIcon.createOriginalIcon(
+                IconCompat.createWithContentUri(Uri.parse("content://test")));
+        Header component = new Header.Builder()
+                .setTitle("Title")
+                .setStartHeaderImage(startHeaderImage)
+                .build();
+        assertThat(component.getStartHeaderImage()).isEqualTo(startHeaderImage);
+    }
+
+    @Test
+    public void createInstance_startHeaderImage_onlyCustomIconsAllowed() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new Header.Builder()
+                        .setTitle("Title")
+                        .setStartHeaderImage(CarIcon.BACK));
+    }
+
+    @Test
+    public void notEquals_differentStartHeaderImage() {
+        CarIcon startHeaderImage1 = CarIcon.createOriginalIcon(
+                IconCompat.createWithContentUri(Uri.parse("content://test1")));
+        CarIcon startHeaderImage2 = CarIcon.createOriginalIcon(
+                IconCompat.createWithContentUri(Uri.parse("content://test2")));
+        Header component = new Header.Builder()
+                .setTitle("title")
+                .setStartHeaderImage(startHeaderImage1)
+                .build();
+
+        assertThat(component).isNotEqualTo(new Header.Builder()
+                .setTitle("title")
+                .setStartHeaderImage(startHeaderImage2)
+                .build());
+    }
 }
+

@@ -16,13 +16,24 @@
 
 package androidx.camera.camera2.pipe.media
 
+import android.hardware.HardwareBuffer
 import android.util.Size
+import androidx.camera.camera2.pipe.CameraStream
+import androidx.camera.camera2.pipe.ImageSourceConfig
+import androidx.camera.camera2.pipe.MemoryEstimator
 import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
+import androidx.camera.camera2.pipe.graph.StreamGraphImpl
+import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeImage
 import androidx.camera.camera2.pipe.testing.FakeImageReader
+import androidx.camera.camera2.pipe.testing.FakeThreads
+import androidx.camera.common.CameraId
+import androidx.camera.common.ImageWrapper
+import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.TestScope
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,7 +57,12 @@ class ImageSourceTest {
             capacity = 10,
             usageFlags = null,
         )
-    private val imageSource = ImageReaderImageSource(fakeImageReader, fakeImageReader.capacity - 2)
+    private val imageSource =
+        ImageReaderImageSource(
+            fakeImageReader,
+            fakeImageReader.capacity - 2,
+            memoryEstimator = MemoryEstimator.create(),
+        )
 
     @After
     fun cleanup() {
@@ -217,6 +233,194 @@ class ImageSourceTest {
 
         assertThat(expectedOutputsListener.lastOutputTimestamp).isEqualTo(timestamp)
         assertThat(expectedOutputsListener.lastOutputIds).isEqualTo(outputIds)
+    }
+
+    @Test
+    fun imagesAreDroppedWhenMemoryIsLow() {
+        // Create an estimator with 0 capacity so canAllocate always returns false
+        val estimator = MemoryEstimator.create(0L)
+        val source =
+            ImageReaderImageSource(
+                fakeImageReader,
+                fakeImageReader.capacity - 2,
+                memoryEstimator = estimator,
+            )
+        val testListener = TestImageListener()
+        source.imageListener = testListener
+
+        val fakeImage =
+            FakeImage(fakeImageSize.width, fakeImageSize.height, fakeImageFormat.value, 12345)
+        fakeImageReader.simulateImage(fakeImage, outputId)
+
+        // The image listener should still be invoked, but with a null image because it was dropped
+        assertThat(testListener.onImageEvents.size).isEqualTo(1)
+        assertThat(testListener.onImageEvents[0].outputId).isEqualTo(outputId)
+        assertThat(testListener.onImageEvents[0].image).isNull()
+
+        // Ensure the dropped hardware buffer is closed immediately to prevent leaks
+        assertThat(fakeImage.isClosed).isTrue()
+    }
+
+    @Test
+    fun memoryIsTrackedWhenImagesAreAcquiredAndClosed() {
+        val expectedBytes =
+            StreamFormat.bytesPerImage(fakeImageFormat, fakeImageSize.width, fakeImageSize.height)
+
+        // Set capacity so the estimator can hold EXACTLY one image
+        val estimator = MemoryEstimator.create(expectedBytes)
+        val source =
+            ImageReaderImageSource(
+                fakeImageReader,
+                fakeImageReader.capacity - 2,
+                memoryEstimator = estimator,
+            )
+        val testListener = TestImageListener()
+        source.imageListener = testListener
+
+        // 1. Acquire first image (Should succeed, filling the memory budget)
+        val firstFakeImage =
+            FakeImage(fakeImageSize.width, fakeImageSize.height, fakeImageFormat.value, 1000)
+        fakeImageReader.simulateImage(firstFakeImage, outputId)
+        val firstTrackedImage = testListener.onImageEvents[0].image
+        assertThat(firstTrackedImage).isNotNull()
+
+        // 2. Acquire second image (Should fail and drop because the memory budget is full)
+        val secondFakeImage =
+            FakeImage(fakeImageSize.width, fakeImageSize.height, fakeImageFormat.value, 2000)
+        fakeImageReader.simulateImage(secondFakeImage, outputId)
+        val secondTrackedImage = testListener.onImageEvents[1].image
+        assertThat(secondTrackedImage).isNull()
+        assertThat(secondFakeImage.isClosed).isTrue()
+
+        // 3. Close the first image (Should free the memory budget!)
+        firstTrackedImage!!.close()
+
+        // 4. Acquire third image (Should succeed again because the budget was restored)
+        val thirdFakeImage =
+            FakeImage(fakeImageSize.width, fakeImageSize.height, fakeImageFormat.value, 3000)
+        fakeImageReader.simulateImage(thirdFakeImage, outputId)
+        val thirdTrackedImage = testListener.onImageEvents[2].image
+        assertThat(thirdTrackedImage).isNotNull()
+
+        // Clean up
+        thirdTrackedImage?.close()
+    }
+
+    @Test
+    @Config(minSdk = 31, maxSdk = 35)
+    fun imageReaderImageSources_multiResolutionUsageFlagsBelowApi36_throws() {
+        val output1 =
+            StreamGraphImpl.OutputStreamImpl(
+                id = outputId,
+                size = Size(640, 480),
+                format = fakeImageFormat,
+                camera = CameraId("0"),
+            )
+        val output2 =
+            StreamGraphImpl.OutputStreamImpl(
+                id = OutputId(43),
+                size = Size(1280, 720),
+                format = fakeImageFormat,
+                camera = CameraId("1"),
+            )
+        val cameraStream = CameraStream(streamId, listOf(output1, output2))
+        val imageSources =
+            ImageReaderImageSources(
+                threads = FakeThreads.fromTestScope(TestScope()),
+                cameraMetadata = FakeCameraMetadata(),
+                memoryEstimator = MemoryEstimator.create(),
+            )
+        val imageSourceConfig =
+            ImageSourceConfig(capacity = 10, usageFlags = HardwareBuffer.USAGE_VIDEO_ENCODE)
+
+        assertThrows<IllegalArgumentException> {
+            imageSources.createImageSource(cameraStream, imageSourceConfig)
+        }
+    }
+
+    @Test
+    fun onOverCapacity_evictsOldImageAndDeliversNewImage() {
+        val testListener = TestImageListener()
+        imageSource.imageListener = testListener
+
+        val openImages = ArrayDeque<ImageWrapper>()
+        imageSource.onOverCapacity = {
+            val evicted = openImages.removeFirstOrNull()
+            evicted?.close()
+            evicted != null
+        }
+
+        // Fill to maxImages (capacity 10 - margin 2 = 8).
+        repeat(imageSource.maxImages) { i ->
+            fakeImageReader.simulateImage(1000L + i)
+            val delivered = testListener.onImageEvents.last().image
+            assertThat(delivered).isNotNull()
+            openImages.addLast(delivered!!)
+        }
+        assertThat(imageSource.openImages.value).isEqualTo(imageSource.maxImages)
+
+        // Next image exceeds maxImages; onOverCapacity closes the oldest image so the new one is
+        // delivered instead of dropped.
+        fakeImageReader.simulateImage(9999L)
+        val newImage = testListener.onImageEvents.last().image
+        assertThat(newImage).isNotNull()
+        assertThat(newImage!!.timestamp).isEqualTo(9999L)
+        assertThat(imageSource.openImages.value).isEqualTo(imageSource.maxImages)
+
+        newImage.close()
+        openImages.forEach { it.close() }
+    }
+
+    @Test
+    fun onOverCapacity_skipsEvictionWhenNoEvictableImages() {
+        val testListener = TestImageListener()
+        imageSource.imageListener = testListener
+
+        var evictCalls = 0
+        imageSource.onOverCapacity = {
+            evictCalls++
+            true
+        }
+
+        val heldImages = mutableListOf<ImageWrapper>()
+        repeat(imageSource.maxImages) { i ->
+            fakeImageReader.simulateImage(1000L + i)
+            val delivered = testListener.onImageEvents.last().image!!
+            // Mark every image as externally held so evictable count drops to 0.
+            delivered.unwrapAs(TrackedOutputImage::class.java)!!.incrementExternalUse()
+            heldImages.add(delivered)
+        }
+        assertThat(imageSource.nonEvictableImages.value).isEqualTo(imageSource.maxImages)
+
+        fakeImageReader.simulateImage(9999L)
+        assertThat(evictCalls).isEqualTo(0)
+        assertThat(testListener.onImageEvents.last().image).isNull()
+
+        heldImages.forEach { it.close() }
+    }
+
+    @Test
+    fun onOverCapacity_dropsNewImageWhenEvictionReturnsFalse() {
+        val testListener = TestImageListener()
+        imageSource.imageListener = testListener
+
+        var evictCalls = 0
+        imageSource.onOverCapacity = {
+            evictCalls++
+            false
+        }
+
+        val heldImages = mutableListOf<ImageWrapper>()
+        repeat(imageSource.maxImages) { i ->
+            fakeImageReader.simulateImage(1000L + i)
+            heldImages.add(testListener.onImageEvents.last().image!!)
+        }
+
+        fakeImageReader.simulateImage(9999L)
+        assertThat(evictCalls).isEqualTo(1)
+        assertThat(testListener.onImageEvents.last().image).isNull()
+
+        heldImages.forEach { it.close() }
     }
 
     private class TestImageListener : ImageListener {

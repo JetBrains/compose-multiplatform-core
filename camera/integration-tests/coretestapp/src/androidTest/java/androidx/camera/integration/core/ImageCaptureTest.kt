@@ -18,12 +18,15 @@ package androidx.camera.integration.core
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCaptureSession.CaptureCallback
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.location.Location
 import android.location.LocationManager
@@ -37,6 +40,7 @@ import android.util.Size
 import android.view.Surface
 import androidx.annotation.MainThread
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
@@ -44,6 +48,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraEffect.IMAGE_CAPTURE
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCapture.OUTPUT_FORMAT_JPEG
@@ -52,6 +57,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageCaptureLatencyEstimate
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
@@ -99,7 +105,9 @@ import androidx.test.rule.GrantPermissionRule
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -573,6 +581,45 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
 
         // Check gainmap is existed.
         assertImageFileIsUltraHdr(saveLocation.absolutePath)
+        assertStreamHasGainmap(FileInputStream(saveLocation))
+    }
+
+    @SdkSuppress(minSdkVersion = 34)
+    @Test
+    fun canSaveToFileWithCrop_hasGainmap_whenOutputFormatIsUltraHdr(): Unit = runBlocking {
+        // Emulator has issue on checking gainmap for saved to file.
+        assumeFalse(isEmulator())
+
+        val cameraSelector = BACK_SELECTOR
+        assumeUltraHdrSupported(cameraSelector)
+
+        // Arrange.
+        val useCase = ImageCapture.Builder().setOutputFormat(OUTPUT_FORMAT_JPEG_ULTRA_HDR).build()
+        withContext(Dispatchers.Main) {
+            cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, useCase)
+        }
+        val resolution = useCase.resolutionInfo!!.resolution
+        val cropAspectRatio =
+            if (
+                resolution.width * 4 == resolution.height * 5 ||
+                    resolution.height * 4 == resolution.width * 5
+            ) {
+                Rational(7, 5)
+            } else {
+                Rational(5, 4)
+            }
+        useCase.setCropAspectRatio(cropAspectRatio)
+
+        // Act.
+        val saveLocation = temporaryFolder.newFile("test_cropped_ultrahdr.jpg")
+        val outputFileOptions = ImageCapture.OutputFileOptions.Builder(saveLocation).build()
+        val callback = FakeImageSavedCallback(capturesCount = 1)
+        useCase.takePicture(outputFileOptions, mainExecutor, callback)
+
+        // Assert.
+        callback.awaitCapturesAndAssert(savedImagesCount = 1)
+        assertImageFileIsUltraHdr(saveLocation.absolutePath)
+        assertStreamHasGainmap(FileInputStream(saveLocation))
     }
 
     @Test
@@ -626,8 +673,20 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         val saveLocationUri = callback.results.first().savedUri
         assertThat(saveLocationUri).isNotNull()
 
-        // Clean up.
-        context.contentResolver.delete(saveLocationUri!!, null, null)
+        try {
+            if (
+                outputFormat == OUTPUT_FORMAT_JPEG_ULTRA_HDR &&
+                    Build.VERSION.SDK_INT >= 34 &&
+                    !isEmulator()
+            ) {
+                assertStreamHasGainmap(
+                    checkNotNull(context.contentResolver.openInputStream(saveLocationUri!!))
+                )
+            }
+        } finally {
+            // Clean up.
+            context.contentResolver.delete(saveLocationUri!!, null, null)
+        }
     }
 
     @Test
@@ -674,9 +733,31 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
             // Assert: Wait for the signal that the image has been saved.
             callback.awaitCapturesAndAssert(savedImagesCount = 1)
         }
+
+        if (
+            outputFormat == OUTPUT_FORMAT_JPEG_ULTRA_HDR &&
+                Build.VERSION.SDK_INT >= 34 &&
+                !isEmulator()
+        ) {
+            assertImageFileIsUltraHdr(saveLocation.absolutePath)
+            assertStreamHasGainmap(FileInputStream(saveLocation))
+        }
     }
 
-    @SdkSuppress(minSdkVersion = 24) // b/452713508
+    @RequiresApi(34)
+    private fun assertStreamHasGainmap(inputStream: InputStream) {
+        inputStream.use { stream ->
+            val bitmap = BitmapFactory.decodeStream(stream)
+            assertThat(bitmap).isNotNull()
+            try {
+                assertThat(bitmap!!.hasGainmap()).isTrue()
+            } finally {
+                bitmap?.recycle()
+            }
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 25) // b/452713508
     @Test
     fun canSaveFile_withRotation() = runBlocking {
         // TODO(b/147448711) Add back in once cuttlefish has correct user cropping functionality.
@@ -1573,7 +1654,7 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         val builder = ImageCapture.Builder()
 
         val useCase = builder.build()
-        var camera: Camera
+        val camera: Camera
         withContext(Dispatchers.Main) {
             camera =
                 cameraProvider.bindToLifecycle(
@@ -1610,7 +1691,7 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         val builder = ImageCapture.Builder()
 
         val useCase = builder.build()
-        var camera: Camera
+        val camera: Camera
         withContext(Dispatchers.Main) {
             camera =
                 cameraProvider.bindToLifecycle(
@@ -1647,7 +1728,7 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
     fun returnYuvImage_withYuvBufferFormat() = runBlocking {
         val builder = ImageCapture.Builder().setBufferFormat(ImageFormat.YUV_420_888)
         val useCase = builder.build()
-        var camera: Camera
+        val camera: Camera
         withContext(Dispatchers.Main) {
             camera =
                 cameraProvider.bindToLifecycle(
@@ -1679,7 +1760,7 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         val builder = ImageCapture.Builder().setBufferFormat(ImageFormat.YUV_420_888)
 
         val useCase = builder.build()
-        var camera: Camera
+        val camera: Camera
         withContext(Dispatchers.Main) {
             camera =
                 cameraProvider.bindToLifecycle(
@@ -1860,6 +1941,49 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         capturedImage_withHighResolutionEnabled(preview, imageAnalysis)
     }
 
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun capturedImage_withUltraHighResolutionEnabled_imageCaptureOnly() = runBlocking {
+        capturedImage_withUltraHighResolutionEnabled()
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun capturedImage_withUltraHighResolutionEnabled_imageCaptureAndPreview() = runBlocking {
+        val preview =
+            Preview.Builder().build().also {
+                withContext(Dispatchers.Main) {
+                    it.setSurfaceProvider(SurfaceTextureProvider.createSurfaceTextureProvider())
+                }
+            }
+        capturedImage_withUltraHighResolutionEnabled(preview)
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun capturedImage_withUltraHighResolutionEnabled_previewAndVideoCapture() = runBlocking {
+        val preview =
+            Preview.Builder().build().also {
+                withContext(Dispatchers.Main) {
+                    it.setSurfaceProvider(SurfaceTextureProvider.createSurfaceTextureProvider())
+                }
+            }
+        val videoCapture = VideoCapture.withOutput(Recorder.Builder().build())
+        capturedImage_withUltraHighResolutionEnabled(preview = preview, videoCapture = videoCapture)
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    fun capturedImage_withUltraHighResolutionEnabled_afterFocusAndMetering() = runBlocking {
+        val preview =
+            Preview.Builder().build().also {
+                withContext(Dispatchers.Main) {
+                    it.setSurfaceProvider(SurfaceTextureProvider.createSurfaceTextureProvider())
+                }
+            }
+        capturedImage_withUltraHighResolutionEnabled(preview = preview, runFocusAndMetering = true)
+    }
+
     @Test
     @SdkSuppress(minSdkVersion = 28)
     fun getRealtimeCaptureLatencyEstimate_whenSessionProcessorSupportsRealtimeLatencyEstimate() =
@@ -2037,6 +2161,107 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
         assertThat(imageProperties.size).isEqualTo(maxHighResolutionOutputSize)
     }
 
+    private suspend fun capturedImage_withUltraHighResolutionEnabled(
+        preview: Preview? = null,
+        videoCapture: VideoCapture<*>? = null,
+        runFocusAndMetering: Boolean = false,
+    ) {
+        val cameraInfo =
+            withContext(Dispatchers.Main) {
+                cameraProvider.availableCameraInfos.firstOrNull {
+                    ImageCapture.getImageCaptureCapabilities(it)
+                        .isUltraHighResolutionSensorSupported &&
+                        (it as CameraInfoInternal)
+                            .getSupportedUltraHighResolutions(ImageFormat.JPEG)
+                            .isNotEmpty()
+                }
+            }
+        assumeTrue("No camera supports ultra-high-resolution JPEG capture", cameraInfo != null)
+        val uhrCameraInfo = requireNotNull(cameraInfo)
+        val cameraSelector = uhrCameraInfo.cameraSelector
+        val ultraHighSizes =
+            (uhrCameraInfo as CameraInfoInternal).getSupportedUltraHighResolutions(ImageFormat.JPEG)
+        val maxUltraHighSize = ultraHighSizes.maxBy { it.width.toLong() * it.height.toLong() }
+
+        val resolutionSelector =
+            ResolutionSelector.Builder()
+                .setResolutionFilter { _, _ -> listOf(maxUltraHighSize) }
+                .build()
+        val sensorOrientation = uhrCameraInfo.sensorRotationDegrees
+        val targetRotation =
+            if (sensorOrientation % 180 == 0) {
+                Surface.ROTATION_0
+            } else {
+                Surface.ROTATION_90
+            }
+        val maxResCaptureResultReceived = CompletableDeferred<Boolean>()
+        val imageCaptureBuilder =
+            ImageCapture.Builder()
+                .setUltraHighResolutionSensorEnabled(true)
+                .setResolutionSelector(resolutionSelector)
+                .setTargetRotation(targetRotation)
+        Camera2InteropUtil.setCameraCaptureSessionCallback(
+            implName,
+            imageCaptureBuilder,
+            object : CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            result.get(CaptureResult.SENSOR_PIXEL_MODE) ==
+                                CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION
+                    ) {
+                        maxResCaptureResultReceived.complete(true)
+                    }
+                }
+            },
+        )
+        val imageCapture = imageCaptureBuilder.build()
+
+        val useCases = arrayListOf<UseCase>(imageCapture)
+        preview?.let { useCases.add(it) }
+        videoCapture?.let { useCases.add(it) }
+
+        val camera =
+            withContext(Dispatchers.Main) {
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    cameraSelector,
+                    *useCases.toTypedArray(),
+                )
+            }
+
+        assertThat(requireNotNull(imageCapture.resolutionInfo).resolution)
+            .isEqualTo(maxUltraHighSize)
+
+        if (runFocusAndMetering) {
+            val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
+            val action = FocusMeteringAction.Builder(point).build()
+            assumeTrue(
+                "Camera does not support focus and metering",
+                camera.cameraInfo.isFocusMeteringSupported(action),
+            )
+            // Submit 3A metering regions so the subsequent MAX_RES capture exercises active-array
+            // region rescaling on device; ignore convergence timeout on fixed/emulated sensors.
+            runCatching {
+                camera.cameraControl.startFocusAndMetering(action).get(5, TimeUnit.SECONDS)
+            }
+        }
+
+        val callback = FakeOnImageCapturedCallback(captureCount = 1)
+        imageCapture.takePicture(mainExecutor, callback)
+
+        callback.awaitCapturesAndAssert(capturedImagesCount = 1)
+
+        val imageProperties = callback.results.first().properties
+        assertThat(imageProperties.size).isEqualTo(maxUltraHighSize)
+        assertThat(withTimeoutOrNull(CAPTURE_TIMEOUT) { maxResCaptureResultReceived.await() })
+            .isTrue()
+    }
+
     /** See b/288828159 for the detailed info of the issue */
     @Test
     fun jpegImageZeroPaddingDataDetectionTest(): Unit = runBlocking {
@@ -2054,8 +2279,8 @@ class ImageCaptureTest(private val implName: String, private val cameraXConfig: 
                 override fun onCaptureSuccess(image: ImageProxy) {
                     val planes = image.planes
                     val buffer = planes[0].buffer
-                    val data = ByteArray(buffer.capacity())
                     buffer.rewind()
+                    val data = ByteArray(buffer.remaining())
                     buffer[data]
 
                     image.close()

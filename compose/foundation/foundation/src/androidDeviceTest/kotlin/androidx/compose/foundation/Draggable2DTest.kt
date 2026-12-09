@@ -37,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.testutils.assertModifierIsPure
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.platform.InspectableValue
@@ -62,7 +61,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert
@@ -75,8 +73,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class Draggable2DTest {
 
-    val testDispatcher = StandardTestDispatcher()
-    @get:Rule val rule = createComposeRule(testDispatcher)
+    @get:Rule val rule = createComposeRule()
 
     private val draggable2DBoxTag = "drag2DTag"
 
@@ -143,13 +140,12 @@ class Draggable2DTest {
             down(center)
             moveBy(Offset(100f, 100f))
         }
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total.x).isGreaterThan(0f)
-                assertThat(total.y).isGreaterThan(0f)
-                enabled.value = false
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total.x).isGreaterThan(0f)
+            assertThat(total.y).isGreaterThan(0f)
+            enabled.value = false
+            total
+        }
         rule.onNodeWithTag(draggable2DBoxTag).performTouchInput { moveBy(Offset(100f, 100f)) }
         rule.runOnIdle { assertThat(total).isEqualTo(prevTotal) }
     }
@@ -380,7 +376,7 @@ class Draggable2DTest {
 
     @Test
     fun draggable2D_resumesNormally_whenInterruptedWithHigherPriority() =
-        runTest(testDispatcher) {
+        runTest(rule.mainClock.scheduler) {
             var total = Offset.Zero
             var dragStopped = 0f
             val state = Draggable2DState { total += it }
@@ -391,12 +387,11 @@ class Draggable2DTest {
                 down(center)
                 moveBy(Offset(100f, 100f))
             }
-            val prevTotal =
-                rule.runOnIdle {
-                    assertThat(total.x).isGreaterThan(0f)
-                    assertThat(total.y).isGreaterThan(0f)
-                    total
-                }
+            val prevTotal = rule.runOnIdle {
+                assertThat(total.x).isGreaterThan(0f)
+                assertThat(total.y).isGreaterThan(0f)
+                total
+            }
             state.drag(MutatePriority.PreventUserInput) { dragBy(Offset(123f, 123f)) }
             rule.runOnIdle {
                 assertThat(total).isEqualTo(prevTotal + Offset(123f, 123f))
@@ -758,8 +753,9 @@ class Draggable2DTest {
                             enabled = enabled.value,
                             state = rememberDraggable2DState {},
                             onDragStopped = { _ ->
-                                runningJob =
-                                    scope.launch { delay(10_000L) } // long running operation
+                                runningJob = scope.launch {
+                                    delay(10_000L)
+                                } // long running operation
                             },
                         )
             )
@@ -942,6 +938,7 @@ class Draggable2DTest {
         }
     }
 
+    @Composable
     private fun Modifier.draggable2D(
         enabled: Boolean = true,
         reverseDirection: Boolean = false,
@@ -950,9 +947,9 @@ class Draggable2DTest {
         onDragStarted: (startedPosition: Offset) -> Unit = {},
         onDragStopped: (velocity: Velocity) -> Unit = {},
         onDrag: (Offset) -> Unit,
-    ): Modifier = composed {
+    ): Modifier {
         val state = rememberDraggable2DState(onDrag)
-        draggable2D(
+        return draggable2D(
             enabled = enabled,
             reverseDirection = reverseDirection,
             interactionSource = interactionSource,
@@ -963,6 +960,7 @@ class Draggable2DTest {
         )
     }
 
+    @Composable
     private fun Modifier.draggable(
         orientation: Orientation,
         enabled: Boolean = true,
@@ -972,9 +970,9 @@ class Draggable2DTest {
         onDragStarted: (startedPosition: Offset) -> Unit = {},
         onDragStopped: (velocity: Float) -> Unit = {},
         onDrag: (Float) -> Unit,
-    ): Modifier = composed {
+    ): Modifier {
         val state = rememberDraggableState(onDrag)
-        draggable(
+        return draggable(
             orientation = orientation,
             enabled = enabled,
             reverseDirection = reverseDirection,

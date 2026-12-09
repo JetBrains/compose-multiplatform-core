@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION")
+
 package androidx.xr.projected
 
 import android.app.Application
@@ -40,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
@@ -101,7 +104,7 @@ class ProjectedDeviceLifecycleTest {
     }
 
     @Test
-    fun removeObserver_multipleObservers_removesOneObserver_doesNotChangeStateToIntialized() =
+    fun removeObserver_multipleObservers_removesOneObserver_doesNotChangeStateToInitialized() =
         runBlocking {
             val secondLifecycleObserver = mock<LifecycleEventObserver>()
             val projectedDeviceLifecycle =
@@ -125,8 +128,40 @@ class ProjectedDeviceLifecycleTest {
 
         projectedTestRule.lifecycleState = Lifecycle.State.STARTED
         testScheduler.advanceUntilIdle()
-        verify(lifecycleObserver).onStateChanged(eq(lifecycleOwner), eq(Lifecycle.Event.ON_START))
+
+        val inOrder = inOrder(lifecycleObserver)
+        inOrder
+            .verify(lifecycleObserver)
+            .onStateChanged(eq(lifecycleOwner), eq(Lifecycle.Event.ON_CREATE))
+        inOrder
+            .verify(lifecycleObserver)
+            .onStateChanged(eq(lifecycleOwner), eq(Lifecycle.Event.ON_START))
+
         assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+    }
+
+    @Test
+    fun addObserver_whenLifecycleStateSetBeforehand_transitionsToConfiguredState() = runBlocking {
+        projectedTestRule.lifecycleState = Lifecycle.State.STARTED
+        val projectedDeviceLifecycle =
+            ProjectedDeviceLifecycle(lifecycleOwner, context, testDispatcher)
+
+        projectedDeviceLifecycle.addObserver(lifecycleObserver)
+        testScheduler.advanceUntilIdle()
+
+        assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+    }
+
+    @Test
+    fun addObserver_whenLifecycleStateDestroyedSetBeforehand_transitionsToCreated() = runBlocking {
+        projectedTestRule.lifecycleState = Lifecycle.State.DESTROYED
+        val projectedDeviceLifecycle =
+            ProjectedDeviceLifecycle(lifecycleOwner, context, testDispatcher)
+
+        projectedDeviceLifecycle.addObserver(lifecycleObserver)
+        testScheduler.advanceUntilIdle()
+
+        assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.CREATED)
     }
 
     @Test

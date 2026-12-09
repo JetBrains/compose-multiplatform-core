@@ -38,8 +38,6 @@ public interface IcingOptionsConfig {
 
     int DEFAULT_INDEX_MERGE_SIZE = 1048576; // 1 MiB
 
-    boolean DEFAULT_DOCUMENT_STORE_NAMESPACE_ID_FINGERPRINT = false;
-
     float DEFAULT_OPTIMIZE_REBUILD_INDEX_THRESHOLD = 0.9f;
 
     /**
@@ -55,8 +53,6 @@ public interface IcingOptionsConfig {
     int DEFAULT_COMPRESSION_MEM_LEVEL = 1;
 
     boolean DEFAULT_USE_PREMAPPING_WITH_FILE_BACKED_VECTOR = false;
-
-    boolean DEFAULT_USE_PERSISTENT_HASH_MAP = false;
 
     int DEFAULT_MAX_PAGE_BYTES_LIMIT = Integer.MAX_VALUE;
 
@@ -77,8 +73,6 @@ public interface IcingOptionsConfig {
      * 8192 is picked based on Icing microbenchmarks (icing-search-engine_benchmarks.cc).
      */
     int DEFAULT_LITE_INDEX_SORT_SIZE = 8192;   // 8Kib
-
-    boolean DEFAULT_USE_NEW_QUALIFIED_ID_JOIN_INDEX = false;
 
     long DEFAULT_ORPHAN_BLOB_TIME_TO_LIVE_MS = 7 * 24 * 60 * 60 * 1000L; // 1 week.
 
@@ -116,12 +110,6 @@ public interface IcingOptionsConfig {
      * index_merge_size leads to larger resource usage and higher query latency.
      */
     int getIndexMergeSize();
-
-    /**
-     * Whether to use namespace id or namespace name to build up fingerprint for
-     * document_key_mapper_ and corpus_mapper_ in document store.
-     */
-    boolean getDocumentStoreNamespaceIdFingerprint();
 
     /**
      * The threshold of the percentage of invalid documents at which to rebuild index
@@ -182,14 +170,6 @@ public interface IcingOptionsConfig {
     boolean getUsePreMappingWithFileBackedVector();
 
     /**
-     * Flag for {@link com.google.android.icing.proto.IcingSearchEngineOptions}.
-     *
-     * <p>Whether or not to use the PersistentHashMap in the QualifiedIdTypeJoinableIndex. If false,
-     * we will use the old IcingDynamicTrie to store key value pairs.
-     */
-    boolean getUsePersistentHashMap();
-
-    /**
      * Flag for {@link com.google.android.icing.proto.ResultSpecProto}.
      *
      * <p>The maximum byte size to allow in a single page. This limit is only loosely binding.
@@ -236,21 +216,6 @@ public interface IcingOptionsConfig {
     int getLiteIndexSortSize();
 
     /**
-     * Flag for {@link com.google.android.icing.proto.IcingSearchEngineOptions}.
-     *
-     * <p>Whether to use the new qualified Id join index.
-     */
-    boolean getUseNewQualifiedIdJoinIndex();
-
-    /**
-     * Flag for {@link com.google.android.icing.proto.IcingSearchEngineOptions}.
-     *
-     * <p>Whether to build the metadata hits used for property existence check, which is required
-     * to support the hasProperty function in advanced query.
-     */
-    boolean getBuildPropertyExistenceMetadataHits();
-
-    /**
      * Config for {@link com.google.android.icing.proto.IcingSearchEngineOptions}.
      *
      * <p>The maximum time in millisecond for a orphan blob to get recycled and deleted if there is
@@ -280,8 +245,12 @@ public interface IcingOptionsConfig {
     /**
      * Controls whether repeated fields may set joinable value type to
      * {@link AppSearchSchema.StringPropertyConfig#JOINABLE_VALUE_TYPE_QUALIFIED_ID}.
+     *
+     * <p>Due to rollback compatibility issues, this feature cannot be enabled in some old versions
+     * of framework AppSearch. Therefore, we need this interface method to have different options
+     * (i.e. local storage vs framework AppSearch).
      */
-    boolean enableRepeatedFieldJoins();
+    boolean getAllowRepeatedFieldJoins();
 
     /**
      * Controls whether enabling Icing background task scheduler or not.
@@ -324,70 +293,52 @@ public interface IcingOptionsConfig {
                 .setBaseDir(baseDir)
                 .setMaxTokenLength(getMaxTokenLength())
                 .setIndexMergeSize(getIndexMergeSize())
-                .setDocumentStoreNamespaceIdFingerprint(
-                        getDocumentStoreNamespaceIdFingerprint())
                 .setOptimizeRebuildIndexThreshold(
                         getOptimizeRebuildIndexThreshold())
                 .setCompressionLevel(getCompressionLevel())
                 .setAllowCircularSchemaDefinitions(
                         getAllowCircularSchemaDefinitions())
                 .setPreMappingFbv(getUsePreMappingWithFileBackedVector())
-                .setUsePersistentHashMap(getUsePersistentHashMap())
                 .setIntegerIndexBucketSplitThreshold(
                         getIntegerIndexBucketSplitThreshold())
                 .setLiteIndexSortSize(getLiteIndexSortSize())
-                .setUseNewQualifiedIdJoinIndex(
-                        getUseNewQualifiedIdJoinIndex())
-                .setBuildPropertyExistenceMetadataHits(
-                        getBuildPropertyExistenceMetadataHits())
-                .setEnableBlobStore(Flags.enableBlobStore())
                 .setOrphanBlobTimeToLiveMs(getOrphanBlobTimeToLiveMs())
                 .setEnableScorableProperties(Flags.enableScorableProperty())
                 .setIcuDataFileAbsolutePath(getIcuDataFileAbsolutePath())
                 .setManageBlobFiles(!Flags.enableAppSearchManageBlobFiles())
-                // Join index v3 and soft index restoration are prerequisites for delete
-                // propagation.
-                .setEnableDeletePropagationFrom(
-                        Flags.enableDeletePropagationRw()
-                                && Flags.enableQualifiedIdJoinIndexV3()
-                                && Flags.enableSoftIndexRestoration())
+                .setEnableDeletePropagationFrom(Flags.enableDeletePropagationRw())
                 .setExpiredDocumentPurgeThresholdMs(getExpiredDocumentPurgingThresholdMillis())
-                .setCalculateTimeSinceLastAttemptedOptimize(
-                        Flags.enableCalculateTimeSinceLastAttemptedOptimize())
-                .setEnableQualifiedIdJoinIndexV3(Flags.enableQualifiedIdJoinIndexV3())
-                .setEnableSoftIndexRestoration(Flags.enableSoftIndexRestoration())
-                .setEnableMarkerFileForOptimize(Flags.enableMarkerFileForOptimize())
-                .setReleaseBackupSchemaFileIfOverlayPresent(
-                        Flags.enableReleaseBackupSchemaFileIfOverlayPresent())
-                // This is a necessary bug fix for the VMEnabled case. VMEnabled is guarded by its
-                // own trunk-stable flag, therefore this can be included there. Otherwise, we should
-                // use this trank-stable flag.
-                .setEnableStrictPageByteSizeLimit(
-                        Flags.enableStrictPageByteSizeLimit() || isVmEnabled)
                 .setCompressionThresholdBytes(
                         (Flags.enableCompressionThreshold() || isVmEnabled)
                                 ? Math.max(0, getCompressionThresholdBytes()) : 0)
                 .setCompressionMemLevel(getCompressionMemLevel())
-                .setEnableSchemaDatabase(
-                        Flags.enableDatabaseScopedSchemaOperations() || isVmEnabled)
-                .setEnableSmallerDecompressionBufferSize(true)
-                .setEnablePassingFilterToChildren(
-                        Flags.enablePassingFilterToChildren() || isVmEnabled)
-                .setEnableProtoLogNewHeaderFormat(true)
-                .setEnableReusableDecompressionBuffer(true)
-                .setEmbeddingIndexNumShards(
-                        Flags.enableShardedEmbeddingStorage()
-                                ? Math.max(1, getEmbeddingIndexNumShards()) : 1)
-                .setEnableSchemaTypeIdOptimization(
-                        Flags.enableSchemaTypeIdOptimization())
+                .setEmbeddingIndexNumShards(Math.max(1, getEmbeddingIndexNumShards()))
                 .setEnableOptimizeImprovements(
                         Flags.enableOptimizeImprovements())
-                .setEnableRepeatedFieldJoins(enableRepeatedFieldJoins())
+                .setEnableRepeatedFieldJoins(getAllowRepeatedFieldJoins())
                 .setEnableNonExistentQualifiedIdJoin(Flags.enableNonExistentQualifiedIdJoin())
-                .setEnableSkipSetSchemaTypeEqualityCheck(
-                        Flags.enableSkipSetSchemaTypeEqualityCheck())
-                .setEnableEmbedQueryOptimization(Flags.enableEmbedQueryOptimization())
+                // TODO(b/519346333): deprecate enableSkipSetSchemaTypeEqualityCheck from proto
+                .setEnableSkipSetSchemaTypeEqualityCheck(true)
                 .setEnableBackgroundTaskScheduler(enableIcingBackgroundTaskScheduler())
+                .setEnableSchemaDefinitionDeduping(Flags.enableSchemaDefinitionDeduping())
+                .setEnableDatabaseStablenessLog(Flags.enableDatabaseStablenessLog())
+                .setEnableAccountPropertyIncompatibilityCheck(
+                        Flags.enableAccountPropertyIncompatibilityCheck())
+                .setSchemaStoreReleaseCachedProtoAfterUse(
+                        Flags.releaseSchemaCacheAfterInitialization())
+                .setRemoveSchemaStoreMoveAssignment(Flags.removeSchemaStoreMoveAssignment())
+                .setEnableFineGrainedIndexRebuild(Flags.enableFineGrainedIndexRebuild())
+                .setEnableReadDuringAnnMaintenance(Flags.enableReadDuringAnnMaintenance())
+                .setEnableOptimizeResultStates(Flags.enableOptimizeResultStates())
+                .setEnableIndexRestorationCriticalErrorHandlingFix(
+                        Flags.enableIndexRestorationCriticalErrorHandlingFix())
+                .setEnableQuantizationScoringOptimization(
+                        Flags.enableQuantizationScoringOptimization())
+                .setEnableTermIndexFlushFix(Flags.enableIcingTermIndexFlushFix())
+                .setEnableOfflineObservers(Flags.enableOfflineObservers())
+                .setEnableHandleZeroFilledMagicRecovery(
+                        Flags.enableHandleZeroFilledMagicRecovery())
+                .setEnablePinyinTransliteration(Flags.enablePinyinTransliteration())
                 .build();
     }
 }

@@ -41,7 +41,10 @@ class SliderBenchmark {
 
     @Test
     fun moveThumb() {
-        benchmarkRule.toggleStateBenchmarkComposeMeasureLayout(caseFactory = sliderTestCaseFactory)
+        benchmarkRule.toggleStateBenchmarkComposeMeasureLayout(
+            caseFactory = sliderTestCaseFactory,
+            requireRecomposition = false,
+        )
     }
 }
 
@@ -53,7 +56,7 @@ internal class SliderTestCase : LayeredComposeTestCase(), ToggleableTestCase {
     override fun MeasuredContent() {
         state = remember { SliderState() }
 
-        Slider(state)
+        Slider(state, onValueChange = { state.value = it })
     }
 
     @Composable

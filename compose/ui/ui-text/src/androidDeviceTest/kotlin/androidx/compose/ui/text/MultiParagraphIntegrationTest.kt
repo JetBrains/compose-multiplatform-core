@@ -15,13 +15,16 @@
  */
 package androidx.compose.ui.text
 
+import android.graphics.Matrix
 import android.graphics.Paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.AnnotatedString.Range
 import androidx.compose.ui.text.FontTestData.Companion.BASIC_MEASURE_FONT
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.font.toFontFamily
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.matchers.assertThat
 import androidx.compose.ui.text.matchers.isZero
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -593,6 +597,29 @@ class MultiParagraphIntegrationTest {
     }
 
     @Test
+    fun getBoundingBox_multiParagraph_truncatedByMaxLines() {
+        val text = buildAnnotatedString {
+            withStyle(ParagraphStyle()) { append("one") }
+            withStyle(ParagraphStyle()) { append("two") }
+            withStyle(ParagraphStyle()) { append("three") }
+            withStyle(ParagraphStyle()) { append("four") }
+        }
+        val paragraph =
+            simpleMultiParagraph(
+                text = text,
+                maxLines = 2,
+            )
+        val lastVisibleCharBox = paragraph.getBoundingBox(5)
+        for (i in 6 until text.length) {
+            val box = paragraph.getBoundingBox(i)
+            assertThat(box.left).isEqualTo(lastVisibleCharBox.right)
+            assertThat(box.right).isEqualTo(lastVisibleCharBox.right)
+            assertThat(box.top).isEqualTo(lastVisibleCharBox.top)
+            assertThat(box.bottom).isEqualTo(lastVisibleCharBox.bottom)
+        }
+    }
+
+    @Test
     fun getHorizontalPosition() {
         with(defaultDensity) {
             val paragraphCount = 3
@@ -653,7 +680,8 @@ class MultiParagraphIntegrationTest {
         val paragraph =
             simpleMultiParagraph(
                 text = text,
-                style = TextStyle(textDirection = TextDirection.Content, localeList = ltrLocaleList),
+                style =
+                    TextStyle(textDirection = TextDirection.Content, localeList = ltrLocaleList),
             )
         assertThat(paragraph.getParagraphDirection(0)).isEqualTo(ResolvedTextDirection.Ltr)
         assertThat(paragraph.getParagraphDirection(1)).isEqualTo(ResolvedTextDirection.Rtl)
@@ -667,7 +695,8 @@ class MultiParagraphIntegrationTest {
         val paragraph =
             simpleMultiParagraph(
                 text = text,
-                style = TextStyle(textDirection = TextDirection.Content, localeList = rtlLocaleList),
+                style =
+                    TextStyle(textDirection = TextDirection.Content, localeList = rtlLocaleList),
             )
         assertThat(paragraph.getParagraphDirection(0)).isEqualTo(ResolvedTextDirection.Ltr)
         assertThat(paragraph.getParagraphDirection(1)).isEqualTo(ResolvedTextDirection.Rtl)
@@ -968,6 +997,32 @@ class MultiParagraphIntegrationTest {
         assertThat(paragraph.getLineEnd(0)).isEqualTo(0)
         assertThat(paragraph.getLineEnd(0, true)).isEqualTo(0)
         assertThat(paragraph.isLineEllipsized(0)).isFalse()
+    }
+
+    @Test
+    fun isLineEllipsized_lineIndexAdjustedToLocalParagraph_doesNotCrash() {
+        val text = buildAnnotatedString {
+            append("first line\nsecond line")
+            pushStyle(ParagraphStyle())
+            // force StaticLayout
+            withStyle(SpanStyle(baselineShift = BaselineShift.Subscript)) { append("last line") }
+            pop()
+        }
+        val paragraph =
+            MultiParagraph(
+                annotatedString = text,
+                style = TextStyle(fontFamily = fontFamilyMeasureFont),
+                maxLines = 3,
+                constraints = Constraints(maxWidth = Float.MAX_VALUE.ceilToInt()),
+                density = defaultDensity,
+                fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+        assertThat(paragraph.lineCount).isEqualTo(3)
+        // Querying the line in the second paragraph
+        assertThat(paragraph.isLineEllipsized(2)).isFalse()
     }
 
     @Test
@@ -1648,6 +1703,7 @@ class MultiParagraphIntegrationTest {
                 constraints = Constraints(),
                 density = defaultDensity,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
 
@@ -1674,6 +1730,7 @@ class MultiParagraphIntegrationTest {
                 constraints = Constraints(),
                 density = defaultDensity,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
 
@@ -1699,6 +1756,7 @@ class MultiParagraphIntegrationTest {
                 constraints = Constraints(),
                 density = defaultDensity,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
 
@@ -1725,6 +1783,7 @@ class MultiParagraphIntegrationTest {
                 constraints = Constraints(),
                 density = defaultDensity,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
 
@@ -1760,6 +1819,7 @@ class MultiParagraphIntegrationTest {
                 constraints = Constraints(),
                 density = defaultDensity,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
 
@@ -1800,6 +1860,7 @@ class MultiParagraphIntegrationTest {
             constraints = Constraints(),
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }
@@ -1813,6 +1874,7 @@ class MultiParagraphIntegrationTest {
             constraints = minWidthConstraints,
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }
@@ -1826,6 +1888,7 @@ class MultiParagraphIntegrationTest {
             constraints = minHeightConstraints,
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }
@@ -1850,6 +1913,7 @@ class MultiParagraphIntegrationTest {
                 constraints = constraints,
                 density = this,
                 fontFamilyResolver = UncachedFontFamilyResolver(context),
+                defaultLocaleList = TEST_LOCALE_LIST,
                 overflow = TextOverflow.Clip,
             )
         }
@@ -1869,6 +1933,8 @@ class MultiParagraphIntegrationTest {
                                     append("Lorem")
                                 }
                                 withStyle(ParagraphStyle()) { append("Ipsum") }
+                                withStyle(ParagraphStyle()) { append("Dolor") }
+                                withStyle(ParagraphStyle()) { append("Magna") }
                             },
                         style = TextStyle(brush = brush, fontSize = fontSize),
                         width = fontSizeInPx * 5,
@@ -1880,7 +1946,9 @@ class MultiParagraphIntegrationTest {
                         text =
                             buildAnnotatedString {
                                 append("Lorem\n")
-                                append("Ipsum")
+                                append("Ipsum\n")
+                                append("Dolor\n")
+                                append("Magna")
                             },
                         style = TextStyle(brush = brush, fontSize = fontSize),
                         width = fontSizeInPx * 5,
@@ -1888,6 +1956,46 @@ class MultiParagraphIntegrationTest {
                     .apply { disableAntialias() }
 
             assertThat(multiParagraph.bitmap(brush)).isEqualToBitmap(multiParagraph2.bitmap(brush))
+        }
+
+    @Test
+    fun multiParagraph_drawingWithShaderBrush_doesNotModifyShader() =
+        with(defaultDensity) {
+            val fontSize = 20.sp
+            val fontSizeInPx = fontSize.toPx()
+            val multiParagraph =
+                simpleMultiParagraph(
+                        text =
+                            buildAnnotatedString {
+                                withStyle(ParagraphStyle()) { append("Lorem") }
+                                withStyle(ParagraphStyle()) { append("Ipsum") }
+                                withStyle(ParagraphStyle()) { append("Dolor") }
+                            },
+                        style = TextStyle(fontSize = fontSize),
+                        width = fontSizeInPx * 5,
+                    )
+                    .apply { disableAntialias() }
+            // A brush that always returns the same shader instance
+            val shader =
+                LinearGradientShader(
+                    from = Offset.Zero,
+                    to = Offset(0f, multiParagraph.height),
+                    colors = listOf(Color.Blue, Color.Red),
+                )
+            val initialMatrix = Matrix().apply { setScale(0.5f, 1f) }
+            shader.setLocalMatrix(initialMatrix)
+            val brush = ShaderBrush(shader)
+
+            val finalMatrix = Matrix()
+            val bitmap1 = multiParagraph.bitmap(brush)
+            shader.getLocalMatrix(finalMatrix)
+            assertThat(finalMatrix).isEqualTo(initialMatrix)
+
+            val bitmap2 = multiParagraph.bitmap(brush)
+            shader.getLocalMatrix(finalMatrix)
+            assertThat(finalMatrix).isEqualTo(initialMatrix)
+
+            assertThat(bitmap1).isEqualToBitmap(bitmap2)
         }
 
     @Test
@@ -2034,6 +2142,30 @@ class MultiParagraphIntegrationTest {
         assertThat(strings[3].annotations).containsExactly(Range(SpanStyle(), 0, 1))
     }
 
+    @Test
+    fun emptyText_withCollapsedAndOutOfBoundsAnnotations_usesEmptyAnnotationsAndDoesNotCrash() {
+        val text =
+            AnnotatedString(
+                text = "",
+                annotations =
+                    listOf(
+                        Range(SpanStyle(color = Color.Red), 0, 0),
+                        Range(SpanStyle(fontSize = 20.sp), 0, 1),
+                        Range(Bullet.Default, 0, 1),
+                    ),
+            )
+
+        val intrinsics = simpleMultiParagraphIntrinsics(text)
+        assertThat(intrinsics.infoList).hasSize(1)
+        val paragraphIntrinsics = intrinsics.infoList[0].intrinsics as AndroidParagraphIntrinsics
+        assertThat(paragraphIntrinsics.annotations).isEmpty()
+        assertThat(intrinsics.minIntrinsicWidth).isEqualTo(0f)
+        assertThat(intrinsics.maxIntrinsicWidth).isEqualTo(0f)
+
+        val paragraph = simpleMultiParagraph(text)
+        assertThat(paragraph.lineCount).isEqualTo(1)
+    }
+
     private fun MultiParagraph.disableAntialias() {
         paragraphInfoList.forEach {
             (it.paragraph as AndroidParagraph).textPaint.isAntiAlias = false
@@ -2070,6 +2202,8 @@ class MultiParagraphIntegrationTest {
             placeholders = placeholders,
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            softWrap = true,
+            defaultLocaleList = TEST_LOCALE_LIST,
         )
     }
 
@@ -2087,6 +2221,7 @@ class MultiParagraphIntegrationTest {
             constraints = Constraints(maxWidth = width.ceilToInt()),
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }
@@ -2105,6 +2240,7 @@ class MultiParagraphIntegrationTest {
             constraints = Constraints(maxWidth = width.ceilToInt()),
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }
@@ -2130,6 +2266,7 @@ class MultiParagraphIntegrationTest {
             constraints = Constraints(maxWidth = width.ceilToInt()),
             density = defaultDensity,
             fontFamilyResolver = UncachedFontFamilyResolver(context),
+            defaultLocaleList = TEST_LOCALE_LIST,
             overflow = TextOverflow.Clip,
         )
     }

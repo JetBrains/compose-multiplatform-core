@@ -17,6 +17,7 @@
 package androidx.room3.processor
 
 import COMMON.EITHER
+import androidx.kruth.assertThat
 import androidx.room3.compiler.processing.isTypeElement
 import androidx.room3.compiler.processing.util.Source
 import androidx.room3.compiler.processing.util.XTestInvocation
@@ -26,11 +27,13 @@ import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_EMPTY_
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_MUST_HAVE_AT_MOST_ONE_TYPE_PARAMETER
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_WITHOUT_TYPE_PARAM_SHOULD_RETURN_UNIT
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_LAMBDA_MUST_BE_LAST_PARAM
+import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_LAMBDA_WITH_RAW_QUERY_MISSING_FUNCTION_PARAM
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_MUST_CONTAIN_AN_ANNOTATED_FUNCTION
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_MUST_HAVE_ONE_LAMBDA_PARAM_THAT_IS_SUSPEND
 import androidx.room3.processor.ProcessorErrors.FOUND_DAO_TYPE_CONVERTER_WITH_NON_SUSPEND_LAMBDA
 import androidx.room3.processor.ProcessorErrors.daoReturnTypeConverterFunctionsWithATypeParamShouldHaveReturnTypeContainingTheSameTypeArg
 import androidx.room3.processor.ProcessorErrors.daoReturnTypeFunctionForOpWithBadParam
+import androidx.room3.processor.ProcessorErrors.daoReturnTypeFunctionWithBadParam
 import androidx.room3.processor.ProcessorErrors.duplicateDaoReturnTypeConverters
 import androidx.room3.testing.context
 import org.junit.Test
@@ -46,9 +49,9 @@ class DaoReturnTypeConverterProcessorTest {
                 import androidx.room3.*
 
                 class FooReturnTypeConverter {
-                    suspend fun convert(
-                        executeAndConvert: suspend () -> Unit,
-                    ): Foo {
+                    suspend fun <T> convert(
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
                         TODO()
                     }
                 }
@@ -89,11 +92,13 @@ class DaoReturnTypeConverterProcessorTest {
                 """
                 import androidx.room3.*
 
+                class Baz
+
                 class FooReturnTypeConverter {
                     @DaoReturnTypeConverter(operations = [OperationType.READ, OperationType.WRITE])
                     suspend fun <T> convert(
                         executeAndConvert: suspend () -> T,
-                    ): Foo {
+                    ): Baz {
                        TODO()
                     }
                 }
@@ -147,7 +152,7 @@ class DaoReturnTypeConverterProcessorTest {
                     .trimIndent(),
             )
         runTest(
-            sources = listOf(problematicConverter, db, DAO),
+            sources = listOf(problematicConverter, db, DAO, FOO_BAR_TYPES),
             expectedErrorCount = 1,
             expectedError =
                 daoReturnTypeConverterFunctionsWithATypeParamShouldHaveReturnTypeContainingTheSameTypeArg(
@@ -185,7 +190,7 @@ class DaoReturnTypeConverterProcessorTest {
                 import arrow.core.*
 
                 @Dao
-                @DaoReturnTypeConverters(EitherReturnTypeConverter::class)
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
                 abstract class MyDao(private val db: RoomDatabase) {
                   @Query("SELECT * FROM MyEntity")
                   abstract suspend fun <T> leftConvert(): Either<T, Error>
@@ -202,7 +207,8 @@ class DaoReturnTypeConverterProcessorTest {
         runTest(
             sources = listOf(EITHER, problematicConverter, DATABASE, dao, FOO_BAR_TYPES),
             expectedErrorCount = 1,
-            expectedError = DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_MUST_HAVE_AT_MOST_ONE_TYPE_PARAMETER,
+            expectedError =
+                DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_MUST_HAVE_AT_MOST_ONE_TYPE_PARAMETER,
         )
     }
 
@@ -257,9 +263,9 @@ class DaoReturnTypeConverterProcessorTest {
 
                 class FooReturnTypeConverter {
                     @DaoReturnTypeConverter(operations = [OperationType.READ, OperationType.WRITE])
-                    suspend fun convert(
+                    suspend fun <T> convert(
                         database: RoomDatabase,
-                    ): Foo {
+                    ): Foo<T> {
                         TODO()
                     }
                 }
@@ -283,12 +289,12 @@ class DaoReturnTypeConverterProcessorTest {
 
                 class FooReturnTypeConverter {
                     @DaoReturnTypeConverter(operations = [OperationType.READ])
-                    suspend fun convert(
+                    suspend fun <T> convert(
                         database: RoomDatabase,
                         roomRawQuery: RoomRawQuery,
                         tableNames: Array<String>,
-                        executeAndConvert: suspend (RoomRawQuery, Array<String>) -> Unit,
-                    ): Foo {
+                        executeAndConvert: suspend (RoomRawQuery, Array<String>) -> T,
+                    ): Foo<T> {
                         TODO()
                     }
                 }
@@ -312,12 +318,12 @@ class DaoReturnTypeConverterProcessorTest {
 
                 class FooReturnTypeConverter {
                     @DaoReturnTypeConverter(operations = [OperationType.READ])
-                    suspend fun convert(
+                    suspend fun <T> convert(
                         database: RoomDatabase,
                         roomRawQuery: RoomRawQuery,
                         tableNames: Array<String>,
-                        executeAndConvert: suspend (Array<String>) -> Unit,
-                    ): Foo {
+                        executeAndConvert: suspend (Array<String>) -> T,
+                    ): Foo<T> {
                         TODO()
                     }
                 }
@@ -413,9 +419,9 @@ class DaoReturnTypeConverterProcessorTest {
 
                 class FooReturnTypeConverter {
                     @DaoReturnTypeConverter(operations = [OperationType.READ, OperationType.WRITE])
-                    suspend fun convert(
-                        executeAndConvert: () -> Unit,
-                    ): Foo {
+                    suspend fun <T> convert(
+                        executeAndConvert: () -> T,
+                    ): Foo<T> {
                         TODO()
                     }
                 }
@@ -438,7 +444,7 @@ class DaoReturnTypeConverterProcessorTest {
                 import androidx.room3.*
 
                 class FooReturnTypeConverter {
-                    @DaoReturnTypeConverter
+                    @DaoReturnTypeConverter(operations = [])
                     suspend fun <T> convert(
                         executeAndConvert: suspend () -> T,
                     ): Foo<T> {
@@ -540,6 +546,159 @@ class DaoReturnTypeConverterProcessorTest {
             expectedError =
                 daoReturnTypeFunctionForOpWithBadParam("WRITE", "kotlin.Array<kotlin.String>"),
         )
+    }
+
+    @Test
+    fun argsMapParamInReadConverter() {
+        val validConverter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        args: Map<String, Any?>,
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(validConverter, DATABASE, DAO, FOO_BAR_TYPES),
+            expectedErrorCount = 0,
+            expectedError = "",
+        )
+    }
+
+    @Test
+    fun argsMapParamInWriteConverter() {
+        val problematicConverter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.WRITE])
+                    suspend fun <T> convert(
+                        args: Map<String, Any?>,
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(problematicConverter, DATABASE, DAO, FOO_BAR_TYPES),
+            expectedErrorCount = 1,
+            expectedError =
+                daoReturnTypeFunctionForOpWithBadParam(
+                    "WRITE",
+                    "kotlin.collections.Map<kotlin.String, kotlin.Any?>",
+                ),
+        )
+    }
+
+    @Test
+    fun argsMapWithNonNullableValueParamInConverter() {
+        val problematicConverter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        args: Map<String, Any>,
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(problematicConverter, DATABASE, DAO, FOO_BAR_TYPES),
+            expectedErrorCount = 1,
+            expectedError =
+                daoReturnTypeFunctionWithBadParam(
+                    "kotlin.collections.Map<kotlin.String, kotlin.Any>"
+                ),
+        )
+    }
+
+    @Test
+    fun roomRawQueryInLambdaButNotFunction() {
+        val problematicConverter =
+            Source.kotlin(
+                "FooReturnTypeConverter.kt",
+                """
+                import androidx.room3.*
+
+                class FooReturnTypeConverter {
+                    @DaoReturnTypeConverter(operations = [OperationType.READ])
+                    suspend fun <T> convert(
+                        executeAndConvert: suspend (RoomRawQuery) -> T,
+                    ): Foo<T> {
+                       TODO()
+                    }
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(problematicConverter, DATABASE, DAO, FOO_BAR_TYPES),
+            expectedErrorCount = 1,
+            expectedError = DAO_RETURN_TYPE_CONVERTER_LAMBDA_WITH_RAW_QUERY_MISSING_FUNCTION_PARAM,
+        )
+    }
+
+    @Test
+    fun reusesAdapterStoreWhenChildAddsNoConverters() {
+        runKspTest(sources = listOf(DATABASE, DAO, FOO_BAR_TYPES, FOO_CONVERTER)) { invocation ->
+            val dbContext =
+                invocation.context.fork(invocation.processingEnv.requireTypeElement("MyDatabase"))
+            val daoContext = dbContext.fork(invocation.processingEnv.requireTypeElement("MyDao"))
+            assertThat(daoContext.typeAdapterStore.columnTypeConverterStore)
+                .isSameInstanceAs(dbContext.typeAdapterStore.columnTypeConverterStore)
+        }
+    }
+
+    @Test
+    fun reusesEntityCacheWhenChildAddsDaoReturnTypeConverters() {
+        val daoWithConverter =
+            Source.kotlin(
+                "MyDaoWithConverter.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                interface MyDaoWithConverter
+                """
+                    .trimIndent(),
+            )
+        runKspTest(
+            sources = listOf(DATABASE, DAO, daoWithConverter, FOO_BAR_TYPES, FOO_CONVERTER)
+        ) { invocation ->
+            val entityElement = invocation.processingEnv.requireTypeElement("MyEntity")
+            val rootEntity = EntityProcessor(invocation.context, entityElement).process()
+            val daoContext =
+                invocation.context.fork(
+                    invocation.processingEnv.requireTypeElement("MyDaoWithConverter")
+                )
+            val daoEntity = EntityProcessor(daoContext, entityElement).process()
+            assertThat(daoEntity).isSameInstanceAs(rootEntity)
+        }
     }
 
     private fun runTest(sources: List<Source>, expectedErrorCount: Int, expectedError: String) {

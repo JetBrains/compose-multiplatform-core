@@ -16,7 +16,6 @@
 
 package androidx.xr.glimmer
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,12 +52,11 @@ import androidx.compose.ui.unit.dp
  * @sample androidx.xr.glimmer.samples.TitleChipWithCardSample
  * @param modifier the [Modifier] to be applied to this title chip
  * @param leadingIcon optional leading icon to be placed before the [content]. This is typically an
- *   [Icon].
+ *   [Icon] tinted with [contentColor] by default.
  * @param shape the [Shape] used to clip this title chip, and also used to draw the background and
  *   border
  * @param color background color of this title chip
  * @param contentColor content color used by components inside [content] and [leadingIcon].
- * @param border the border to draw around this title chip
  * @param contentPadding the spacing values to apply internally between the container and the
  *   content
  * @param content the main content, typically [Text], to display inside this title chip
@@ -70,7 +68,6 @@ public fun TitleChip(
     shape: Shape = GlimmerTheme.shapes.large,
     color: Color = GlimmerTheme.colors.surface,
     contentColor: Color = calculateContentColor(color),
-    border: BorderStroke? = SurfaceDefaults.border(),
     contentPadding: PaddingValues = TitleChipDefaults.contentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -81,12 +78,10 @@ public fun TitleChip(
         Row(
             modifier
                 .surface(
-                    focusable = false,
                     shape = shape,
                     color = color,
                     contentColor = contentColor,
                     depthEffect = null,
-                    border = border,
                 )
                 .defaultMinSize(minHeight = MinimumHeight)
                 .widthIn(max = MaximumWidth)

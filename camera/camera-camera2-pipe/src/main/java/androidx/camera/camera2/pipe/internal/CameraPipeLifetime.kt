@@ -21,6 +21,7 @@ import androidx.camera.camera2.pipe.config.CameraPipeJob
 import androidx.camera.camera2.pipe.core.Log
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -101,35 +102,53 @@ constructor(@CameraPipeJob private val cameraPipeJob: Job) {
         shutdownThread()
     }
 
-    private fun shutdownCamera() =
+    private fun shutdownCamera() {
         synchronized(cameraLock) {
+            if (isCameraShutdown) {
+                return
+            }
+            isCameraShutdown = true
             Log.debug { "Shutting down cameras..." }
             for (shutdownAction in cameraShutdownActions) {
                 shutdownAction.run()
             }
+            cameraShutdownActions.clear()
         }
+    }
 
-    private fun shutdownScope() =
+    private fun shutdownScope() {
         synchronized(scopeLock) {
+            if (isScopeShutdown) {
+                return
+            }
+            isScopeShutdown = true
             Log.debug { "Shutting down scopes..." }
             for (shutdownAction in scopeShutdownActions) {
                 shutdownAction.run()
             }
+            scopeShutdownActions.clear()
             runBlocking {
-                withTimeoutOrNull(CAMERA_PIPE_JOB_CANCEL_TIMEOUT_MS) {
+                withTimeoutOrNull(CAMERA_PIPE_JOB_CANCEL_TIMEOUT) {
                     Log.debug { "Cancelling CameraPipe root Job..." }
                     cameraPipeJob.cancelAndJoin()
                 }
             }
         }
+    }
 
-    private fun shutdownThread() =
+    private fun shutdownThread() {
         synchronized(threadLock) {
+            if (isThreadShutdown) {
+                return
+            }
+            isThreadShutdown = true
             Log.debug { "Shutting down threads..." }
             for (shutdownAction in threadShutdownActions) {
                 shutdownAction.run()
             }
+            threadShutdownActions.clear()
         }
+    }
 
     internal enum class ShutdownType {
         CAMERA,
@@ -138,6 +157,6 @@ constructor(@CameraPipeJob private val cameraPipeJob: Job) {
     }
 
     companion object {
-        private const val CAMERA_PIPE_JOB_CANCEL_TIMEOUT_MS = 3_000L
+        private val CAMERA_PIPE_JOB_CANCEL_TIMEOUT = 3.seconds
     }
 }

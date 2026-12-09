@@ -16,10 +16,12 @@
 
 package androidx.compose.remote.integration.demos.layout
 
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.core.RcProfiles
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
 import androidx.compose.remote.creation.compose.layout.RemoteBox
+import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.layout.RemoteFlowRow
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
@@ -30,11 +32,14 @@ import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.integration.demos.common.RemoteDemo
+import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
 private val experimentalProfile =
     Profile(
         RcPlatformProfiles.ANDROIDX.apiLevel,
@@ -43,27 +48,38 @@ private val experimentalProfile =
         RcPlatformProfiles.ANDROIDX.profileFactory,
     )
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
 @Composable
-fun RemoteFlowRowDemo() {
-    RemoteDemo(profile = experimentalProfile) {
-        RemoteFlowRow(
-            modifier =
-                RemoteModifier.size(RemoteDp(200.dp)).background(RemoteColor(Color.LightGray)),
-            maxItemsInEachRow = 3,
-            maxLines = 3,
-            horizontalArrangement =
-                RemoteArrangement.spacedBy(
-                    space = 8.rdp,
-                    alignment = RemoteAlignment.CenterHorizontally,
-                ),
-        ) {
-            repeat(15) { index ->
-                val color = if (index % 2 == 0) Color(0xFF6200EE) else Color(0xFF03DAC6)
-                RemoteBox(
-                    modifier = RemoteModifier.size(RemoteDp(30.dp)).background(RemoteColor(color))
-                )
-            }
+fun RemoteFlowRowDemo(onDocument: (CoreDocument) -> Unit = {}) {
+    RemoteDemo(profile = experimentalProfile, onDocument = onDocument) {
+        RemoteFlowRowDemoContent()
+    }
+}
+
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
+@RemoteComponentPreview
+@Composable
+@RemoteComposable
+private fun RemoteFlowRowDemoContent() {
+    RemoteFlowRow(
+        modifier = RemoteModifier.size(RemoteDp(200.dp)).background(RemoteColor(Color.LightGray)),
+        maxItemsInEachRow = 3,
+        maxLines = 3,
+        horizontalArrangement =
+            RemoteArrangement.spacedBy(
+                space = 8.rdp,
+                alignment = RemoteAlignment.CenterHorizontally,
+            ),
+    ) {
+        repeat(15) { index ->
+            val color = if (index % 2 == 0) Color(0xFF6200EE) else Color(0xFF03DAC6)
+            RemoteBox(
+                modifier = RemoteModifier.size(RemoteDp(30.dp)).background(RemoteColor(color))
+            )
         }
     }
 }

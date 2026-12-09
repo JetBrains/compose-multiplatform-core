@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.fromColorLong
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.nativeClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -46,9 +47,6 @@ private const val PLAIN_TEXT_LABEL = "plain text"
 
 // Having this object just to be able to mock the static methods (for unit testing)
 internal object ClipboardUtils {
-    @JvmStatic
-    fun readText(clipEntry: ClipEntry): String? = clipEntry.clipData.getItemAt(0)?.text?.toString()
-
     @JvmStatic
     fun readAnnotatedString(clipEntry: ClipEntry): AnnotatedString? =
         clipEntry.clipData.getItemAt(0)?.text?.convertToAnnotatedString()
@@ -73,12 +71,10 @@ internal object ClipboardUtils {
      */
     @JvmStatic
     fun hasText(clipboard: Clipboard): Boolean {
-        return clipboard.nativeClipboard.primaryClipDescription?.hasMimeType("text/*") == true
+        val clipDescription =
+            clipboard.nativeClipboardManager.primaryClipDescription ?: return false
+        return clipDescription.hasMimeType("text/*")
     }
-}
-
-internal actual suspend fun ClipEntry.readText(): String? {
-    return ClipboardUtils.readText(this)
 }
 
 internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {

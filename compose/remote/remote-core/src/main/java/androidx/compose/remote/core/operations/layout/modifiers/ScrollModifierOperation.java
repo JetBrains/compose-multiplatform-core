@@ -169,11 +169,18 @@ public class ScrollModifierOperation extends ListActionsOperation
             return;
         }
         float position = context.getContext().getFloat(Utils.idFromNan(mPositionExpression));
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
 
         if (mDirection == 0) {
-            mScrollY = -Math.min(mMaxScrollY, position);
+            mScrollY =
+                    compositional
+                            ? -Math.max(0f, Math.min(mMaxScrollY, position))
+                            : -Math.min(mMaxScrollY, position);
         } else {
-            mScrollX = -Math.min(mMaxScrollX, position);
+            mScrollX =
+                    compositional
+                            ? -Math.max(0f, Math.min(mMaxScrollX, position))
+                            : -Math.min(mMaxScrollX, position);
         }
     }
 
@@ -276,14 +283,19 @@ public class ScrollModifierOperation extends ListActionsOperation
         if (mDirection != 0) { // HORIZONTAL
             max = mMaxScrollX;
         }
-        if (mTouchExpression != null) {
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
+        if (!compositional && mTouchExpression != null) {
             float maxScrollPosition = getMaxScrollPosition(component, mDirection);
             if (maxScrollPosition > 0) {
                 max = Math.min(maxScrollPosition, max);
             }
         }
-        context.loadFloat(Utils.idFromNan(mMax), max);
-        context.loadFloat(Utils.idFromNan(mNotchMax), mContentDimension);
+        if (!compositional || Float.isNaN(mMax)) {
+            context.loadFloat(Utils.idFromNan(mMax), max);
+        }
+        if (!compositional || Float.isNaN(mNotchMax)) {
+            context.loadFloat(Utils.idFromNan(mNotchMax), mContentDimension);
+        }
         if (mEdgeEffectA != null) {
             mEdgeEffectA.setSize(mWidth, mHeight);
         }
@@ -495,7 +507,8 @@ public class ScrollModifierOperation extends ListActionsOperation
                 }
             } else {
                 mEdgeEffectA = context.getContext().createEdgeEffect(ScrollingEdgeEffect.LEFT);
-                if (mEdgeEffectB != null) {
+                boolean compositional = LayoutManager.isCompositionalMeasure(context);
+                if (compositional ? mEdgeEffectA != null : mEdgeEffectB != null) {
                     mEdgeEffectA.setSize(mContentDimension, mHeight);
                 }
             }
@@ -562,13 +575,15 @@ public class ScrollModifierOperation extends ListActionsOperation
 
     @Override
     public int scrollByOffset(@NonNull RemoteContext context, int offset) {
-        // TODO work out how to avoid disabling this
-        mTouchExpression = null;
-
+        // Set the scroll position through an override so the TouchExpression driving the
+        // position adopts it (and the list stays draggable), rather than disabling touch.
+        // mScrollX/mScrollY are stored negated: paint() does mScrollY = -position.
         if (handlesVerticalScroll()) {
             mScrollY = Math.max(-mMaxScrollY, Math.min(0, mScrollY + offset));
+            context.overrideFloat(Utils.idFromNan(mPositionExpression), 0f - mScrollY);
         } else {
             mScrollX = Math.max(-mMaxScrollX, Math.min(0, mScrollX + offset));
+            context.overrideFloat(Utils.idFromNan(mPositionExpression), 0f - mScrollX);
         }
         return offset;
     }
@@ -614,5 +629,10 @@ public class ScrollModifierOperation extends ListActionsOperation
         } else {
             return new ScrollAxisRange(mScrollX, mMaxScrollX, true, true);
         }
+    }
+
+    /** Returns {@code mPositionExpression}. */
+    public float getPositionExpression() {
+        return mPositionExpression;
     }
 }

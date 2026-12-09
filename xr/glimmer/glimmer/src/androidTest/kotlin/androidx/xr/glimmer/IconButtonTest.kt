@@ -25,12 +25,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.testutils.assertIsEqualTo
-import androidx.compose.testutils.assertShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
@@ -40,14 +42,19 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
+import androidx.test.screenshot.matchers.MSSIMMatcher
+import androidx.xr.glimmer.testutils.assertGlimmerSurfaceShape
 import androidx.xr.glimmer.testutils.captureToImage
+import androidx.xr.glimmer.testutils.createGlimmerRule
+import androidx.xr.glimmer.testutils.toIntArray
 import com.google.common.truth.Truth
-import kotlinx.coroutines.test.StandardTestDispatcher
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,7 +64,9 @@ import org.junit.runner.RunWith
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.TIRAMISU)
 class IconButtonTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule(order = 0)
+    val rule = createComposeRule(config = ComposeUiTestConfig(inputMode = InputMode.Keyboard))
+    @get:Rule(order = 1) val glimmerRule = createGlimmerRule()
 
     @Test
     fun defaultSemantics() {
@@ -130,28 +139,55 @@ class IconButtonTest {
         val expectedShape = RoundedCornerShape(42.dp)
         val expectedColor = Color.Red
 
-        rule.setGlimmerThemeContent {
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
             IconButton(
                 onClick = {},
                 shape = expectedShape,
                 color = expectedColor,
                 modifier = Modifier.testTag("icon_button"),
-                border = null,
             ) {
                 Box(Modifier.size(100.dp))
             }
         }
 
-        rule
-            .onNodeWithTag("icon_button")
-            .captureToImage()
-            .assertShape(
-                density = rule.density,
+        val image = rule.onNodeWithTag("icon_button").captureToImage()
+        image.assertGlimmerSurfaceShape(
+            density = rule.density,
+            shape = expectedShape,
+            backgroundColor = Color.Black,
+        )
+        val centerColor = image.toPixelMap().run { get(width / 2, height / 2) }
+        assertThat(centerColor).isEqualTo(expectedColor)
+    }
+
+    @Test
+    fun containerShapeAndColorWhenFocused() {
+        val expectedShape = RoundedCornerShape(42.dp)
+        val expectedColor = Color.Red
+        var expectedSurfaceColor: Color? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = false) {
+            expectedSurfaceColor = SurfaceDefaults.calculateFocusedColor(expectedColor)
+            IconButton(
+                onClick = {},
                 shape = expectedShape,
-                shapeColor = expectedColor,
-                backgroundColor = Color.Black,
-                antiAliasingGap = with(rule.density) { 1.dp.toPx() },
-            )
+                color = expectedColor,
+                modifier = Modifier.testTag("icon_button"),
+            ) {
+                Box(Modifier.size(100.dp))
+            }
+        }
+
+        rule.waitForIdle()
+
+        val image = rule.onNodeWithTag("icon_button").captureToImage()
+        image.assertGlimmerSurfaceShape(
+            density = rule.density,
+            shape = expectedShape,
+            backgroundColor = Color.Black,
+        )
+        val centerColor = image.toPixelMap().run { get(width / 2, height / 2) }
+        assertThat(centerColor).isEqualTo(expectedSurfaceColor)
     }
 
     @Test
@@ -170,6 +206,34 @@ class IconButtonTest {
         }
 
         rule.runOnIdle { Truth.assertThat(actualColor).isEqualTo(expectedColor) }
+    }
+
+    @Test
+    fun defaultInteractionSource_isShared_betweenSurfaceAndClickable() {
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            IconButton(onClick = {}, modifier = Modifier.testTag("icon_button")) {
+                Icon(FavoriteIcon, null)
+            }
+        }
+
+        val imageBefore = rule.onNodeWithTag("icon_button").captureToImage()
+
+        rule.onNodeWithTag("icon_button").requestFocus()
+        rule.waitForIdle()
+
+        val imageAfter = rule.onNodeWithTag("icon_button").captureToImage()
+
+        val result =
+            // Expect similarity < 85% due to focused border.
+            MSSIMMatcher(threshold = 0.85)
+                .compareBitmaps(
+                    imageBefore.toIntArray(),
+                    imageAfter.toIntArray(),
+                    imageBefore.width,
+                    imageBefore.height,
+                )
+
+        assertThat(result.matches).isFalse()
     }
 
     @Test

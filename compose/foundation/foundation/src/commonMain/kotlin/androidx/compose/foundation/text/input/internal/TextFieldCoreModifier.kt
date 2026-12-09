@@ -16,6 +16,8 @@
 
 package androidx.compose.foundation.text.input.internal
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollBy
@@ -85,6 +87,7 @@ import kotlinx.coroutines.launch
 internal data class TextFieldCoreModifier(
     private val isFocused: Boolean, /* true iff component is focused and the window in focus */
     private val isDragHovered: Boolean,
+    private val isTouchDragInProgress: Boolean,
     private val textLayoutState: TextLayoutState,
     private val textFieldState: TransformedTextFieldState,
     private val textFieldSelectionState: TextFieldSelectionState,
@@ -100,6 +103,7 @@ internal data class TextFieldCoreModifier(
         TextFieldCoreModifierNode(
             isFocused = isFocused,
             isDragHovered = isDragHovered,
+            isTouchDragInProgress = isTouchDragInProgress,
             textLayoutState = textLayoutState,
             textFieldState = textFieldState,
             textFieldSelectionState = textFieldSelectionState,
@@ -115,6 +119,7 @@ internal data class TextFieldCoreModifier(
         node.updateNode(
             isFocused = isFocused,
             isDragHovered = isDragHovered,
+            isTouchDragInProgress = isTouchDragInProgress,
             textLayoutState = textLayoutState,
             textFieldState = textFieldState,
             textFieldSelectionState = textFieldSelectionState,
@@ -137,6 +142,7 @@ internal class TextFieldCoreModifierNode(
     // true iff this component is focused and the window is focused
     private var isFocused: Boolean,
     private var isDragHovered: Boolean,
+    isTouchDragInProgress: Boolean,
     private var textLayoutState: TextLayoutState,
     private var textFieldState: TransformedTextFieldState,
     private var textFieldSelectionState: TextFieldSelectionState,
@@ -198,10 +204,11 @@ internal class TextFieldCoreModifierNode(
                 textFieldState = textFieldState,
                 textFieldSelectionState = textFieldSelectionState,
                 textLayoutState = textLayoutState,
-                visible = isFocused || isDragHovered,
+                visible = isFocused || isDragHovered || isTouchDragInProgress,
             )
         )
 
+    @OptIn(ExperimentalFoundationApi::class)
     private val textContextMenuToolbarHandlerNode =
         delegate(
             TextContextMenuToolbarHandlerNode(
@@ -217,14 +224,23 @@ internal class TextFieldCoreModifierNode(
                 onHide = { textFieldSelectionState.textToolbarShown = false },
                 computeContentBounds = { destinationCoordinates ->
                     val rootBounds =
-                        textFieldSelectionState.derivedVisibleContentBounds ?: Rect.Zero
-                    val localCoordinates =
-                        checkPreconditionNotNull(textLayoutState.textLayoutNodeCoordinates)
-                    translateRootToDestination(
-                        rootContentBounds = rootBounds,
-                        localCoordinates = localCoordinates,
-                        destinationCoordinates = destinationCoordinates,
-                    )
+                        if (
+                            ComposeFoundationFlags
+                                .isTextContextMenuToolbarDismissAnimationFixEnabled
+                        ) {
+                            textFieldSelectionState.derivedVisibleContentBounds
+                        } else {
+                            textFieldSelectionState.derivedVisibleContentBounds ?: Rect.Zero
+                        }
+                    rootBounds?.let {
+                        val localCoordinates =
+                            checkPreconditionNotNull(textLayoutState.textLayoutNodeCoordinates)
+                        translateRootToDestination(
+                            rootContentBounds = it,
+                            localCoordinates = localCoordinates,
+                            destinationCoordinates = destinationCoordinates,
+                        )
+                    }
                 },
             )
         )
@@ -233,6 +249,7 @@ internal class TextFieldCoreModifierNode(
         // if the attributes are right during onAttach, start the cursor job immediately.
         // This is possible when BasicTextField2 decorator toggles innerTextField in-and-out of
         // composition.
+        textFieldSelectionState.isWindowAndTextFieldFocused = isFocused
         if (isFocused && showCursor) {
             startCursorJob()
         }
@@ -242,6 +259,7 @@ internal class TextFieldCoreModifierNode(
     fun updateNode(
         isFocused: Boolean,
         isDragHovered: Boolean,
+        isTouchDragInProgress: Boolean,
         textLayoutState: TextLayoutState,
         textFieldState: TransformedTextFieldState,
         textFieldSelectionState: TextFieldSelectionState,
@@ -260,6 +278,7 @@ internal class TextFieldCoreModifierNode(
         val previousScrollState = this.scrollState
 
         this.isFocused = isFocused
+        textFieldSelectionState.isWindowAndTextFieldFocused = isFocused
         this.isDragHovered = isDragHovered
         this.textLayoutState = textLayoutState
         this.textFieldState = textFieldState
@@ -275,7 +294,7 @@ internal class TextFieldCoreModifierNode(
             textFieldState = textFieldState,
             textFieldSelectionState = textFieldSelectionState,
             textLayoutState = textLayoutState,
-            visible = isFocused || isDragHovered,
+            visible = isFocused || isDragHovered || isTouchDragInProgress,
         )
 
         textContextMenuToolbarHandlerNode.update(toolbarRequester)
@@ -390,7 +409,7 @@ internal class TextFieldCoreModifierNode(
             currSelection.end != previousSelection?.end -> currSelection.end
             currSelection.start != previousSelection?.start -> currSelection.start
             currTextLayoutSize != previousTextLayoutSize ||
-                currContainerSize != previousContainerSize -> currSelection.start
+                currContainerSize != previousContainerSize -> currSelection.min
             else -> -1
         }
     }
@@ -415,6 +434,9 @@ internal class TextFieldCoreModifierNode(
         // update the viewport size
         scrollState.viewportSize = containerSize
 
+        // update the content size
+        scrollState.contentSize = textLayoutSize
+
         // update the maximum scroll value
         val difference = textLayoutSize - containerSize
         scrollState.maxValue = difference
@@ -428,8 +450,9 @@ internal class TextFieldCoreModifierNode(
         val layoutResult = textLayoutState.layoutResult ?: return
 
         val rawCursorRect =
-            layoutResult.getCursorRect(
-                offsetToFollow.coerceIn(0..layoutResult.layoutInput.text.length)
+            textFieldSelectionState.getCursorRectInLayout(
+                layoutResult,
+                offsetToFollow.coerceIn(0, layoutResult.layoutInput.text.length),
             )
         val cursorRect =
             getCursorRectInScroller(
@@ -574,38 +597,36 @@ internal class TextFieldCoreModifierNode(
             cursorAnimation = CursorAnimationState(currentValueOf(LocalCursorBlinkEnabled))
             invalidateDraw() // draw did not previously have a read observer on alpha, restart it
         }
-        changeObserverJob =
-            coroutineScope.launch {
-                // A flag to oscillate the reported isWindowFocused value in snapshotFlow.
-                // Repeatedly returning true/false everytime snapshotFlow is re-evaluated breaks
-                // the assumption that each re-evaluation would also trigger the collector. However,
-                // snapshotFlow carries an implicit `distinctUntilChanged` logic that prevents
-                // the propagation of update events. Instead we introduce a sign that changes each
-                // time snapshotFlow is re-entered. true/false becomes 1/2 or -1/-2.
-                // true = 1 = -1
-                // false = 2 = -2
-                // sign is either 1 or -1
-                var sign = 1
-                snapshotFlow {
-                        // Read the text state, so the animation restarts when the text or cursor
-                        // position change.
-                        textFieldState.visualText
-                        // Only animate the cursor when its window is actually focused. This also
-                        // disables the cursor animation when the screen is off.
-                        // TODO: b/335668644, snapshotFlow is invoking this block even after the
-                        // coroutine
-                        // has been cancelled, and currentCoroutineContext().isActive is false
-                        val isWindowFocused =
-                            isAttached && currentValueOf(LocalWindowInfo).isWindowFocused
+        changeObserverJob = coroutineScope.launch {
+            // A flag to oscillate the reported isWindowFocused value in snapshotFlow.
+            // Repeatedly returning true/false everytime snapshotFlow is re-evaluated breaks
+            // the assumption that each re-evaluation would also trigger the collector. However,
+            // snapshotFlow carries an implicit `distinctUntilChanged` logic that prevents
+            // the propagation of update events. Instead we introduce a sign that changes each
+            // time snapshotFlow is re-entered. true/false becomes 1/2 or -1/-2.
+            // true = 1 = -1
+            // false = 2 = -2
+            // sign is either 1 or -1
+            var sign = 1
+            snapshotFlow {
+                // Read the text state, so the animation restarts when the text or cursor
+                // position change.
+                textFieldState.visualText
+                // Only animate the cursor when its window is actually focused. This also
+                // disables the cursor animation when the screen is off.
+                // TODO: b/335668644, snapshotFlow is invoking this block even after the
+                // coroutine
+                // has been cancelled, and currentCoroutineContext().isActive is false
+                val isWindowFocused = isAttached && currentValueOf(LocalWindowInfo).isWindowFocused
 
-                        ((if (isWindowFocused) 1 else 2) * sign).also { sign *= -1 }
-                    }
-                    .collectLatest { isWindowFocused ->
-                        if (isWindowFocused.absoluteValue == 1) {
-                            cursorAnimation?.snapToVisibleAndAnimate()
-                        }
-                    }
+                ((if (isWindowFocused) 1 else 2) * sign).also { sign *= -1 }
             }
+                .collectLatest { isWindowFocused ->
+                    if (isWindowFocused.absoluteValue == 1) {
+                        cursorAnimation?.snapToVisibleAndAnimate()
+                    }
+                }
+        }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
@@ -618,7 +639,8 @@ internal class TextFieldCoreModifierNode(
     }
 }
 
-private val DefaultCursorThickness = 2.dp
+private val DefaultCursorThickness
+    get() = 2.dp
 
 /** If brush has a specified color. It's possible that [SolidColor] contains [Color.Unspecified]. */
 private val Brush.isSpecified: Boolean
