@@ -241,14 +241,12 @@ private class BasicTextFieldInputDelegate(
     override var selectionTextRange: TextRange = untransformedText.selection
         private set
 
-    override var markedTextRange: TextRange? = transformedState.untransformedComposition
-        private set
+    override val markedTextRange: TextRange? = null
 
     fun refreshValue() {
         val untransformedText = untransformedText
         text = untransformedText.toString()
         selectionTextRange = untransformedText.selection
-        markedTextRange = transformedState.untransformedComposition
     }
 
     private inline fun edit(block: () -> Unit) {
@@ -284,23 +282,7 @@ private class BasicTextFieldInputDelegate(
         }
     }
 
-    override fun setMarkedText(markedText: String?, selectedRange: TextRange) {
-        if (markedText == null) {
-            unmarkText()
-            return
-        }
-        edit {
-            transformedState.editUntransformedTextAsUser {
-                val marked = composition ?: selection
-                replace(marked.min, marked.max, markedText)
-                setComposition(marked.min, marked.min + markedText.length)
-                val cursor = marked.min + selectedRange.min
-                setSelectionCoerced(cursor, cursor + selectedRange.length)
-            }
-        }
-    }
+    override fun setMarkedText(markedText: String?, selectedRange: TextRange) = Unit
 
-    override fun unmarkText() = edit {
-        transformedState.editUntransformedTextAsUser { commitComposition() }
-    }
+    override fun unmarkText() = Unit
 }
