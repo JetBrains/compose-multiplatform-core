@@ -627,10 +627,7 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            textColor = color,
-            textBrush = null,
-            textBrushSize = Size.Unspecified,
-            textAlpha = 1f
+            textColor = color
         )
     }
 
@@ -660,10 +657,7 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            textColor = color,
-            textBrush = null,
-            textBrushSize = Size.Unspecified,
-            textAlpha = 1f
+            textColor = color
         )
     }
 
@@ -698,10 +692,9 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            textColor = Color.Unspecified,
             textBrush = brush,
             textBrushSize = Size(width, height),
-            textAlpha = alpha
+            textBrushAlpha = alpha
         )
     }
 
