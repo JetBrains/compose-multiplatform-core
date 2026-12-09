@@ -29,6 +29,7 @@ import androidx.collection.mutableIntSetOf
 import androidx.collection.mutableScatterMapOf
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.IntStack
+import androidx.compose.runtime.TestOnly
 import androidx.compose.runtime.composeRuntimeError
 import androidx.compose.runtime.debugRuntimeCheck
 import androidx.compose.runtime.runtimeCheck
@@ -292,7 +293,6 @@ internal class SlotTableAddressSpace(
     fun recordSourceInformation(
         parent: GroupAddress,
         sourceInformation: String?,
-        group: GroupAddress,
     ): LinkGroupSourceInformation {
         var sourceInformationMap = sourceInformationMap
         if (sourceInformationMap == null) {
@@ -306,7 +306,7 @@ internal class SlotTableAddressSpace(
                     // are not reflected in this group information so they need to be added now
                     // if they exist.
                     var child = groups.groupChild(parent)
-                    while (child != group && child != NULL_ADDRESS) {
+                    while (child != NULL_ADDRESS) {
                         it.reportGroup(anchorOfAddress(child))
                         child = groups.groupNext(child)
                     }
@@ -442,6 +442,8 @@ internal class SlotTableAddressSpace(
         runtimeCheck(address >= 0) { "Invalid anchor address $address" }
         return anchors.getOrPut(address) { LinkAnchor(address) }
     }
+
+    @TestOnly fun hasAnchorFor(address: GroupAddress): Boolean = anchors.containsKey(address)
 
     fun ownsAnchor(anchor: LinkAnchor) = anchors[anchor.address] === anchor
 
@@ -630,7 +632,7 @@ internal class SlotTableAddressSpace(
         // Try to grow in place. If the slots we need immediately after the current range are all
         // Composer.Empty then this range can grow in place.
         val needed = newSize - currentSize
-        if (slots.allUnallocated(address + currentSize, needed)) {
+        if (slots.allUnallocated(start = address + currentSize, end = address + newSize)) {
             if (newSize > SLOT_TABLE_SLOT_MAX_SMALL_SIZE) {
                 largeSizes[address] = newSize
             }
@@ -908,7 +910,7 @@ internal class SlotMoveManager(val source: Array<Any?>, var destination: Array<A
                 return
             }
             val destinationEnd = destinationOffset + (endIndex - startIndex)
-            if (!destination.allUnallocated(destinationOffset, destinationEnd)) {
+            if (!destination.allUnallocated(start = destinationOffset, end = destinationEnd)) {
                 // One or more slots are allocated, we need to copy before proceeding
                 destination = source.copyOf()
             }
@@ -1127,9 +1129,8 @@ internal fun SlotTableAddressSpace.buildTrace(
     return traceBuilder.trace()
 }
 
-private inline fun Array<Any?>.allUnallocated(start: Int, size: Int): Boolean {
-    val end = start + size
-    if (end >= this.size) return false
+private inline fun Array<Any?>.allUnallocated(start: Int, end: Int): Boolean {
+    if (end > this.size) return false
     for (i in start until end) {
         if (this[i] !== Unallocated) return false
     }

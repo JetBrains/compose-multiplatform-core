@@ -24,7 +24,7 @@ import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.internal.ReceiveContentConfiguration
 import androidx.compose.foundation.content.internal.dragAndDropRequestPermission
 import androidx.compose.foundation.content.internal.getReceiveContentConfiguration
-import androidx.compose.foundation.content.readPlainText
+import androidx.compose.foundation.content.readAllPlainText
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.Handle
@@ -215,10 +215,6 @@ internal class TextFieldDecoratorModifierNode(
     LayoutAwareModifierNode,
     FocusPropertiesModifierNode {
 
-    init {
-        textFieldSelectionState.requestAutofillAction = { requestAutofill() }
-    }
-
     private val focusableNode =
         FocusableNode(
             interactionSource = interactionSource,
@@ -323,7 +319,7 @@ internal class TextFieldDecoratorModifierNode(
                 onDrop = { clipEntry, clipMetadata ->
                     emitDragExitEvent()
                     textFieldSelectionState.clearHandleDragging()
-                    var plainText = clipEntry.readPlainText()
+                    var plainText = clipEntry.readAllPlainText()
 
                     val receiveContentConfiguration = getReceiveContentConfiguration()
                     // if receiveContent configuration is set, all drag operations should be
@@ -340,7 +336,7 @@ internal class TextFieldDecoratorModifierNode(
                             receiveContentConfiguration.receiveContentListener.onReceive(
                                 transferableContent
                             )
-                        plainText = remaining?.clipEntry?.readPlainText()
+                        plainText = remaining?.clipEntry?.readAllPlainText()
                     }
                     plainText?.let(textFieldState::replaceSelectedText)
                     true
@@ -414,6 +410,8 @@ internal class TextFieldDecoratorModifierNode(
     private val receiveContentConfigurationProvider: () -> ReceiveContentConfiguration? = {
         getReceiveContentConfiguration()
     }
+
+    private val requestAutofillAction: () -> Unit = { requestAutofill() }
 
     // Mutable state to hold the autofillHighlightOn value
     private var autofillHighlightOn by mutableStateOf(false)
@@ -511,9 +509,13 @@ internal class TextFieldDecoratorModifierNode(
 
         if (textFieldSelectionState != previousTextFieldSelectionState) {
             pointerInputNode.resetPointerInputHandler()
+            if (previousTextFieldSelectionState.requestAutofillAction === requestAutofillAction) {
+                previousTextFieldSelectionState.requestAutofillAction = null
+            }
             if (isAttached) {
                 textFieldSelectionState.receiveContentConfiguration =
                     receiveContentConfigurationProvider
+                textFieldSelectionState.requestAutofillAction = requestAutofillAction
 
                 if (isFocused && toolbarAndHandlesVisibilityObserverJob != null) {
                     toolbarAndHandlesVisibilityObserverJob?.cancel()
@@ -522,7 +524,6 @@ internal class TextFieldDecoratorModifierNode(
                     }
                 }
             }
-            textFieldSelectionState.requestAutofillAction = { requestAutofill() }
         }
 
         if (interactionSource != previousInteractionSource) {
@@ -674,10 +675,21 @@ internal class TextFieldDecoratorModifierNode(
             true
         }
         onLongClick {
+            if (!enabled) return@onLongClick false
             if (!isFocused) {
                 requestFocus()
             }
-            textFieldSelectionState.updateTextToolbarState(TextToolbarState.Selection)
+            // requestFocus() triggers applyCurrentInputMode(), which clears
+            // isDirectTouchInteraction when not in touch mode. Explicit accessibility
+            // long-click must still show the toolbar.
+            textFieldSelectionState.isDirectTouchInteraction = true
+            val nextToolbarState =
+                if (textFieldState.visualText.selection.collapsed) {
+                    TextToolbarState.Cursor
+                } else {
+                    TextToolbarState.Selection
+                }
+            textFieldSelectionState.updateTextToolbarState(nextToolbarState)
             true
         }
         if (!selection.collapsed && !isPassword) {
@@ -746,6 +758,7 @@ internal class TextFieldDecoratorModifierNode(
     override fun onAttach() {
         onObservedReadsChanged()
         textFieldSelectionState.receiveContentConfiguration = receiveContentConfigurationProvider
+        textFieldSelectionState.requestAutofillAction = requestAutofillAction
 
         if (enabled) {
             delegate(focusableNode)
@@ -755,6 +768,9 @@ internal class TextFieldDecoratorModifierNode(
     override fun onDetach() {
         disposeInputSession()
         textFieldSelectionState.receiveContentConfiguration = null
+        if (textFieldSelectionState.requestAutofillAction === requestAutofillAction) {
+            textFieldSelectionState.requestAutofillAction = null
+        }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
