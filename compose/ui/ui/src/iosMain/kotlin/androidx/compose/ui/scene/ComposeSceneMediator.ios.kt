@@ -25,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.ExperimentalMediaQueryApi
-import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.UiMediaScope
 import androidx.compose.ui.draganddrop.IosDragAndDropManager
 import androidx.compose.ui.geometry.Offset
@@ -119,6 +118,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import platform.CoreGraphics.CGPoint
+import platform.CoreGraphics.CGRectIsEmpty
 import platform.Foundation.NSTimeInterval
 import platform.QuartzCore.CACurrentMediaTime
 import platform.QuartzCore.CATransaction
@@ -249,7 +249,9 @@ internal class ComposeSceneMediator(
             lastFrameTimestamp: NSTimeInterval,
             targetTimestamp: NSTimeInterval
         ) {
-            if (!didDrawSinceDisplayLink && interopContainer.hasPendingViewUpdatesOnly) {
+            val hasPendingInteropUpdates = interopContainer.hasPendingViewUpdatesOnly ||
+                interopContainer.hasPendingFrameSynchronizedUpdates
+            if (!didDrawSinceDisplayLink && hasPendingInteropUpdates) {
                 schedulePendingInteropViewUpdates()
             }
 
@@ -411,7 +413,6 @@ internal class ComposeSceneMediator(
     private fun isPointInsideInteractionBounds(point: CValue<CGPoint>) =
         interactionBounds.contains(point.toDpOffset().toOffset(screenDensity).round())
 
-    @OptIn(InternalComposeUiApi::class)
     var rootForTestListener: PlatformContext.RootForTestListener? by DelegateRootForTestListener()
 
     private val semanticsOwnerListener by lazy {
@@ -491,7 +492,9 @@ internal class ComposeSceneMediator(
             keyboardManager.hasPendingWork ||
             isLayoutTransitionAnimating ||
             semanticsOwnerListener.hasInvalidations ||
-            textInputService.hasInvalidations
+            textInputService.hasInvalidations ||
+            interopContainer.hasPendingUpdates ||
+            setContent != null
     }
 
     init {
@@ -532,21 +535,23 @@ internal class ComposeSceneMediator(
             }
         }
 
-        scene.sendPointerEvent(
-            eventType = eventType,
-            pointers = listOf(
-                ComposeScenePointer(
-                    id = PointerId(0),
-                    position = position.toOffset(composeSceneDensity),
-                    pressed = false,
-                    type = PointerType.Mouse,
-                )
-            ),
-            timeMillis = event.timeMillis,
-            nativeEvent = event,
-            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
-            panGestureOffset = delta.toOffset(composeSceneDensity),
-        )
+        frameChoreographer.runWithReentrantGuard {
+            scene.sendPointerEvent(
+                eventType = eventType,
+                pointers = listOf(
+                    ComposeScenePointer(
+                        id = PointerId(0),
+                        position = position.toOffset(composeSceneDensity),
+                        pressed = false,
+                        type = PointerType.Mouse,
+                    )
+                ),
+                timeMillis = event.timeMillis,
+                nativeEvent = event,
+                keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
+                panGestureOffset = delta.toOffset(composeSceneDensity),
+            )
+        }
     }
 
     private fun onPinchEvent(
@@ -569,21 +574,23 @@ internal class ComposeSceneMediator(
             }
         }
 
-        scene.sendPointerEvent(
-            eventType = eventType,
-            pointers = listOf(
-                ComposeScenePointer(
-                    id = PointerId(0),
-                    position = position.toOffset(composeSceneDensity),
-                    pressed = false,
-                    type = PointerType.Mouse,
-                )
-            ),
-            timeMillis = event.timeMillis,
-            nativeEvent = event,
-            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
-            scaleGestureFactor = scale,
-        )
+        frameChoreographer.runWithReentrantGuard {
+            scene.sendPointerEvent(
+                eventType = eventType,
+                pointers = listOf(
+                    ComposeScenePointer(
+                        id = PointerId(0),
+                        position = position.toOffset(composeSceneDensity),
+                        pressed = false,
+                        type = PointerType.Mouse,
+                    )
+                ),
+                timeMillis = event.timeMillis,
+                nativeEvent = event,
+                keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
+                scaleGestureFactor = scale,
+            )
+        }
     }
 
     @OptIn(ExperimentalMediaQueryApi::class)
@@ -599,20 +606,22 @@ internal class ComposeSceneMediator(
             TouchesEventKind.ENDED -> PointerEventType.Exit
         }
 
-        scene.sendPointerEvent(
-            eventType = eventType,
-            pointers = listOf(
-                ComposeScenePointer(
-                    id = PointerId(0),
-                    position = position.toOffset(composeSceneDensity),
-                    pressed = false,
-                    type = PointerType.Mouse,
-                )
-            ),
-            timeMillis = event.timeMillis,
-            nativeEvent = event,
-            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
-        )
+        frameChoreographer.runWithReentrantGuard {
+            scene.sendPointerEvent(
+                eventType = eventType,
+                pointers = listOf(
+                    ComposeScenePointer(
+                        id = PointerId(0),
+                        position = position.toOffset(composeSceneDensity),
+                        pressed = false,
+                        type = PointerType.Mouse,
+                    )
+                ),
+                timeMillis = event.timeMillis,
+                nativeEvent = event,
+                keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
+            )
+        }
     }
 
     private fun onCancelScroll() {
@@ -653,6 +662,7 @@ internal class ComposeSceneMediator(
                     anyTouchIsStylus = true
                     PointerType.Stylus
                 }
+
                 else -> PointerType.Touch
             }
             val id = touch.hashCode().toLong().takeIf {
@@ -684,21 +694,24 @@ internal class ComposeSceneMediator(
             pointers.any { it.pressed }
         } ?: 0L
 
-        return scene.sendPointerEvent(
-            eventType = eventKind.toPointerEventType(),
-            pointers = pointers,
-            timeMillis = event.timeMillis,
-            nativeEvent = event,
-            button = event?.getButton(previousButtonMask, eventKind, previousTouchEventKind),
-            buttons = PointerButtons(pointerButtonsMask),
-            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
-        ).also {
-            previousButtonMask = event.buttonMaskOrZero
-            if (eventKind != TouchesEventKind.MOVED) {
-                previousTouchEventKind = eventKind
+        return frameChoreographer.runWithReentrantGuard {
+            scene.sendPointerEvent(
+                eventType = eventKind.toPointerEventType(),
+                pointers = pointers,
+                timeMillis = event.timeMillis,
+                nativeEvent = event,
+                button = event?.getButton(previousButtonMask, eventKind, previousTouchEventKind),
+                buttons = PointerButtons(pointerButtonsMask),
+                keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
+            ).also {
+                previousButtonMask = event.buttonMaskOrZero
+                if (eventKind != TouchesEventKind.MOVED) {
+                    previousTouchEventKind = eventKind
+                }
             }
         }
     }
+
     private var previousButtonMask: Long = 0L
     private var previousTouchEventKind: TouchesEventKind? = null
 
@@ -713,15 +726,21 @@ internal class ComposeSceneMediator(
     var isInterceptingOutsideEvents: Boolean by _overlayView::isInterceptingOutsideEvents
     var interactionBounds = IntRect.Zero
 
+    private var setContent: (() -> Unit)? = null
+
     fun setContent(
         parentCompositionContext: CompositionContext,
         content: @Composable () -> Unit
     ) {
-        _backgroundView.runOnceOnAppeared {
-            scene.setContent(parentCompositionContext) {
-                ProvideComposeSceneMediatorCompositionLocals {
-                    FocusAboveKeyboardIfNeeded {
-                        interopContainer.TrackInteropPlacementContainer(content = content)
+        setContent = {
+            if (_overlayView.window != null && !CGRectIsEmpty(_overlayView.frame)) {
+                setContent = null
+                updateLayout()
+                scene.setContent(parentCompositionContext) {
+                    ProvideComposeSceneMediatorCompositionLocals {
+                        FocusAboveKeyboardIfNeeded {
+                            interopContainer.TrackInteropPlacementContainer(content = content)
+                        }
                     }
                 }
             }
@@ -730,10 +749,10 @@ internal class ComposeSceneMediator(
 
     private var isLayoutTransitionAnimating = false
     fun prepareAndGetSizeTransitionAnimation(withProgress: suspend ((Float) -> Unit) -> Unit): suspend () -> Unit {
+        val initialSize = scene.size?.toSize() ?: return {}
         isLayoutTransitionAnimating = true
 
         val initialWindowInsets = windowInsetsManager.windowInsetsSnapshot()
-        val initialSize = scene.size?.toSize() ?: return {}
 
         return {
             try {
@@ -756,7 +775,8 @@ internal class ComposeSceneMediator(
     }
 
     fun requestMeasureAndLayout(completion: () -> Unit = {}) {
-        frameChoreographer.performOutsideRecomposerFrame {
+        frameChoreographer.runNonReentrantOrDispatch {
+            setContent?.invoke()
             scene.measureAndLayout()
             completion()
         }
@@ -772,7 +792,7 @@ internal class ComposeSceneMediator(
     }
 
     val needsComposeSceneDraw: Boolean
-        get() = scene.hasPendingDraw
+        get() = scene.hasPendingDraw || interopContainer.hasPendingFrameSynchronizedUpdates
 
     fun retrieveInteropTransaction(): InteropSyncTransaction =
         interopContainer.retrieveTransaction()
@@ -780,7 +800,6 @@ internal class ComposeSceneMediator(
     fun retrievePendingViewUpdatesInteropTransaction(): InteropSyncTransaction =
         interopContainer.retrievePendingViewUpdatesTransaction()
 
-    @OptIn(InternalComposeUiApi::class)
     @Composable
     private fun ProvideComposeSceneMediatorCompositionLocals(content: @Composable () -> Unit) =
         CompositionLocalProvider(
@@ -814,6 +833,7 @@ internal class ComposeSceneMediator(
     private fun dispose() {
         onPreviewKeyEvent = { false }
         onKeyEvent = { false }
+        setContent = null
 
         frameChoreographer.removeListener(frameChoreographerListener)
         prefetchScheduler.dispose()
@@ -956,7 +976,7 @@ internal class ComposeSceneMediator(
     private fun onKeyboardEvent(keyEvent: KeyEvent): Boolean {
         val result = textInputService.onPreviewKeyEvent(keyEvent)
             || onPreviewKeyEvent(keyEvent)
-            || scene.sendKeyEvent(keyEvent)
+            || frameChoreographer.runWithReentrantGuard { scene.sendKeyEvent(keyEvent) }
             || onKeyEvent(keyEvent)
             || navigationEventInput.onKeyEvent(keyEvent)
 
@@ -998,9 +1018,8 @@ internal class ComposeSceneMediator(
             createPlatformUriHandler()
         }
 
-        override val fontFamilyResolver: FontFamily.Resolver by lazy(LazyThreadSafetyMode.NONE) {
-            createFontFamilyResolver()
-        }
+        override val fontFamilyResolver: FontFamily.Resolver
+            get() = sharedIosFontFamilyResolver
 
         override fun convertLocalToWindowPosition(localPosition: Offset): Offset =
             windowContext.convertLocalToWindowPosition(_overlayView, localPosition)
@@ -1119,4 +1138,9 @@ private val UITouch.isPressed
 private fun UITouch.offsetInView(view: UIView, density: Float): Offset =
     locationInView(view).useContents {
         Offset(x.toFloat() * density, y.toFloat() * density)
+    }
+
+private val sharedIosFontFamilyResolver: FontFamily.Resolver
+    by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        createFontFamilyResolver()
     }

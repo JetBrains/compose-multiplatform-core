@@ -50,7 +50,6 @@ fun Events.assertReceivedNoEvents() =
 fun Events.assertReceived(type: PointerEventType, offset: Offset) =
     received().assertHas(type, offset)
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun Events.assertReceived(type: PointerEventType, vararg pointers: ComposeScenePointer) =
     received().assertHas(type, *pointers)
 
@@ -62,14 +61,12 @@ fun Events.assertReceivedLast(type: PointerEventType, offset: Offset) =
  * relayout) is received, if such events are delivered, see
  * [ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled]
  */
-@OptIn(ExperimentalComposeUiApi::class)
 fun Events.assertReceivedMoveWithoutPositionChange(offset: Offset) {
     if (ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled) {
         assertReceived(PointerEventType.Move, offset)
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun Events.assertReceivedLast(type: PointerEventType, vararg pointers: ComposeScenePointer) =
     receivedLast().assertHas(type, *pointers)
 
@@ -78,7 +75,6 @@ fun PointerEvent.assertHas(type: PointerEventType, offset: Offset) {
     assertThat(changes.first().position).isEqualTo(offset)
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun PointerEvent.assertHas(type: PointerEventType, vararg pointers: ComposeScenePointer) {
     assertThat(this.type).isEqualTo(type)
     val actualPointers = changes.map {
@@ -93,7 +89,6 @@ fun PointerEvent.assertHas(type: PointerEventType, vararg pointers: ComposeScene
     assertThat(actualPointers).containsExactly(*pointers)
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun touch(x: Float, y: Float, pressed: Boolean, id: Int = 0) = ComposeScenePointer(
     id = PointerId(id.toLong()),
     position = Offset(x, y),
@@ -154,7 +149,6 @@ class PopupState(
 
     @Composable
     fun Content() {
-        @OptIn(ExperimentalComposeUiApi::class)
         Popup(
             popupPositionProvider = object : PopupPositionProvider {
                 override fun calculatePosition(
@@ -221,13 +215,11 @@ fun Modifier.collectEvents(events: Events) = pointerInput(Unit) {
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 fun ImageComposeScene.sendPointerEvent(
     type: PointerEventType,
     vararg pointers: ComposeScenePointer
 ) = sendPointerEvent(type, pointers = pointers.toList())
 
-@OptIn(ExperimentalComposeUiApi::class)
 internal fun event(
     type: PointerEventType,
     vararg pointers: Pair<Int, ComposeScenePointer>
@@ -253,7 +245,6 @@ internal fun event(
     },
 )
 
-@OptIn(ExperimentalComposeUiApi::class)
 internal fun mouseEvent(
     type: PointerEventType,
     x: Float,

@@ -21,6 +21,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
@@ -28,8 +30,10 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.assertVisibleInContainer
@@ -48,14 +52,18 @@ import androidx.compose.ui.test.utils.isLoupeView
 import androidx.compose.ui.test.utils.selectionHandles
 import androidx.compose.ui.test.utils.up
 import androidx.compose.ui.test.waitForContextMenu
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
 import org.jetbrains.skiko.OS
 import org.jetbrains.skiko.OSVersion
 import org.jetbrains.skiko.available
@@ -80,6 +88,46 @@ class SelectionContainerInteractionTest {
             listOf(text),
             selectionState.selectedTexts.map { it.text },
         )
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun testSelectionMagnifierPositionWithCustomDensity() = runUIKitInstrumentedTest {
+        setContent {
+            Box(Modifier.padding(start = 100.dp, end = 100.dp, top = 200.dp)) {
+                CompositionLocalProvider(LocalDensity provides Density(1.4f)) {
+                    SelectionContainer {
+                        BasicText(
+                            text = "Selectable text ".repeat(20),
+                            modifier = Modifier.fillMaxWidth().testTag(FirstTextTag),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        waitForIdle()
+        val touch = findNodeWithTag(FirstTextTag).touchDown()
+        try {
+            val view = viewController.view
+            val touchX = touch.locationInView(view).useContents { x }
+            val onePixelInPoints = 1.0 / checkNotNull(view.window).screen.scale
+
+            fun loupeAtTouch(): Boolean {
+                val loupe = findFirstDescendant { it.isLoupeView } ?: return false
+                val centerX = checkNotNull(loupe.superview)
+                    .convertPoint(loupe.center, toView = view)
+                    .useContents { x }
+                return abs(centerX - touchX) <= onePixelInPoints
+            }
+
+            waitUntil("Selection loupe should appear over the touch") { loupeAtTouch() }
+
+            assertTrue(loupeAtTouch(), "Selection loupe should stay over the touch")
+        } finally {
+            touch.up()
+        }
     }
 
     @Test
@@ -263,10 +311,8 @@ class SelectionContainerInteractionTest {
             setSelectionContainerContent(state = selectionState, text = text)
 
             awaitNodeLaidOut(Tag)
-            findNodeWithTag(Tag).openToolbarForLeadingWord(
-                DoubleTapPreparationDelayMillis,
-                ManualDoubleTapIntervalDelayMillis
-            )
+            findNodeWithTag(Tag).openToolbarForLeadingWord(ManualDoubleTapIntervalDelayMillis)
+            waitForContextMenu()
             waitUntil("SelectionContainer should create the expected word selection before Copy") {
                 selectionState.selectedText() == firstWord
             }
@@ -293,7 +339,6 @@ class SelectionContainerInteractionTest {
         awaitNodeLaidOut(Tag)
         findNodeWithTag(Tag).longPress()
         waitForIdle()
-        delay(EmptyTextLongPressSettleDelayMillis)
 
         assertTrue(
             selectionState.selectedTexts.isEmpty(),
@@ -310,7 +355,7 @@ class SelectionContainerInteractionTest {
             setSelectionContainerContent(state = selectionState, text = "copyable second")
 
             awaitNodeLaidOut(Tag)
-            findNodeWithTag(Tag).focusThenDoubleTap()
+            findNodeWithTag(Tag).doubleTap()
             waitForContextMenu()
             waitUntil("SelectionContainer should create a selection before menu open") {
                 selectionState.selectedTexts.isNotEmpty()
@@ -352,8 +397,6 @@ class SelectionContainerInteractionTest {
 
     private fun UIKitInstrumentedTest.selectWordAt(state: SelectionState, offset: Int, word: String) {
         awaitNodeLaidOut(FirstTextTag)
-        findNodeWithTag(FirstTextTag).tapCharacter(offset)
-        delay(DoubleTapPreparationDelayMillis)
         findNodeWithTag(FirstTextTag).multiTapCharacter(offset, count = 2)
         waitUntil("Double tap at $offset should select '$word'") { state.selectedText() == word }
     }
@@ -393,7 +436,7 @@ class SelectionContainerInteractionTest {
         }
         touch.hold()
         delay(LongPressDragSettleDelayMillis)
-        touch.dragTo(x = endPoint.x, y = endPoint.y, duration = 0.3.seconds)
+        touch.dragTo(x = endPoint.x, y = endPoint.y)
         touch.up()
     }
 
@@ -413,14 +456,11 @@ class SelectionContainerInteractionTest {
     private fun SelectionState.selectedText(): String =
         selectedTexts.joinToString(separator = "") { it.text }
 
+    @Suppress("ConstPropertyName")
     private companion object {
         private const val Tag = "SelectionContainer"
         private const val FirstTextTag = "SelectionContainerFirstText"
         private const val SecondTextTag = "SelectionContainerSecondText"
-        // Gives the first tap time to settle so the next doubleTap() is treated as a new gesture.
-        private const val DoubleTapPreparationDelayMillis = 500L
-        // Lets us observe that long-pressing empty text does not create a late menu or selection.
-        private const val EmptyTextLongPressSettleDelayMillis = 500L
         // Keeps the two manual taps close enough for UIKit to recognize them as a double tap.
         private const val ManualDoubleTapIntervalDelayMillis = 50L
         // Gives long-press state a brief moment to settle before starting a drag extension.

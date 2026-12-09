@@ -34,10 +34,12 @@ import platform.UIKit.UIViewController
 import platform.UIKit.addChildViewController
 import platform.UIKit.didMoveToParentViewController
 
+@Suppress("unused")
 internal class NonFullscreenContainerSwipeBackInHostingViewTest : NonFullscreenContainerSwipeBackTest(
     runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = true, it) }
 )
 
+@Suppress("unused")
 internal class NonFullscreenContainerSwipeBackInHostingViewControllerTest :
     NonFullscreenContainerSwipeBackTest(
         runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = false, it) }
@@ -68,7 +70,7 @@ internal abstract class NonFullscreenContainerSwipeBackTest(
             }
         }
 
-        val swipeBack = swipeFromLeftEdge().hold()
+        val swipeBack = dragFromLeftEdge().hold()
 
         waitUntil("back swipe should be in progress in a non-fullscreen container") {
             transitionState is InProgress
@@ -114,7 +116,7 @@ internal abstract class NonFullscreenContainerSwipeBackTest(
             }
         }
 
-        val swipeBack = swipeFromRightEdge().hold()
+        val swipeBack = dragFromRightEdge().hold()
 
         waitUntil("back swipe should be in progress in a non-fullscreen container") {
             transitionState is InProgress

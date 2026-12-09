@@ -21,6 +21,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.internal.fastIndexOfFirst
 import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.requireCoordinator
+import androidx.compose.ui.platform.accessibility.isTextLink
+import androidx.compose.ui.platform.accessibility.textLinkText
 import androidx.compose.ui.semantics.AccessibilityAction
 import androidx.compose.ui.semantics.DesktopSemanticsProperties
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -214,6 +216,12 @@ internal class ComposeAccessible(
         val isTraversalGroup
             get() = semanticsConfig.getOrNull(SemanticsProperties.IsTraversalGroup)
 
+        /**
+         * Whether this node represents a [androidx.compose.ui.text.LinkAnnotation] inside a text.
+         */
+        val isTextLink: Boolean
+            get() = semanticsNode.isTextLink()
+
         private fun makeScrollbarChild(
             vertical: Boolean
         ): Accessible {
@@ -264,6 +272,7 @@ internal class ComposeAccessible(
         override fun getAccessibleName(): String? {
             return semanticsConfig.getOrNull(SemanticsProperties.ContentDescription)?.mergeText()
                 ?: semanticsConfig.getOrNull(SemanticsProperties.Text)?.mergeText()
+                ?: semanticsNode.textLinkText()
         }
 
         override fun getAccessibleDescription(): String? {
@@ -458,6 +467,7 @@ internal class ComposeAccessible(
 
             // Guess role from other semantics properties
             return when {
+                isTextLink -> AccessibleRole.HYPERLINK
                 isPassword -> AccessibleRole.PASSWORD_TEXT
                 setText != null -> AccessibleRole.TEXT
                 scrollBy != null -> AccessibleRole.SCROLL_PANE
@@ -765,7 +775,7 @@ internal class ComposeAccessible(
                     buildAnnotatedString {
                         append(text.subSequence(0, index))
                         append(s)
-                        append(text.subSequence(index, text.length - 1))
+                        append(text.subSequence(index, text.length))
                     }
                 )
             }
@@ -779,7 +789,7 @@ internal class ComposeAccessible(
                 setText!!.action!!.invoke(
                     buildAnnotatedString {
                         append(text.subSequence(0, startIndex))
-                        append(text.subSequence(endIndex, text.length - 1))
+                        append(text.subSequence(endIndex, text.length))
                     }
                 )
             }
@@ -798,7 +808,7 @@ internal class ComposeAccessible(
                     buildAnnotatedString {
                         append(text.subSequence(0, startIndex))
                         append(s)
-                        append(text.subSequence(endIndex, text.length - 1))
+                        append(text.subSequence(endIndex, text.length))
                     }
                 )
             }

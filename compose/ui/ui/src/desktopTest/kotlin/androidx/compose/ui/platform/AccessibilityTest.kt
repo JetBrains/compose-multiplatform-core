@@ -16,12 +16,15 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.Button
 import androidx.compose.material.LinearProgressIndicator
@@ -61,12 +64,17 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.v2.runInternalSkikoComposeUiTest
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.toDpSize
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import java.awt.Point
+import javax.accessibility.AccessibleAction
 import javax.accessibility.AccessibleComponent
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
@@ -392,6 +400,7 @@ class AccessibilityTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun verifyTextField1A11y() = runDesktopA11yTest {
         test.setContent {
@@ -415,6 +424,37 @@ class AccessibilityTest {
         }
 
         verifyTextFieldA11y(onNodeWithTag("textField"))
+    }
+
+    // https://youtrack.jetbrains.com/issue/CMP-11013
+    @Test
+    fun accessibleEditableTextKeepsLastCharacter() = runDesktopA11yTest {
+        val state = TextFieldState("abcdef")
+        test.setContent {
+            BasicTextField(
+                state = state,
+                modifier = Modifier.testTag("textField")
+            )
+        }
+
+        fun editableText() = onNodeWithTag("textField")
+            .fetchAccessible().accessibleContext!!.accessibleEditableText!!
+
+        editableText().replaceText(1, 2, "Z")
+        waitForIdle()
+        assertEquals("aZcdef", state.text.toString())
+
+        editableText().insertTextAtIndex(3, "XY")
+        waitForIdle()
+        assertEquals("aZcXYdef", state.text.toString())
+
+        editableText().delete(1, 3)
+        waitForIdle()
+        assertEquals("aXYdef", state.text.toString())
+
+        editableText().replaceText(4, 6, "!")
+        waitForIdle()
+        assertEquals("aXYd!", state.text.toString())
     }
 
     @Test
@@ -493,6 +533,7 @@ class AccessibilityTest {
             .isEqualTo(AccessibleRole.PUSH_BUTTON)
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun textFieldAccessibleNameUsesContentDescription() = runDesktopA11yTest {
         test.setContent {
@@ -512,6 +553,7 @@ class AccessibilityTest {
         assertThat(context?.accessibleDescription).isEqualTo("Email")
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun textFieldAccessibleNameIsNullWithoutContentDescription() = runDesktopA11yTest {
         test.setContent {
@@ -589,6 +631,79 @@ class AccessibilityTest {
 
         removeTextFieldAndTest(withDelay = false)
         removeTextFieldAndTest(withDelay = true)
+    }
+
+    @Test
+    fun linksInTextAreHyperlinks() = testLinksInText(linkPerformanceOptimizationEnabled = false)
+
+    @Test
+    fun linksInTextAreHyperlinksWithLinkPerformanceOptimization() =
+        testLinksInText(linkPerformanceOptimizationEnabled = true)
+
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun testLinksInText(linkPerformanceOptimizationEnabled: Boolean) {
+        val originalFlagValue = ComposeFoundationFlags.isLinkPerformanceOptimizationEnabled
+        ComposeFoundationFlags.isLinkPerformanceOptimizationEnabled =
+            linkPerformanceOptimizationEnabled
+        try {
+            runDesktopA11yTest {
+                var clickedLink: String? = null
+                val listener = LinkInteractionListener { link ->
+                    clickedLink = when (link) {
+                        is LinkAnnotation.Clickable -> link.tag
+                        is LinkAnnotation.Url -> link.url
+                        else -> null
+                    }
+                }
+                setContent {
+                    Text(
+                        text = buildAnnotatedString {
+                            append("Text before ")
+                            withLink(LinkAnnotation.Clickable("clickable", null, listener)) {
+                                append("first link")
+                            }
+                            append(" text between ")
+                            // An empty link; no node is created for it
+                            withLink(LinkAnnotation.Clickable("empty", null, listener)) { }
+                            withLink(LinkAnnotation.Url("https://example.com", null, listener)) {
+                                append("second link")
+                            }
+                            append(" text after")
+                        },
+                        modifier = Modifier.testTag("text")
+                    )
+                }
+
+                val textContext = onNodeWithTag("text").fetchAccessibleContext()
+                val linkContexts = (0 until textContext.accessibleChildrenCount)
+                    .map { textContext.getAccessibleChild(it).accessibleContext }
+                    .filter { it.accessibleRole == AccessibleRole.HYPERLINK }
+                assertEquals(
+                    listOf("first link", "second link"),
+                    linkContexts.map { it.accessibleName }
+                )
+
+                // Activating each link (found by its name) must click the corresponding link
+                fun clickLinkNamed(name: String) {
+                    val linkContext = linkContexts.first { it.accessibleName == name }
+                    val action = linkContext.accessibleAction
+                    assertNotNull(action, "Link has no accessible action")
+                    assertEquals(1, action.accessibleActionCount)
+                    assertEquals(AccessibleAction.CLICK, action.getAccessibleActionDescription(0))
+                    clickedLink = null
+                    assertTrue(action.doAccessibleAction(0))
+                    waitForIdle()
+                }
+
+                clickLinkNamed("second link")
+                assertEquals("https://example.com", clickedLink)
+
+                clickLinkNamed("first link")
+                assertEquals("clickable", clickedLink)
+            }
+        } finally {
+            ComposeFoundationFlags.isLinkPerformanceOptimizationEnabled = originalFlagValue
+        }
     }
 }
 

@@ -17,14 +17,12 @@
 package androidx.compose.ui.viewinterop
 
 import androidx.compose.runtime.CompositeKeyHashCode
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntRect
-import kotlin.js.js
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlinx.browser.document
@@ -64,6 +62,9 @@ internal abstract class WebInteropElementHolder<T : HTMLElement>(
 
     private var isHidden: Boolean = false
 
+    private var lastPosition = Offset.Zero
+    private var lastSize = IntSize.Zero
+
     protected abstract var userComponentRect: String
 
     override val measurePolicy: MeasurePolicy = MeasurePolicy { _, constraints ->
@@ -72,75 +73,70 @@ internal abstract class WebInteropElementHolder<T : HTMLElement>(
         }
     }
 
-    private fun Rect.round(density: Density): IntRect {
-        val left = floor(left / density.density).toInt()
-        val top = floor(top / density.density).toInt()
-        val right = ceil(right / density.density).toInt()
-        val bottom = ceil(bottom / density.density).toInt()
-
-        return IntRect(left, top, right, bottom)
-    }
 
     override fun layoutAccordingTo(layoutCoordinates: LayoutCoordinates) {
+        val oldPosition = lastPosition
+        val oldSize = lastSize
         val newPosition = layoutCoordinates.positionInWindow()
+        lastPosition = newPosition
 
         val rootCoordinates = layoutCoordinates.findRootCoordinates()
+        val densityFactor = density.density
 
-        val unclippedRect = rootCoordinates
-            .localBoundingBoxOf(layoutCoordinates, clipBounds = false)
-            .round(density)
+        val unclipped = rootCoordinates.localBoundingBoxOf(layoutCoordinates, clipBounds = false)
+        val unclippedLeft = floor(unclipped.left / densityFactor).toInt()
+        val unclippedTop = floor(unclipped.top / densityFactor).toInt()
+        val unclippedRight = ceil(unclipped.right / densityFactor).toInt()
+        val unclippedBottom = ceil(unclipped.bottom / densityFactor).toInt()
+        lastSize = IntSize(unclippedRight - unclippedLeft, unclippedBottom - unclippedTop)
 
-        val clippedRect = rootCoordinates
-            .localBoundingBoxOf(layoutCoordinates, clipBounds = true)
-            .round(density)
+        val clipped = rootCoordinates.localBoundingBoxOf(layoutCoordinates, clipBounds = true)
+        val clippedLeft = floor(clipped.left / densityFactor).toInt()
+        val clippedTop = floor(clipped.top / densityFactor).toInt()
+        val clippedRight = ceil(clipped.right / densityFactor).toInt()
+        val clippedBottom = ceil(clipped.bottom / densityFactor).toInt()
+
+        //Force change if it's the first time we're positioning
+        val positionChanged = oldPosition != newPosition || !isPositioned
+        val unclippedRectChanged = lastSize != oldSize || !isPositioned
+        val changeFlags = packBooleans(positionChanged, unclippedRectChanged)
+        val returnFlags = packBooleans(isHidden, isPositioned)
 
         // update the css properties only for visible interop views
-        if (!clippedRect.isEmpty) {
-            setSizeAndPosition(
-                interopWrapper,
-                newPosition.x.toDouble() / density.density,
-                newPosition.y.toDouble() / density.density,
-                unclippedRect.width,
-                unclippedRect.height
+        if (clippedLeft < clippedRight && clippedTop < clippedBottom) {
+            val returned = updateCssElementProperties(
+                wrapperElement = interopWrapper,
+                returnFlags = returnFlags,
+                density = densityFactor,
+                changeFlags = changeFlags,
+                newPositionX = newPosition.x,
+                newPositionY = newPosition.y,
+                clippedRectTop = clippedTop,
+                clippedRectLeft = clippedLeft,
+                clippedRectBottom = clippedBottom,
+                clippedRectRight = clippedRight,
+                unclippedRectTop = unclippedTop,
+                unclippedRectLeft = unclippedLeft,
+                unclippedRectBottom = unclippedBottom,
+                unclippedRectRight = unclippedRight
             )
-            updateClipPath(clippedRect, unclippedRect)
-            if (!isPositioned) {
-                isPositioned = true
-                toggleVisibility(interopWrapper, isHidden = false)
-            }
+
+            this.isHidden = returned and 1 != 0
+            this.isPositioned = returned and 2 != 0
         } else if (!isHidden) {
             toggleVisibility(interopWrapper, isHidden = true)
             isHidden = true
         }
     }
 
-    override fun changeInteropViewIndex(root: InteropViewGroup, index: Int) {
-        val referenceNode = root.htmlElement.children.item(index)
-        if (referenceNode === group.htmlElement) return
-
-        root.htmlElement.insertBefore(group.htmlElement, referenceNode)
-    }
-
-    private fun updateClipPath(clippedRect: IntRect, unclippedRect: IntRect) {
-        val interopOffsetWidth = interopWrapper.offsetWidth
-        val interopOffsetHeight = interopWrapper.offsetHeight
-        if (interopOffsetWidth <= 0 || interopOffsetHeight <= 0) return
-
-        val topClip = maxOf(clippedRect.top - unclippedRect.top, 0)
-        val leftClip = maxOf(clippedRect.left - unclippedRect.left, 0)
-        val bottomClip = maxOf(unclippedRect.bottom - clippedRect.bottom, 0)
-        val rightClip = maxOf(unclippedRect.right - clippedRect.right, 0)
-
-        val newHiddenState = topClip >= interopOffsetHeight || leftClip >= interopOffsetWidth
-
-        if (newHiddenState != isHidden) {
-             toggleVisibility(interopWrapper, newHiddenState)
-            isHidden = newHiddenState
-        }
-
-        setClipPath(interopWrapper, topClip, rightClip, bottomClip, leftClip)
-    }
+    override fun changeInteropViewIndex(root: InteropViewGroup, index: Int) =
+        changeInteropViewIndex(root.htmlElement, group.htmlElement, index)
 }
+
+@Suppress("NOTHING_TO_INLINE")
+private inline fun packBooleans(boolean1: Boolean, boolean2: Boolean): Int =
+    (if (boolean1) 1 else 0) or (if (boolean2) 2 else 0)
+
 
 private fun toggleVisibility(element: HTMLElement, isHidden: Boolean) {
     // language=javascript
@@ -149,21 +145,74 @@ private fun toggleVisibility(element: HTMLElement, isHidden: Boolean) {
     """)
 }
 
-private fun setClipPath(element: HTMLElement, top: Int, right: Int, bottom: Int, left: Int) {
-    // language=javascript
-    js("""
-       element.style.setProperty("clip-path", "inset(" + top + "px " + right + "px " + bottom + "px " + left + "px)"); 
-    """)
-}
-
-private fun setSizeAndPosition(element: HTMLElement, left: Double, top: Double, width: Int, height: Int) {
-    // language=javascript
-    js(
-        """
-       element.style.left = "" + left + "px";
-       element.style.top = "" + top + "px";
-       element.style.width = "" + width + "px";
-       element.style.height = "" + height + "px";
+private fun updateCssElementProperties(
+    wrapperElement: HTMLElement,
+    returnFlags: Int,
+    density: Float,
+    changeFlags: Int,
+    newPositionX: Float,
+    newPositionY: Float,
+    clippedRectTop: Int,
+    clippedRectLeft: Int,
+    clippedRectBottom: Int,
+    clippedRectRight: Int,
+    unclippedRectTop: Int,
+    unclippedRectLeft: Int,
+    unclippedRectBottom: Int,
+    unclippedRectRight: Int
+): Int = js(
+        //language=javascript
     """
+        {
+        const positionChanged = (changeFlags & 1) !== 0;
+        const unclippedRectChanged = (changeFlags & 2) !== 0;
+        const oldHidden = (returnFlags & 1) !== 0;
+        let hidden = oldHidden;
+        let position = (returnFlags & 2) !== 0;
+        if (positionChanged) {
+            const left = newPositionX / density;
+            const top = newPositionY / density;
+            wrapperElement.style.transform = "matrix(1, 0, 0, 1, " + left + ", " + top + ")";
+        }
+        if (unclippedRectChanged) {
+            wrapperElement.style.width = "" + (unclippedRectRight - unclippedRectLeft) + "px";
+            wrapperElement.style.height = "" + (unclippedRectBottom - unclippedRectTop) + "px";
+        }
+        const intOffWidth = wrapperElement.offsetWidth;
+        const intOfftHeight = wrapperElement.offsetHeight;
+        if (intOffWidth <= 0 || intOfftHeight <= 0) {
+        } else {
+            const topClp = Math.max(clippedRectTop - unclippedRectTop, 0);
+            const leftClp = Math.max(clippedRectLeft - unclippedRectLeft, 0);
+            const bottomClp = Math.max(unclippedRectBottom - clippedRectBottom, 0);
+            const rightClp = Math.max(unclippedRectRight - clippedRectRight, 0);
+            hidden = topClp >= intOfftHeight || leftClp >= intOffWidth;
+            if (oldHidden !== hidden) {
+                wrapperElement.style.visibility = hidden ? "hidden" : "visible";
+            }
+            wrapperElement.style.setProperty("clip-path", "inset(" + topClp + "px " + rightClp + "px " + bottomClp + "px " + leftClp + "px)");
+        }
+        if (!position) {
+            position = true;
+            wrapperElement.style.visibility = "visible";
+        }
+        return (hidden ? 1 : 0) | (position ? 2 : 0);
+        }
+    """
+    )
+
+
+private fun changeInteropViewIndex(
+    rootElement: HTMLElement,
+    groupElement: HTMLElement,
+    index: Int
+) {
+    js(
+        //language=javascript
+        """
+         const ref = rootElement.children.item(index);
+         if (ref === groupElement) return;
+         rootElement.insertBefore(groupElement, ref);
+        """
     )
 }

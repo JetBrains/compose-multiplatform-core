@@ -31,10 +31,12 @@ import platform.UIKit.UITraitEnvironmentLayoutDirectionLeftToRight
 import platform.UIKit.UITraitEnvironmentLayoutDirectionRightToLeft
 import platform.UIKit.UIViewController
 
+@Suppress("unused")
 internal class ModalContainerSwipeBackInHostingViewTest : ModalContainerSwipeBackTest(
     runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = true, it) }
 )
 
+@Suppress("unused")
 internal class ModalContainerSwipeBackInHostingViewControllerTest : ModalContainerSwipeBackTest(
     runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = false, it) }
 )
@@ -74,7 +76,7 @@ internal abstract class ModalContainerSwipeBackTest(
 
         waitUntil("modal container should be presented") { presented }
 
-        val swipeBack = swipeFromLeftEdge().hold()
+        val swipeBack = dragFromLeftEdge().hold()
 
         waitUntil("back swipe should be in progress in a modal container") {
             transitionState is InProgress
@@ -130,7 +132,7 @@ internal abstract class ModalContainerSwipeBackTest(
 
         waitUntil("modal container should be presented") { presented }
 
-        val swipeBack = swipeFromRightEdge().hold()
+        val swipeBack = dragFromRightEdge().hold()
 
         waitUntil("back swipe should be in progress in a modal container") {
             transitionState is InProgress

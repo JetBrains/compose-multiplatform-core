@@ -18,12 +18,16 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.events.EventTargetListener
 import kotlin.js.js
 import kotlinx.browser.document
+import org.w3c.dom.DocumentReadyState
 import org.w3c.dom.Element
 import org.w3c.dom.HTMLCanvasElement
 import org.w3c.dom.HTMLDivElement
 import org.w3c.dom.HTMLElement
+import org.w3c.dom.LOADING
 import org.w3c.dom.OPEN
 import org.w3c.dom.ShadowRootInit
 import org.w3c.dom.ShadowRootMode
@@ -63,6 +67,7 @@ fun ComposeViewport(
  *     <shadow_container.shadow>
  *       <style/>
  *       <app_container>
+ *         <button id="cmp_a11y_activation_button"/> (when activation is on user request)
  *         <canvas/>
  *         <a11y_container/>
  *       </app_container>
@@ -73,6 +78,7 @@ fun ComposeViewport(
  *
  * Note: The viewportContainer will be cleared on composition creation.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun ComposeViewport(
     viewportContainer: Element,
     configure: ComposeViewportConfiguration.() -> Unit = {},
@@ -80,18 +86,11 @@ fun ComposeViewport(
 ) = onSkikoReady {
 
     clearNodeChildren(viewportContainer)
-    if (!isWebGL2Supported()) {
-        // We can't do anything meaningful in this case, except showing a meaningful message.
-        // Otherwise, the app will crash with an obscure error (e.g. TypeError) like in
-        // https://youtrack.jetbrains.com/issue/CMP-10270
-        viewportContainer.appendChild(document.createTextNode(WEBGL2_NOT_SUPPORTED_MSG))
-        return@onSkikoReady
-    }
 
     // Create a common positioning container (parent html element) for shadow and the interop containers
     // to position at the same place - the interop container is position at 0,0 relative to the shadow.
     // It simplifies the positioning of the interop views in the container.
-    val positioningContainer = ComposeWindow.createComposeComponent()
+    val positioningContainer = ComposeWindowCustomElement.createComposeComponent()
     positioningContainer.style.apply {
         position = "relative"
         display = "block" // inline by default for custom elements; 'block' - is the default for <div>
@@ -153,6 +152,8 @@ fun ComposeViewport(
             white-space: pre;
             z-index: -1;
        }
+
+       $a11yActivationButtonCss
     """.trimIndent()
     shadowRoot.appendChild(shadowRootStyle)
 
@@ -164,6 +165,12 @@ fun ComposeViewport(
         height = "100%"
     }
     shadowRoot.appendChild(appContainer)
+
+    val configuration = ComposeViewportConfiguration().apply(configure)
+    val a11yActivationButton = createA11yActivationButton(configuration.accessibilityActivation)
+    if (a11yActivationButton != null) {
+        appContainer.appendChild(a11yActivationButton)
+    }
 
     //canvas
     val canvas = document.createElement("canvas") as HTMLCanvasElement
@@ -193,8 +200,8 @@ fun ComposeViewport(
     appContainer.appendChild(canvas)
 
     //a11y container
-    val configuration = ComposeViewportConfiguration().apply(configure)
-    val a11yContainerElement = if (configuration.isA11YEnabled) {
+    val requiresA11YContainer = configuration.accessibilityActivation != WebAccessibilityActivation.Disabled
+    val a11yContainerElement = if (requiresA11YContainer) {
         (document.createElement("div") as HTMLDivElement).also { a11yContainer ->
             a11yContainer.style.apply {
                 position = "absolute"
@@ -222,7 +229,7 @@ fun ComposeViewport(
     positioningContainer.appendChild(createHtmlFocusDecoy(canvas))
 
     val composeWindow = ComposeWindow(
-        canvas = canvas,
+        htmlCanvas = canvas,
         rootNode = shadowRoot,
         viewportContainer = viewportContainer,
         layerRoot = appContainer,
@@ -233,8 +240,37 @@ fun ComposeViewport(
         state = DefaultWindowState(viewportContainer)
     )
 
-    ComposeWindow.registerDisposableFor(positioningContainer) {
+    val a11yActivationEvents = a11yActivationButton?.let { button ->
+        EventTargetListener(button).also { events ->
+            events.addDisposableEvent("click") {
+                composeWindow.requestA11YActivation()
+                events.dispose()
+                button.remove()
+            }
+        }
+    }
+
+    ComposeWindowCustomElement.onDispose(positioningContainer) {
+        a11yActivationEvents?.dispose()
         composeWindow.dispose()
+    }
+}
+
+// In K/JS target, an application can't start right away. We should wait until skiko.wasm is ready.
+// We'll do it implicitly, rather than asking the app developers to call it.
+private fun onSkikoReady(block: () -> Unit) {
+    @Suppress("INVISIBLE_REFERENCE")
+    org.jetbrains.skiko.wasm.onWasmReady { block() }
+}
+
+private fun onDomReady(block: () -> Unit) {
+    // https://developer.mozilla.org/en-US/docs/Web/API/Document/DOMContentLoaded_event
+    if (document.readyState == DocumentReadyState.LOADING) {
+        document.addEventListener("DOMContentLoaded", {
+            block()
+        })
+    } else {
+        block()
     }
 }
 
@@ -247,10 +283,6 @@ private fun clearNodeChildren(node: Element): Unit =
         }
     """
     )
-private const val WEBGL2_NOT_SUPPORTED_MSG = "This application requires WebGL2. " +
-    "Please ensure your browser is updated and hardware acceleration is enabled in the browser settings."
-private fun isWebGL2Supported(): Boolean =
-    js("!!document.createElement('canvas').getContext('webgl2')")
 
 /**
  * Creates a hidden focusable decoy element to be placed after the interop container in DOM order.

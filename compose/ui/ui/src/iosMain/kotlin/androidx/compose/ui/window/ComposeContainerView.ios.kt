@@ -26,10 +26,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import platform.CoreGraphics.CGPoint
-import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectEqualToRect
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSize
+import platform.QuartzCore.CALayer
 import platform.UIKit.UIColor
 import platform.UIKit.UIEvent
 import platform.UIKit.UIGraphicsImageRenderer
@@ -65,6 +65,8 @@ internal class ComposeContainerView(
 
     val redrawer: MetalRedrawer? get() = metalView?.redrawer
     val hasInvalidations: Boolean get() = redrawer?.hasInvalidations ?: false
+
+    private var isDisplayRequested = false
 
     override fun canBecomeFirstResponder(): Boolean {
         return true
@@ -162,7 +164,6 @@ internal class ComposeContainerView(
         onDidMoveToWindow(window)
 
         updateRedrawerState()
-        setNeedsSynchronousDraw()
 
         // To avoid a situation where a user decided to call [layoutIfNeeded] on the detached view
         // using a certain frame and it will be attached to the window later, so there is a chance
@@ -181,7 +182,33 @@ internal class ComposeContainerView(
         updateLayout()
     }
 
-    override fun drawRect(rect: CValue<CGRect>) {
+    /**
+     * Compose renders with Metal, so this view must not override `drawRect:`: for a view that does,
+     * Core Animation allocates and clears a CPU backing store of the view's size before every call.
+     * UIKit ignores [setNeedsDisplay] on a view without `drawRect:`, so mark the layer directly.
+     * Core Animation then calls [displayLayer] at the same point of the transaction commit.
+     */
+    override fun setNeedsDisplay() {
+        requestDisplay()
+    }
+
+    /**
+     * Same as [setNeedsDisplay], but cheap to call repeatedly: the scene invalidates drawing many
+     * times per frame, and each call of an Objective-C method (which [setNeedsDisplay] is, even
+     * when called from Kotlin) has a noticeable cost.
+     */
+    private fun requestDisplay() {
+        if (isDisplayRequested) return
+
+        layer.setNeedsDisplay()
+        // Core Animation ignores the request while the bounds of the layer are empty.
+        isDisplayRequested = layer.needsDisplay()
+    }
+
+    override fun displayLayer(layer: CALayer) {
+        // Reset before drawing, so that a request made while drawing reaches the layer.
+        isDisplayRequested = false
+
         onDraw(needsSynchronousDraw)
 
         needsSynchronousDraw = false

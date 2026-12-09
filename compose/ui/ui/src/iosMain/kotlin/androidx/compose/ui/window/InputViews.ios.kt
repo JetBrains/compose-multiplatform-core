@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.toDpOffset
 import androidx.compose.ui.viewinterop.InteropWrappingView
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
-import kotlin.getValue
 import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -46,7 +45,6 @@ import org.jetbrains.skiko.OS
 import org.jetbrains.skiko.OSVersion
 import org.jetbrains.skiko.available
 import platform.CoreGraphics.CGPoint
-import platform.CoreGraphics.CGRectIsEmpty
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.NSStringFromClass
@@ -68,6 +66,7 @@ import platform.UIKit.UIScrollTypeMaskAll
 import platform.UIKit.UIScrollView
 import platform.UIKit.UITouch
 import platform.UIKit.UIView
+import platform.UIKit.UIWindow
 import platform.UIKit.endEditing
 import platform.UIKit.setAccessibilityElements
 import platform.UIKit.setState
@@ -153,6 +152,13 @@ private class TouchesGestureRecognizer(
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent) {
         super.touchesBegan(touches, withEvent)
 
+        // UIKit delays view delivery while its menu passthrough gate handles the touch.
+        // Gesture recognizers still receive it, so defer to UIKit before sending a Compose press.
+        if (touches.any { touch -> (touch as UITouch).hasWindowPassthroughGate() }) {
+            cancelAllTrackedTouches()
+            return
+        }
+
         val touchesToHitTestResult = touches.associate { touch ->
             touch as UITouch
             val point = touch.locationInView(view)
@@ -201,6 +207,10 @@ private class TouchesGestureRecognizer(
             return
         }
 
+        if (touches.any { trackedTouches[it].isNativeTextInputWithDisabledGestures() }) {
+            beginGesture()
+        }
+
         fun processGesture() {
             if (trackedTouches.isEmpty()) {
                 return
@@ -212,10 +222,7 @@ private class TouchesGestureRecognizer(
                 TouchesEventKind.MOVED
             )
             if (result.anyMovementConsumed) {
-                if (!state.isOngoing) {
-                    setState(UIGestureRecognizerStateBegan)
-                    cancelTouchesFailure()
-                }
+                beginGesture()
             }
         }
 
@@ -260,10 +267,14 @@ private class TouchesGestureRecognizer(
         if (state.isOngoing) {
             endTouchesEvent()
         } else {
-            val hasHitTestResult = touches.firstNotNullOfOrNull { trackedTouches[it] } != null
-            if (hasHitTestResult) {
+            val touchHitTest = touches.firstNotNullOfOrNull { trackedTouches[it] }
+            val nativeTextInput = touchHitTest.asNativeTextInput()
+            if (touchHitTest != null && nativeTextInput == null) {
                 cancelAllTrackedTouches()
             } else {
+                if (nativeTextInput?.nativeGesturesEnabled == false) {
+                    beginGesture()
+                }
                 endTouchesEvent()
             }
         }
@@ -273,6 +284,13 @@ private class TouchesGestureRecognizer(
         super.touchesCancelled(touches, withEvent)
 
         cancelAllTrackedTouches()
+    }
+
+    private fun beginGesture() {
+        if (!state.isOngoing) {
+            setState(UIGestureRecognizerStateBegan)
+            cancelTouchesFailure()
+        }
     }
 
     private fun cancelAllTrackedTouches() {
@@ -297,7 +315,10 @@ private class TouchesGestureRecognizer(
     override fun canBePreventedByGestureRecognizer(
         preventingGestureRecognizer: UIGestureRecognizer
     ): Boolean {
-        return if (preventingGestureRecognizer is BackGestureRecognizer) {
+        val nativeTextInput = preventingGestureRecognizer.view.asNativeTextInput()
+        return if (nativeTextInput != null) {
+            nativeTextInput.nativeGesturesEnabled
+        } else if (preventingGestureRecognizer is BackGestureRecognizer) {
             cancelAllTrackedTouches()
             true
         } else if (canIgnoreDragGesture(preventingGestureRecognizer)) {
@@ -328,7 +349,10 @@ private class TouchesGestureRecognizer(
     override fun canPreventGestureRecognizer(
         preventedGestureRecognizer: UIGestureRecognizer
     ): Boolean {
-        return if (isInChildHierarchy(preventedGestureRecognizer.view)) {
+        val nativeTextInput = preventedGestureRecognizer.view.asNativeTextInput()
+        return if (nativeTextInput != null) {
+            !nativeTextInput.nativeGesturesEnabled
+        } else if (isInChildHierarchy(preventedGestureRecognizer.view)) {
             super.canPreventGestureRecognizer(preventedGestureRecognizer)
         } else if (preventedGestureRecognizer is UIScreenEdgePanGestureRecognizer) {
             preventedGestureRecognizer.isUINavigationControllerContentSwipeGestureRecognizer()
@@ -707,6 +731,11 @@ internal class OverlayInputView(
      */
     var canIgnoreDragGesture: (UIGestureRecognizer) -> Boolean = { false }
 
+    /**
+     * See [androidx.compose.ui.draganddrop.IosDragAndDropManager] for more context
+     */
+    var setDragDropGesturesEnabled: (isDragDropEnabled: Boolean) -> Unit = {}
+
     var isInterceptingOutsideEvents: Boolean = false
     var onOutsidePointerEvent: (PointerEventType) -> Unit = {}
 
@@ -838,6 +867,7 @@ internal class OverlayInputView(
                 it.hitTest(inputPoint, withEvent)
             }
         }
+        setDragDropGesturesEnabled(nativeTextInputViewHitTest == null)
         if (nativeTextInputViewHitTest != null) {
             return nativeTextInputViewHitTest
         }
@@ -886,6 +916,7 @@ internal class OverlayInputView(
 
         hitTestInteropView = { null }
         isPointInsideInteractionBounds = { false }
+        setDragDropGesturesEnabled = {}
         canIgnoreDragGesture = { false }
         onKeyboardPresses = {}
         onOutsidePointerEvent = {}
@@ -910,31 +941,12 @@ internal class BackgroundInputView(
     onCancelAllTouches: (cancelledTouches: Set<UITouch>) -> Unit,
     isHigherPriorityGestureTrackingTouches: () -> Boolean,
 ) : UIView(CGRectZero.readValue()) {
-
-    private var onAppeared: (() -> Unit)? = null
-
-    fun runOnceOnAppeared(block: () -> Unit) {
-        onAppeared = {
-            onAppeared = null
-            block()
-        }
-
-        runOnAppearedIfEligible()
-    }
-
-    private fun runOnAppearedIfEligible() {
-        if (window != null && !CGRectIsEmpty(frame)) {
-            onAppeared?.invoke()
-        }
-    }
-
     override fun canBecomeFocused(): Boolean = false
 
     override fun layoutSubviews() {
         super.layoutSubviews()
 
         onLayoutSubviews()
-        runOnAppearedIfEligible()
     }
 
     override fun didMoveToWindow() {
@@ -980,7 +992,6 @@ internal class BackgroundInputView(
         hitTestInteropView = { null }
         isPointInsideInteractionBounds = { false }
         onLayoutSubviews = {}
-        onAppeared = null
     }
 }
 
@@ -1006,6 +1017,15 @@ private fun UIView.findAncestorInteractionMode(touch: UITouch): UIKitInteropInte
 private fun Double.equalWithinPixelTolerance(other: Double): Boolean {
     return abs(other - this) < 0.1 // Any number smaller than a pixel size is sufficient here
 }
+
+private fun UIView?.asNativeTextInput(): NativeTextInputScrollView? = when (this) {
+    is NativeTextInputScrollView -> this
+    is NativeTextInputView -> superview as? NativeTextInputScrollView
+    else -> null
+}
+
+private fun UIView?.isNativeTextInputWithDisabledGestures(): Boolean =
+    asNativeTextInput()?.nativeGesturesEnabled == false
 
 private fun UIView?.hasTrackingUIScrollView(): Boolean {
     var view: UIView? = this
@@ -1044,6 +1064,13 @@ private fun UIGestureRecognizer.isUINavigationControllerContentSwipeGestureRecog
         this is UIScreenEdgePanGestureRecognizer &&
         className() == "_UIParallaxTransitionPanGestureRecognizer" &&
         name == "UINavigationController.contentSwipe"
+
+private fun UITouch.hasWindowPassthroughGate(): Boolean =
+    gestureRecognizers.orEmpty().any { recognizer ->
+        recognizer is UIGestureRecognizer && recognizer.view is UIWindow &&
+            recognizer.delaysTouchesBegan &&
+            recognizer.className() == "_UIPassthroughGateGestureRecognizer"
+    }
 
 @OptIn(BetaInteropApi::class)
 private fun NSObject.className() = this.`class`()?.let { NSStringFromClass(it) }

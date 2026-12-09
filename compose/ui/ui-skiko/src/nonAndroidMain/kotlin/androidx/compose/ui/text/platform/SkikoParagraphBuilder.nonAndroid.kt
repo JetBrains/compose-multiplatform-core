@@ -18,7 +18,6 @@
 
 package androidx.compose.ui.text.platform
 
-import androidx.compose.runtime.State
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -84,6 +83,7 @@ import org.jetbrains.skia.paragraph.Shadow as SkShadow
 import org.jetbrains.skia.paragraph.TextBox
 import org.jetbrains.skia.paragraph.TextIndent as SkTextIndent
 import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
+import kotlin.math.round
 
 private fun FontSmoothing.toSkFontEdging(): SkFontEdging = when (this) {
     FontSmoothing.None -> SkFontEdging.ALIAS
@@ -163,17 +163,7 @@ private sealed interface ComputedStyle {
             return paint
         }
 
-        fun resolveFont(fontFamilyResolver: FontFamily.Resolver): FontLoadResult? =
-            fontFamily?.let {
-                fontFamilyResolver.resolve(
-                    it,
-                    fontWeight ?: FontWeight.Normal,
-                    fontStyle ?: FontStyle.Normal,
-                    fontSynthesis ?: FontSynthesis.All
-                ).value as FontLoadResult
-            }
-
-        fun toSkTextStyle(font: FontLoadResult?): SkTextStyle {
+        fun toSkTextStyle(resolvedFont: FontLoadResult?): SkTextStyle {
             val res = SkTextStyle()
             if (textForegroundStyle.color.isSpecified) {
                 res.color = textForegroundStyle.color.toArgb()
@@ -209,13 +199,19 @@ private sealed interface ComputedStyle {
                 res.letterSpacing = it
             }
 
+            // Skia supports only a single locale per style. The locale is used, in particular,
+            // by the system font fallback to pick locale-specific glyphs (e.g. for Han ideographs).
+            localeList?.firstOrNull()?.let {
+                res.locale = it.toLanguageTag()
+            }
+
             res.addFontFeatures(FontFeature.parseW3(fontFeatureSettings.orEmpty()))
             res.fontEdging = fontRasterizationSettings.smoothing.toSkFontEdging()
             res.fontHinting = fontRasterizationSettings.hinting.toSkFontHinting()
             res.subpixel = fontRasterizationSettings.subpixelPositioning
 
             res.fontSize = fontSize
-            font?.let {
+            resolvedFont?.let {
                 res.fontFamilies = it.aliases.toTypedArray()
                 res.typeface = it.typeface
             }
@@ -377,7 +373,7 @@ private fun ComputedStyle(
 // most of the computations before converting Compose paragraph styles to Skia paragraph
 private val skTextStylesCache = WeakKeysCache<ComputedStyle.Immutable, CachedSkTextStyle>()
 
-private class CachedSkTextStyle(var font: FontLoadResult?, var skTextStyle: SkTextStyle)
+private class CachedSkTextStyle(var font: FontLoadResult?, var style: SkTextStyle)
 
 internal class ParagraphBuilder(
     val fontFamilyResolver: FontFamily.Resolver,
@@ -392,7 +388,7 @@ internal class ParagraphBuilder(
     val textDirection: ResolvedTextDirection,
     var drawStyle: DrawStyle? = null,
     var blendMode: BlendMode = DrawScope.DefaultBlendMode,
-    val onFontResolved: ((State<Any>) -> Unit)? = null,
+    val fontResolutions: ParagraphFontResolutions,
 ) {
     private var defaultStyle = ComputedStyle.Immutable()
     private lateinit var initialStyle: SpanStyle
@@ -400,6 +396,9 @@ internal class ParagraphBuilder(
 
     /** [Bullet]s to be painted next to the paragraphs they are attached to. */
     val bullets: List<AnnotatedString.Range<Bullet>> = annotations.filterBullets()
+
+    /** Maps offsets between [text] and the text of the built Skia paragraph. */
+    val offsetMapping = PlaceholderOffsetMapping(placeholders)
 
     private fun prepareDefaultStyle() {
         initialStyle = textStyle.toSpanStyle().copyWithDefaultFontSize(
@@ -420,7 +419,7 @@ internal class ParagraphBuilder(
         if (paragraph == null) return
         prepareDefaultStyle()
         val foregroundPaint = defaultStyle.getForegroundPaint()
-        paragraph.updateForegroundPaint(0, text.length, foregroundPaint)
+        paragraph.updateForegroundPaint(0, offsetMapping.toSkia(text.length), foregroundPaint)
     }
 
     /**
@@ -460,16 +459,6 @@ internal class ParagraphBuilder(
 
             when (op) {
                 is Op.StyleAdd -> {
-                    // FontLoader may have changed, so ensure that Font resolution is still valid
-                    fontFamilyResolver.resolve(
-                        op.style.fontFamily,
-                        op.style.fontWeight ?: FontWeight.Normal,
-                        op.style.fontStyle ?: FontStyle.Normal,
-                        op.style.fontSynthesis ?: FontSynthesis.All
-                    ).let { resolveResult ->
-                        onFontResolved?.invoke(resolveResult)
-                    }
-
                     // It's always mutable at this point, so we can safely cast
                     val style = (op.style as ComputedStyle.Mutable).toImmutable()
                     // Store immutable reference because it's used as a weak reference key
@@ -679,20 +668,28 @@ internal class ParagraphBuilder(
     }
 
     private fun makeSkTextStyle(style: ComputedStyle.Immutable): SkTextStyle {
-        val font = style.resolveFont(fontFamilyResolver)
+        // Resolve even on cache hits so these intrinsics observe their own font dependencies.
+        val font = style.fontFamily?.let {
+            fontResolutions.resolve(
+                it,
+                style.fontWeight ?: FontWeight.Normal,
+                style.fontStyle ?: FontStyle.Normal,
+                style.fontSynthesis ?: FontSynthesis.All,
+            )
+        }
         val cached = skTextStylesCache.getOrPut(style) {
             CachedSkTextStyle(font, it.toSkTextStyle(font))
         }
-        // An async font resolves to its fallback until it loads; don't keep using that style.
-        if (cached.font?.typeface != font?.typeface) {
+        // Equal styles can belong to different intrinsics, created before and after an async load.
+        if (cached.font !== font) {
             cached.font = font
-            cached.skTextStyle = style.toSkTextStyle(font)
+            cached.style = style.toSkTextStyle(font)
         }
-        return cached.skTextStyle
+        return cached.style
     }
 
     internal val defaultFont by lazy {
-        val loadResult = textStyle.resolveFontFamily(fontFamilyResolver)
+        val loadResult = textStyle.resolveFontFamily(fontResolutions)
         SkFont(loadResult?.typeface, defaultStyle.fontSize)
     }
 
@@ -716,23 +713,27 @@ internal class ParagraphBuilder(
         val lineHeight = defaultStyle.lineHeight
         if (lineHeight != null) {
             val topRatio = defaultStyle.topRatio
+            val intrinsicHeight = round(descent - ascent + metrics.leading)
             if (topRatio in 0.0f..1.0f) {
-                val extraLeading = lineHeight - defaultStyle.fontSize
+                val extraLeading = lineHeight - intrinsicHeight
                 ascent -= extraLeading * topRatio
                 descent += extraLeading * (1.0f - topRatio)
             } else {
-                val multiplier = lineHeight / defaultStyle.fontSize
+                val multiplier = lineHeight / intrinsicHeight
                 ascent *= multiplier
                 descent *= multiplier
             }
         }
         val height = descent - ascent
+        // The text is either empty, or made only of placeholders (in which case the line ends after
+        // them); the offsets are in the paragraph's text
+        val end = offsetMapping.toSkia(text.length)
         return arrayOf(
             LineMetrics(
                 startIndex = 0,
-                endIndex = 0,
-                endExcludingWhitespaces = 0,
-                endIncludingNewline = 0,
+                endIndex = end,
+                endExcludingWhitespaces = end,
+                endIncludingNewline = end,
                 isHardBreak = true,
                 ascent = -ascent,
                 descent = descent,
@@ -785,14 +786,14 @@ private fun LineHeightStyle.Trim.toHeightMode(): HeightMode = when(this) {
 }
 
 private fun TextStyle.resolveFontFamily(
-    fontFamilyResolver: FontFamily.Resolver
+    fontResolutions: ParagraphFontResolutions
 ) = fontFamily?.let {
-    fontFamilyResolver.resolve(
+    fontResolutions.resolve(
         fontFamily = it,
         fontWeight = fontWeight ?: FontWeight.Normal,
         fontStyle = fontStyle ?: FontStyle.Normal,
         fontSynthesis = fontSynthesis ?: FontSynthesis.All
-    ).value as FontLoadResult
+    )
 }
 
 private fun SpanStyle.copyWithDefaultFontSize(drawStyle: DrawStyle? = null): SpanStyle {

@@ -54,7 +54,6 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.coroutines.runBlocking
 
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 class DesktopMenuTest {
@@ -263,7 +262,6 @@ class DesktopMenuTest {
         assertClicksCount(2, 2, 2)
     }
 
-    @OptIn(ExperimentalMaterialApi::class)
     @Suppress("DEPRECATION")
     @Test
     fun `right click opens DropdownMenuState`() = runComposeUiTest {
@@ -286,7 +284,6 @@ class DesktopMenuTest {
         assertThat(state.status == DropdownMenuState.Status.Open(Offset(10f, 10f)))
     }
 
-    @OptIn(ExperimentalMaterialApi::class)
     @Suppress("DEPRECATION")
     @Test
     fun `right doesn't open DropdownMenuState when disabled`() = runComposeUiTest {
@@ -328,10 +325,8 @@ class DesktopMenuTest {
 
         val initialPosition = onNodeWithTag("box").getUnclippedBoundsInRoot().top
 
-        runBlocking {
-            scrollState.scroll {
-                scrollBy(10000f)
-            }
+        scrollState.scroll {
+            scrollBy(10000f)
         }
         assertThat(
             onNodeWithTag("box").getUnclippedBoundsInRoot().top

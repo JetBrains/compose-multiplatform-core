@@ -18,6 +18,8 @@ package androidx.compose.ui.platform
 
 import androidx.collection.MutableIntSet
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.ui.animation.durationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.node.HitTestResult
@@ -26,6 +28,7 @@ import androidx.compose.ui.node.requireLayoutNode
 import androidx.compose.ui.platform.accessibility.AccessibilityScrollEventResult
 import androidx.compose.ui.platform.accessibility.accessibilityAttributedValue
 import androidx.compose.ui.platform.accessibility.accessibilityCustomActions
+import androidx.compose.ui.platform.accessibility.accessibilityHint
 import androidx.compose.ui.platform.accessibility.accessibilityTraits
 import androidx.compose.ui.platform.accessibility.allScrollableParentNodeIds
 import androidx.compose.ui.platform.accessibility.attributedContentDescription
@@ -39,6 +42,7 @@ import androidx.compose.ui.platform.accessibility.scrollIfPossible
 import androidx.compose.ui.platform.accessibility.scrollToCenterRectIfNeeded
 import androidx.compose.ui.platform.accessibility.sortFlattenChildren
 import androidx.compose.ui.platform.accessibility.unclippedBoundsInWindow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -60,7 +64,6 @@ import androidx.compose.ui.util.fastJoinToString
 import androidx.compose.ui.util.fastMap
 import androidx.compose.ui.viewinterop.InteropWrappingView
 import androidx.compose.ui.viewinterop.NativeAccessibilityViewSemanticsKey
-import androidx.compose.ui.window.DisplayLinkListener
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.max
 import kotlin.math.min
@@ -78,6 +81,7 @@ import kotlinx.cinterop.readValue
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -249,7 +253,7 @@ private sealed interface AccessibilityNode {
                 ?: semanticsNode.linkTag()
 
         override val accessibilityHint: String?
-            get() = cachedConfig.getOrNull(SemanticsActions.OnClick)?.label
+            get() = cachedConfig.accessibilityHint()
 
         override val accessibilityCustomActions: List<UIAccessibilityCustomAction>
             get() = cachedConfig.accessibilityCustomActions()
@@ -1166,8 +1170,6 @@ internal class AccessibilityMediator(
         return rectInWindow.toDpRect().toRect(view.density)
     }
 
-    private var displayLinkListener: DisplayLinkListener? = null
-
     private var scrollJob: Job? = null
 
     private val focusObserver = AccessibilityFocusedElementObserver { focusedElement ->
@@ -1181,7 +1183,7 @@ internal class AccessibilityMediator(
     }
 
     private fun scrollToAccessibilityElement(element: NSObject) {
-        val listener = displayLinkListener ?: return
+        if (!isAccessibilityActive) return
 
         val scrollableContainer = findFirstAccessibilityElementInHierarchy(element) {
             it.node.semanticsNode.canScroll
@@ -1196,7 +1198,9 @@ internal class AccessibilityMediator(
                     element.accessibilityFrame.toDpRect()
                         .toRect(scrollableContainer.node.semanticsNode.layoutNode.density)
             }
-            scrollJob = CoroutineScope(coroutineContext + listener.frameClock).launch {
+            val frameClock = scrollableContainer.node.semanticsNode.layoutNode.owner
+                ?.coroutineContext?.get(MonotonicFrameClock) ?: return
+            scrollJob = CoroutineScope(coroutineContext + frameClock).launch {
                 scrollableContainer.node.semanticsNode.scrollToCenterRectIfNeeded(
                     targetRect = rect,
                     safeAreaRectInWindow = safeAreaRectInWindow
@@ -1265,7 +1269,8 @@ internal class AccessibilityMediator(
             // Will exit on CancellationException from within await on `invalidationChannel.receive()`
             // when [job] is cancelled
             while (true) {
-                hasPendingInvalidations = false
+                @OptIn(ExperimentalCoroutinesApi::class)
+                hasPendingInvalidations = !invalidationChannel.isEmpty
                 invalidationChannel.receive()
                 hasPendingInvalidations = true
 
@@ -1281,23 +1286,23 @@ internal class AccessibilityMediator(
                             sync()
                         }
                         accessibilityDebugLogger?.log("AccessibilityMediator.sync took $time")
+
+                        if (keyboardFocusedElementKey != null) {
+                            // Do nothing.
+                            // When full keyboard access is enabled, the selection rectangle can be updated
+                            // on every frame. To improve the user experience, we should update the
+                            // accessibility tree as quickly as possible.
+                        } else {
+                            // Estimated delay between the iOS Accessibility Engine sync intervals.
+                            // There is no reason to post change notifications more frequently because the
+                            // iOS Accessibility Engine will ignore them.
+                            delay((100.0 * coroutineContext.durationScale()).milliseconds)
+                        }
                     }
                 } else if (root.element != null) {
                     refocusKeyboardElementIfNeeded()
                     root.element = null
                     AccessibilityNotification(UIAccessibilityLayoutChangedNotification).postNotification()
-                }
-
-                if (keyboardFocusedElementKey != null) {
-                    // Do nothing.
-                    // When full keyboard access is enabled, the selection rectangle can be updated
-                    // on every frame. To improve the user experience, we should update the
-                    // accessibility tree as quickly as possible.
-                } else {
-                    // Estimated delay between the iOS Accessibility Engine sync intervals.
-                    // There is no reason to post change notifications more frequently because the
-                    // iOS Accessibility Engine will ignore them.
-                    delay(100.milliseconds)
                 }
             }
         }
@@ -1411,9 +1416,6 @@ internal class AccessibilityMediator(
     }
 
     private fun cleanUp() {
-        displayLinkListener?.invalidate()
-        displayLinkListener = null
-
         disableAccessibilityJob = null
         isAccessibilityActive = false
 
@@ -1496,6 +1498,16 @@ internal class AccessibilityMediator(
             customRootNodeId = rootNode.id,
             shouldIgnoreNode = { false }
         )
+        // TODO(https://youtrack.jetbrains.com/issue/CMP-11182) Verify accessible bounds for inline links on iOS.
+        fun uncoveredBounds(node: SemanticsNode): Rect? {
+            nodes[node.id]?.let { return it.adjustedBounds.toRect() }
+            // The shared traversal skips inline link markers. iOS exposes links as separate
+            // elements, so derive their visible bounds from the containing text instead.
+            if (!node.unmergedConfig.contains(SemanticsProperties.LinkTestMarker)) return null
+            val parentBounds = node.parent?.let { nodes[it.id]?.adjustedBounds?.toRect() }
+                ?: return null
+            return node.boundsInRoot.intersect(parentBounds).takeUnless { it.isEmpty }
+        }
         keyboardFocusedElementKey?.id?.let {
             if (!nodes.contains(it)) {
                 // The keyboard-focused node is removed. It's important to trigger focus reload
@@ -1529,7 +1541,7 @@ internal class AccessibilityMediator(
                 val canBeAccessibilityElement = child.canBeAccessibilityElement()
                 if (child.isValid && (!collectOnlyAccessibilityElements || canBeAccessibilityElement)) {
                     presentIds.add(child.id)
-                    if (nodes.contains(child.id)) {
+                    if (uncoveredBounds(child) != null) {
                         semanticsChildren.add(child)
                     } else if (child.size != IntSize.Zero && (child.isScreenReaderFocusable() ||
                             child.unmergedConfig.contains(NativeAccessibilityViewSemanticsKey))
@@ -1560,7 +1572,7 @@ internal class AccessibilityMediator(
             isBeyondBounds: Boolean,
             flatten: Boolean
         ): AccessibilityElement {
-            val frame = nodes[node.id]?.adjustedBounds?.toRect() ?: node.unclippedBoundsInWindow
+            val frame = uncoveredBounds(node) ?: node.unclippedBoundsInWindow
 
             if (node.unmergedConfig.getOrNull(SemanticsProperties.Focused) == true) {
                 focusedKey = node.semanticsKey
@@ -1695,11 +1707,6 @@ internal class AccessibilityMediator(
 
         val (element, focusedElementKey, liveRegionAnnouncement) = traverseSemanticsTree(rootSemanticsNode)
         root.element = element
-
-        if (displayLinkListener == null) {
-            displayLinkListener = DisplayLinkListener()
-            displayLinkListener?.start()
-        }
 
         accessibilityDebugLogger?.let {
             debugTraverse(it, view)
@@ -1974,7 +1981,24 @@ private val SemanticsNode.isValid: Boolean
     get() = layoutNode.isPlaced && layoutNode.isAttached
 
 private val SemanticsNode.isTraversalGroup: Boolean
-    get() = unmergedConfig.getOrElse(SemanticsProperties.IsTraversalGroup) { false }
+    get() = unmergedConfig.getOrElse(SemanticsProperties.IsTraversalGroup) { false } || isSelectableTabGroup
+
+// A selectable group of tabs (TabRow, NavigationBar, ...) is announced as its own
+// container, like the container of the tab buttons of a native UITabBar. Tabs may sit
+// behind intermediate semantics nodes in custom layouts, so the whole subtree is matched.
+private val SemanticsNode.isSelectableTabGroup: Boolean
+    get() = unmergedConfig.contains(SemanticsProperties.SelectableGroup) && hasTabDescendant()
+
+private fun SemanticsNode.hasTabDescendant(): Boolean {
+    replacedChildren.fastForEach { child ->
+        if (child.unmergedConfig.getOrNull(SemanticsProperties.Role) == Role.Tab ||
+            child.hasTabDescendant()
+        ) {
+            return true
+        }
+    }
+    return false
+}
 
 /**
  * Divides semantics beyond bounds children to be located before and after the block of visible

@@ -57,6 +57,8 @@ interface TextInputContainer {
 
         fun updateNativeTextInputTintColor(color: Color?)
 
+        fun setNativeGesturesEnabled(enabled: Boolean)
+
         fun usingNativeTextInput(): Boolean
     }
 
@@ -68,7 +70,6 @@ interface TextInputContainer {
         val text: String
         val isFocused: Boolean
         val selectionTextRange: TextRange
-        val markedTextRange: TextRange?
         val imeOptions: ImeOptions
         val editorToken: Any?
 
@@ -76,8 +77,6 @@ interface TextInputContainer {
         fun replaceRange(range: TextRange, text: String)
         fun deleteBackward()
         fun setSelectedText(range: TextRange?)
-        fun setMarkedText(markedText: String?, selectedRange: TextRange)
-        fun unmarkText()
     }
 
     /**
@@ -129,6 +128,8 @@ internal object EmptyTextInputContainer : TextInputContainer {
         ) = Unit
 
         override fun updateNativeTextInputTintColor(color: Color?) = Unit
+
+        override fun setNativeGesturesEnabled(enabled: Boolean) = Unit
 
         override fun usingNativeTextInput(): Boolean = false
     }

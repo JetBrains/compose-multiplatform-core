@@ -38,7 +38,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ComposeUiFlags
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -75,7 +74,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Test
 
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class)
 class MouseMoveTest {
     @Test
     fun `inside window`() = ImageComposeScene(
@@ -249,7 +248,6 @@ class MouseMoveTest {
     }
 
     @Test
-    @OptIn(ExperimentalComposeUiApi::class)
     fun `shouldn't send a move events with same position`() = withTriggerMoveEventsWhenLocationHasNotChanged(
         enabled = false
     ) {
@@ -306,7 +304,6 @@ class MouseMoveTest {
     }
 
     @Test
-    @OptIn(ExperimentalComposeUiApi::class)
     fun `should send a synthetic move when component moves`() = ImageComposeScene(
         width = 100,
         height = 100
@@ -456,7 +453,6 @@ class MouseMoveTest {
     }
 
     // bug https://youtrack.jetbrains.com/issue/CMP-2147
-    @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun `move between two components with an intermediate render`() {
         @Composable
@@ -521,6 +517,11 @@ class MouseMoveTest {
         width = 8,
         height = 8
     ).use { scene ->
+        // Use a seed, to be able to reproduce a failure
+        val seed = Random.nextInt()
+        val random = Random(seed)
+
+        @Suppress("unused")
         fun log(obj: Any) = Unit
 //        fun log(obj: Any) = println(obj)
 
@@ -528,15 +529,15 @@ class MouseMoveTest {
             position.x in 0 until maxWidth && position.y in 0 until maxHeight
 
         fun randomOffset() = IntOffset(
-            Random.nextInt(-1, scene.constraints.maxWidth + 1),
-            Random.nextInt(-1, scene.constraints.maxHeight + 1)
+            random.nextInt(-1, scene.constraints.maxWidth + 1),
+            random.nextInt(-1, scene.constraints.maxHeight + 1)
         )
         fun randomSize() = IntSize(
-            Random.nextInt(0, scene.constraints.maxWidth),
-            Random.nextInt(0, scene.constraints.maxHeight)
+            random.nextInt(0, scene.constraints.maxWidth),
+            random.nextInt(0, scene.constraints.maxHeight)
         )
         fun randomRect() = IntRect(randomOffset(), randomSize())
-        fun randomRects() = (1..Random.nextInt(0, 8)).map { randomRect() }
+        fun randomRects() = (1..random.nextInt(0, 8)).map { randomRect() }
 
         val rects = mutableStateListOf<IntRect>()
         var enteredIndex = -1
@@ -557,7 +558,7 @@ class MouseMoveTest {
                         .size(rect.width.dp, rect.height.dp)
                         .onPointerEvent(PointerEventType.Enter) {
                             log("Enter $rect")
-                            check(enteredIndex == -1) {
+                            require(enteredIndex == -1) {
                                 "There is already entered rect: $enteredIndex"
                             }
                             enteredIndex = index
@@ -565,7 +566,7 @@ class MouseMoveTest {
                         .onPointerEvent(PointerEventType.Exit) {
                             log("Exit $rect")
                             // Because
-                            check(enteredIndex == index) {
+                            require(enteredIndex == index) {
                                 "Exit fired on different rect $index. Entered rect: $enteredIndex"
                             }
                             enteredIndex = -1
@@ -574,34 +575,48 @@ class MouseMoveTest {
             }
         }
 
-        var pointer = IntOffset(100000, 100000)
+        // The mouse pointer position; `null` when it's outside the scene
+        var pointer: IntOffset? = null
 
         repeat(1000) {
             rects.clear()
             rects.addAll(randomRects())
             log("------")
-            log(pointer)
+            log("Pointer: $pointer")
             log(rects.joinToString("\n"))
             scene.render()
 
-            repeat(Random.nextInt(4)) {
-                pointer = randomOffset()
-                log("Send $pointer")
-                scene.sendPointerEvent(PointerEventType.Move, pointer.toOffset())
+            repeat(random.nextInt(4)) {
+                // Send the events the platform would send: Enter when the pointer moves into the
+                // scene, Exit when it moves out and nothing while it moves outside.
+                val wasInside = pointer != null
+                val position = randomOffset()
+                val isInside = position in scene.constraints
+                val eventType = when {
+                    isInside && !wasInside -> PointerEventType.Enter
+                    isInside -> PointerEventType.Move
+                    wasInside -> PointerEventType.Exit
+                    else -> null
+                }
+                if (eventType != null) {
+                    log("Send $eventType $position")
+                    scene.sendPointerEvent(eventType, position.toOffset())
+                }
+                pointer = position.takeIf { isInside }
             }
 
-            val expectedEnteredIndex =
-                if (pointer in scene.constraints) {
-                    rects.indexOfLast { it.contains(pointer) }
-                } else {
-                    -1
-                }
+            val expectedEnteredIndex = pointer?.let { pointer ->
+                rects.indexOfLast { it.contains(pointer) }
+            } ?: -1
 
-            check(expectedEnteredIndex == enteredIndex) {
+            assertEquals(
+                expectedEnteredIndex,
+                enteredIndex,
                 "Entered rect is different.\n" +
                     "Expected: $expectedEnteredIndex\n" +
-                    "Actual: $enteredIndex"
-            }
+                    "Actual: $enteredIndex\n" +
+                    "Random seed: $seed"
+            )
         }
     }
 
@@ -779,7 +794,7 @@ class MouseMoveTest {
     }
 
     @Test
-    fun allNativeMouseEventsAreSent1() = ImageComposeScene(
+    fun allNativeMouseEventsAreSent() = ImageComposeScene(
         width = 100,
         height = 100,
     ).use { scene ->
@@ -805,17 +820,48 @@ class MouseMoveTest {
 
         assertContentEquals(listOf(1, 2, 3, 4), nativeEventsReceived)
     }
+
+    // The mouse exits a window at a position outside of it
+    @Test
+    fun `exit outside of scene bounds is not sent to a component that was not entered`() =
+        ImageComposeScene(
+            width = 8,
+            height = 8
+        ).use { scene ->
+            val events = mutableListOf<PointerEventType>()
+            scene.setContent {
+                // Extends beyond the left edge of the scene
+                Box(
+                    Modifier
+                        .offset((-4).dp, 0.dp)
+                        .size(6.dp, 8.dp)
+                        .onPointerEvent(PointerEventType.Enter) { events += it.type }
+                        .onPointerEvent(PointerEventType.Exit) { events += it.type }
+                )
+            }
+            scene.render()
+
+            // Enter the scene outside the component, and exit over the part of the component that
+            // is outside the scene
+            scene.sendPointerEvent(PointerEventType.Enter, Offset(5f, 4f))
+            scene.sendPointerEvent(PointerEventType.Exit, Offset(-2f, 4f))
+            assertContentEquals(emptyList(), events)
+
+            // Enter the scene inside the component, and exit the same way
+            scene.sendPointerEvent(PointerEventType.Enter, Offset(1f, 4f))
+            assertContentEquals(listOf(PointerEventType.Enter), events)
+            scene.sendPointerEvent(PointerEventType.Exit, Offset(-2f, 4f))
+            assertContentEquals(listOf(PointerEventType.Enter, PointerEventType.Exit), events)
+        }
 }
 
 /**
  * Expected number of Move events without position change.
  * They are delivered only if [ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled]
  */
-@OptIn(ExperimentalComposeUiApi::class)
 private fun movesWithSamePosition(count: Int) =
     if (ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled) count else 0
 
-@OptIn(ExperimentalComposeUiApi::class)
 private fun withTriggerMoveEventsWhenLocationHasNotChanged(enabled: Boolean, block: () -> Unit) {
     val previousValue = ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled
     try {
@@ -933,4 +979,3 @@ internal fun ImageComposeScene.renderUntilIdle(initialNanoTime: Long = 0, stepNa
     }
     return time
 }
-

@@ -177,12 +177,13 @@ class ComposePanel @ExperimentalComposeUiApi constructor(
      * When set to `false`, [ComposePanel] will behave like [javax.swing.JScrollPane], consuming all
      * mouse wheel events that occur over it.
      *
-     * To configure this behavior globally, set
-     * [ComposeFeatureFlags.redispatchUnconsumedMouseWheelEvents].
+     * The default value is `true`.
+     *
+     * To configure this behavior globally, set the `"compose.swing.redispatchMouseWheelEvents"`
+     * system property to either `"true"` or `"false"` (before creating the [ComposePanel]).
      *
      * @see ComposeFeatureFlags.redispatchUnconsumedMouseWheelEvents
      */
-    @ExperimentalComposeUiApi
     var redispatchUnconsumedMouseWheelEvents: Boolean =
         ComposeFeatureFlags.redispatchUnconsumedMouseWheelEvents.value
         set(value) {
@@ -238,7 +239,6 @@ class ComposePanel @ExperimentalComposeUiApi constructor(
         super.setMinimumSize(size)
     }
 
-    @OptIn(ExperimentalUnitApi::class)
     @Suppress("RedundantNullableReturnType")  // https://youtrack.jetbrains.com/issue/KT-31094
     override fun getMinimumSize(): Dimension? {
         return super.getMinimumSize().actualize()
@@ -275,7 +275,6 @@ class ComposePanel @ExperimentalComposeUiApi constructor(
         super.setMaximumSize(size)
     }
 
-    @OptIn(ExperimentalUnitApi::class)
     @Suppress("RedundantNullableReturnType")  // https://youtrack.jetbrains.com/issue/KT-31094
     override fun getMaximumSize(): Dimension? {
         return super.getMaximumSize().actualize()
@@ -345,11 +344,12 @@ class ComposePanel @ExperimentalComposeUiApi constructor(
     override fun addNotify() {
         super.addNotify()
 
+        windowParent = SwingUtilities.getWindowAncestor(this)
+
         // After [super.addNotify] is called, we can safely initialize the bridge and composable
         // content.
         val composeContainer = _composeContainer ?: createComposeContainer().also {
             _composeContainer = it
-            windowParent = SwingUtilities.getWindowAncestor(this)
             it.redispatchUnconsumedMouseWheelEvents = redispatchUnconsumedMouseWheelEvents
             it.showLayoutBounds = showLayoutBounds
             val composeContent = _composeContent

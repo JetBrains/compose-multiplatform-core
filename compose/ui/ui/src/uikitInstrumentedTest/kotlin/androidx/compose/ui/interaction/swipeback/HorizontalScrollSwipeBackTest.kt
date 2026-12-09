@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.findNodeWithTag
-import androidx.compose.ui.test.findNodeWithTagOrNull
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.test.utils.hold
 import androidx.compose.ui.test.utils.up
@@ -53,10 +52,12 @@ import kotlin.test.assertFalse
 import platform.UIKit.UITraitEnvironmentLayoutDirectionLeftToRight
 import platform.UIKit.UITraitEnvironmentLayoutDirectionRightToLeft
 
+@Suppress("unused")
 internal class HorizontalScrollSwipeBackInHostingViewTest : HorizontalScrollSwipeBackTest(
     runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = true, it) }
 )
 
+@Suppress("unused")
 internal class HorizontalScrollSwipeBackInHostingViewControllerTest : HorizontalScrollSwipeBackTest(
     runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = false, it) }
 )
@@ -78,7 +79,7 @@ internal abstract class HorizontalScrollSwipeBackTest(
             )
         }
 
-        val backSwipe = swipeFromLeftEdge().hold()
+        val backSwipe = dragFromLeftEdge().hold()
         waitUntil("Back swipe over horizontal scroll content should start") {
             transitionState is InProgress
         }
@@ -116,7 +117,7 @@ internal abstract class HorizontalScrollSwipeBackTest(
             )
         }
 
-        val backSwipe = swipeFromRightEdge().hold()
+        val backSwipe = dragFromRightEdge().hold()
         waitUntil("Back swipe over horizontal scroll content should start") {
             transitionState is InProgress
         }

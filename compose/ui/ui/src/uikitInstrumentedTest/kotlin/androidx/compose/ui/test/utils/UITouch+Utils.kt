@@ -16,6 +16,8 @@
 
 package androidx.compose.ui.test.utils
 
+import androidx.compose.test.utils.endAllGestures
+import androidx.compose.test.utils.endAllPresses
 import androidx.compose.test.utils.endAllTouches
 import androidx.compose.test.utils.endTouch
 import androidx.compose.test.utils.getTouchesEvent
@@ -32,6 +34,7 @@ import platform.UIKit.UITouch
 import platform.UIKit.UITouchPhase
 import platform.UIKit.UITouchTypeDirect
 import platform.UIKit.UITouchTypeIndirect
+import platform.UIKit.UIPressesEvent
 import platform.UIKit.UIWindow
 
 @OptIn(ExperimentalForeignApi::class)
@@ -61,13 +64,17 @@ internal fun UIWindow.mouseDown(location: DpOffset): UITouch {
 }
 
 @OptIn(ExperimentalForeignApi::class)
+@Suppress("UnusedReceiverParameter")
 internal fun UIWindow.getTouchesEvent(): UIEvent {
     return UITouch.getTouchesEvent()
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal fun UIWindow.resetTouches() {
+@Suppress("UnusedReceiverParameter")
+internal fun UIWindow.resetAllGestures() {
     UITouch.endAllTouches()
+    UIEvent.endAllGestures()
+    UIPressesEvent.endAllPresses()
 }
 
 @OptIn(ExperimentalForeignApi::class)
