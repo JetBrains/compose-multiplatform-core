@@ -104,6 +104,7 @@ public abstract interface class androidx/compose/ui/test/ComposeUiTest : android
 	public abstract fun getDensity ()Landroidx/compose/ui/unit/Density;
 	public abstract fun getMainClock ()Landroidx/compose/ui/test/MainTestClock;
 	public abstract fun hasPendingWork ()Z
+	public fun runOnEachSnapshotApply (Lkotlin/jvm/functions/Function0;)Landroidx/compose/runtime/snapshots/ObserverHandle;
 	public abstract fun runOnIdle (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public abstract fun runOnUiThread (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public abstract fun runWithoutImplicitWait (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;

@@ -2683,6 +2683,7 @@ public final class androidx/compose/ui/input/pointer/util/VelocityTracker1D {
 }
 
 public final class androidx/compose/ui/input/pointer/util/VelocityTrackerKt {
+	public static final fun addIndirectPointerInputChange (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/indirect/IndirectPointerInputChange;)V
 	public static final fun addPointerInputChange (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/pointer/PointerInputChange;)V
 	public static final fun addPointerInputChange-0AR0LA0 (Landroidx/compose/ui/input/pointer/util/VelocityTracker;Landroidx/compose/ui/input/pointer/PointerInputChange;J)V
 }
@@ -3548,13 +3549,15 @@ public final class androidx/compose/ui/lighting/PointLight : androidx/compose/ui
 public final class androidx/compose/ui/lighting/SpotLight : androidx/compose/ui/lighting/Light {
 	public static final field $stable I
 	public static final field Companion Landroidx/compose/ui/lighting/SpotLight$Companion;
-	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLandroidx/compose/ui/lighting/LightPosition;JFFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getColor-0d7_KjU ()J
 	public final fun getConeAngleDegrees ()F
 	public final fun getElevation-D9Ej5fM ()F
 	public final fun getFalloffRadius-D9Ej5fM ()F
 	public fun getIntensity ()F
+	public final fun getPenumbra ()F
 	public fun getPosition ()Landroidx/compose/ui/lighting/LightPosition;
 	public final fun getTargetOffset-RKDOV3M ()J
 	public fun hashCode ()I
@@ -3562,7 +3565,8 @@ public final class androidx/compose/ui/lighting/SpotLight : androidx/compose/ui/
 }
 
 public final class androidx/compose/ui/lighting/SpotLight$Companion {
-	public final fun fromAngles-dOjXtpA (JLandroidx/compose/ui/lighting/LightPosition;FFFFFF)Landroidx/compose/ui/lighting/SpotLight;
+	public final fun fromAngles-M1kw3R4 (JLandroidx/compose/ui/lighting/LightPosition;FFFFFFF)Landroidx/compose/ui/lighting/SpotLight;
+	public static synthetic fun fromAngles-M1kw3R4$default (Landroidx/compose/ui/lighting/SpotLight$Companion;JLandroidx/compose/ui/lighting/LightPosition;FFFFFFFILjava/lang/Object;)Landroidx/compose/ui/lighting/SpotLight;
 }
 
 public abstract class androidx/compose/ui/lighting/SurfaceGeometrySpec {
