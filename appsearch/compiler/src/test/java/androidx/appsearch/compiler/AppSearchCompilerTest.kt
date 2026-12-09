@@ -4504,7 +4504,8 @@ class AppSearchCompilerTest : CompilerTestBase() {
         CompilationSubject.assertThat(compilation).succeededWithoutWarnings()
         checkResultContains(
             "Gift.java",
-            "int documentClassMapConv = (int) genericDoc.getPropertyLong" + "(\"documentClassMap\")",
+            "int documentClassMapConv = (int) genericDoc.getPropertyLong" +
+                "(\"documentClassMap\")",
         )
         checkResultContains("Gift.java", "document.documentClassMap = documentClassMapConv")
         checkEqualsGolden("Gift.java")
@@ -4548,6 +4549,7 @@ class AppSearchCompilerTest : CompilerTestBase() {
                   @EmbeddingProperty(indexingType=1) List<EmbeddingVector> listVec;
                   @EmbeddingProperty(indexingType=1) Collection<EmbeddingVector> collectVec;
                   @EmbeddingProperty(indexingType=1) EmbeddingVector[] arrVec;
+                  @EmbeddingProperty(indexingType=2) EmbeddingVector annVec;
                 }
                 """
                     .trimIndent()
@@ -4558,6 +4560,10 @@ class AppSearchCompilerTest : CompilerTestBase() {
         checkResultContains(
             "Gift.java",
             "AppSearchSchema.EmbeddingPropertyConfig.INDEXING_TYPE_SIMILARITY",
+        )
+        checkResultContains(
+            "Gift.java",
+            "AppSearchSchema.EmbeddingPropertyConfig.INDEXING_TYPE_APPROXIMATE_NEAREST_NEIGHBOR",
         )
         checkResultContains(
             "Gift.java",

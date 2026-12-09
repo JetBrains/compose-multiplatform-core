@@ -23,6 +23,7 @@ import androidx.room3.migration.AutoMigrationSpec
 import androidx.room3.prepackage.PrePackagedCopyConfig
 import androidx.sqlite.SQLiteDriver
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 
 /** Configuration class for a [RoomDatabase]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -68,8 +69,11 @@ constructor(
     /* Callback when Room uses a pre-packaged database. */
     public val prepackagedDatabaseCallback: RoomDatabase.PrepackagedDatabaseCallback?,
 
-    /* List of provided type converters. */
-    @param:Suppress("ListenerLast") public actual val typeConverters: List<Any>,
+    /* List of provided column type converters. */
+    @param:Suppress("ListenerLast") public actual val columnTypeConverters: List<Any>,
+
+    /* List of provided DAO return type converters. */
+    @param:Suppress("ListenerLast") public actual val daoReturnTypeConverters: List<Any>,
 
     /* List of provided auto migration specs. */
     @param:Suppress("ListenerLast") public actual val autoMigrationSpecs: List<AutoMigrationSpec>,
@@ -86,6 +90,12 @@ constructor(
 
     /* The connection pool configuration. */
     public actual val connectionPoolConfiguration: ConnectionPoolConfiguration,
+
+    /* The connection pool timeout. */
+    public actual val connectionPoolTimeout: Duration,
+
+    /* Whether Room is allowed to delete and recreate the database file during corruption recovery. */
+    public actual val allowDataLossOnRecovery: Boolean,
 ) {
     /* Whether the invalidation tracker will use temp or real tables for invalidation tracking. */
     internal var useTempTrackingTable = true
@@ -117,12 +127,15 @@ constructor(
         migrationNotRequiredFrom: Set<Int>? = this.migrationNotRequiredFrom,
         prepackagedDatabaseCallback: RoomDatabase.PrepackagedDatabaseCallback? =
             this.prepackagedDatabaseCallback,
-        typeConverters: List<Any> = this.typeConverters,
+        columnTypeConverters: List<Any> = this.columnTypeConverters,
+        daoReturnTypeConverters: List<Any> = this.daoReturnTypeConverters,
         autoMigrationSpecs: List<AutoMigrationSpec> = this.autoMigrationSpecs,
         allowDestructiveMigrationForAllTables: Boolean = this.allowDestructiveMigrationForAllTables,
         sqliteDriver: SQLiteDriver = this.sqliteDriver,
         queryCoroutineContext: CoroutineContext = this.queryCoroutineContext,
         connectionPoolConfiguration: ConnectionPoolConfiguration = this.connectionPoolConfiguration,
+        connectionPoolTimeout: Duration = this.connectionPoolTimeout,
+        allowDataLossOnRecovery: Boolean = this.allowDataLossOnRecovery,
     ): DatabaseConfiguration =
         DatabaseConfiguration(
                 context,
@@ -136,12 +149,15 @@ constructor(
                 allowDestructiveMigrationOnDowngrade,
                 migrationNotRequiredFrom,
                 prepackagedDatabaseCallback,
-                typeConverters,
+                columnTypeConverters,
+                daoReturnTypeConverters,
                 autoMigrationSpecs,
                 allowDestructiveMigrationForAllTables,
                 sqliteDriver,
                 queryCoroutineContext,
                 connectionPoolConfiguration,
+                connectionPoolTimeout,
+                allowDataLossOnRecovery,
             )
             .also {
                 it.useTempTrackingTable = this.useTempTrackingTable

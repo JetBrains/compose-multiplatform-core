@@ -24,6 +24,7 @@ import androidx.camera.testing.fakes.FakeCameraInfoInternal
 import androidx.camera.testing.impl.fakes.FakeCameraFactory
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.ExecutionException
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,6 +147,36 @@ public class CameraSelectorTest {
     @Test
     public fun canSelectDefaultFrontCamera() {
         assertThat(CameraSelector.DEFAULT_FRONT_CAMERA.select(mCameras)).isEqualTo(mFrontCamera)
+    }
+
+    @Test
+    public fun canSelectDefaultAnyCamera() {
+        assertThat(CameraSelector.DEFAULT_ANY_CAMERA.select(mCameras)).isEqualTo(mRearCamera)
+    }
+
+    @Test
+    public fun canSelectDefaultAnyCamera_selectsFirstAvailableCamera() {
+        val frontFirstCameras = linkedSetOf(mFrontCamera, mExternalCamera)
+        assertThat(CameraSelector.DEFAULT_ANY_CAMERA.select(frontFirstCameras))
+            .isEqualTo(mFrontCamera)
+
+        val externalOnlyCameras = linkedSetOf(mExternalCamera)
+        assertThat(CameraSelector.DEFAULT_ANY_CAMERA.select(externalOnlyCameras))
+            .isEqualTo(mExternalCamera)
+    }
+
+    @Test
+    public fun defaultAnyCamera_throwsException_whenNoAvailableCamera() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CameraSelector.DEFAULT_ANY_CAMERA.select(linkedSetOf())
+        }
+    }
+
+    @Test
+    public fun defaultAnyCamera_filterReturnsAllAvailableCameraInfosInOrder() {
+        val filteredCameraInfos = CameraSelector.DEFAULT_ANY_CAMERA.filter(mCameraInfos)
+        assertThat(filteredCameraInfos).containsExactlyElementsIn(mCameraInfos).inOrder()
+        assertThat(CameraSelector.DEFAULT_ANY_CAMERA.lensFacing).isNull()
     }
 
     @Test
@@ -291,5 +322,75 @@ public class CameraSelectorTest {
         assertThat(filtered)
             .containsExactly(mRearCamera.cameraInfo, mFrontCamera.cameraInfo)
             .inOrder()
+    }
+
+    @Test
+    fun fromSelector_copiesPhysicalCameraId() {
+        val physicalCameraId = "physical-camera-1"
+        val original =
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                .setPhysicalCameraId(physicalCameraId)
+                .build()
+
+        val copy = CameraSelector.Builder.fromSelector(original).build()
+
+        assertThat(copy.physicalCameraId).isEqualTo(physicalCameraId)
+        assertThat(copy.lensFacing).isEqualTo(CameraSelector.LENS_FACING_BACK)
+    }
+
+    @Test
+    fun fromSelector_whenPhysicalCameraIdIsNull_remainsNull() {
+        val original =
+            CameraSelector.Builder().requireLensFacing(CameraSelector.LENS_FACING_FRONT).build()
+
+        val copy = CameraSelector.Builder.fromSelector(original).build()
+
+        assertThat(copy.physicalCameraId).isNull()
+        assertThat(copy.lensFacing).isEqualTo(CameraSelector.LENS_FACING_FRONT)
+    }
+
+    @Test
+    fun setLensCategory_getLensCategoryReturnsCorrectValue() {
+        val selector =
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                .setLensCategory(CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+                .build()
+
+        assertThat(selector.lensCategory).isEqualTo(CameraSelector.LENS_CATEGORY_ULTRA_WIDE)
+    }
+
+    @Test
+    fun getLensCategory_returnsNullWhenUnset() {
+        val selector =
+            CameraSelector.Builder().requireLensFacing(CameraSelector.LENS_FACING_BACK).build()
+
+        assertThat(selector.lensCategory).isNull()
+    }
+
+    @Test
+    fun build_withBothPhysicalCameraIdAndLensCategory_throwsException() {
+        assertThrows(IllegalArgumentException::class.java) {
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                .setPhysicalCameraId("physical-camera-1")
+                .setLensCategory(CameraSelector.LENS_CATEGORY_TELEPHOTO)
+                .build()
+        }
+    }
+
+    @Test
+    fun fromSelector_copiesLensCategory() {
+        val original =
+            CameraSelector.Builder()
+                .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+                .setLensCategory(CameraSelector.LENS_CATEGORY_NARROWEST_FOV)
+                .build()
+
+        val copy = CameraSelector.Builder.fromSelector(original).build()
+
+        assertThat(copy.lensCategory).isEqualTo(CameraSelector.LENS_CATEGORY_NARROWEST_FOV)
+        assertThat(copy.lensFacing).isEqualTo(CameraSelector.LENS_FACING_BACK)
     }
 }

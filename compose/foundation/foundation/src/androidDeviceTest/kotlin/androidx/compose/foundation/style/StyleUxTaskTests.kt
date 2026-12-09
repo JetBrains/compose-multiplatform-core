@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalFoundationStyleApi::class)
+
 package androidx.compose.foundation.style
 
 import androidx.compose.animation.core.Spring.StiffnessHigh
@@ -21,6 +23,7 @@ import androidx.compose.animation.core.Spring.StiffnessMediumLow
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +48,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,30 +59,37 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.runner.RunWith
 
 @MediumTest
 @RunWith(AndroidJUnit4::class)
-@OptIn(ExperimentalFoundationStyleApi::class)
 class StyleUxTaskTests {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
+    @Suppress("DEPRECATION")
     fun task1() = task {
         val boxStyle = Style {
             border(3.dp, Color.Magenta)
@@ -88,11 +99,32 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task1_n() = interactiveTask {
+        val boxStyle = Style {
+            border(3.dp, Color.Magenta)
+            contentPadding(10.dp)
+        }
+        val styleResolver = rememberStyleResolver(boxStyle.toCommonStyle())
+        Box(modifier = Modifier.styleable(styleResolver)) { Text_n("Box with style") }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task2() = task {
         Box(modifier = Modifier.styleable { background(Color.Red) }) { Text("Red box") }
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task2_n() = task {
+        val boxStyle = Style { background(Color.Red) }
+        val styleResolver = rememberStyleResolver(boxStyle.toCommonStyle())
+        Box(modifier = Modifier.styleable(styleResolver)) { Text_n("Red box") }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task3() = task {
         Box(
             modifier =
@@ -106,6 +138,18 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task3_n() = task {
+        val boxStyle = Style {
+            contentPadding(20.dp)
+            size(100.dp)
+        }
+        val styleResolver = rememberStyleResolver(boxStyle.toCommonStyle())
+        Box(modifier = Modifier.styleable(styleResolver)) { Text("Padded box") }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task4() = task {
         Box(
             modifier =
@@ -119,6 +163,20 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task4_n() = task {
+        val boxStyle = Style {
+            shape(CircleShape)
+            border(2.dp, Color.Blue)
+            background(Color.LightGray)
+            size(100.dp)
+        }
+        val styleResolver = rememberStyleResolver(boxStyle.toCommonStyle())
+        Box(modifier = Modifier.styleable(styleResolver))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task5() = task {
         Box(
             modifier =
@@ -133,6 +191,22 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task5_n() = task {
+        val style = Style {
+            contentPadding(12.dp)
+            shape(RoundedCornerShape(10.dp))
+            background(Color.Magenta)
+            border(1.dp, Color.Black)
+            size(150.dp)
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle())
+
+        Box(modifier = Modifier.styleable(styleResolver))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task6() = task {
         Column(
             modifier =
@@ -148,6 +222,24 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task6_n() = interactiveTask {
+        val style = Style {
+            background(Color.Gray)
+            contentPadding(16.dp)
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle())
+        Column(
+            modifier = Modifier.height(200.dp).styleable(styleResolver),
+            verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Text_n("Top")
+            Text_n("Bottom")
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task7() = interactiveTask {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -163,6 +255,25 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task7_n() = interactiveTask {
+        val style = Style {
+            background(Color.Blue)
+            contentPadding(16.dp)
+            contentColor(Color.White)
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle())
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.width(200.dp).styleable(styleResolver),
+        ) {
+            Text_n("Left")
+            Text_n("Right")
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task7_a() = interactiveTask {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,6 +290,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun task8() = interactiveTask {
         val mis = remember { MutableInteractionSource() }
         val styleState = remember(mis) { MutableStyleState(mis) }
@@ -198,12 +310,36 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task8_n() = interactiveTask {
+        val mis = remember { MutableInteractionSource() }
+        val styleState = rememberUpdatedStyleState(mis)
+        val style = Style {
+            background(Color.LightGray)
+            size(100.dp)
+            shape(CircleShape)
+            pressed {
+                background(Color.Blue)
+                contentColor(Color.White)
+            }
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle(), styleState)
+        Box(
+            modifier = Modifier.clickableStyleable(styleResolver) {},
+            contentAlignment = Alignment.Center,
+        ) {
+            Text_n("Click Me")
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task9() = interactiveTask {
         val mis = remember { MutableInteractionSource() }
         val styleState = remember(mis) { MutableStyleState(mis) }
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(Unit) {
-            delay(500)
+            delay(500.milliseconds)
             focusRequester.requestFocus()
         }
         Box(
@@ -224,6 +360,35 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task9_n() = interactiveTask {
+        val mis = remember { MutableInteractionSource() }
+        val styleState = remember(mis) { MutableStyleState(mis) }
+        val style = Style {
+            background(Color.White)
+            border(2.dp, Color.Black)
+            size(100.dp)
+            focused {
+                borderColor(Color.Red)
+                background(Color.Yellow)
+            }
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle(), styleState)
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(500.milliseconds)
+            focusRequester.requestFocus()
+        }
+        Box(
+            modifier =
+                Modifier.focusable(interactionSource = mis)
+                    .focusRequester(focusRequester)
+                    .clickableStyleable(styleResolver) {}
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task10() = interactiveTask {
         val mis = remember { MutableInteractionSource() }
         val styleState = remember(mis) { MutableStyleState(mis) }
@@ -245,6 +410,37 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task10_n() = interactiveTask {
+        val mis = remember { MutableInteractionSource() }
+        val styleState = remember(mis) { MutableStyleState(mis) }
+        val style = Style {
+            background(Color.White)
+            border(2.dp, Color.Transparent)
+            size(100.dp)
+            pressed {
+                animate(tween(1000)) {
+                    background(Color.Blue)
+                    border(2.dp, Color.Black)
+                    scale(0.5f)
+                }
+            }
+            hovered { background(Color.Green) }
+            focused { border(2.dp, Color.Red) }
+            focused { hovered { border(6.dp, Color.Red) } }
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle(), styleState)
+        val focusRequester = remember { FocusRequester() }
+        Box(
+            modifier =
+                Modifier.focusable(interactionSource = mis)
+                    .focusRequester(focusRequester)
+                    .clickableStyleable(styleResolver) {}
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task11() = interactiveTask {
         val mis = remember { MutableInteractionSource() }
         val styleState = remember(mis) { MutableStyleState(mis) }
@@ -260,6 +456,21 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task11_n() = interactiveTask {
+        val mis = remember { MutableInteractionSource() }
+        val styleState = remember(mis) { MutableStyleState(mis) }
+        val style = Style {
+            background(Color.LightGray)
+            size(100.dp)
+            pressed { animate { background(Color.Blue) } }
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle(), styleState)
+        Box(modifier = Modifier.clickableStyleable(styleResolver) {})
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task12() = interactiveTask {
         val mis = remember { MutableInteractionSource() }
         val styleState = remember(mis) { MutableStyleState(mis) }
@@ -286,9 +497,52 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun task12_n() = interactiveTask {
+        val mis = remember { MutableInteractionSource() }
+        val styleState = remember(mis) { MutableStyleState(mis) }
+        val style = Style {
+            background(Color.LightGray)
+            size(100.dp)
+            scaleX(1.0f)
+            scaleY(1.0f)
+            pressed {
+                animate(spec = spring(stiffness = StiffnessMediumLow)) {
+                    background(Color.Cyan)
+                    scaleX(0.9f)
+                    scaleY(0.9f)
+                }
+            }
+        }
+        val styleResolver = rememberStyleResolver(style.toCommonStyle(), styleState)
+        Box(
+            modifier = Modifier.clickableStyleable(styleResolver) {},
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("Click Me")
+        }
+    }
+
+    @Test
     fun task15() = interactiveTask {
         val focusRequester = remember { FocusRequester() }
         StyledButton(
+            onClick = {},
+            modifier = Modifier.focusRequester(focusRequester),
+            style = {
+                background(Color.Green)
+                contentColor(Color.Black)
+            },
+        ) {
+            Text("Green Button")
+        }
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    }
+
+    @Test
+    fun task15_n() = interactiveTask {
+        val focusRequester = remember { FocusRequester() }
+        StyledButton_n(
             onClick = {},
             modifier = Modifier.focusRequester(focusRequester),
             style = {
@@ -309,6 +563,14 @@ class StyleUxTaskTests {
     }
 
     @Test
+    fun task16_n() = interactiveTask {
+        StyledButton_n(onClick = {}, style = { pressed { background(Color.Red) } }) {
+            Text("I turn red when pressed (and 0.8 alpha)", color = { Color.White })
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun task17() {
         val sizeStyle = Style {
             size(100.dp)
@@ -322,7 +584,28 @@ class StyleUxTaskTests {
 
         val mergedStyle = Style(sizeStyle, colorStyle)
 
-        task { Box(modifier = Modifier.styleable(null, mergedStyle)) }
+        interactiveTask { Box(modifier = Modifier.styleable(null, mergedStyle)) }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun task17_n() {
+        val sizeStyle = Style {
+            size(100.dp)
+            contentPadding(10.dp)
+        }
+
+        val colorStyle = Style {
+            background(Color.Yellow)
+            contentPadding(20.dp) // Should override the padding in sizeStyle
+        }
+
+        val mergedStyle = Style(sizeStyle, colorStyle)
+
+        interactiveTask {
+            val styleResolver = rememberStyleResolver(mergedStyle.toCommonStyle())
+            Box(modifier = Modifier.styleable(styleResolver))
+        }
     }
 
     @Test
@@ -335,6 +618,26 @@ class StyleUxTaskTests {
                     Text("Toggle: $checked")
                 }
                 StyledButton(onClick = { enabled = !enabled }) { Text("Toggle enabled") }
+            }
+        }
+    }
+
+    @Test
+    fun task21_n() {
+        var checked by mutableStateOf(true)
+        var enabled by mutableStateOf(true)
+        interactiveTask {
+            Column {
+                StyledSwitch_n(
+                    checked = checked,
+                    enabled = enabled,
+                    valueChange = { checked = it },
+                ) {
+                    Text("Toggle: $checked")
+                }
+                StyledButton_n(onClick = { enabled = !enabled }) {
+                    Text("Toggle enabled", color = { Color.White })
+                }
             }
         }
     }
@@ -360,6 +663,7 @@ class StyleUxTaskTests {
     }
 
     @Test // 479217116
+    @Suppress("DEPRECATION")
     fun translation_in_animation_block() {
         interactiveTask {
             val interactionSource = remember { MutableInteractionSource() }
@@ -377,6 +681,7 @@ class StyleUxTaskTests {
     }
 
     @Test // 481222410
+    @Suppress("DEPRECATION")
     fun animating_font_weight() {
         interactiveTask {
             BaseStyleableButton(
@@ -404,6 +709,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun rounded_corner_shape_border_and_background() {
         interactiveTask {
             BaseStyleableButton(
@@ -425,6 +731,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun animating_background_press() {
         interactiveTask {
             BaseStyleableButton(
@@ -460,6 +767,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun style_modifier_equivalence_border() {
         interactiveTask {
             Column {
@@ -475,6 +783,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun style_modifier_equivalence_border_background_contentPadding() {
         interactiveTask {
             Column {
@@ -502,6 +811,7 @@ class StyleUxTaskTests {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun style_modifier_equivalence_externalPadding() {
         interactiveTask {
             Column {
@@ -530,6 +840,375 @@ class StyleUxTaskTests {
                         BasicText("Press me!", style = blackText)
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun style_color_brush_animations() {
+        interactiveTask {
+            @Composable
+            fun ClickableStyleableBox(
+                onClick: () -> Unit,
+                modifier: Modifier = Modifier,
+                style: Style = Style,
+            ) {
+                val interactionSource = remember { MutableInteractionSource() }
+                val styleState = rememberUpdatedStyleState(interactionSource)
+                Box(
+                    modifier =
+                        modifier
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = onClick,
+                            )
+                            .styleable(styleState, style)
+                )
+            }
+
+            val startBrush = Brush.linearGradient(listOf(Color.Red, Color.Blue))
+            val endBrush = Brush.linearGradient(listOf(Color.Green, Color.Yellow))
+
+            Column {
+                Text("color to color")
+                ClickableStyleableBox(
+                    onClick = {},
+                    style = {
+                        size(150.dp)
+                        background(Color.Blue)
+                        pressed { animate(tween(1000)) { background(Color.Yellow) } }
+                    },
+                )
+                Text("color to brush", modifier = Modifier.padding(top = 10.dp))
+                ClickableStyleableBox(
+                    onClick = {},
+                    style = {
+                        size(150.dp)
+                        background(Color.Blue)
+                        pressed { animate(tween(1000)) { background(endBrush) } }
+                    },
+                )
+
+                Text("brush to color", modifier = Modifier.padding(top = 10.dp))
+                ClickableStyleableBox(
+                    onClick = {},
+                    style = {
+                        size(150.dp)
+                        background(startBrush)
+                        pressed { animate(tween(1000)) { background(Color.Yellow) } }
+                    },
+                )
+                Text("brush to brush", modifier = Modifier.padding(top = 10.dp))
+                ClickableStyleableBox(
+                    onClick = {},
+                    style = {
+                        size(150.dp)
+                        background(startBrush)
+                        pressed { animate(tween(1000)) { background(endBrush) } }
+                    },
+                )
+            }
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun button_from_io_talk() {
+        interactiveTask {
+            val colors =
+                object {
+                    val interactivePrimary =
+                        listOf(Color(0xFFFFC8A4), Color(0xFF9685FF), Color(0xFFFFC8A4))
+                    val textSecondary = Color.White
+                    val interactiveDisabled = Color.LightGray
+                    val interactiveDisabledText = Color.DarkGray
+                    val brand = Color(0xFF9685FF)
+                    val brandLight = Color(0xFFE4E1FA)
+                    val loadingBackground = Color(0xFFFFC8A4)
+                    val error = Color(0xFF93000A)
+                }
+            val shapes =
+                object {
+                    val small = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+                }
+            val typography =
+                object {
+                    val labelLarge = TextStyle(fontSize = 16.sp)
+                }
+            fun StyleScope.buttonFocusedStyle() {
+                focused { animate(tween(1000)) { border(4.dp, colors.brand) } }
+            }
+            fun StyleScope.buttonPressedStyle() {
+                pressed {
+                    animate(tween(1000)) {
+                        scale(1.2f)
+                        background(colors.brand)
+                        dropShadow(
+                            Shadow(
+                                color = colors.brand,
+                                offset = DpOffset(x = 0.dp, y = 0.dp),
+                                radius = 0.dp,
+                            )
+                        )
+                        innerShadow(
+                            Shadow(
+                                color = colors.brand,
+                                offset = DpOffset(x = (0).dp, (0).dp),
+                                radius = 0.dp,
+                            )
+                        )
+                    }
+                    buttonFocusedStyle()
+                }
+            }
+
+            val buttonStyle = Style {
+                shape(shapes.small)
+                background(Brush.linearGradient(colors = colors.interactivePrimary))
+                contentColor(colors.textSecondary)
+                minWidth(58.dp)
+                width(150.dp)
+                contentPaddingVertical(8.dp)
+                contentPaddingHorizontal(24.dp)
+                minHeight(40.dp)
+                textStyle(typography.labelLarge)
+                textMotion(TextMotion.Animated)
+                fontWeight(FontWeight.Bold)
+                innerShadow(
+                    Shadow(
+                        color = colors.brand.copy(alpha = 0.5f),
+                        offset = DpOffset(x = (0).dp, (0).dp),
+                        radius = 8.dp,
+                    )
+                )
+                dropShadow(
+                    Shadow(
+                        color = colors.brand,
+                        offset = DpOffset(x = 0.dp, y = 2.dp),
+                        radius = 6.dp,
+                    )
+                )
+                border(4.dp, Color.Transparent)
+                buttonPressedStyle()
+                disabled {
+                    animate(tween(1000)) {
+                        background(colors.interactiveDisabled)
+                        contentColor(colors.interactiveDisabledText)
+                        // reset shadow
+                        dropShadow(
+                            Shadow(
+                                color = Color.Transparent,
+                                offset = DpOffset(x = 0.dp, y = 0.dp),
+                                radius = 0.dp,
+                            )
+                        )
+                        innerShadow(
+                            Shadow(
+                                color = Color.Transparent,
+                                offset = DpOffset(x = (0).dp, (0).dp),
+                                radius = 0.dp,
+                            )
+                        )
+                    }
+                }
+                hovered {
+                    animate(tween(1000)) {
+                        background(colors.brandLight)
+                        dropShadow(
+                            Shadow(
+                                color = colors.brand,
+                                offset = DpOffset(x = 0.dp, y = 2.dp),
+                                radius = 6.dp,
+                            )
+                        )
+                        innerShadow(
+                            Shadow(
+                                color = colors.brand.copy(alpha = 0.5f),
+                                offset = DpOffset(x = (-6).dp, (-2).dp),
+                                radius = 8.dp,
+                            )
+                        )
+                    }
+                }
+                buttonFocusedStyle()
+
+                loading {
+                    animate(tween(1000)) {
+                        background(colors.loadingBackground)
+                        // reset shadow
+                        dropShadow(
+                            Shadow(
+                                color = colors.brand,
+                                offset = DpOffset(x = 0.dp, y = 0.dp),
+                                radius = 0.dp,
+                            )
+                        )
+                        // apply purple inner shadow
+                        innerShadow(
+                            Shadow(
+                                color = colors.brand,
+                                offset = DpOffset(x = (-6).dp, (-2).dp),
+                                radius = 8.dp,
+                            )
+                        )
+                    }
+                    buttonFocusedStyle()
+                }
+                error {
+                    animate(tween(1000)) {
+                        background(colors.error)
+                        // contentColor(colors.interactiveDisabled)
+                        // reset shadow
+                        dropShadow(
+                            Shadow(
+                                color = Color.Transparent,
+                                offset = DpOffset(x = 0.dp, y = 0.dp),
+                                radius = 0.dp,
+                            )
+                        )
+                        innerShadow(
+                            Shadow(
+                                color = Color.Transparent,
+                                offset = DpOffset(x = (0).dp, (0).dp),
+                                radius = 0.dp,
+                            )
+                        )
+                    }
+                    buttonFocusedStyle()
+                }
+            }
+
+            @Composable
+            fun Button(
+                onClick: () -> Unit,
+                modifier: Modifier = Modifier,
+                style: Style = Style,
+                enabled: Boolean = true,
+                loadingState: SampleLoadingState = SampleLoadingState.Loaded,
+                interactionSource: MutableInteractionSource = remember {
+                    MutableInteractionSource()
+                },
+                content: @Composable RowScope.() -> Unit,
+            ) {
+                val styleState =
+                    rememberUpdatedStyleState(interactionSource) {
+                        it.isEnabled = enabled
+                        it.sampleLoadingState = loadingState
+                    }
+                Row(
+                    modifier =
+                        modifier
+                            .padding(8.dp)
+                            .semantics(properties = { role = Role.Button })
+                            .clickable(
+                                enabled = enabled,
+                                onClick = onClick,
+                                interactionSource = interactionSource,
+                                indication = null,
+                            )
+                            .styleable(styleState, buttonStyle, style),
+                    content = content,
+                    verticalAlignment = Alignment.CenterVertically,
+                )
+            }
+
+            // Example usage:
+            var loadingState by remember { mutableStateOf(SampleLoadingState.Loading) }
+            Button(
+                onClick = {
+                    loadingState =
+                        when (loadingState) {
+                            SampleLoadingState.Loaded -> SampleLoadingState.Loading
+                            SampleLoadingState.Loading -> SampleLoadingState.Error
+                            SampleLoadingState.Error -> SampleLoadingState.Loaded
+                        }
+                },
+                enabled = true,
+                loadingState = loadingState,
+                style = { fontWeight(FontWeight.Bold) },
+            ) {
+                val text =
+                    when (loadingState) {
+                        SampleLoadingState.Loaded -> "Add to cart"
+                        SampleLoadingState.Loading -> "Loading..."
+                        SampleLoadingState.Error -> "Try again"
+                    }
+                BasicText(text)
+            }
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun clip_path_animation() {
+        interactiveTask {
+            StyledButton(
+                onClick = {},
+                style = {
+                    width(100.dp)
+                    height(50.dp)
+                    shape(RoundedCornerShape(20.dp))
+                    clip(true)
+                    scale(1.0f)
+                    pressed {
+                        animate(tween(1000)) {
+                            shape(RectangleShape)
+                            scale(1.5f)
+                        }
+                    }
+                },
+            ) {
+                Text("Press me!")
+            }
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun indirect_captured_read_animates() {
+        val sizeProperty = stylePropertyOf("size") { 0.dp }
+        val backgroundProperty = stylePropertyOf("background") { Color.Yellow }
+
+        @Composable
+        fun Case(value: Int) {
+            val style = CommonStyle {
+                animate(tween(500)) {
+                    sizeProperty.provide(value.dp)
+                }
+            }
+            val styleResolver = rememberStyleResolver(style)
+            Box(
+                Modifier.styleResolver(styleResolver)
+                    .placement {
+                        styleResolver.resolve {
+                            val breadth = Breadth(sizeProperty.value)
+                            width = breadth
+                            height = breadth
+                        }
+                    }
+                    .appearance {
+                        styleResolver.resolve {
+                            background = Fill(backgroundProperty.value)
+                        }
+                    }
+            )
+        }
+
+        var size by mutableIntStateOf(10)
+
+        interactiveTask {
+            Column {
+                Row {
+                    StyledButton({ size += 10 }) {
+                        Text_n("+")
+                    }
+                    StyledButton({ size -= 10 }) {
+                        Text_n("-")
+                    }
+                }
+                Case(size)
             }
         }
     }
@@ -566,6 +1245,49 @@ class StyleUxTaskTests {
 
 @ExperimentalFoundationStyleApi
 @Composable
+@Suppress("DEPRECATION")
+private fun Text_n(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: Style = Style,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    autoSize: TextAutoSize? = null,
+) {
+    val styleResolver = rememberStyleResolver(style.toCommonStyle())
+    BasicText(
+        text = text,
+        modifier = modifier.styleResolver(styleResolver),
+        onTextLayout = onTextLayout,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        styleProvider = {
+            styleResolver.resolve {
+                setTextAlign(textAlignLocal.value)
+                setTextDirection(textDirectionLocal.value)
+                setFontFamily(fontFamilyLocal.value)
+                setFontWeight(fontWeightLocal.value)
+                setFontStyle(fontStyleLocal.value)
+                setFontSynthesis(fontSynthesisLocal.value)
+                setFontSize(fontSizeLocal.value)
+                setLineHeight(lineHeightLocal.value)
+                setLetterSpacing(letterSpacingLocal.value)
+                setTextMotion(textMotionLocal.value)
+                setColor(contentColor)
+            }
+        },
+        autoSize = autoSize,
+    )
+}
+
+@ExperimentalFoundationStyleApi
+@Composable
+@Suppress("DEPRECATION")
 private fun Text(
     text: String,
     modifier: Modifier = Modifier,
@@ -595,6 +1317,7 @@ private val pressShade = SolidColor(Color.Black.copy(alpha = 0.3f))
 private val hoverShade = SolidColor(Color.Black.copy(alpha = 0.15f))
 
 @OptIn(ExperimentalFoundationStyleApi::class)
+@Suppress("DEPRECATION")
 private val baseButtonStyle = Style {
     shape(RoundedCornerShape(4.dp))
     background(Color.Blue)
@@ -609,6 +1332,7 @@ private val baseButtonStyle = Style {
 }
 
 @OptIn(ExperimentalFoundationStyleApi::class)
+@Suppress("DEPRECATION")
 private val styledSwitchBaseStyle = Style {
     background(Color.Cyan)
     border(2.dp, Color.Black)
@@ -623,6 +1347,7 @@ private val blackText = TextStyle(color = Color.Black)
 
 @ExperimentalFoundationStyleApi
 @Composable
+@Suppress("DEPRECATION")
 private fun StyledButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -643,6 +1368,7 @@ private fun StyledButton(
 
 @ExperimentalFoundationStyleApi
 @Composable
+@Suppress("DEPRECATION")
 private fun StyledSwitch(
     checked: Boolean,
     enabled: Boolean,
@@ -671,4 +1397,121 @@ private fun StyledSwitch(
                 .styleable(styleState, styledSwitchBaseStyle, style),
         content = content,
     )
+}
+
+@ExperimentalFoundationStyleApi
+@Composable
+@Suppress("DEPRECATION")
+private fun StyledButton_n(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: Style = Style,
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interactionSource = interactionSource ?: remember { MutableInteractionSource() }
+    val styleState = rememberUpdatedStyleState(interactionSource) { it.isEnabled = enabled }
+    val mergedStyle = baseButtonStyle then style
+    val styleResolver = rememberStyleResolver(mergedStyle.toCommonStyle(), styleState)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier =
+            modifier.clickableStyleable(
+                styleResolver = styleResolver,
+                enabled = enabled,
+                onClick = onClick,
+            ),
+        content = content,
+    )
+}
+
+@ExperimentalFoundationStyleApi
+@Composable
+@Suppress("DEPRECATION")
+private fun StyledSwitch_n(
+    checked: Boolean,
+    enabled: Boolean,
+    valueChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    style: Style = Style,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val styleState =
+        rememberUpdatedStyleState(interactionSource) {
+            it.isEnabled = enabled
+            it.isChecked = checked
+        }
+    val mergedStyle = styledSwitchBaseStyle then style
+    val styleResolver = rememberStyleResolver(mergedStyle.toCommonStyle(), styleState)
+    Row(
+        modifier =
+            modifier
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onValueChange = valueChange,
+                )
+                .focusable(enabled, interactionSource)
+                .styleable(styleResolver),
+        content = content,
+    )
+}
+
+@ExperimentalFoundationStyleApi
+private fun Modifier.clickableStyleable(
+    styleResolver: StyleResolver,
+    enabled: Boolean = true,
+    onClickLabel: String? = null,
+    role: Role? = null,
+    indication: Indication? = null,
+    onClick: () -> Unit,
+): Modifier =
+    styleResolver(styleResolver)
+        .styleExternalPadding(styleResolver)
+        .styleGraphicsLayer(styleResolver)
+        .stylePlacement(styleResolver)
+        .styleAppearance(styleResolver)
+        .clickable(
+            indication = indication,
+            interactionSource =
+                styleResolver.styleState.interactionSource as? MutableInteractionSource,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            role = role,
+            onClick = onClick,
+        )
+        .styleBorderPadding(styleResolver)
+        .styleContentPadding(styleResolver)
+
+private enum class SampleLoadingState {
+    Loaded,
+    Loading,
+    Error,
+}
+
+@OptIn(ExperimentalFoundationStyleApi::class)
+private val SampleLoadingStateKey = StyleStateKey(SampleLoadingState.Loaded)
+
+@OptIn(ExperimentalFoundationStyleApi::class)
+private var MutableStyleState.sampleLoadingState: SampleLoadingState
+    get() = get(SampleLoadingStateKey)
+    set(value) {
+        set(SampleLoadingStateKey, value)
+    }
+
+@OptIn(ExperimentalFoundationStyleApi::class)
+@Suppress("DEPRECATION")
+private fun StyleScope.loading(block: () -> Unit) {
+    state(SampleLoadingStateKey, block) { key, state -> state[key] == SampleLoadingState.Loading }
+}
+
+@OptIn(ExperimentalFoundationStyleApi::class)
+@Suppress("DEPRECATION")
+private fun StyleScope.error(block: () -> Unit) {
+    state(SampleLoadingStateKey, block) { key, state -> state[key] == SampleLoadingState.Error }
 }

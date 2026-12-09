@@ -16,6 +16,9 @@
 package androidx.xr.runtime.internal
 
 import android.content.Context
+import androidx.annotation.GuardedBy
+import androidx.annotation.RestrictTo
+import androidx.annotation.VisibleForTesting
 import androidx.xr.runtime.NativeInstanceData
 import androidx.xr.runtime.getDeviceContextFeatures
 import androidx.xr.runtime.interfaces.XrNativeInstanceProvider
@@ -24,10 +27,42 @@ import androidx.xr.runtime.selectProvider
 
 /** Manages the loading and provision of native instance data at the runtime layer. */
 internal object XrInstanceManager {
-    @Volatile private var initContext: Context? = null
+    private val lock = Any()
+    @Volatile private var extraExtensions: List<String> = emptyList()
+    @Volatile private var initialized: Boolean = false
+    @Volatile private var provider: XrNativeInstanceProvider? = null
 
-    private val provider: XrNativeInstanceProvider? by lazy {
-        val context = checkNotNull(initContext) { "Context must be set before initialization" }
+    /** Returns the extra OpenXR extensions list for testing. */
+    @VisibleForTesting
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    internal fun getExtraExtensionsForTesting(): List<String> = extraExtensions
+
+    /** Resets the initialized state for testing. */
+    @VisibleForTesting
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    internal fun resetInitForTesting() {
+        synchronized(lock) {
+            provider = null
+            initialized = false
+            extraExtensions = emptyList()
+        }
+    }
+
+    /** Returns the XrNativeInstanceProvider after initializing it. */
+    internal fun getProvider(context: Context): XrNativeInstanceProvider? {
+        if (!initialized) {
+            synchronized(lock) {
+                if (!initialized) {
+                    provider = loadAndInitProvider(context)
+                    initialized = true
+                }
+            }
+        }
+        return provider
+    }
+
+    @GuardedBy("lock")
+    private fun loadAndInitProvider(context: Context): XrNativeInstanceProvider? {
         val providers =
             loadProviders(
                 XrNativeInstanceProvider::class.java,
@@ -36,18 +71,22 @@ internal object XrInstanceManager {
                     "androidx.xr.runtime.testing.internal.FakeXrNativeInstanceProvider",
                 ),
             )
-        // TODO(b/501089518): Throw an IllegalStateException if provider is not loaded once a
-        // provider is returned for all runtimes.
+        // TODO(b/501089518): Throw an IllegalStateException if provider is not loaded once
+        // a provider is returned for all runtimes.
         val newProvider = selectProvider(providers, getDeviceContextFeatures(context))
-        newProvider?.apply { initialize(context) }
+        check(extraExtensions.isEmpty() || newProvider != null) {
+            "The XrDevice is not backed by an OpenXR instance."
+        }
+        newProvider?.apply { initialize(context, extraExtensions) }
+        return newProvider
     }
 
-    /** Returns the XrNativeInstanceProvider after initializing it. */
-    internal fun getProvider(context: Context): XrNativeInstanceProvider? {
-        if (initContext == null) {
-            initContext = context
+    /** Injects extra OpenXR extensions to be enabled when the OpenXR instance is created. */
+    internal fun addExtraExtensions(context: Context, extensions: List<String>) {
+        synchronized(lock) {
+            check(!initialized) { "XrInstanceManager has already been initialized." }
+            extraExtensions = extensions
         }
-        return provider
     }
 
     /** Helper for NativeDataExt to get pointers without direct provider access. */
@@ -56,6 +95,7 @@ internal object XrInstanceManager {
         return NativeInstanceData(
             loadedProvider.xrInstanceHandle,
             loadedProvider.xrInstanceProcAddr,
+            loadedProvider.xrSessionHandle,
         )
     }
 }

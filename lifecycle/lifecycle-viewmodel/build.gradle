@@ -23,8 +23,7 @@
 
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
-import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
-import org.jetbrains.kotlin.konan.target.Family
+import com.android.build.api.dsl.KotlinMultiplatformAndroidHostTestCompilation
 
 plugins {
     id("AndroidXPlugin")
@@ -33,11 +32,10 @@ plugins {
 androidXMultiplatform {
     androidLibrary {
         namespace = "androidx.lifecycle.viewmodel"
-        optimization {
-            it.consumerKeepRules.publish = true
-            it.consumerKeepRules.files.add(new File("proguard-rules.pro"))
-        }
         androidResources.enable = true
+        compilations.withType(KotlinMultiplatformAndroidHostTestCompilation) {
+            it.returnDefaultValues = true
+        }
     }
     desktop()
     mac()
@@ -68,8 +66,16 @@ androidXMultiplatform {
             implementation(libs.kotlinCoroutinesTest)
         }
 
+        jvmAndAndroidMain.dependencies {
+            implementation("androidx.tracing:tracing:2.0.0")
+        }
+
         jvmAndAndroidTest.dependencies {
             implementation(libs.junit)
+        }
+
+        desktopTest.dependencies {
+            implementation("androidx.tracing:tracing-wire:2.0.0")
         }
 
         androidMain.dependencies {

@@ -31,7 +31,7 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk { version = release(37) }
+        compileSdk { version = release(36) }
         namespace = "androidx.compose.material3.adaptive.navigation3"
         androidResources.enable = true
     }
@@ -44,7 +44,7 @@ androidXMultiplatform {
         commonMain.dependencies {
             api(project(":compose:material3:adaptive:adaptive-navigation"))
             api("androidx.navigation3:navigation3-ui:1.0.0")
-            implementation("androidx.collection:collection:1.5.0")
+            implementation("androidx.collection:collection:1.7.0")
             implementation("androidx.navigationevent:navigationevent-compose:1.0.1")
         }
 

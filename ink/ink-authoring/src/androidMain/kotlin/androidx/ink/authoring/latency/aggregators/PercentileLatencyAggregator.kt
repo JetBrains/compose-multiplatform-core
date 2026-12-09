@@ -17,10 +17,11 @@
 package androidx.ink.authoring.latency.aggregators
 
 import android.util.Log
+import androidx.annotation.GuardedBy
 import androidx.annotation.RestrictTo
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.latency.aggregators.internal.ConcurrentIntervalQueue
 import androidx.ink.authoring.latency.aggregators.internal.runEvery
 import java.util.concurrent.Executor
@@ -62,7 +63,7 @@ import kotlinx.coroutines.runBlocking
  * ```
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-@ExperimentalLatencyDataApi
+@ExperimentalInkLatencyDataApi
 public class PercentileLatencyAggregator
 private constructor(private val implementationHelper: ImplementationHelper) : LatencyAggregator {
 
@@ -81,15 +82,18 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
         public suspend fun onLatencyPercentiles(
             latencyPercentileNanos: List<Long>,
             sampleCount: Int,
-        ): Unit
+        )
     }
 
     @UiThread
-    public override fun aggregate(startNanos: Long, endNanos: Long): Unit =
+    public override fun aggregate(startNanos: Long, endNanos: Long) {
         implementationHelper.aggregate(startNanos, endNanos)
+    }
 
     @UiThread
-    public override fun reportSynchronously(): Unit = implementationHelper.reportSynchronously()
+    public override fun reportSynchronously() {
+        implementationHelper.reportSynchronously()
+    }
 
     public override fun job(): Job = implementationHelper.job
 
@@ -98,8 +102,9 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
 
     @VisibleForTesting
     internal fun numLatePercentileListAllocations() =
-        implementationHelper.numLatePercentileListAllocations
+        implementationHelper.numLatePercentileListAllocations()
 
+    @ExperimentalInkLatencyDataApi
     public companion object {
         /**
          * Returns a new [PercentileLatencyAggregator]. For use by Kotlin clients. [callback] will
@@ -118,6 +123,8 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
          * @param callback The [Callback] with which to report latency percentiles.
          */
         @JvmStatic
+        @JvmName("createFromDuration")
+        @Suppress("ExecutorRegistration") // Takes a CouroutineScope instead
         public fun create(
             window: Duration,
             percentiles: List<Float>,
@@ -194,35 +201,56 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
         private val intervalQueue = ConcurrentIntervalQueue(numPreallocatedInstances)
 
         /**
-         * Pool of recycled lists for storing and reporting latency percentiles. After initial
-         * preallocation, this will only be accessed from [scope].
+         * Monitor guarding [scratchDurationsNanos] and serializing draining [intervalQueue],
+         * sorting, and extracting percentiles. Never held while invoking [callback].
+         *
+         * Lock ordering: if both locks are held, [scratchLock] must be acquired before
+         * [percentilePoolLock].
+         */
+        private val scratchLock = Any()
+
+        /** Monitor guarding [percentilePool] and [numLatePercentileListAllocations]. */
+        private val percentilePoolLock = Any()
+
+        /**
+         * Pool of recycled lists for storing and reporting latency percentiles. Accessed from both
+         * [scope] and [reportSynchronously], synchronized by [percentilePoolLock].
          *
          * Invariant: every List in the pool has length exactly `percentilesToReport.size`.
          */
+        @GuardedBy("percentilePoolLock")
         private val percentilePool = ArrayDeque<MutableList<Long>>(PERCENTILE_POOL_INITIAL_CAPACITY)
 
+        @GuardedBy("scratchLock")
         private val scratchDurationsNanos = ArrayList<Long>(numPreallocatedInstances)
 
-        /** Number of times [obtainPercentileReportList] had to allocate a new [MutableList]. */
-        @VisibleForTesting
-        var numLatePercentileListAllocations = 0
-            private set
+        /** Number of times [calculateAndReportPercentiles] had to allocate a new [MutableList]. */
+        @GuardedBy("percentilePoolLock") private var numLatePercentileListAllocations = 0
 
-        val job = scope.runEvery(window, ::calculateAndReportPercentiles)
+        val job: Job
 
         init {
-            // Preallocate percentile lists for later use.
-            repeat(PERCENTILE_POOL_INITIAL_CAPACITY) {
-                percentilePool.add(ArrayList<Long>(List(percentilesToReport.size) { 0L }))
+            // Preallocate percentile lists for later use before starting periodic reporting.
+            synchronized(percentilePoolLock) {
+                repeat(PERCENTILE_POOL_INITIAL_CAPACITY) {
+                    percentilePool.add(ArrayList<Long>(List(percentilesToReport.size) { 0L }))
+                }
             }
             // The pool invariant holds at this point: all lists in the pool are of the correct
             // size.
+
+            job = scope.runEvery(window, ::calculateAndReportPercentiles)
         }
 
         /**
          * Number of times [intervalQueue] had to allocate a new [ConcurrentIntervalQueue.Interval].
          */
         @VisibleForTesting fun numLateIntervalAllocations() = intervalQueue.numLateAllocations
+
+        /** Number of times [calculateAndReportPercentiles] had to allocate a new [MutableList]. */
+        @VisibleForTesting
+        fun numLatePercentileListAllocations(): Int =
+            synchronized(percentilePoolLock) { numLatePercentileListAllocations }
 
         @UiThread
         fun aggregate(startNanos: Long, endNanos: Long) {
@@ -235,48 +263,65 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
         }
 
         suspend fun calculateAndReportPercentiles() {
-            // Copy all active samples into the scratch list.
-            scratchDurationsNanos.clear()
-            while (!intervalQueue.isEmpty()) {
-                intervalQueue.applyToOldestAndRecycle { interval ->
-                    scratchDurationsNanos.add(interval.endNanos - interval.startNanos)
+            var report: MutableList<Long>? = null
+            var sampleCount = 0
+            var allocatedLate = false
+
+            synchronized(scratchLock) {
+                // Copy all active samples into the scratch list.
+                scratchDurationsNanos.clear()
+                while (!intervalQueue.isEmpty()) {
+                    intervalQueue.applyToOldestAndRecycle { interval ->
+                        scratchDurationsNanos.add(interval.endNanos - interval.startNanos)
+                    }
                 }
-            }
-            if (scratchDurationsNanos.isEmpty()) {
-                return
-            }
-            scratchDurationsNanos.sort()
+                sampleCount = scratchDurationsNanos.size
+                if (sampleCount > 0) {
+                    scratchDurationsNanos.sort()
 
-            var report = obtainPercentileReportList()
-            percentilesToReport.forEachIndexed { i, percentile ->
-                report[i] = scratchDurationsNanos.getPercentile(percentile)
-            }
-
-            callback.onLatencyPercentiles(report, scratchDurationsNanos.size)
-            recyclePercentileReportList(report)
-        }
-
-        fun obtainPercentileReportList(): MutableList<Long> {
-            // If the pool is non-empty, the pool invariant guarantees that the list we get has
-            // length
-            // `percentilesToReport.size`. If it's empty, then the code constructs a list of that
-            // length.
-            // So either way, recycling this list into the pool later will maintain the invariant.
-            return percentilePool.removeFirstOrNull()
-                ?: ArrayList<Long>(List(percentilesToReport.size) { 0L }).also {
-                    numLatePercentileListAllocations += 1
-                    Log.w(
-                        this::class.simpleName,
-                        "Percentile pool is empty; allocating a new List. " +
-                            "Report callbacks are taking too long.",
-                    )
+                    val reportList =
+                        synchronized(percentilePoolLock) {
+                            // If the pool is non-empty, the pool invariant guarantees that the list
+                            // we get has
+                            // length `percentilesToReport.size`. If it's empty, then the code
+                            // constructs a list
+                            // of that length. So either way, recycling this list into the pool
+                            // later will
+                            // maintain the invariant.
+                            percentilePool.removeFirstOrNull()
+                                ?: ArrayList<Long>(List(percentilesToReport.size) { 0L }).also {
+                                    numLatePercentileListAllocations += 1
+                                    allocatedLate = true
+                                }
+                        }
+                    for (i in percentilesToReport.indices) {
+                        reportList[i] = scratchDurationsNanos.getPercentile(percentilesToReport[i])
+                    }
+                    report = reportList
                 }
+                scratchDurationsNanos.clear()
+            }
+
+            if (allocatedLate) {
+                Log.w(
+                    this::class.simpleName,
+                    "Percentile pool is empty; allocating a new List. " +
+                        "Report callbacks are taking too long.",
+                )
+            }
+
+            val reportToSend = report ?: return
+            try {
+                callback.onLatencyPercentiles(reportToSend, sampleCount)
+            } finally {
+                recyclePercentileReportList(reportToSend)
+            }
         }
 
         private fun recyclePercentileReportList(report: MutableList<Long>) {
             if (report.size == percentilesToReport.size) {
-                percentilePool.add(report)
-                // The two lines above maintain the pool invariant: all lists in the pool are of the
+                synchronized(percentilePoolLock) { percentilePool.add(report) }
+                // The line above maintains the pool invariant: all lists in the pool are of the
                 // correct
                 // size (namely, `percentilesToReport.size`).
             } else {
@@ -284,8 +329,8 @@ private constructor(private val implementationHelper: ImplementationHelper) : La
                 // either
                 // came from the pool initially (in which case the invariant guarantees it's of the
                 // correct
-                // size) or it was newly allocated in `obtainPercentileReportList`, which guarantees
-                // its
+                // size) or it was newly allocated in `calculateAndReportPercentiles`, which
+                // guarantees its
                 // output is of the correct size.
                 Log.e(
                     this::class.simpleName,

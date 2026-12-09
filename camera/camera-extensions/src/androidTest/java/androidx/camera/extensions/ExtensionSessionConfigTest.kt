@@ -31,6 +31,7 @@ import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.extensions.util.ExtensionsTestUtil
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
+import androidx.camera.testing.impl.ExtensionsUtil.assumePcsSupportedForImageCapture
 import androidx.camera.testing.impl.SurfaceTextureProvider
 import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
@@ -66,20 +67,19 @@ import org.mockito.Mockito
 @LargeTest
 @RunWith(Parameterized::class)
 class ExtensionSessionConfigTest(
-    @field:ExtensionMode.Mode @param:ExtensionMode.Mode private val extensionMode: Int,
+    private val extensionMode: Int,
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
 ) {
 
-    @get:Rule
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
+
+    @get:Rule(order = 1)
     val useCamera =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             CameraUtil.PreTestCameraIdList(Camera2Config.defaultConfig())
         )
 
-    @get:Rule
-    val wakelockEmptyActivityRule = WakelockEmptyActivityRule(brandsToEnable = listOf("vivo"))
-
-    @get:Rule val temporaryFolder = TemporaryFolder(context.cacheDir)
+    @get:Rule(order = 2) val temporaryFolder = TemporaryFolder(context.cacheDir)
 
     private lateinit var cameraProvider: ProcessCameraProvider
     private lateinit var extensionsManager: ExtensionsManager
@@ -128,13 +128,17 @@ class ExtensionSessionConfigTest(
 
     @After
     fun teardown(): Unit = runBlocking {
-        if (::cameraProvider.isInitialized) {
-            withContext(Dispatchers.Main) { cameraProvider.unbindAll() }
-            cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
-        }
-
-        if (::extensionsManager.isInitialized) {
-            extensionsManager.shutdown()[10000, TimeUnit.MILLISECONDS]
+        // Always shuts down ExtensionsManager even if the CameraX shutdown fails or times out
+        // (e.g. after a camera provider crash), so that it does not leak into the next test.
+        try {
+            if (::cameraProvider.isInitialized) {
+                withContext(Dispatchers.Main) { cameraProvider.unbindAll() }
+                cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
+            }
+        } finally {
+            if (::extensionsManager.isInitialized) {
+                extensionsManager.shutdown()[10000, TimeUnit.MILLISECONDS]
+            }
         }
     }
 
@@ -152,6 +156,7 @@ class ExtensionSessionConfigTest(
 
     @Test
     fun canBindToLifeCycleAndTakeJpegPicture(): Unit = runBlocking {
+        assumePcsSupportedForImageCapture(context)
         val cameraInfo =
             cameraProvider.getCameraInfo(
                 baseCameraSelector,
@@ -190,7 +195,7 @@ class ExtensionSessionConfigTest(
 
         if (isPostviewSupported) {
             val bitmap = ArgumentCaptor.forClass(Bitmap::class.java)
-            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(10000))
+            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(15000))
                 .onPostviewBitmapAvailable(bitmap.capture())
             assertThat(bitmap.value).isNotNull()
         }
@@ -258,8 +263,8 @@ class ExtensionSessionConfigTest(
 
     @Test
     fun isSessionConfigSupported_returnsTrue_forSupportedExtension() = runBlocking {
-        val cameraInfo = cameraProvider.getCameraInfo(baseCameraSelector)
         val sessionConfig = ExtensionSessionConfig.Builder(extensionMode, extensionsManager).build()
+        val cameraInfo = cameraProvider.getCameraInfo(baseCameraSelector, sessionConfig)
 
         assertThat(cameraInfo.isSessionConfigSupported(sessionConfig)).isTrue()
     }
@@ -275,8 +280,9 @@ class ExtensionSessionConfigTest(
                 ExtensionMode.AUTO,
             )
         // Finds an unsupported extension type for the test
-        val unsupportedMode =
-            allModes.firstOrNull { !extensionsManager.isExtensionAvailable(baseCameraSelector, it) }
+        val unsupportedMode = allModes.firstOrNull {
+            !extensionsManager.isExtensionAvailable(baseCameraSelector, it)
+        }
 
         assumeTrue("No unsupported extension mode found on this device.", unsupportedMode != null)
 
@@ -284,6 +290,66 @@ class ExtensionSessionConfigTest(
         val sessionConfig = ExtensionSessionConfig(unsupportedMode!!, extensionsManager)
 
         assertThat(cameraInfo.isSessionConfigSupported(sessionConfig)).isFalse()
+    }
+
+    @Test
+    fun canSetZoom_whenExtensionBound(): Unit = runBlocking {
+        val imageCapture = ImageCapture.Builder().build()
+        val preview = Preview.Builder().build()
+        val sessionConfig =
+            ExtensionSessionConfig(extensionMode, extensionsManager, preview, imageCapture)
+        val previewReady = CountDownLatch(1)
+
+        val camera =
+            withContext(Dispatchers.Main) {
+                preview.surfaceProvider =
+                    SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider {
+                        previewReady.countDown()
+                    }
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    baseCameraSelector,
+                    sessionConfig,
+                )
+            }
+
+        assertThat(previewReady.await(5000, TimeUnit.MILLISECONDS)).isTrue()
+
+        val initialZoomState =
+            withContext(Dispatchers.Main) { requireNotNull(camera.cameraInfo.zoomState.value) }
+        assumeTrue(
+            "Zoom is not supported for mode=$extensionMode facing=$lensFacing",
+            initialZoomState.maxZoomRatio > initialZoomState.minZoomRatio,
+        )
+
+        val stepCount = 20
+        val minZoom = initialZoomState.minZoomRatio
+        val maxTargetZoom = minOf(initialZoomState.maxZoomRatio, minZoom + 1.0f)
+        val lastSetZoomFuture =
+            withContext(Dispatchers.Main) {
+                var future = camera.cameraControl.setZoomRatio(minZoom)
+                for (i in 1..stepCount) {
+                    val fraction = i.toFloat() / stepCount
+                    val targetRatio = minZoom + (maxTargetZoom - minZoom) * fraction
+                    // Exercise getZoomState() alongside setZoomRatio() like a pinch-zoom UI.
+                    assertThat(camera.cameraInfo.zoomState.value).isNotNull()
+                    future = camera.cameraControl.setZoomRatio(targetRatio)
+                }
+                future
+            }
+
+        lastSetZoomFuture[5000, TimeUnit.MILLISECONDS]
+
+        val linearZoomFuture =
+            withContext(Dispatchers.Main) { camera.cameraControl.setLinearZoom(0.5f) }
+        linearZoomFuture[5000, TimeUnit.MILLISECONDS]
+
+        val updatedZoomState =
+            withContext(Dispatchers.Main) { requireNotNull(camera.cameraInfo.zoomState.value) }
+        assertThat(updatedZoomState.minZoomRatio).isEqualTo(initialZoomState.minZoomRatio)
+        assertThat(updatedZoomState.maxZoomRatio).isEqualTo(initialZoomState.maxZoomRatio)
+        assertThat(updatedZoomState.zoomRatio).isAtLeast(initialZoomState.minZoomRatio)
+        assertThat(updatedZoomState.zoomRatio).isAtMost(initialZoomState.maxZoomRatio)
     }
 
     private fun recordVideo(recorder: Recorder, file: File) {

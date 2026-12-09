@@ -39,7 +39,9 @@ import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPom
 import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.publish.maven.tasks.GenerateMavenPom
+import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 import org.gradle.api.publish.tasks.GenerateModuleMetadata
+import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.bundling.Zip
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.create
@@ -51,18 +53,12 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinMultiplatformPluginWrapper
 fun Project.configureMavenArtifactUpload(
     androidXExtension: AndroidXExtension,
     androidXKmpExtension: AndroidXMultiplatformExtension,
-    afterConfigure: () -> Unit,
 ) {
     apply(mapOf("plugin" to "maven-publish"))
     var registered = false
     fun registerOnFirstPublishableArtifact(component: SoftwareComponent) {
         if (!registered) {
-            configureComponentPublishing(
-                androidXExtension,
-                androidXKmpExtension,
-                component,
-                afterConfigure,
-            )
+            configureComponentPublishing(androidXExtension, androidXKmpExtension, component)
             Release.register(this, androidXExtension)
             registered = true
         }
@@ -79,7 +75,7 @@ fun Project.configureMavenArtifactUpload(
     }
     // validate that all libraries that should be published actually get tasks registered.
     // named() will throw UnknownTaskException if the task is not registered.
-    gradle.taskGraph.whenReady { graph ->
+    gradle.taskGraph.whenReady { _ ->
         if (releaseTaskShouldBeRegistered(androidXExtension)) {
             tasks.named(Release.PROJECT_ARCHIVE_ZIP_TASK_NAME)
         }
@@ -113,7 +109,6 @@ private fun Project.configureComponentPublishing(
     extension: AndroidXExtension,
     androidxKmpExtension: AndroidXMultiplatformExtension,
     component: SoftwareComponent,
-    afterConfigure: () -> Unit,
 ) {
     val androidxGroup = validateCoordinatesAndGetGroup(extension)
     group = androidxGroup.group
@@ -145,18 +140,21 @@ private fun Project.configureComponentPublishing(
             it.maven { repo -> repo.setUrl(getRepositoryDirectory()) }
             it.maven { repo -> repo.setUrl(getPerProjectRepositoryDirectory()) }
         }
+        // We delete the repository every time we publish to ensure that when versions are changed
+        // we only have the latest current version
+        val deleteRepo =
+            tasks.register("deletePerProjectRepo", Delete::class.java) {
+                it.delete(getPerProjectRepositoryDirectory())
+            }
+        tasks.withType(PublishToMavenRepository::class.java).configureEach {
+            it.dependsOn(deleteRepo)
+        }
         publications {
             if (appliesJavaGradlePluginPlugin()) {
                 // The 'java-gradle-plugin' will also add to the 'pluginMaven' publication
                 it.create<MavenPublication>("pluginMaven")
-                afterConfigure()
-            } else {
-                if (project.isMultiplatformPublicationEnabled()) {
-                    afterConfigure()
-                } else {
-                    it.create<MavenPublication>("maven") { from(component) }
-                    afterConfigure()
-                }
+            } else if (!project.isMultiplatformPublicationEnabled()) {
+                it.create<MavenPublication>("maven") { from(component) }
             }
         }
         publications.withType(MavenPublication::class.java).configureEach { publication ->
@@ -321,15 +319,18 @@ fun sortGradleMetadataDependencies(metadata: String): String {
 fun verifyGradleMetadata(metadata: String) {
     val gson = GsonBuilder().create()
     val jsonObj = gson.fromJson(metadata, JsonObject::class.java)!!
-    jsonObj.getAsJsonArray("variants").firstOrNull { variantElement ->
-        variantElement.asJsonObject
-            .get("name")
-            .asString
-            .contains(other = PublishingVariant.SourcesElements.name, ignoreCase = true)
-    }
-        ?: throw Exception(
+    if (
+        jsonObj.getAsJsonArray("variants").none { variantElement ->
+            variantElement.asJsonObject
+                .get("name")
+                .asString
+                .contains(other = PublishingVariant.SourcesElements.name, ignoreCase = true)
+        }
+    ) {
+        throw Exception(
             "The ${PublishingVariant.SourcesElements.name} variant must exist in the module file."
         )
+    }
 }
 
 private fun Project.isMultiplatformPublicationEnabled(): Boolean {
@@ -354,7 +355,7 @@ private fun Project.validateCoordinatesAndGetGroup(extension: AndroidXExtension)
     }
     val strippedGroupId = mavenGroup.group.substringAfterLast(".")
     if (
-        !extension.bypassCoordinateValidation &&
+        !extension.bypassCoordinateValidation.get() &&
             mavenGroup.group.startsWith("androidx") &&
             !name.startsWith(strippedGroupId)
     ) {
@@ -384,10 +385,10 @@ private fun Project.addInformativeMetadata(extension: AndroidXExtension, pom: Ma
             license.distribution.set("repo")
         }
 
-        for (extraLicense in extension.getExtraLicenses()) {
+        for (extraLicense in extension.extraLicenses.get()) {
             licenses.license { license ->
-                license.name.set(provider { extraLicense.name!! })
-                license.url.set(provider { extraLicense.url!! })
+                license.name.set(extraLicense.name)
+                license.url.set(extraLicense.url)
                 license.distribution.set("repo")
             }
         }

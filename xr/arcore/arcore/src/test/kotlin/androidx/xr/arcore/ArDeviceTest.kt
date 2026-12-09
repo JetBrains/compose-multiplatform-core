@@ -21,7 +21,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.xr.arcore.testing.ArCoreTestRule
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
-import androidx.xr.runtime.PreviewSpatialApi
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.manifest.HEAD_TRACKING
@@ -31,6 +30,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -45,6 +45,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ArDeviceTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -55,7 +56,7 @@ class ArDeviceTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -65,18 +66,23 @@ class ArDeviceTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
 
-        arCoreTestRule.device.pose = Pose()
+        arCoreTestRule.deviceTester.pose = Pose()
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun pose_SpatialLastKnown_tracksTranslationAndRotation() {
-        session.configure(Config(deviceTracking = DeviceTrackingMode.SPATIAL))
+    fun pose_SpatialLastKnown_tracksTranslationAndRotation() =
         runTest(testDispatcher) {
+            session.configure(
+                Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()
+            )
+
             val expectedPose = Pose(Vector3(1f, 2f, 3f), Quaternion(4f, 5f, 6f, 7f))
-            arCoreTestRule.device.pose = expectedPose
+            arCoreTestRule.deviceTester.pose = expectedPose
             advanceUntilIdle()
 
             val underTest = ArDevice.getInstance(session)
@@ -86,15 +92,15 @@ class ArDeviceTest {
                 .isEqualTo(expectedPose.translation)
             assertThat(underTest.state.value.devicePose.rotation).isEqualTo(expectedPose.rotation)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class, PreviewSpatialApi::class)
     @Test
-    fun pose_InertialLastKnown_onlyTracksRotation() {
-        session.configure(Config(deviceTracking = DeviceTrackingMode.INERTIAL))
+    fun pose_InertialLastKnown_onlyTracksRotation() =
         runTest(testDispatcher) {
+            session.configure(
+                Config.Builder().setDeviceTracking(createInertialDeviceTrackingMode()).build()
+            )
             val expectedPose = Pose(Vector3(1f, 2f, 3f), Quaternion(4f, 5f, 6f, 7f))
-            arCoreTestRule.device.pose = expectedPose
+            arCoreTestRule.deviceTester.pose = expectedPose
             advanceUntilIdle()
 
             val underTest = ArDevice.getInstance(session)
@@ -105,13 +111,21 @@ class ArDeviceTest {
             assertThat(underTest.state.value.devicePose.translation).isEqualTo(Vector3.Zero)
             assertThat(underTest.state.value.devicePose.rotation).isEqualTo(expectedPose.rotation)
         }
-    }
 
     @Test
-    fun getInstance_deviceTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(deviceTracking = DeviceTrackingMode.DISABLED))
+    fun getInstance_deviceTrackingDisabled_throwsIllegalStateException() =
         runTest(testDispatcher) {
+            session.configure(
+                Config.Builder().setDeviceTracking(DeviceTrackingMode.DISABLED).build()
+            )
+
             assertFailsWith<IllegalStateException> { ArDevice.getInstance(session) }
         }
+
+    private fun createInertialDeviceTrackingMode(): DeviceTrackingMode {
+        val constructor =
+            DeviceTrackingMode::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType!!)
+        constructor.isAccessible = true
+        return constructor.newInstance(2)
     }
 }

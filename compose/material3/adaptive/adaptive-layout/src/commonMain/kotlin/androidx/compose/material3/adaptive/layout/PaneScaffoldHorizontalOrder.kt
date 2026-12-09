@@ -16,8 +16,6 @@
 
 package androidx.compose.material3.adaptive.layout
 
-import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
-
 /**
  * Represents the horizontal order of panes in a pane scaffold. An implementation of this interface
  * is supposed to represent an 1-to-1 mapping between all the possible pane roles supported by the
@@ -27,8 +25,7 @@ import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
  *
  * @see ThreePaneScaffoldHorizontalOrder
  */
-@ExperimentalMaterial3AdaptiveApi
-sealed interface PaneScaffoldHorizontalOrder<Role : PaneScaffoldRole> {
+internal interface PaneScaffoldHorizontalOrder<Role : PaneScaffoldRole> {
     /** The number of panes in the order. */
     val size: Int
 
@@ -40,7 +37,4 @@ sealed interface PaneScaffoldHorizontalOrder<Role : PaneScaffoldRole> {
 
     /** Performs the given [action] for each pane in the order, with its index. */
     fun forEachIndexed(action: (Int, Role) -> Unit)
-
-    /** Performs the given [action] for each pane in the order, with its index, in reverse order. */
-    fun forEachIndexedReversed(action: (Int, Role) -> Unit)
 }

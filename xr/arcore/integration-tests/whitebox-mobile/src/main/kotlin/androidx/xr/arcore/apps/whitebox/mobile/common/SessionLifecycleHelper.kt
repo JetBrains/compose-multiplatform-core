@@ -24,7 +24,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.xr.runtime.Config
+import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.GeospatialMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
@@ -36,14 +38,12 @@ import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.SessionCreateTimedOut
 import androidx.xr.runtime.SessionCreateUnknownError
 import androidx.xr.runtime.SessionCreateUnsupportedDevice
+import kotlinx.coroutines.launch
 
-/**
- * Observer class to manage the lifecycle of the JXR Runtime Session based on the lifecycle owner
- * (activity).
- */
+/** Manages JXR Runtime Session lifecycle based on an Activity. */
 class SessionLifecycleHelper(
     val activity: ComponentActivity,
-    val config: Config = Config(),
+    val config: Config = Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build(),
     val onSessionAvailable: (Session) -> Unit = {},
     val onSessionCreateActionRequired: (SessionCreateResult) -> Unit = {},
 ) {
@@ -88,59 +88,61 @@ class SessionLifecycleHelper(
     }
 
     internal fun tryCreateSession() {
-        try {
-            when (val result = Session.create(activity)) {
-                is SessionCreateSuccess -> {
-                    session = result.session
-                    try {
-                        when (val configResult = session.configure(config)) {
-                            is SessionConfigureLibraryNotLinked -> {
-                                Log.e(
-                                    "JetpackXR",
-                                    "Library \"${configResult.libraryName}\" not linked.",
-                                )
-                            }
+        activity.lifecycleScope.launch {
+            try {
+                when (val result = Session.create(context = activity)) {
+                    is SessionCreateSuccess -> {
+                        session = result.session
+                        try {
+                            when (val configResult = session.configure(config)) {
+                                is SessionConfigureLibraryNotLinked -> {
+                                    Log.e(
+                                        "JetpackXR",
+                                        "Library \"${configResult.libraryName}\" not linked.",
+                                    )
+                                }
 
-                            is SessionConfigureSuccess -> {
-                                onSessionAvailable(session)
-                            }
+                                is SessionConfigureSuccess -> {
+                                    onSessionAvailable(session)
+                                }
 
-                            else -> {
-                                showErrorMessage("Unexpected ${configResult::class.simpleName}")
+                                else -> {
+                                    showErrorMessage("Unexpected ${configResult::class.simpleName}")
+                                }
                             }
+                        } catch (e: SecurityException) {
+                            requestPermissionLauncher.launch(
+                                getRequiredPermissions(config).toTypedArray()
+                            )
+                        } catch (e: UnsupportedOperationException) {
+                            showErrorMessage("Session configuration not supported.")
+                            activity.finish()
                         }
-                    } catch (e: SecurityException) {
-                        requestPermissionLauncher.launch(
-                            getRequiredPermissions(config).toTypedArray()
-                        )
-                    } catch (e: UnsupportedOperationException) {
-                        showErrorMessage("Session configuration not supported.")
+                    }
+                    is SessionCreateApkRequired -> {
+                        onSessionCreateActionRequired(result)
+                    }
+
+                    is SessionCreateUnsupportedDevice -> {
+                        showErrorMessage("Session could not be created, device is Unsupported.")
+                        activity.finish()
+                    }
+                    is SessionCreateTimedOut -> {
+                        showErrorMessage("Time out")
+                        activity.finish()
+                    }
+                    is SessionCreateUnknownError -> {
+                        showErrorMessage(result.errorMessage)
+                        activity.finish()
+                    }
+                    else -> {
+                        showErrorMessage("Unexpected ${result::class.simpleName}")
                         activity.finish()
                     }
                 }
-                is SessionCreateApkRequired -> {
-                    onSessionCreateActionRequired(result)
-                }
-
-                is SessionCreateUnsupportedDevice -> {
-                    showErrorMessage("Session could not be created, device is Unsupported.")
-                    activity.finish()
-                }
-                is SessionCreateTimedOut -> {
-                    showErrorMessage("Time out")
-                    activity.finish()
-                }
-                is SessionCreateUnknownError -> {
-                    showErrorMessage(result.errorMessage)
-                    activity.finish()
-                }
-                else -> {
-                    showErrorMessage("Unexpected ${result::class.simpleName}")
-                    activity.finish()
-                }
+            } catch (e: SecurityException) {
+                requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
             }
-        } catch (e: SecurityException) {
-            requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
         }
     }
 

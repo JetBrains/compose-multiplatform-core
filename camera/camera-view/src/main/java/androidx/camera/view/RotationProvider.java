@@ -37,9 +37,9 @@ import java.util.concurrent.Executor;
  * the device has changed.
  *
  * <p> This class monitors motion sensor and notifies the listener about physical orientation
- * changes in the format of {@link Surface} rotation. It's useful when the {@link Activity} is in
- * a fixed portrait or landscape orientation, while the app still wants to set the
- * {@link UseCase} target rotation based on the device's physical rotation.
+ * changes in the format of {@link Surface} rotation. It's useful when the
+ * {@link android.app.Activity} is in a fixed portrait or landscape orientation, while the app still
+ * wants to set the {@link UseCase} target rotation based on the device's physical rotation.
  *
  * <pre><code>
  * // Create a provider.
@@ -80,9 +80,9 @@ public final class RotationProvider {
     /**
      * Sets a {@link Listener} that listens for rotation changes.
      *
-     * @param executor The executor in which the {@link {@link Listener#onRotationChanged(int)}
-     *                 will be run.
-     * @param listener The listener to be receive rotation updates.
+     * @param executor The executor in which the {@link Listener#onRotationChanged(int)} will be
+     *                 run.
+     * @param listener The listener to receive rotation updates.
      * @return false if the device cannot detect rotation changes. In that case, the listener
      * will not be set.
      */

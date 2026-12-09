@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: 18_0_18
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,16 +21,34 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object SplitButtonMediumTokens {
-    val BetweenSpace = 2.0.dp
-    val ContainerHeight = 56.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerFull
+    // References
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    // Values
+    inline val BetweenSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space25
+
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
     val InnerCornerCornerSize = ShapeTokens.CornerValueExtraSmall
     val InnerHoveredCornerCornerSize = ShapeTokens.CornerValueMedium
     val InnerPressedCornerCornerSize = ShapeTokens.CornerValueMedium
-    val LeadingButtonLeadingSpace = 24.0.dp
-    val LeadingButtonTrailingSpace = 24.0.dp
-    val TrailingIconSize = 26.0.dp
-    val TrailingInnerSelectedCornerCornerSizePercent = 50.0f
-    val TrailingButtonLeadingSpace = 15.0.dp
-    val TrailingButtonTrailingSpace = 15.0.dp
+    inline val LeadingButtonLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
+
+    inline val LeadingButtonTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
+
+    inline val TrailingButtonLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = 15.0.dp
+
+    inline val TrailingButtonTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = 15.0.dp
+
+    inline val TrailingIconSize: androidx.compose.ui.unit.Dp
+        get() = 26.0.dp
+
+    const val TrailingInnerSelectedCornerCornerSizePercent = 50.0f
 }

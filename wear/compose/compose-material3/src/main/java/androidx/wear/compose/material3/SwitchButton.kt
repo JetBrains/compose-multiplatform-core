@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
@@ -74,7 +75,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.wear.compose.material3.internal.Strings
 import androidx.wear.compose.material3.internal.getString
-import androidx.wear.compose.material3.tokens.ShapeTokens
 import androidx.wear.compose.material3.tokens.SplitSwitchButtonTokens
 import androidx.wear.compose.material3.tokens.SwitchButtonTokens
 import androidx.wear.compose.materialcore.SelectionStage
@@ -95,13 +95,16 @@ import androidx.wear.compose.materialcore.isLayoutDirectionRtl
  *
  * @sample androidx.wear.compose.material3.samples.SwitchButtonSample
  *
+ * ![SwitchButtonSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_SwitchButtonSample_CompositeImage.png)
+ *
  * [SwitchButton] can be enabled or disabled. A disabled button will not respond to click events.
  *
  * The recommended set of [SwitchButton] colors can be obtained from [SwitchButtonDefaults], e.g.
  * [SwitchButtonDefaults.switchButtonColors].
  *
  * @param checked Boolean flag indicating whether this button is currently checked.
- * @param onCheckedChange Callback to be invoked when this buttons checked status is changed.
+ * @param onCheckedChange Callback to be invoked when this button's checked status is changed.
  * @param modifier Modifier to be applied to the [SwitchButton].
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be
  *   clickable.
@@ -146,96 +149,112 @@ public fun SwitchButton(
         } else {
             getString(Strings.OffStateDescription)
         }
+    val contentColor = colors.contentColor(enabled = enabled, checked = checked).value
 
-    androidx.wear.compose.materialcore.ToggleButton(
-        checked = checked,
-        onCheckedChange = {
-            hapticFeedback.performHapticFeedback(
-                if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff
-            )
-            onCheckedChange(it)
-        },
-        label =
-            provideScopeContent(
-                contentColor = colors.contentColor(enabled = enabled, checked),
-                textStyle = SwitchButtonTokens.LabelFont.value,
-                textConfiguration =
-                    TextConfiguration(
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 3,
-                        textAlign = TextAlign.Start,
-                    ),
-                content = label,
-            ),
-        toggleControl = {
-            Switch(
-                checked = checked,
-                enabled = enabled,
-                thumbColor = { enabled, checked ->
-                    colors.thumbColor(enabled = enabled, checked = checked)
-                },
-                thumbIconColor = { enabled, checked ->
-                    colors.thumbIconColor(enabled = enabled, checked = checked)
-                },
-                trackColor = { enabled, checked ->
-                    colors.trackColor(enabled = enabled, checked = checked)
-                },
-                trackBorderColor = { enabled, checked ->
-                    colors.trackBorderColor(enabled = enabled, checked = checked)
-                },
-            )
-        },
-        selectionControl = null,
-        modifier =
-            modifier.defaultMinSize(minHeight = MIN_HEIGHT).height(IntrinsicSize.Min).semantics {
-                stateDescription = currentStateDescription
+    val hasInsetFocusRing = LocalRippleThemeConfiguration.current.insetFocusRing != null
+    val actualInteractionSource =
+        if (hasInsetFocusRing) {
+            interactionSource ?: remember { MutableInteractionSource() }
+        } else {
+            interactionSource
+        }
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        androidx.wear.compose.materialcore.ToggleButton(
+            checked = checked,
+            onCheckedChange = {
+                hapticFeedback.performHapticFeedback(
+                    if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff
+                )
+                onCheckedChange(it)
             },
-        icon =
-            provideNullableScopeContent(
-                contentColor = colors.iconColor(enabled = enabled, checked),
-                content = icon,
-            ),
-        secondaryLabel =
-            provideNullableScopeContent(
-                contentColor = colors.secondaryContentColor(enabled = enabled, checked),
-                textStyle = SwitchButtonTokens.SecondaryLabelFont.value,
-                textConfiguration =
-                    TextConfiguration(
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 2,
-                        textAlign = TextAlign.Start,
-                    ),
-                content = secondaryLabel,
-            ),
-        background = { isEnabled, isChecked ->
-            val backgroundColorState =
-                colors.containerColor(enabled = isEnabled, checked = isChecked)
+            label =
+                provideScopeContent(
+                    contentColor = colors.contentColor(enabled = enabled, checked),
+                    textStyle = SwitchButtonTokens.LabelFont.value,
+                    textConfiguration =
+                        TextConfiguration(
+                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 3,
+                            textAlign = TextAlign.Start,
+                        ),
+                    content = label,
+                ),
+            toggleControl = {
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    thumbColor = { enabled, checked ->
+                        colors.thumbColor(enabled = enabled, checked = checked)
+                    },
+                    thumbIconColor = { enabled, checked ->
+                        colors.thumbIconColor(enabled = enabled, checked = checked)
+                    },
+                    trackColor = { enabled, checked ->
+                        colors.trackColor(enabled = enabled, checked = checked)
+                    },
+                    trackBorderColor = { enabled, checked ->
+                        colors.trackBorderColor(enabled = enabled, checked = checked)
+                    },
+                )
+            },
+            selectionControl = null,
+            modifier =
+                modifier
+                    .defaultMinSize(minHeight = MIN_HEIGHT)
+                    .height(IntrinsicSize.Min)
+                    .semantics { stateDescription = currentStateDescription },
+            icon =
+                provideNullableScopeContent(
+                    contentColor = colors.iconColor(enabled = enabled, checked),
+                    content = icon,
+                ),
+            secondaryLabel =
+                provideNullableScopeContent(
+                    contentColor = colors.secondaryContentColor(enabled = enabled, checked),
+                    textStyle = SwitchButtonTokens.SecondaryLabelFont.value,
+                    textConfiguration =
+                        TextConfiguration(
+                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
+                            textAlign = TextAlign.Start,
+                        ),
+                    content = secondaryLabel,
+                ),
+            background = { isEnabled, isChecked ->
+                val backgroundColorState =
+                    colors.containerColor(enabled = isEnabled, checked = isChecked)
 
-            val colorPainter =
-                remember(backgroundColorState) {
-                    object : Painter() {
-                        override val intrinsicSize: Size
-                            get() = Size.Unspecified
+                val colorPainter =
+                    remember(backgroundColorState) {
+                        object : Painter() {
+                            override val intrinsicSize: Size
+                                get() = Size.Unspecified
 
-                        override fun DrawScope.onDraw() {
-                            drawRect(color = backgroundColorState.value)
+                            override fun DrawScope.onDraw() {
+                                drawRect(color = backgroundColorState.value)
+                            }
                         }
                     }
-                }
 
-            Modifier.surface(transformation = transformation, shape = shape, painter = colorPainter)
-        },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        contentPadding = contentPadding,
-        shape = shape,
-        toggleControlWidth = SWITCH_WIDTH,
-        toggleControlHeight = SWITCH_OUTER_HEIGHT,
-        labelSpacerSize = SwitchButtonDefaults.LabelSpacerSize,
-        toggleControlSpacing = TOGGLE_CONTROL_SPACING,
-        iconSpacing = ICON_SPACING,
-        ripple = ripple(),
-    )
+                Modifier.insetFocusRing(interactionSource = actualInteractionSource, shape = shape)
+                    .surface(
+                        transformation = transformation,
+                        shape = shape,
+                        painter = colorPainter,
+                    )
+            },
+            enabled = enabled,
+            interactionSource = actualInteractionSource,
+            contentPadding = contentPadding,
+            shape = shape,
+            toggleControlWidth = SWITCH_WIDTH,
+            toggleControlHeight = SWITCH_OUTER_HEIGHT,
+            labelSpacerSize = SwitchButtonDefaults.LabelSpacerSize,
+            toggleControlSpacing = TOGGLE_CONTROL_SPACING,
+            iconSpacing = ICON_SPACING,
+            ripple = ripple(enableFocusIndication = !hasInsetFocusRing),
+        )
+    }
 }
 
 /**
@@ -256,6 +275,9 @@ public fun SwitchButton(
  *
  * @sample androidx.wear.compose.material3.samples.SplitSwitchButtonSample
  *
+ * ![SplitSwitchButtonSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_SplitSwitchButtonSample_CompositeImage.png)
+ *
  * For a SplitSwitchButton the background of the tappable background area behind the switch will
  * have a visual effect applied to provide a "divider" between the two tappable areas.
  *
@@ -266,12 +288,13 @@ public fun SwitchButton(
  * events.
  *
  * @param checked Boolean flag indicating whether this button is currently checked.
- * @param onCheckedChange Callback to be invoked when this buttons checked status is changed.
+ * @param onCheckedChange Callback to be invoked when this button's checked status is changed.
  * @param toggleContentDescription The content description for the switch control part of the
  *   component.
  * @param onContainerClick Click listener called when the user clicks the main body of the button,
  *   the area behind the labels.
- * @param modifier Modifier to be applied to the button.
+ * @param modifier Modifier to be applied to the button. Any custom accessibility actions will be
+ *   applied to the main body of the [SplitSwitchButton].
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be
  *   clickable.
  * @param shape Defines the button's shape. It is strongly recommended to use the default as this
@@ -321,121 +344,132 @@ public fun SplitSwitchButton(
         } else {
             getString(Strings.OffStateDescription)
         }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier =
-            modifier
-                .defaultMinSize(minHeight = MIN_HEIGHT)
-                .height(IntrinsicSize.Min)
-                .width(IntrinsicSize.Max)
-                .graphicsLayer {
-                    clip = true
-                    this.shape = shape
-                    val transformation = transformation ?: return@graphicsLayer
-                    with(transformation) { applyContainerTransformation() }
-                },
-    ) {
+    val contentColor = colors.contentColor(enabled = enabled, checked = checked).value
+    val (outerModifier, customActionsModifier) = modifier.extractCustomActions()
+
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
         Row(
-            modifier =
-                Modifier.clickable(
-                        enabled = enabled,
-                        onClick = onContainerClick,
-                        indication = ripple(),
-                        interactionSource = containerInteractionSource,
-                        onClickLabel = containerClickLabel,
-                    )
-                    .semantics { role = Role.Button }
-                    .fillMaxHeight()
-                    .clip(SPLIT_SECTIONS_SHAPE)
-                    .drawBehind { drawRect(containerColorState.value) }
-                    .padding(contentPadding)
-                    .weight(1.0f),
             verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Labels(
-                label =
-                    provideScopeContent(
-                        contentColor = colors.contentColor(enabled = enabled, checked = checked),
-                        textStyle = SplitSwitchButtonTokens.LabelFont.value,
-                        textConfiguration =
-                            TextConfiguration(
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 3,
-                                textAlign = TextAlign.Start,
-                            ),
-                        content = label,
-                    ),
-                secondaryLabel =
-                    provideNullableScopeContent(
-                        contentColor =
-                            colors.secondaryContentColor(enabled = enabled, checked = checked),
-                        textStyle = SplitSwitchButtonTokens.SecondaryLabelFont.value,
-                        textConfiguration =
-                            TextConfiguration(
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 2,
-                                textAlign = TextAlign.Start,
-                            ),
-                        content = secondaryLabel,
-                    ),
-                spacerSize = SwitchButtonDefaults.LabelSpacerSize,
-            )
-        }
-
-        Spacer(modifier = Modifier.size(2.dp))
-
-        val splitBackgroundOverlayState = colors.splitContainerColor(enabled, checked)
-        val hapticFeedback = LocalHapticFeedback.current
-        Box(
-            contentAlignment = Alignment.Center,
             modifier =
-                Modifier.toggleable(
-                        enabled = enabled,
-                        value = checked,
-                        onValueChange = {
-                            hapticFeedback.performHapticFeedback(
-                                if (it) HapticFeedbackType.ToggleOn
-                                else HapticFeedbackType.ToggleOff
-                            )
-                            onCheckedChange(it)
-                        },
-                        indication = ripple(),
-                        interactionSource = toggleInteractionSource,
-                    )
-                    .fillMaxHeight()
-                    .clip(SPLIT_SECTIONS_SHAPE)
-                    .drawBehind {
-                        val color = if (enabled) containerColorState.value else Color.Black
-                        drawRect(color)
-                        drawRect(splitBackgroundOverlayState.value)
-                    }
-                    .defaultMinSize(minWidth = SPLIT_MIN_WIDTH)
-                    .wrapContentHeight(align = Alignment.CenterVertically)
-                    .padding(contentPadding)
-                    .semantics { stateDescription = currentStateDescription },
-        ) {
-            Switch(
-                checked = checked,
-                enabled = enabled,
-                modifier =
-                    if (toggleContentDescription == null) {
-                        Modifier
-                    } else {
-                        Modifier.semantics { contentDescription = toggleContentDescription }
+                outerModifier
+                    .defaultMinSize(minHeight = MIN_HEIGHT)
+                    .height(IntrinsicSize.Min)
+                    .width(IntrinsicSize.Max)
+                    .graphicsLayer {
+                        clip = true
+                        this.shape = shape
+                        val transformation = transformation ?: return@graphicsLayer
+                        with(transformation) { applyContainerTransformation() }
                     },
-                thumbColor = { enabled, checked ->
-                    colors.thumbColor(enabled = enabled, checked = checked)
-                },
-                thumbIconColor = { enabled, checked ->
-                    colors.thumbIconColor(enabled = enabled, checked = checked)
-                },
-                trackColor = { enabled, checked ->
-                    colors.trackColor(enabled = enabled, checked = checked)
-                },
-                trackBorderColor = { enabled, checked ->
-                    colors.trackBorderColor(enabled = enabled, checked = checked)
-                },
-            )
+        ) {
+            val startSectionShape = shape.startSection()
+            Row(
+                modifier =
+                    customActionsModifier
+                        .clickable(
+                            enabled = enabled,
+                            onClick = onContainerClick,
+                            indication =
+                                ripple(focusRingShape = rememberDelegatingShape(startSectionShape)),
+                            interactionSource = containerInteractionSource,
+                            onClickLabel = containerClickLabel,
+                        )
+                        .semantics { role = Role.Button }
+                        .fillMaxHeight()
+                        .clip(startSectionShape)
+                        .drawBehind { drawRect(containerColorState.value) }
+                        .padding(contentPadding)
+                        .weight(1.0f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Labels(
+                    label =
+                        provideScopeContent(
+                            contentColor =
+                                colors.contentColor(enabled = enabled, checked = checked),
+                            textStyle = SplitSwitchButtonTokens.LabelFont.value,
+                            textConfiguration =
+                                TextConfiguration(
+                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 3,
+                                    textAlign = TextAlign.Start,
+                                ),
+                            content = label,
+                        ),
+                    secondaryLabel =
+                        provideNullableScopeContent(
+                            contentColor =
+                                colors.secondaryContentColor(enabled = enabled, checked = checked),
+                            textStyle = SplitSwitchButtonTokens.SecondaryLabelFont.value,
+                            textConfiguration =
+                                TextConfiguration(
+                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Start,
+                                ),
+                            content = secondaryLabel,
+                        ),
+                    spacerSize = SwitchButtonDefaults.LabelSpacerSize,
+                )
+            }
+
+            Spacer(modifier = Modifier.size(2.dp))
+
+            val splitBackgroundOverlayState = colors.splitContainerColor(enabled, checked)
+            val hapticFeedback = LocalHapticFeedback.current
+            val endSectionShape = shape.endSection()
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier.toggleable(
+                            enabled = enabled,
+                            value = checked,
+                            onValueChange = {
+                                hapticFeedback.performHapticFeedback(
+                                    if (it) HapticFeedbackType.ToggleOn
+                                    else HapticFeedbackType.ToggleOff
+                                )
+                                onCheckedChange(it)
+                            },
+                            indication =
+                                ripple(focusRingShape = rememberDelegatingShape(endSectionShape)),
+                            interactionSource = toggleInteractionSource,
+                        )
+                        .fillMaxHeight()
+                        .clip(endSectionShape)
+                        .drawBehind {
+                            val color = if (enabled) containerColorState.value else Color.Black
+                            drawRect(color)
+                            drawRect(splitBackgroundOverlayState.value)
+                        }
+                        .defaultMinSize(minWidth = SPLIT_MIN_WIDTH)
+                        .wrapContentHeight(align = Alignment.CenterVertically)
+                        .padding(contentPadding)
+                        .semantics { stateDescription = currentStateDescription },
+            ) {
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    modifier =
+                        if (toggleContentDescription == null) {
+                            Modifier
+                        } else {
+                            Modifier.semantics { contentDescription = toggleContentDescription }
+                        },
+                    thumbColor = { enabled, checked ->
+                        colors.thumbColor(enabled = enabled, checked = checked)
+                    },
+                    thumbIconColor = { enabled, checked ->
+                        colors.thumbIconColor(enabled = enabled, checked = checked)
+                    },
+                    trackColor = { enabled, checked ->
+                        colors.trackColor(enabled = enabled, checked = checked)
+                    },
+                    trackBorderColor = { enabled, checked ->
+                        colors.trackBorderColor(enabled = enabled, checked = checked)
+                    },
+                )
+            }
         }
     }
 }
@@ -617,7 +651,7 @@ public object SwitchButtonDefaults {
      * @param disabledCheckedSecondaryContentColor The secondary content color of the
      *   [SplitSwitchButton] when disabled and checked, used for secondaryLabel content.
      * @param disabledCheckedSplitContainerColor The split container color of the
-     *   [ SplitSwitchButton] when disabled and checked.
+     *   [SplitSwitchButton] when disabled and checked.
      * @param disabledCheckedThumbColor The thumb color of the [SplitSwitchButton] when disabled and
      *   checked.
      * @param disabledCheckedThumbIconColor The thumb icon color of the [SplitSwitchButton] when
@@ -1918,7 +1952,9 @@ private fun Switch(
                             size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
                             cornerRadius = CornerRadius((size.height - strokeWidthPx) / 2f),
                             style =
-                                androidx.compose.ui.graphics.drawscope.Stroke(width = strokeWidthPx),
+                                androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = strokeWidthPx
+                                ),
                         )
 
                         // Draw thumb and tick on top
@@ -2023,7 +2059,6 @@ private val ICON_SPACING = 6.dp
 private val MIN_HEIGHT = 52.dp
 
 private val SPLIT_MIN_WIDTH = 48.dp
-private val SPLIT_SECTIONS_SHAPE = ShapeTokens.CornerExtraSmall
 
 private val COLOR_ANIMATION_SPEC: AnimationSpec<Color>
     @Composable get() = MaterialTheme.motionScheme.slowEffectsSpec()

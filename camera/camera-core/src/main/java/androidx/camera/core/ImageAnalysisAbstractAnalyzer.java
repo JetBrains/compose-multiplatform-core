@@ -29,12 +29,13 @@ import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.media.ImageWriter;
-import android.os.Build;
 
 import androidx.annotation.GuardedBy;
 import androidx.annotation.IntRange;
 import androidx.annotation.VisibleForTesting;
 import androidx.camera.core.impl.ImageReaderProxy;
+import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.Futures;
 import androidx.camera.core.internal.compat.ImageWriterCompat;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
@@ -121,7 +122,7 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
     private final Object mAnalyzerLock = new Object();
 
     // Flag that reflects the attaching state of the holding ImageAnalysis object.
-    protected boolean mIsAttached = true;
+    protected volatile boolean mIsAttached = true;
 
     @Override
     public void onImageAvailable(@NonNull ImageReaderProxy imageReaderProxy) {
@@ -190,15 +191,18 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
             outputImageDirty = mOutputImageRotationEnabled
                     && currentBufferRotationDegrees != mPrevBufferRotationDegrees;
 
-            // Cache the image reader proxy and image write for reuse and only recreate when
-            // relative rotation degree changes.
-            if (outputImageDirty) {
-                recreateImageReaderProxy(imageProxy, currentBufferRotationDegrees);
-            }
+            if (mIsAttached && analyzer != null && executor != null) {
+                // Cache the image reader proxy and image write for reuse and only recreate when
+                // relative rotation degree changes.
+                if (outputImageDirty) {
+                    recreateImageReaderProxy(imageProxy, currentBufferRotationDegrees);
+                }
 
-            // Cache memory buffer for image rotation
-            if (mOutputImageRotationEnabled || mOutputImageFormat == OUTPUT_IMAGE_FORMAT_NV21) {
-                createHelperBuffer(imageProxy);
+                // Cache memory buffer for image rotation
+                if (mOutputImageRotationEnabled
+                        || mOutputImageFormat == OUTPUT_IMAGE_FORMAT_NV21) {
+                    createHelperBuffer(imageProxy);
+                }
             }
 
             processedImageReaderProxy = mProcessedImageReaderProxy;
@@ -276,7 +280,13 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
             Rect cropRect = new Rect();
             Matrix transformMatrix = new Matrix();
             synchronized (mAnalyzerLock) {
-                if (outputImageDirty && !outputProcessedImageFailed) {
+                // Recalculate transform matrix and update crop rect only if rotation succeeded or
+                // relative rotation degree is 0. For 0-degree rotation,
+                // outputProcessedImageFailed is expected to be true (since rotateYUV returns null
+                // as a no-op), but we still need to recalculate the matrix to ensure it is reset
+                // to identity.
+                if (outputImageDirty && (!outputProcessedImageFailed
+                        || currentBufferRotationDegrees == 0)) {
                     recalculateTransformMatrixAndCropRect(
                             imageProxy.getWidth(),
                             imageProxy.getHeight(),
@@ -292,36 +302,83 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
             // When the analyzer exists and ImageAnalysis is active.
             future = CallbackToFutureAdapter.getFuture(
                     completer -> {
-                        executor.execute(() -> {
-                            if (mIsAttached) {
-                                ImageInfo imageInfo = ImmutableImageInfo.create(
-                                        imageProxy.getImageInfo().getTagBundle(),
-                                        imageProxy.getImageInfo().getTimestamp(),
-                                        mOutputImageRotationEnabled ? 0
-                                                : mRelativeRotation,
-                                        transformMatrix,
-                                        imageProxy.getImageInfo().getFlashState());
+                        try {
+                            executor.execute(() -> {
+                                if (mIsAttached) {
+                                    try {
+                                        ImageInfo imageInfo = ImmutableImageInfo.create(
+                                                imageProxy.getImageInfo().getTagBundle(),
+                                                imageProxy.getImageInfo().getTimestamp(),
+                                                mOutputImageRotationEnabled ? 0
+                                                        : mRelativeRotation,
+                                                transformMatrix,
+                                                imageProxy.getImageInfo().getFlashState());
 
-                                ImageProxy outputSettableImageProxy = new SettableImageProxy(
-                                        outputImageProxy, imageInfo);
-                                if (!cropRect.isEmpty()) {
-                                    outputSettableImageProxy.setCropRect(cropRect);
+                                        ImageProxy outputSettableImageProxy =
+                                                new SettableImageProxy(
+                                                        outputImageProxy, imageInfo);
+                                        if (!cropRect.isEmpty()) {
+                                            outputSettableImageProxy.setCropRect(cropRect);
+                                        }
+                                        analyzer.analyze(outputSettableImageProxy);
+                                        completer.set(null);
+                                    } catch (Throwable t) {
+                                        completer.setException(t);
+                                        if (t instanceof Error) {
+                                            throw (Error) t;
+                                        }
+                                    }
+                                } else {
+                                    completer.setException(new OperationCanceledException(
+                                            "ImageAnalysis is detached"));
                                 }
-                                analyzer.analyze(outputSettableImageProxy);
-                                completer.set(null);
-                            } else {
-                                completer.setException(new OperationCanceledException(
-                                        "ImageAnalysis is detached"));
+                            });
+                        } catch (Throwable t) {
+                            completer.setException(t);
+                            if (t instanceof Error) {
+                                closeProcessedImageIfNeeded(outputImageProxy, imageProxy);
+                                throw (Error) t;
                             }
-                        });
+                        }
                         return "analyzeImage";
                     });
+            // Ensure processed intermediate images are closed on any failure path (including
+            // silent task drops whose Completer is later GC'd), before subclass callbacks run.
+            if (outputImageProxy != imageProxy) {
+                Futures.addCallback(future, new FutureCallback<Void>() {
+                    @Override
+                    public void onSuccess(@Nullable Void result) {
+                        // Analyzer succeeded and is now responsible for closing
+                        // outputImageProxy.
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Throwable t) {
+                        outputImageProxy.close();
+                    }
+                }, CameraXExecutors.directExecutor());
+            }
         } else {
             future = Futures.immediateFailedFuture(new OperationCanceledException(
                     "No analyzer or executor currently set."));
         }
 
         return future;
+    }
+
+    /**
+     * Closes the processed image proxy if it is different from the original image proxy.
+     *
+     * <p>When image processing (such as rotation or YUV-to-RGB conversion) occurs, a new
+     * intermediate {@link ImageProxy} is created. If the analysis task fails or is cancelled,
+     * this intermediate image must be closed to avoid resource leaks in the processing
+     * pipeline. The original image's lifecycle is managed separately by the caller via the future.
+     */
+    private static void closeProcessedImageIfNeeded(
+            @NonNull ImageProxy outputImage, @NonNull ImageProxy originalImage) {
+        if (outputImage != originalImage) {
+            outputImage.close();
+        }
     }
 
     private static @NonNull SafeCloseImageReaderProxy createImageReaderProxy(
@@ -373,10 +430,30 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
         }
     }
 
+    @GuardedBy("mAnalyzerLock")
+    private void closeProcessedFormatProperties() {
+        if (mProcessedImageReaderProxy != null) {
+            mProcessedImageReaderProxy.safeClose();
+            mProcessedImageReaderProxy = null;
+        }
+        if (mProcessedImageWriter != null) {
+            ImageWriterCompat.close(mProcessedImageWriter);
+            mProcessedImageWriter = null;
+        }
+    }
+
     void setProcessedImageReaderProxy(
             @NonNull SafeCloseImageReaderProxy processedImageReaderProxy) {
         synchronized (mAnalyzerLock) {
+            closeProcessedFormatProperties();
             mProcessedImageReaderProxy = processedImageReaderProxy;
+        }
+    }
+
+    @VisibleForTesting
+    @Nullable SafeCloseImageReaderProxy getProcessedImageReaderProxy() {
+        synchronized (mAnalyzerLock) {
+            return mProcessedImageReaderProxy;
         }
     }
 
@@ -405,6 +482,15 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
     void detach() {
         mIsAttached = false;
         clearCache();
+        synchronized (mAnalyzerLock) {
+            closeProcessedFormatProperties();
+            mRGBConvertedBuffer = null;
+            mYRotatedBuffer = null;
+            mURotatedBuffer = null;
+            mVRotatedBuffer = null;
+            mNV21YDelegatedBuffer = null;
+            mNV21UVDelegatedBuffer = null;
+        }
     }
 
     @GuardedBy("mAnalyzerLock")
@@ -466,8 +552,7 @@ abstract class ImageAnalysisAbstractAnalyzer implements ImageReaderProxy.OnImage
                 mProcessedImageReaderProxy.getImageFormat(),
                 mProcessedImageReaderProxy.getMaxImages());
 
-        if (Build.VERSION.SDK_INT >= 23
-                && mOutputImageFormat == ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888) {
+        if (mOutputImageFormat == ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888) {
 
             if (mProcessedImageWriter != null) {
                 ImageWriterCompat.close(mProcessedImageWriter);

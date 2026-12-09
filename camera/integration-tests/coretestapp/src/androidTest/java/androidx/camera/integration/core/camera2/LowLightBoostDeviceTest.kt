@@ -18,9 +18,17 @@ package androidx.camera.integration.core.camera2
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraMetadata.CONTROL_AE_MODE_ON
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE
+import android.hardware.camera2.CaptureRequest.FLASH_MODE
+import android.hardware.camera2.CaptureRequest.FLASH_MODE_TORCH
+import android.hardware.camera2.TotalCaptureResult
 import android.util.Range
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.camera2.interop.camera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -33,6 +41,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.LowLightBoostState
 import androidx.camera.core.Preview
 import androidx.camera.core.TorchState
+import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
@@ -41,6 +50,7 @@ import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.LabTestRule
 import androidx.camera.testing.impl.SurfaceTextureProvider
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
+import androidx.lifecycle.Observer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
@@ -50,6 +60,8 @@ import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
@@ -151,7 +163,8 @@ class LowLightBoostDeviceTest(
     }
 
     @Test
-    fun turnsOnTorchThrowsException_whenLowLightBoostIsOn() {
+    @LabTestRule.LabTestRearCamera
+    fun turnsOnTorch_willTurnsOffLowLightBoost() {
         assumeTrue(
             cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
                 camera.cameraInfo.hasFlashUnit()
@@ -168,10 +181,95 @@ class LowLightBoostDeviceTest(
         camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
         verifyLowLightBoostOnStatesReceived()
 
-        // Checks that ExecutionException will be thrown after turning torch on
-        assertThrows<ExecutionException> {
-            camera.cameraControl.enableTorch(true)[1, TimeUnit.SECONDS]
+        // Checks that torch will be turned on and turns low-light boost off
+        camera.cameraControl.enableTorch(true)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.ON)
+        verifyLowLightBoostOffStateReceived()
+
+        // Checks that turning off torch does not restore low-light boost
+        camera.cameraControl.enableTorch(false)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.OFF)
+        assertThat(camera.cameraInfo.lowLightBoostState.value).isEqualTo(LowLightBoostState.OFF)
+    }
+
+    @Test
+    @LabTestRule.LabTestRearCamera
+    fun turnsOffTorch_whenLowLightBoostIsOn_wontChangeLowLightBoost() {
+        assumeTrue(
+            cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                camera.cameraInfo.hasFlashUnit()
+        )
+
+        // Binds a Preview
+        val preview = Preview.Builder().build()
+        instrumentation.runOnMainSync {
+            preview.surfaceProvider = SurfaceTextureProvider.createSurfaceTextureProvider()
+            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
+
+        // Enables low-light boost
+        camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
+        verifyLowLightBoostOnStatesReceived()
+
+        // Checks that turning off torch succeeds and does not disturb low-light boost
+        camera.cameraControl.enableTorch(false)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.OFF)
+        verifyLowLightBoostOnStatesReceived()
+    }
+
+    @Test
+    @LabTestRule.LabTestRearCamera
+    fun turnsOffLowLightBoost_whenTorchIsOn_wontChangeTorch() {
+        assumeTrue(
+            cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                camera.cameraInfo.hasFlashUnit()
+        )
+
+        // Binds a Preview
+        val preview = Preview.Builder().build()
+        instrumentation.runOnMainSync {
+            preview.surfaceProvider = SurfaceTextureProvider.createSurfaceTextureProvider()
+            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+        }
+
+        // Enables torch
+        camera.cameraControl.enableTorch(true)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.ON)
+
+        // Checks that turning off low-light boost succeeds and does not disturb torch
+        camera.cameraControl.enableLowLightBoostAsync(false)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.ON)
+        assertThat(camera.cameraInfo.lowLightBoostState.value).isEqualTo(LowLightBoostState.OFF)
+    }
+
+    @Test
+    @LabTestRule.LabTestRearCamera
+    fun turnsOnLowLightBoost_afterTorchTurnedOn_turnsOnLowLightBoostAndTurnsOffTorch() {
+        assumeTrue(
+            cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                camera.cameraInfo.hasFlashUnit()
+        )
+
+        // Binds a Preview
+        val preview = Preview.Builder().build()
+        instrumentation.runOnMainSync {
+            preview.surfaceProvider = SurfaceTextureProvider.createSurfaceTextureProvider()
+            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+        }
+
+        // 1. Enables low-light boost
+        camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
+        verifyLowLightBoostOnStatesReceived()
+
+        // 2. Turns on torch (turns off low-light boost)
+        camera.cameraControl.enableTorch(true)[1, TimeUnit.SECONDS]
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.ON)
+        verifyLowLightBoostOffStateReceived()
+
+        // 3. Turns on low-light boost again (turns off torch)
+        camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
+        verifyLowLightBoostOnStatesReceived()
+        assertThat(camera.cameraInfo.torchState.value).isEqualTo(TorchState.OFF)
     }
 
     @Test
@@ -250,8 +348,12 @@ class LowLightBoostDeviceTest(
     }
 
     @Test
-    fun turnsOnLowLightBoost_willDisableFlash() {
-        assumeTrue(camera.cameraInfo.hasFlashUnit())
+    @LabTestRule.LabTestRearCamera
+    fun turnsOnLowLightBoost_flashCanStillFireWhenCapturingImage() {
+        assumeTrue(
+            cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                camera.cameraInfo.hasFlashUnit()
+        )
 
         // Binds Preview and ImageCapture
         val preview = Preview.Builder().build()
@@ -265,30 +367,140 @@ class LowLightBoostDeviceTest(
         camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
         verifyLowLightBoostOnStatesReceived()
 
+        val observedOffState = AtomicBoolean(false)
+        val observer =
+            Observer<Int> { state ->
+                if (state == LowLightBoostState.OFF) {
+                    observedOffState.set(true)
+                }
+            }
+        instrumentation.runOnMainSync {
+            camera.cameraInfo.lowLightBoostState.observeForever(observer)
+        }
+
         val capturedCountDownLatch = CountDownLatch(1)
         var error: Exception? = null
         var flashState: Int = FlashState.UNKNOWN
 
-        imageCapture.takePicture(
-            Dispatchers.Main.asExecutor(),
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    flashState = image.imageInfo.flashState
-                    image.close()
-                    capturedCountDownLatch.countDown()
-                }
+        try {
+            imageCapture.takePicture(
+                Dispatchers.Main.asExecutor(),
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        flashState = image.imageInfo.flashState
+                        image.close()
+                        capturedCountDownLatch.countDown()
+                    }
 
-                override fun onError(exception: ImageCaptureException) {
-                    error = exception
-                    capturedCountDownLatch.countDown()
-                }
-            },
+                    override fun onError(exception: ImageCaptureException) {
+                        error = exception
+                        capturedCountDownLatch.countDown()
+                    }
+                },
+            )
+
+            // Checks the image is captured successfully with flash state FIRED
+            assertThat(capturedCountDownLatch.await(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(error).isNull()
+            assertThat(flashState).isEqualTo(FlashState.FIRED)
+
+            // Checks that lowLightBoostState never flickered to OFF during the flash override
+            assertThat(observedOffState.get()).isFalse()
+
+            // Verifies that low-light boost remains on / restored after capture
+            verifyLowLightBoostOnStatesReceived()
+        } finally {
+            instrumentation.runOnMainSync {
+                camera.cameraInfo.lowLightBoostState.removeObserver(observer)
+            }
+        }
+    }
+
+    @Test
+    @LabTestRule.LabTestRearCamera
+    fun turnsOnLowLightBoost_torchAsFlashCanStillFireWhenCapturingImage() {
+        assumeTrue(
+            cameraSelector.lensFacing == CameraSelector.LENS_FACING_BACK &&
+                camera.cameraInfo.hasFlashUnit()
         )
 
-        // Checks the image is captured successfully with flash state NOT_FIRED
-        assertThat(capturedCountDownLatch.await(5, TimeUnit.SECONDS)).isTrue()
-        assertThat(error).isNull()
-        assertThat(flashState).isEqualTo(FlashState.NOT_FIRED)
+        val stillCaptureLatch = CountDownLatch(1)
+        val capturedRequest = AtomicReference<CaptureRequest>()
+        val preview = Preview.Builder().build()
+        val imageCapture =
+            ImageCapture.Builder()
+                .setFlashMode(ImageCapture.FLASH_MODE_ON)
+                .setFlashType(ImageCapture.FLASH_TYPE_USE_TORCH_AS_FLASH)
+                .camera2Interop {
+                    setStillCaptureCallback(
+                        CameraXExecutors.directExecutor(),
+                        object : CameraCaptureSession.CaptureCallback() {
+                            override fun onCaptureCompleted(
+                                session: CameraCaptureSession,
+                                request: CaptureRequest,
+                                result: TotalCaptureResult,
+                            ) {
+                                capturedRequest.compareAndSet(null, request)
+                                stillCaptureLatch.countDown()
+                            }
+                        },
+                    )
+                }
+                .build()
+        instrumentation.runOnMainSync {
+            preview.surfaceProvider =
+                SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider()
+            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, imageCapture)
+        }
+
+        camera.cameraControl.enableLowLightBoostAsync(true)[1, TimeUnit.SECONDS]
+        verifyLowLightBoostOnStatesReceived()
+
+        val observedOffState = AtomicBoolean(false)
+        val observer =
+            Observer<Int> { state ->
+                if (state == LowLightBoostState.OFF) {
+                    observedOffState.set(true)
+                }
+            }
+        instrumentation.runOnMainSync {
+            camera.cameraInfo.lowLightBoostState.observeForever(observer)
+        }
+
+        val capturedCountDownLatch = CountDownLatch(1)
+        var error: Exception? = null
+        var flashState: Int = FlashState.UNKNOWN
+
+        try {
+            imageCapture.takePicture(
+                Dispatchers.Main.asExecutor(),
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        image.use { flashState = it.imageInfo.flashState }
+                        capturedCountDownLatch.countDown()
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        error = exception
+                        capturedCountDownLatch.countDown()
+                    }
+                },
+            )
+
+            assertThat(capturedCountDownLatch.await(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(error).isNull()
+            assertThat(flashState).isEqualTo(FlashState.FIRED)
+            assertThat(stillCaptureLatch.await(10, TimeUnit.SECONDS)).isTrue()
+            val stillRequest = requireNotNull(capturedRequest.get())
+            assertThat(stillRequest[CONTROL_AE_MODE]).isEqualTo(CONTROL_AE_MODE_ON)
+            assertThat(stillRequest[FLASH_MODE]).isEqualTo(FLASH_MODE_TORCH)
+            assertThat(observedOffState.get()).isFalse()
+            verifyLowLightBoostOnStatesReceived()
+        } finally {
+            instrumentation.runOnMainSync {
+                camera.cameraInfo.lowLightBoostState.removeObserver(observer)
+            }
+        }
     }
 
     @Test

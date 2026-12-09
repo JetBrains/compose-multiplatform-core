@@ -15,18 +15,32 @@
  */
 package androidx.camera.integration.core
 
+import android.Manifest
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.PixelFormat
+import android.hardware.HardwareBuffer
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.util.Rational
 import android.util.Size
 import android.view.Surface
+import androidx.annotation.DoNotInline
 import androidx.annotation.GuardedBy
+import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.ExperimentalUseCaseApi
@@ -37,6 +51,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.ViewPort
+import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.core.impl.ImageOutputConfig
 import androidx.camera.core.impl.ImageOutputConfig.OPTION_RESOLUTION_SELECTOR
 import androidx.camera.core.impl.SessionConfig
@@ -53,16 +68,42 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.LabTestRule
+import androidx.camera.testing.impl.LabTestUtil
+import androidx.camera.testing.impl.NativeHardwareBufferConverter
 import androidx.camera.testing.impl.SurfaceTextureProvider
 import androidx.camera.testing.impl.WakelockEmptyActivityRule
+import androidx.camera.testing.impl.fakes.FakeImageReaderProxy
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
+import androidx.camera.video.Recorder
+import androidx.camera.video.VideoCapture
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
+import androidx.test.rule.GrantPermissionRule
+import androidx.testutils.assertThrows
+import com.google.android.gms.tasks.Tasks
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,11 +126,16 @@ internal class ImageAnalysisTest(
     val cameraRule =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(PreTestCameraIdList(cameraConfig))
 
+    @get:Rule
+    val storageRule: GrantPermissionRule =
+        GrantPermissionRule.grant(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+
     @get:Rule val labTest: LabTestRule = LabTestRule()
 
     @get:Rule val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
 
     companion object {
+        private const val TAG = "ImageAnalysisTest"
         private val DEFAULT_RESOLUTION = Size(640, 480)
 
         @JvmStatic
@@ -101,18 +147,18 @@ internal class ImageAnalysisTest(
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @GuardedBy("analysisResultLock") private val analysisResults = mutableSetOf<ImageProperties>()
-    private val analyzer =
-        ImageAnalysis.Analyzer { image ->
-            synchronized(analysisResultLock) { analysisResults.add(ImageProperties(image)) }
-            analysisResultsSemaphore.release()
-            image.close()
-        }
+    private val analyzer = ImageAnalysis.Analyzer { image ->
+        synchronized(analysisResultLock) { analysisResults.add(ImageProperties(image)) }
+        analysisResultsSemaphore.release()
+        image.close()
+    }
     private lateinit var analysisResultsSemaphore: Semaphore
     private lateinit var handlerThread: HandlerThread
     private lateinit var handler: Handler
     private lateinit var cameraProvider: ProcessCameraProvider
     private lateinit var fakeLifecycleOwner: FakeLifecycleOwner
     private lateinit var cameraSelector: CameraSelector
+    private val executorsToShutdown = mutableListOf<ExecutorService>()
 
     @Before
     fun setUp(): Unit = runBlocking {
@@ -134,11 +180,50 @@ internal class ImageAnalysisTest(
     @After
     fun tearDown(): Unit = runBlocking {
         if (::cameraProvider.isInitialized) {
-            withContext(Dispatchers.Main) { cameraProvider.shutdownAsync()[10, TimeUnit.SECONDS] }
+            val shutdownFuture = withContext(Dispatchers.Main) { cameraProvider.shutdownAsync() }
+            shutdownFuture[10, TimeUnit.SECONDS]
+            runOnMainSync {}
         }
 
         if (::handler.isInitialized) {
             handlerThread.quitSafely()
+        }
+
+        executorsToShutdown.asReversed().forEach { executor ->
+            executor.shutdown()
+            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                executor.shutdownNow()
+                executor.awaitTermination(5, TimeUnit.SECONDS)
+            }
+        }
+        executorsToShutdown.clear()
+    }
+
+    @Test
+    fun canSetOutputImageFormatToPrivate() {
+        assumeTrue(isHardwareBufferSupportedOnDevice())
+
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+        assertThat(imageAnalysis.outputImageFormat)
+            .isEqualTo(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+    }
+
+    @Test
+    fun throwException_whenBindWithPrivateFormatOnUnsupportedDevice() {
+        assumeTrue(!isHardwareBufferSupportedOnDevice())
+
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+
+        runOnMainSync {
+            assertThrows<IllegalArgumentException> {
+                cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, imageAnalysis)
+            }
         }
     }
 
@@ -400,9 +485,16 @@ internal class ImageAnalysisTest(
     @Test
     @Throws(InterruptedException::class)
     fun useCaseCanBeReusedInDifferentCamera() = runBlocking {
+        assumeTrue(CameraUtil.hasCameraWithLensFacing(CameraSelector.LENS_FACING_FRONT))
+        assumeTrue(CameraUtil.hasCameraWithLensFacing(CameraSelector.LENS_FACING_BACK))
+
         val useCase = ImageAnalysis.Builder().build()
         withContext(Dispatchers.Main) {
-            cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, useCase)
+            cameraProvider.bindToLifecycle(
+                fakeLifecycleOwner,
+                CameraSelector.DEFAULT_FRONT_CAMERA,
+                useCase,
+            )
         }
         useCase.setAnalyzer(CameraXExecutors.newHandlerExecutor(handler), analyzer)
         assertThat(analysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
@@ -410,9 +502,100 @@ internal class ImageAnalysisTest(
         analysisResultsSemaphore = Semaphore(/* permits= */ 0)
         // Rebind the use case to different camera.
         withContext(Dispatchers.Main) {
-            cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, useCase)
+            cameraProvider.bindToLifecycle(
+                fakeLifecycleOwner,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                useCase,
+            )
         }
         assertThat(analysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
+    }
+
+    @Test
+    fun analyzerAnalyzesImages_afterFrontToBackCameraSwitchWithUnbindAll() = runBlocking {
+        // Regression test for b/538140458:
+        // 1. Bind ImageAnalysis using DEFAULT_FRONT_CAMERA.
+        // 2. Wait until the analyzer receives an ImageProxy.
+        // 3. Close the image.
+        // 4. Call unbindAll().
+        // 5. Bind the back camera using DEFAULT_BACK_CAMERA.
+        // 6. Verify that an ImageProxy arrives within 5 seconds.
+        assumeTrue(CameraUtil.hasCameraWithLensFacing(CameraSelector.LENS_FACING_FRONT))
+        assumeTrue(CameraUtil.hasCameraWithLensFacing(CameraSelector.LENS_FACING_BACK))
+
+        val analysisExecutor = CameraXExecutors.newHandlerExecutor(handler)
+        val currentLatchRef = AtomicReference<CountDownLatch?>()
+        val reusedUseCase =
+            ImageAnalysis.Builder().build().apply {
+                setAnalyzer(analysisExecutor) { image ->
+                    image.close()
+                    currentLatchRef.get()?.countDown()
+                }
+            }
+
+        for (iteration in 1..5) {
+            val reuseUseCase = iteration % 2 == 1
+            val frontLatch = CountDownLatch(1)
+            handler.post { currentLatchRef.set(frontLatch) }
+            val frontUseCase =
+                if (reuseUseCase) {
+                    reusedUseCase
+                } else {
+                    ImageAnalysis.Builder().build().apply {
+                        setAnalyzer(analysisExecutor) { image ->
+                            image.close()
+                            frontLatch.countDown()
+                        }
+                    }
+                }
+
+            withContext(Dispatchers.Main) {
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    CameraSelector.DEFAULT_FRONT_CAMERA,
+                    frontUseCase,
+                )
+            }
+
+            assertWithMessage("Front camera did not deliver ImageProxy on iteration $iteration")
+                .that(frontLatch.await(5, TimeUnit.SECONDS))
+                .isTrue()
+
+            val backLatch = CountDownLatch(1)
+            val backUseCase =
+                if (reuseUseCase) {
+                    reusedUseCase
+                } else {
+                    ImageAnalysis.Builder().build().apply {
+                        setAnalyzer(analysisExecutor) { image ->
+                            image.close()
+                            backLatch.countDown()
+                        }
+                    }
+                }
+
+            withContext(Dispatchers.Main) {
+                cameraProvider.unbindAll()
+                handler.post { currentLatchRef.set(backLatch) }
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    backUseCase,
+                )
+            }
+
+            assertWithMessage(
+                    "Back camera did not deliver ImageProxy within 5s on iteration $iteration " +
+                        "(reuseUseCase=$reuseUseCase)"
+                )
+                .that(backLatch.await(5, TimeUnit.SECONDS))
+                .isTrue()
+
+            withContext(Dispatchers.Main) {
+                cameraProvider.unbindAll()
+                handler.post { currentLatchRef.set(null) }
+            }
+        }
     }
 
     @Test
@@ -547,6 +730,176 @@ internal class ImageAnalysisTest(
         )
     }
 
+    @Test
+    fun bind_previewImageCaptureImageAnalysis_withPrivateFormat_onLegacyDevice_throwsException() {
+        // LEGACY devices' guaranteed supported configurations table doesn't include PRIV + PRIV +
+        // JPEG, so we expect an IllegalArgumentException if someone tries to bind this
+        // combination.
+        assumeTrue(isLegacyLevelDevice() && isHardwareBufferSupportedOnDevice())
+
+        val preview = Preview.Builder().build()
+        val imageCapture = ImageCapture.Builder().build()
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+
+        runOnMainSync {
+            assertThrows<IllegalArgumentException> {
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    cameraSelector,
+                    preview,
+                    imageCapture,
+                    imageAnalysis,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun bind_previewImageCaptureImageAnalysis_withPrivateFormat_onLimitedDevice_receivesImages() {
+        assumeTrue(!isLegacyLevelDevice() && isHardwareBufferSupportedOnDevice())
+
+        val preview = Preview.Builder().build()
+        val imageCapture = ImageCapture.Builder().build()
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+
+        runOnMainSync {
+            preview.surfaceProvider = SurfaceTextureProvider.createSurfaceTextureProvider()
+            cameraProvider.bindToLifecycle(
+                fakeLifecycleOwner,
+                cameraSelector,
+                preview,
+                imageCapture,
+                imageAnalysis,
+            )
+        }
+
+        setAnalyzerAndVerifyNewImageReceivedWithCorrectFormat(imageAnalysis, ImageFormat.PRIVATE)
+    }
+
+    @Test
+    fun bind_previewVideoImageCaptureImageAnalysis_withPrivateFormat_onLimitedDevice_receivesImages() =
+        runBlocking {
+            assumeTrue(!isLegacyLevelDevice() && isHardwareBufferSupportedOnDevice())
+
+            val preview = Preview.Builder().build()
+            val videoCapture = VideoCapture.withOutput(Recorder.Builder().build())
+            val imageCapture = ImageCapture.Builder().build()
+            val imageAnalysis =
+                ImageAnalysis.Builder()
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                    .build()
+
+            withContext(Dispatchers.Main) {
+                preview.surfaceProvider = SurfaceTextureProvider.createSurfaceTextureProvider()
+                cameraProvider.bindToLifecycle(
+                    fakeLifecycleOwner,
+                    cameraSelector,
+                    preview,
+                    videoCapture,
+                    imageCapture,
+                    imageAnalysis,
+                )
+            }
+
+            setAnalyzerAndVerifyNewImageReceivedWithCorrectFormat(
+                imageAnalysis,
+                ImageFormat.PRIVATE,
+            )
+        }
+
+    @Test
+    fun imageAnalysisCapabilities_reportsPrivateSupportCorrectly() {
+        val cameraInfo = cameraSelector.filter(cameraProvider.availableCameraInfos).first()
+        val capabilities = ImageAnalysis.getImageAnalysisCapabilities(cameraInfo)
+        val isSupported =
+            capabilities.isOutputFormatSupported(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+
+        if (Build.VERSION.SDK_INT < 29) {
+            assertThat(isSupported).isFalse()
+        } else {
+            val supportedFormats = (cameraInfo as CameraInfoInternal).supportedOutputFormats
+            assertThat(isSupported).isEqualTo(supportedFormats.contains(ImageFormat.PRIVATE))
+        }
+    }
+
+    @Test
+    fun imageProxyPlanesAreEmpty_whenPrivateFormatIsUsed() {
+        assumeTrue(isHardwareBufferSupportedOnDevice())
+
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+
+        analysisResultsSemaphore = Semaphore(0)
+        val planesEmpty = AtomicBoolean(false)
+        imageAnalysis.setAnalyzer(CameraXExecutors.newHandlerExecutor(handler)) { image ->
+            planesEmpty.set(image.planes.isEmpty())
+            image.close()
+            analysisResultsSemaphore.release()
+        }
+
+        runOnMainSync {
+            cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, imageAnalysis)
+        }
+
+        assertThat(analysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
+        assertThat(planesEmpty.get()).isTrue()
+    }
+
+    @Test
+    fun imageReaderHasCorrectUsage_whenPrivateFormatIsUsed() {
+        assumeTrue(isHardwareBufferSupportedOnDevice())
+
+        val imageReaderUsage = AtomicLong(-1L)
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .setImageReaderProxyProvider { width, height, format, queueDepth, usage ->
+                    imageReaderUsage.set(usage)
+                    FakeImageReaderProxy.newInstance(width, height, format, queueDepth, usage)
+                }
+                .build()
+
+        runOnMainSync {
+            cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, imageAnalysis)
+        }
+
+        assertThat(imageReaderUsage.get())
+            .isEqualTo(android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+    }
+
+    private fun isLegacyLevelDevice(): Boolean =
+        cameraSelector.filter(cameraProvider.availableCameraInfos).first().let {
+            it.implementationType == CameraInfo.IMPLEMENTATION_TYPE_CAMERA2_LEGACY
+        }
+
+    private fun isHardwareBufferSupportedOnDevice(): Boolean =
+        cameraSelector.filter(cameraProvider.availableCameraInfos).first().let {
+            return ImageAnalysis.getImageAnalysisCapabilities(it)
+                .isOutputFormatSupported(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+        }
+
+    private fun setAnalyzerAndVerifyNewImageReceivedWithCorrectFormat(
+        imageAnalysis: ImageAnalysis,
+        expectedFormat: Int,
+    ) {
+        analysisResultsSemaphore = Semaphore(0)
+        synchronized(analysisResultLock) { analysisResults.clear() }
+        imageAnalysis.setAnalyzer(CameraXExecutors.newHandlerExecutor(handler), analyzer)
+        assertThat(analysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
+        synchronized(analysisResultLock) {
+            assertThat(analysisResults).isNotEmpty()
+            assertThat(analysisResults.last().format).isEqualTo(expectedFormat)
+        }
+    }
+
     @RequiresApi(23)
     private fun analyzerAnalyzesImages_withRotationEnabledAndReusedToHaveDifferentSize(
         outputImageFormat: Int
@@ -659,5 +1012,321 @@ internal class ImageAnalysisTest(
             image.imageInfo.timestamp,
             image.imageInfo.rotationDegrees,
         )
+    }
+
+    @LabTestRule.LabTestFrontCamera
+    @Test
+    fun verifyHardwareBufferContentWithMLKit_onLabDevice_frontCamera() = runBlocking {
+        verifyHardwareBufferContentWithMLKit(CameraSelector.DEFAULT_FRONT_CAMERA)
+    }
+
+    @LabTestRule.LabTestRearCamera
+    @Test
+    fun verifyHardwareBufferContentWithMLKit_onLabDevice_rearCamera() = runBlocking {
+        verifyHardwareBufferContentWithMLKit(CameraSelector.DEFAULT_BACK_CAMERA)
+    }
+
+    private suspend fun verifyHardwareBufferContentWithMLKit(cameraSelector: CameraSelector) {
+        assumeTrue(CameraUtil.hasCameraWithLensFacing(cameraSelector.lensFacing!!))
+        assumeTrue(!isLegacyLevelDevice() && isHardwareBufferSupportedOnDevice())
+
+        val barcodeScanner =
+            BarcodeScanning.getClient(
+                BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+            )
+        val imageAnalysis =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+                .build()
+
+        val framesToSkip = 10
+        val frameCounter = AtomicInteger(0)
+        val scannedFrameCount = AtomicInteger(0)
+        val convertFailureCount = AtomicInteger(0)
+        val savedSample = AtomicBoolean(false)
+        val latchForBarcodeDetect = CountDownLatch(1)
+
+        imageAnalysis.setAnalyzer(CameraXExecutors.newHandlerExecutor(handler)) { image ->
+            val rotation = image.imageInfo.rotationDegrees
+            val bitmap =
+                image.use {
+                    if (
+                        Build.VERSION.SDK_INT >= 28 &&
+                            frameCounter.incrementAndGet() > framesToSkip &&
+                            latchForBarcodeDetect.count > 0L
+                    ) {
+                        val hwBuffer = Api28Impl.getHardwareBuffer(image)
+                        if (hwBuffer == null) {
+                            convertFailureCount.incrementAndGet()
+                            null
+                        } else {
+                            hwBuffer.use { buffer ->
+                                val width = buffer.width
+                                val height = buffer.height
+                                val rgbaArray = ByteArray(width * height * 4)
+                                if (
+                                    !NativeHardwareBufferConverter.convertToRgba(buffer, rgbaArray)
+                                ) {
+                                    convertFailureCount.incrementAndGet()
+                                    null
+                                } else {
+                                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                                        .apply { copyPixelsFromBuffer(ByteBuffer.wrap(rgbaArray)) }
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                } ?: return@setAnalyzer
+
+            var scanTimedOut = false
+            try {
+                if (savedSample.compareAndSet(false, true)) {
+                    val sampleName =
+                        "ImageAnalysisTest_verifyHardwareBufferContent" +
+                            "WithMLKit_lens${cameraSelector.lensFacing}" +
+                            "_${bitmap.width}x${bitmap.height}" +
+                            "_rot${rotation}" +
+                            "_${System.currentTimeMillis()}"
+                    LabTestUtil.saveTestBitmap(bitmap, sampleName)
+                }
+                scannedFrameCount.incrementAndGet()
+                val barcodes =
+                    Tasks.await(
+                        barcodeScanner.process(InputImage.fromBitmap(bitmap, rotation)),
+                        5,
+                        TimeUnit.SECONDS,
+                    )
+                if (barcodes.any { it.displayValue == "Hi, CamX!" }) {
+                    Log.d(TAG, "Decoded QR on frame ${frameCounter.get()}")
+                    latchForBarcodeDetect.countDown()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: ExecutionException) {
+                // Keep scanning subsequent frames if MLKit fails on an individual frame.
+            } catch (_: TimeoutException) {
+                // Keep scanning subsequent frames if a single MLKit invocation times out;
+                // let GC reclaim bitmap since MLKit may still be reading it.
+                scanTimedOut = true
+            } finally {
+                if (!scanTimedOut) {
+                    bitmap.recycle()
+                }
+            }
+        }
+
+        try {
+            withContext(Dispatchers.Main) {
+                cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, imageAnalysis)
+            }
+
+            val detected = latchForBarcodeDetect.await(15_000, TimeUnit.MILLISECONDS)
+            assertWithMessage(
+                    "Failed to decode QR code within 15s (totalFrames=${frameCounter.get()}, " +
+                        "scannedFrames=${scannedFrameCount.get()}, " +
+                        "convertFailures=${convertFailureCount.get()})"
+                )
+                .that(detected)
+                .isTrue()
+        } finally {
+            imageAnalysis.clearAnalyzer()
+            withContext(NonCancellable + Dispatchers.Main) {
+                cameraProvider.unbind(imageAnalysis)
+            }
+            val handlerIdleLatch = CountDownLatch(1)
+            if (handler.post { handlerIdleLatch.countDown() }) {
+                handlerIdleLatch.await(6, TimeUnit.SECONDS)
+            }
+            barcodeScanner.close()
+        }
+    }
+
+    @Test
+    fun rgbaKeepOnlyLatest_doesNotExceedMaxImages_whenExecutorSilentlyDropsTasks(): Unit =
+        runBlocking {
+            val uncaughtRef = AtomicReference<Throwable?>()
+            val crashLatch = CountDownLatch(1)
+            val bgExecutor = newRecordingBgExecutor("ImageAnalysisDropBg", uncaughtRef, crashLatch)
+            val captureCompletedSemaphore = Semaphore(0)
+            val dropTasks = AtomicBoolean(true)
+            val imageAnalysis =
+                buildRgbaKeepOnlyLatestAnalysis(bgExecutor, captureCompletedSemaphore)
+            val handlerExecutor = CameraXExecutors.newHandlerExecutor(handler)
+            val conditionalExecutor = Executor { command ->
+                if (!dropTasks.get()) {
+                    handlerExecutor.execute(command)
+                }
+            }
+
+            imageAnalysis.setAnalyzer(conditionalExecutor, analyzer)
+            withBoundImageAnalysis(imageAnalysis, captureCompletedSemaphore) {
+                repeat(10) {
+                    captureCompletedSemaphore.drainPermits()
+                    captureCompletedSemaphore.tryAcquire(3, 5, TimeUnit.SECONDS)
+                    runGcAndFinalization()
+                    bgExecutor.submit {}.get(5, TimeUnit.SECONDS)
+                    if (uncaughtRef.get() != null) {
+                        return@repeat
+                    }
+                }
+
+                uncaughtRef.get()?.let { throw AssertionError("Background executor crashed", it) }
+
+                dropTasks.set(false)
+                runGcAndFinalization()
+                assertThat(analysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
+                assertRgbaDeliveredAndNoBgCrash(uncaughtRef)
+                assertThat(crashLatch.await(50, TimeUnit.MILLISECONDS)).isFalse()
+                uncaughtRef.get()?.let { throw AssertionError("Background executor crashed", it) }
+            }
+        }
+
+    @Test
+    fun rgbaKeepOnlyLatest_doesNotExceedMaxImages_whenAnalyzerThrowsException(): Unit =
+        runBlocking {
+            val uncaughtRef = AtomicReference<Throwable?>()
+            val bgExecutor = newRecordingBgExecutor("ImageAnalysisThrowBg", uncaughtRef)
+            val userExecutor = Executors.newFixedThreadPool(5).also { executorsToShutdown.add(it) }
+            val captureCompletedSemaphore = Semaphore(0)
+            val invocations = AtomicInteger(0)
+            val inFlightCount = AtomicInteger(0)
+            val maxInFlightCount = AtomicInteger(0)
+            val imageAnalysis =
+                buildRgbaKeepOnlyLatestAnalysis(bgExecutor, captureCompletedSemaphore)
+
+            imageAnalysis.setAnalyzer(userExecutor) { image ->
+                updateMax(maxInFlightCount, inFlightCount.incrementAndGet())
+                try {
+                    val count = invocations.incrementAndGet()
+                    if (count <= 8 && count % 2 == 1) {
+                        captureCompletedSemaphore.drainPermits()
+                        captureCompletedSemaphore.tryAcquire(2, 5, TimeUnit.SECONDS)
+                        throw RuntimeException("Simulated analyzer failure #$count")
+                    }
+                    if (count <= 8 && count % 2 == 0) {
+                        captureCompletedSemaphore.drainPermits()
+                        captureCompletedSemaphore.tryAcquire(6, 5, TimeUnit.SECONDS)
+                    }
+                    synchronized(analysisResultLock) { analysisResults.add(ImageProperties(image)) }
+                    image.close()
+                    analysisResultsSemaphore.release()
+                } finally {
+                    inFlightCount.decrementAndGet()
+                }
+            }
+
+            withBoundImageAnalysis(imageAnalysis, captureCompletedSemaphore) {
+                assertThat(analysisResultsSemaphore.tryAcquire(5, 30, TimeUnit.SECONDS)).isTrue()
+                assertRgbaDeliveredAndNoBgCrash(uncaughtRef)
+                assertThat(maxInFlightCount.get()).isEqualTo(1)
+            }
+        }
+
+    private fun newRecordingBgExecutor(
+        threadName: String,
+        uncaughtRef: AtomicReference<Throwable?>,
+        crashLatch: CountDownLatch? = null,
+    ): ExecutorService =
+        Executors.newSingleThreadExecutor(
+                ThreadFactory { runnable ->
+                    Thread(runnable, threadName).apply {
+                        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, throwable ->
+                            uncaughtRef.compareAndSet(null, throwable)
+                            crashLatch?.countDown()
+                        }
+                    }
+                }
+            )
+            .also { executorsToShutdown.add(it) }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    @Suppress("DEPRECATION")
+    private fun buildRgbaKeepOnlyLatestAnalysis(
+        bgExecutor: ExecutorService,
+        captureCompletedSemaphore: Semaphore,
+    ): ImageAnalysis {
+        val builder =
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setBackgroundExecutor(bgExecutor)
+        Camera2Interop.Extender(builder)
+            .setSessionCaptureCallback(
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult,
+                    ) {
+                        captureCompletedSemaphore.release()
+                    }
+                }
+            )
+        return builder.build()
+    }
+
+    private suspend fun withBoundImageAnalysis(
+        imageAnalysis: ImageAnalysis,
+        captureCompletedSemaphore: Semaphore,
+        block: suspend () -> Unit,
+    ) {
+        try {
+            withContext(Dispatchers.Main) {
+                cameraProvider.bindToLifecycle(fakeLifecycleOwner, cameraSelector, imageAnalysis)
+            }
+            block()
+        } finally {
+            captureCompletedSemaphore.release(100)
+            withContext(Dispatchers.Main) {
+                imageAnalysis.clearAnalyzer()
+                cameraProvider.unbindAll()
+            }
+        }
+    }
+
+    private fun assertRgbaDeliveredAndNoBgCrash(uncaughtRef: AtomicReference<Throwable?>) {
+        uncaughtRef.get()?.let { throw AssertionError("Background executor crashed", it) }
+        synchronized(analysisResultLock) {
+            assertThat(analysisResults).isNotEmpty()
+            assertThat(analysisResults.last().format).isEqualTo(PixelFormat.RGBA_8888)
+        }
+    }
+
+    private fun updateMax(maxValue: AtomicInteger, currentValue: Int) {
+        while (true) {
+            val prevMax = maxValue.get()
+            if (currentValue <= prevMax || maxValue.compareAndSet(prevMax, currentValue)) {
+                break
+            }
+        }
+    }
+
+    // Best-effort GC trigger needed to collect dropped CallbackToFutureAdapter.Completer instances.
+    private fun runGcAndFinalization() {
+        val finalizedLatch = CountDownLatch(1)
+        createUnreachableFinalizer(finalizedLatch)
+        Runtime.getRuntime().gc()
+        System.runFinalization()
+        finalizedLatch.await(200, TimeUnit.MILLISECONDS)
+    }
+
+    private fun createUnreachableFinalizer(latch: CountDownLatch) {
+        val _ =
+            object {
+                @Suppress("unused")
+                protected fun finalize() {
+                    latch.countDown()
+                }
+            }
+    }
+
+    @RequiresApi(28)
+    private object Api28Impl {
+        @DoNotInline
+        fun getHardwareBuffer(image: ImageProxy): HardwareBuffer? {
+            return image.hardwareBuffer
+        }
     }
 }

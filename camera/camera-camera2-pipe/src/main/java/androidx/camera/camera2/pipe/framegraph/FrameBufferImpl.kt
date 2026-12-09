@@ -16,12 +16,19 @@
 
 package androidx.camera.camera2.pipe.framegraph
 
+import android.hardware.camera2.CaptureRequest
 import androidx.annotation.GuardedBy
 import androidx.camera.camera2.pipe.Frame
 import androidx.camera.camera2.pipe.FrameBuffer
 import androidx.camera.camera2.pipe.FrameReference
+import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.StreamId
+import androidx.camera.camera2.pipe.TagBundle
 import androidx.camera.camera2.pipe.internal.FrameDistributor
+import androidx.camera.camera2.pipe.internal.FrameImpl
+import androidx.camera.camera2.pipe.isTagKey
+import androidx.camera.common.Metadata
+import java.util.Objects.deepEquals
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +54,8 @@ internal class FrameBufferImpl(
 
     private val lock = Any()
 
+    @GuardedBy("lock") private var _capacity: Int = capacity
+
     @GuardedBy("lock") private var frameQueue: ArrayDeque<BufferEntry> = ArrayDeque(capacity)
 
     @GuardedBy("lock") private var closed = false
@@ -66,7 +75,8 @@ internal class FrameBufferImpl(
     private val _size = MutableStateFlow(0)
     override val size: StateFlow<Int> = _size.asStateFlow()
 
-    override var capacity: Int = capacity
+    override var capacity: Int
+        get() = synchronized(lock) { _capacity }
         set(newCapacity) {
             require(newCapacity >= 0) { "Capacity cannot be negative" }
 
@@ -76,11 +86,11 @@ internal class FrameBufferImpl(
                     return
                 }
 
-                val previousCapacity = field
+                val previousCapacity = _capacity
 
                 if (newCapacity == previousCapacity) return
 
-                field = newCapacity
+                _capacity = newCapacity
 
                 val currentSize = frameQueue.size
                 if (newCapacity < currentSize) {
@@ -99,7 +109,69 @@ internal class FrameBufferImpl(
             framesToClose.forEach { it.close() }
         }
 
+    /**
+     * Returns true if a frame produced by [request] should be added to this buffer, based on the
+     * tag bundles in [parameters]. For each tag bundle, [request] must carry a [TagBundle] for the
+     * key in [Request.extras] that contains every tag in the tag bundle of this buffer.
+     */
+    private fun matchesTagBundles(request: Request): Boolean {
+        for ((key, value) in parameters) {
+            // Skip parameters that are not tag keys.
+            if (!key.isTagKey()) continue
+            // attach() makes sure every tag key has a TagBundle value.
+            val bufferTags = value as TagBundle<*>
+            // Missing and non-TagBundle keys in the request do not match.
+            val requestTags =
+                request.extras[key as Metadata.Key<*>] as? TagBundle<*> ?: return false
+            // For TagBundle keys, make sure the request contains all values in the TagBundle.
+            if (!requestTags.containsAll(bufferTags)) return false
+        }
+        return true
+    }
+
+    /**
+     * Returns true if a frame produced by [request] should be added to this buffer, based on
+     * [parameters]. Tag keys are checked with [matchesTagBundles]. For every other key in
+     * [parameters], [request] must carry the key ([Request.parameters] for a [CaptureRequest.Key],
+     * [Request.extras] for a [Metadata.Key]) with a value equal to the value of this buffer. Only
+     * the [Request] values are compared, not values that CameraGraph default or required parameters
+     * may override.
+     */
+    private fun matchesParameters(request: Request): Boolean {
+        if (!matchesTagBundles(request)) return false
+        for ((key, value) in parameters) {
+            // Tag keys are checked by matchesTagBundles.
+            if (key.isTagKey()) continue
+            // A request that does not carry the key does not match.
+            val requestValue =
+                when (key) {
+                    is CaptureRequest.Key<*> ->
+                        if (key in request.parameters) request.parameters[key] else return false
+                    is Metadata.Key<*> ->
+                        if (key in request.extras) request.extras[key] else return false
+                    // FrameGraphBuffers only accepts the two key types above.
+                    else -> continue
+                }
+            // The request value must be equal to the value of this buffer.
+            if (!deepEquals(requestValue, value)) return false
+        }
+        return true
+    }
+
     override fun onFrameStarted(frameReference: FrameReference) {
+        if (!frameReference.requestMetadata.streams.keys.containsAll(streams)) {
+            return
+        }
+
+        // A frame whose request does not match the parameters of this buffer is ignored entirely.
+        // It is not emitted, not acquired, and does not evict any frames that are already in the
+        // buffer. Repeating and non-repeating requests are treated the same way: the repeating
+        // request that FrameGraph builds carries the parameters of every attached buffer and the
+        // union of their tag bundles, so it matches every buffer once it is running.
+        if (!matchesParameters(frameReference.requestMetadata.request)) {
+            return
+        }
+
         // If capacity is 0, emit the reference and exit early.
         if (capacity == 0) {
             synchronized(lock) {
@@ -110,11 +182,11 @@ internal class FrameBufferImpl(
             return
         }
 
-        val acquiredFrame = frameReference.tryAcquire()
+        val acquiredFrameForInternalUse = frameReference.tryAcquireForInternalUse()
 
         val entryToAdd: BufferEntry =
-            if (acquiredFrame != null) {
-                BufferEntry.WithFrame(acquiredFrame)
+            if (acquiredFrameForInternalUse != null) {
+                BufferEntry.WithFrame(acquiredFrameForInternalUse)
             } else {
                 BufferEntry.WithoutFrame(frameReference)
             }
@@ -127,7 +199,7 @@ internal class FrameBufferImpl(
                     frameToClose = entryToAdd.frame
                 }
             } else {
-                if (frameQueue.size == capacity) {
+                if (frameQueue.size == _capacity) {
                     val evictedItem = frameQueue.removeFirst()
                     if (evictedItem is BufferEntry.WithFrame) {
                         frameToClose = evictedItem.frame
@@ -142,78 +214,118 @@ internal class FrameBufferImpl(
         frameToClose?.close()
     }
 
-    override fun removeFirstReference(): FrameReference? =
+    override fun removeFirst(predicate: ((FrameReference) -> Boolean)?): Frame? =
+        removeAndAcquire(predicate ?: { true }, reversed = false)
+
+    override fun removeLast(predicate: ((FrameReference) -> Boolean)?): Frame? =
+        removeAndAcquire(predicate ?: { true }, reversed = true)
+
+    override fun removeAll(predicate: ((FrameReference) -> Boolean)?): List<Frame> =
         synchronized(lock) {
-            if (closed) return null
-            frameQueue.removeFirstOrNull()?.let { entry ->
-                _size.value = frameQueue.size
-                entry.frameReference
+            if (closed || frameQueue.isEmpty()) return emptyList()
+
+            if (predicate == null) {
+                val removedFrames = frameQueue.mapNotNull { it.tryAcquireFrameForExternalUse() }
+                frameQueue.clear()
+                _size.value = 0
+                return removedFrames
             }
-        }
 
-    override fun removeLastReference(): FrameReference? =
-        synchronized(lock) {
-            if (closed) return null
-            frameQueue.removeLastOrNull()?.let { entry ->
-                _size.value = frameQueue.size
-                entry.frameReference
-            }
-        }
-
-    override fun removeAllReferences(): List<FrameReference> =
-        synchronized(lock) {
-            if (closed) return emptyList()
-            val references = frameQueue.map { it.frameReference }
-            frameQueue.clear()
-            _size.value = 0
-            references
-        }
-
-    override fun removeFirstFrameReferenceAndAcquire(
-        predicate: (FrameReference) -> Boolean
-    ): Frame? = removeAndAcquire(frameQueue.iterator(), predicate)
-
-    override fun removeLastFrameReferenceAndAcquire(
-        predicate: (FrameReference) -> Boolean
-    ): Frame? = removeAndAcquire(frameQueue.asReversed().iterator(), predicate)
-
-    override fun removeAllFrameReferencesAndAcquire(
-        predicate: (FrameReference) -> Boolean
-    ): List<Frame> =
-        synchronized(lock) {
-            if (closed) return emptyList()
-
-            val iterator = frameQueue.iterator()
-
-            val removedFrames = mutableListOf<Frame>()
-            while (iterator.hasNext()) {
-                val bufferEntry = iterator.next()
-                if (predicate(bufferEntry.frameReference)) {
-                    iterator.remove()
-                    (bufferEntry as? BufferEntry.WithFrame)?.let { removedFrames.add(it.frame) }
+            val removedFrames = buildList {
+                val iterator = frameQueue.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (predicate(entry.frameReference)) {
+                        iterator.remove()
+                        entry.tryAcquireFrameForExternalUse()?.let { add(it) }
+                    }
                 }
             }
             _size.value = frameQueue.size
             return removedFrames
         }
 
-    override fun peekFirstReference(): FrameReference? =
+    override fun releaseFirst(predicate: ((FrameReference) -> Boolean)?): Boolean =
+        release(predicate ?: { true }, reversed = false)
+
+    override fun releaseLast(predicate: ((FrameReference) -> Boolean)?): Boolean =
+        release(predicate ?: { true }, reversed = true)
+
+    override fun releaseAll(predicate: ((FrameReference) -> Boolean)?): Boolean {
+        val removedFrames = mutableListOf<BufferEntry>()
         synchronized(lock) {
-            if (closed) return null
-            frameQueue.firstOrNull()?.frameReference
+            if (closed || frameQueue.isEmpty()) return false
+
+            val iterator = frameQueue.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (predicate == null || predicate(entry.frameReference)) {
+                    iterator.remove()
+                    removedFrames.add(entry)
+                }
+            }
+            _size.value = frameQueue.size
         }
 
-    override fun peekLastReference(): FrameReference? =
-        synchronized(lock) {
-            if (closed) return null
-            frameQueue.lastOrNull()?.frameReference
+        for (entry in removedFrames) {
+            if (entry is BufferEntry.WithFrame) {
+                entry.frame.close()
+            }
         }
 
-    override fun peekAllReferences(): List<FrameReference> =
+        return removedFrames.isNotEmpty()
+    }
+
+    override fun release(frameReference: FrameReference): Boolean = releaseFirst {
+        it === frameReference
+    }
+
+    override fun peekFirstReference(predicate: ((FrameReference) -> Boolean)?): FrameReference? =
+        synchronized(lock) {
+            if (closed) return null
+            val entry =
+                if (predicate == null) {
+                    frameQueue.firstOrNull()
+                } else {
+                    frameQueue.firstOrNull { predicate(it.frameReference) }
+                }
+            entry?.frameReference
+        }
+
+    override fun peekLastReference(predicate: ((FrameReference) -> Boolean)?): FrameReference? =
+        synchronized(lock) {
+            if (closed) return null
+            val entry =
+                if (predicate == null) {
+                    frameQueue.lastOrNull()
+                } else {
+                    frameQueue.lastOrNull { predicate(it.frameReference) }
+                }
+            entry?.frameReference
+        }
+
+    override fun peekAllReferences(
+        predicate: ((FrameReference) -> Boolean)?
+    ): List<FrameReference> =
         synchronized(lock) {
             if (closed) return emptyList()
-            frameQueue.map { it.frameReference }
+            if (predicate == null) {
+                frameQueue.map { it.frameReference }
+            } else {
+                frameQueue.mapNotNull { it.frameReference.takeIf(predicate) }
+            }
         }
+
+    fun trimFirst(): Boolean = releaseFirst { true }
+
+    /**
+     * Releases the oldest frame that holds an evictable image on [streamId]. Frames whose image has
+     * not arrived yet, or whose image the app holds for external use, are skipped, since releasing
+     * them would not free an image slot.
+     */
+    fun trimFirstFor(streamId: StreamId): Boolean = releaseFirst {
+        (it as? FrameImpl)?.hasEvictableImage(streamId) == true
+    }
 
     fun trimAll() {
         val framesToClose =
@@ -247,21 +359,62 @@ internal class FrameBufferImpl(
         frameGraphBuffers.detach(this)
     }
 
-    @GuardedBy("lock")
     private fun removeAndAcquire(
-        iterator: MutableIterator<BufferEntry>,
         predicate: (FrameReference) -> Boolean,
+        reversed: Boolean = false,
     ): Frame? {
-        while (iterator.hasNext()) {
-            val bufferEntry = iterator.next()
-            if (predicate(bufferEntry.frameReference)) {
-                iterator.remove()
+        synchronized(lock) {
+            if (closed) return null
+
+            val indexToRemove =
+                if (reversed) {
+                    frameQueue.indexOfLast { predicate(it.frameReference) }
+                } else {
+                    frameQueue.indexOfFirst { predicate(it.frameReference) }
+                }
+
+            if (indexToRemove != -1) {
+                val bufferEntry = frameQueue.removeAt(indexToRemove)
                 _size.value = frameQueue.size
-                return (bufferEntry as? BufferEntry.WithFrame)?.let { it.frame }
+                return bufferEntry.tryAcquireFrameForExternalUse()
             }
         }
         return null
     }
+
+    private fun release(
+        predicate: (FrameReference) -> Boolean,
+        reversed: Boolean = false,
+    ): Boolean {
+        var entryToClose: BufferEntry? = null
+        synchronized(lock) {
+            if (closed) return false
+
+            val indexToRemove =
+                if (reversed) {
+                    frameQueue.indexOfLast { predicate(it.frameReference) }
+                } else {
+                    frameQueue.indexOfFirst { predicate(it.frameReference) }
+                }
+
+            if (indexToRemove != -1) {
+                val bufferEntry = frameQueue.removeAt(indexToRemove)
+                _size.value = frameQueue.size
+                entryToClose = bufferEntry
+            }
+        }
+        // Close entry outside of synchronized block to avoid deadlocks
+        if (entryToClose is BufferEntry.WithFrame) {
+            entryToClose.frame.close()
+        }
+        return entryToClose != null
+    }
+
+    private fun FrameReference.tryAcquireForInternalUse(): Frame? =
+        (this as? FrameImpl)?.tryAcquireForInternalUse(streams)
+
+    private fun BufferEntry.tryAcquireFrameForExternalUse(): Frame? =
+        (this as? BufferEntry.WithFrame)?.frame?.also { (it as FrameImpl).isExternal = true }
 
     private companion object {
         const val FRAME_FLOW_EXTRA_BUFFER_CAPACITY = 4

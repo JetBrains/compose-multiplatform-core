@@ -211,6 +211,9 @@ class SearchSessionImpl implements AppSearchSession {
                 firstSetSchemaStatsBuilder.setSchemaMigrationCallType(
                         SchemaMigrationStats.FIRST_CALL_GET_INCOMPATIBLE);
             }
+            // UID enforcement and PCC only applies to platform-storage and GMS-storage, so
+            // calling this with INVALID_UID is valid here for local-storage.
+            int callingUid = InternalVisibilityConfig.INVALID_UID;
             InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
                     mPackageName,
                     mDatabaseName,
@@ -219,6 +222,7 @@ class SearchSessionImpl implements AppSearchSession {
                     accountPropertyPaths,
                     /*forceOverride=*/false,
                     request.getVersion(),
+                    callingUid,
                     firstSetSchemaStatsBuilder,
                     /*callStatsBuilder=*/null);
             long firstSetSchemaLatencyEndTimeMillis = SystemClock.elapsedRealtime();
@@ -262,6 +266,7 @@ class SearchSessionImpl implements AppSearchSession {
                             accountPropertyPaths,
                             /*forceOverride=*/ true,
                             request.getVersion(),
+                            callingUid,
                             secondSetSchemaStatsBuilder,
                             /*callStatsBuilder=*/null);
                     if (!internalSetSchemaResponse.isSuccess()) {
@@ -385,11 +390,15 @@ class SearchSessionImpl implements AppSearchSession {
             AppSearchBatchResult.Builder<String, InternalPutDocumentResponse> resultBuilder =
                     new AppSearchBatchResult.Builder<>();
 
+            // UID enforcement and PCC only applies to platform-storage and GMS-storage, so
+            // calling this with INVALID_UID is valid here for local-storage.
+            int callingUid = InternalVisibilityConfig.INVALID_UID;
             // Normal documents.
             mAppSearchImpl.batchPutDocuments(
                     mPackageName,
                     mDatabaseName,
                     documents,
+                    callingUid,
                     resultBuilder,
                     /*sendChangeNotifications=*/ true,
                     mLogger,
@@ -403,6 +412,7 @@ class SearchSessionImpl implements AppSearchSession {
                     mPackageName,
                     mDatabaseName,
                     takenActions,
+                    callingUid,
                     resultBuilder,
                     /*sendChangeNotifications=*/ true,
                     mLogger,
@@ -453,6 +463,10 @@ class SearchSessionImpl implements AppSearchSession {
                     // to compare with given handle to reduce code export delta.
                     ParcelFileDescriptor pfd =
                             mAppSearchImpl.openWriteBlob(mPackageName, mDatabaseName, handle,
+                                    // UID enforcement and PCC only applies to platform-storage
+                                    // and GMS-storage, so calling this with INVALID_UID is
+                                    // valid here for local-storage.
+                                    /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                                     /*callStatsBuilder=*/null);
                     resultBuilder.setSuccess(handle, pfd);
                 } catch (Throwable t) {
@@ -500,6 +514,9 @@ class SearchSessionImpl implements AppSearchSession {
                     // We pass the caller mPackageName and mDatabaseName to AppSearchImpl and let it
                     // to compare with given handle to reduce code export delta.
                     mAppSearchImpl.commitBlob(mPackageName, mDatabaseName, handle,
+                            /* symmetricKey= */ null,
+                            /* aeadParams= */ null,
+                            /* ownerTag= */ null,
                             /*callStatsBuilder=*/null);
                     resultBuilder.setSuccess(handle, null);
                 } catch (Throwable t) {
@@ -526,7 +543,7 @@ class SearchSessionImpl implements AppSearchSession {
                     // to compare with given handle to reduce code export delta.
                     ParcelFileDescriptor pfd =
                             mAppSearchImpl.openReadBlob(mPackageName, mDatabaseName, handle,
-                                    /*callStatsBuilder=*/null);
+                                    mSelfCallerAccess, /*callStatsBuilder=*/null);
                     resultBuilder.setSuccess(handle, pfd);
                 } catch (Throwable t) {
                     resultBuilder.setResult(handle, throwableToFailedResult(t));
@@ -549,6 +566,9 @@ class SearchSessionImpl implements AppSearchSession {
                     mPackageName,
                     mDatabaseName,
                     visibilityConfigs,
+                    // UID enforcement and PCC only applies to platform-storage and GMS-storage, so
+                    // calling this with INVALID_UID is valid here for local-storage.
+                    /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                     /*callStatsBuilder=*/null);
             mIsMutated = true;
             return null;
@@ -585,6 +605,7 @@ class SearchSessionImpl implements AppSearchSession {
                 mDatabaseName,
                 suggestionQueryExpression,
                 searchSuggestionSpec,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null));
     }
 
@@ -777,6 +798,9 @@ class SearchSessionImpl implements AppSearchSession {
                 accountPropertyPaths,
                 request.isForceOverride(),
                 request.getVersion(),
+                // UID enforcement and PCC only applies to platform-storage and GMS-storage, so
+                // calling this with INVALID_UID is valid here for local-storage.
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         if (!internalSetSchemaResponse.isSuccess()) {

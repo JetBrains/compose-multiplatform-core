@@ -20,27 +20,27 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.xr.arcore.runtime.PerceptionRuntime
-import androidx.xr.runtime.AnchorPersistenceMode
 import androidx.xr.runtime.Config
-import androidx.xr.runtime.Config.ConfigMode
 import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.DisplayBlendMode
-import androidx.xr.runtime.EyeTrackingMode
 import androidx.xr.runtime.FaceTrackingMode
 import androidx.xr.runtime.GeospatialMode
 import androidx.xr.runtime.HandTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
+import androidx.xr.runtime.QrCodeTrackingMode
+import androidx.xr.runtime.SpatialAnnotationTrackingMode
 import androidx.xr.runtime.XrDevice
-import androidx.xr.runtime.XrLog
 import androidx.xr.runtime.getNativeInstanceData
+import androidx.xr.runtime.interfaces.XrNativeInstanceProvider.Companion.INVALID_HANDLE
 import androidx.xr.runtime.internal.FaceTrackingNotCalibratedException
 import androidx.xr.runtime.manifest.HAND_TRACKING
+import kotlin.properties.Delegates
 import kotlin.time.ComparableTimeMark
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 
 /**
@@ -48,43 +48,29 @@ import kotlinx.coroutines.delay
  *
  * @property perceptionManager that manages the perception capabilities of a runtime using OpenXR
  */
+@OptIn(androidx.xr.runtime.ExperimentalSpatialAnnotationsApi::class)
 internal class OpenXrRuntime(
     private val context: Context,
     override val perceptionManager: OpenXrPerceptionManager,
     val timeSource: OpenXrTimeSource,
 ) : PerceptionRuntime {
+
     companion object {
         private const val KEY_API_KEY = "com.google.android.ar.API_KEY"
         private val contextList = mutableListOf<Context>()
 
-        @VisibleForTesting
-        val SUPPORTED_CONFIG_MODES: Set<ConfigMode> =
-            setOf(
-                PlaneTrackingMode.DISABLED,
-                PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                HandTrackingMode.DISABLED,
-                HandTrackingMode.BOTH,
-                DeviceTrackingMode.DISABLED,
-                DeviceTrackingMode.SPATIAL,
-                DepthEstimationMode.DISABLED,
-                DepthEstimationMode.RAW_ONLY,
-                DepthEstimationMode.SMOOTH_ONLY,
-                AnchorPersistenceMode.DISABLED,
-                AnchorPersistenceMode.LOCAL,
-                FaceTrackingMode.DISABLED,
-                FaceTrackingMode.BLEND_SHAPES,
-                GeospatialMode.DISABLED,
-                EyeTrackingMode.DISABLED,
-                EyeTrackingMode.COARSE_TRACKING,
-                EyeTrackingMode.FINE_TRACKING,
-            )
+        private const val TARGET_UPDATE_HZ = 50.0
+        val TARGET_UPDATE_DURATION = 1.0.seconds / TARGET_UPDATE_HZ
     }
+
+    /** Start time of the previous iteration of the update loop. */
+    private var startTimePreviousIteration = 0.nanoseconds
 
     /**
      * A pointer to the native OpenXrManager. Only valid after [initialize] and before [destroy]
      * have been called.
      */
-    var nativePointer: Long = 0L
+    var nativePointer: Long = INVALID_HANDLE
         private set(value) {
             field = value
         }
@@ -93,7 +79,7 @@ internal class OpenXrRuntime(
      * A pointer to the native XrSession. Only valid after [initialize] and before [destroy] have
      * been called.
      */
-    override var sessionPointer: Long = 0L
+    override var sessionPointer: Long = INVALID_HANDLE
         private set(value) {
             field = value
         }
@@ -102,44 +88,49 @@ internal class OpenXrRuntime(
      * A pointer to the native XrInstance. Only valid after [initialize] and before [destroy] have
      * been called.
      */
-    var instancePointer: Long = 0L
+    var instancePointer: Long = INVALID_HANDLE
         private set(value) {
             field = value
         }
 
     /** The current state of the runtime configuration for the session. */
-    // TODO(b/392660855): Disable all features by default once this API is fully implemented.
-    override var config: Config =
-        Config(
-            PlaneTrackingMode.DISABLED,
-            HandTrackingMode.DISABLED,
-            DeviceTrackingMode.DISABLED,
-            DepthEstimationMode.DISABLED,
-            AnchorPersistenceMode.LOCAL,
-            augmentedObjectCategories = setOf(),
-            augmentedImageDatabase = null,
-        )
-        private set(value) {
-            field = value
-        }
-
-    var instanceProcAddr: Long = 0L
+    override var config: Config = Config.Builder().build()
         private set
 
-    @OptIn(
-        androidx.xr.runtime.UnstableNativeResourceApi::class,
-        androidx.xr.runtime.ExperimentalXrDeviceLifecycleApi::class,
-    )
+    var instanceProcAddr: Long = INVALID_HANDLE
+        private set
+
+    private var isSessionProvidedByRuntime: Boolean by Delegates.notNull()
+
     override fun initialize() {
         nativePointer = nativeGetPointer()
         val nativeInstanceData = XrDevice.getCurrentDevice(context).getNativeInstanceData(context)
         instancePointer = nativeInstanceData.instancePointer
         instanceProcAddr = nativeInstanceData.functionTablePointer
-        // Only initialize the OpenXrManager and bring up resources.
-        check(nativeInit(context, startPollingThread = false, instancePointer, instanceProcAddr))
+        val nativeSessionPointer = nativeInstanceData.sessionPointer
+
+        // TODO(b/543942634): Remove this once we migrate off of legacy natives.
+        if (nativeSessionPointer == INVALID_HANDLE) {
+            check(
+                nativeInit(context, startPollingThread = false, instancePointer, instanceProcAddr)
+            )
+            sessionPointer = nativeGetXrSessionHandle()
+            isSessionProvidedByRuntime = false
+        } else {
+            sessionPointer = nativeSessionPointer
+            check(
+                nativeInit(
+                    context,
+                    startPollingThread = false,
+                    instancePointer,
+                    sessionPointer,
+                    instanceProcAddr,
+                )
+            )
+            isSessionProvidedByRuntime = true
+        }
         contextList.add(context)
         setAuthentication(context)
-        sessionPointer = nativeGetXrSessionHandle()
     }
 
     override fun resume() {
@@ -147,7 +138,19 @@ internal class OpenXrRuntime(
         // lifecycle. Ideally make this two different functions.
         // The initialization will be a no-op but it will start the polling loop for the resumed
         // lifecycle.
-        check(nativeInit(context, startPollingThread = true, instancePointer, instanceProcAddr))
+        if (isSessionProvidedByRuntime) {
+            check(
+                nativeInit(
+                    context,
+                    startPollingThread = true,
+                    instancePointer,
+                    sessionPointer,
+                    instanceProcAddr,
+                )
+            )
+        } else {
+            check(nativeInit(context, startPollingThread = true, instancePointer, instanceProcAddr))
+        }
     }
 
     override fun pause() {
@@ -156,6 +159,25 @@ internal class OpenXrRuntime(
             // we should clean up its state so that it can be re-initialized
             // later when resume() is called.
             nativeDeInit()
+        }
+    }
+
+    /** Pace the update loop cadence according to [TARGET_UPDATE_HZ]. */
+    override suspend fun prepareForUpdate() {
+        // Determine how long to delay based on the start time of the previous iteration.
+        val now = System.nanoTime().nanoseconds
+        val previousIterationDuration = now - startTimePreviousIteration
+        val delayDuration = TARGET_UPDATE_DURATION - previousIterationDuration
+
+        if (delayDuration > 0.nanoseconds) {
+            delay(delayDuration)
+            // In case the delay woke us up late, use the time when we should have awoken to
+            // preserve the update loop cadence.
+            startTimePreviousIteration += TARGET_UPDATE_DURATION
+        } else {
+            // The previous iteration took longer than expected. Proceed immediately. Also, the
+            // previous iteration's start time is too far in the past, reset it to now.
+            startTimePreviousIteration = now
         }
     }
 
@@ -177,16 +199,18 @@ internal class OpenXrRuntime(
             perceptionManager.updateAugmentedImages(xrTime)
         }
 
+        if (config.qrCodeTracking != QrCodeTrackingMode.DISABLED) {
+            perceptionManager.updateQrCode(xrTime)
+        }
+
+        if (config.getSpatialAnnotationTracking() != SpatialAnnotationTrackingMode.DISABLED) {
+            perceptionManager.updateSpatialAnnotations(xrTime)
+        }
+
         perceptionManager.update(xrTime)
-        // Block the call for a time that is appropriate for OpenXR devices.
-        // TODO: b/359871229 - Implement dynamic delay. We start with a fixed 20ms delay as it is
-        // a nice round number that produces a reasonable frame rate @50 Hz, but this value may need
-        // to be adjusted in the future.
-        delay(20.milliseconds)
         return now
     }
 
-    @OptIn(androidx.xr.runtime.PreviewSpatialApi::class)
     override fun configure(config: Config) {
         if (config.geospatial == GeospatialMode.INERTIAL) {
             throw UnsupportedOperationException(
@@ -212,6 +236,12 @@ internal class OpenXrRuntime(
         }
 
         config.augmentedImageDatabase?.let {
+            if (perceptionManager.imageDatabaseMaxLoadedImageCount == 0) {
+                throw UnsupportedOperationException(
+                    "Failed to configure session, augmented image tracking is not supported."
+                )
+            }
+
             if (
                 it.entries.isEmpty() ||
                     it.entries.size > perceptionManager.imageDatabaseMaxLoadedImageCount
@@ -229,6 +259,24 @@ internal class OpenXrRuntime(
                         "Failed to configure session, the image database entries requires the widthInMeters parameter to be higher than 0f."
                     )
                 }
+            }
+        }
+
+        if (config.qrCodeTracking != QrCodeTrackingMode.DISABLED) {
+            if (
+                config.qrCodeSizeMeters < 0f ||
+                    (config.qrCodeSizeMeters == 0f &&
+                        !perceptionManager.isQrCodeSizeEstimationSupported)
+            ) {
+                throw IllegalArgumentException(
+                    "Failed to configure session: " +
+                        if (config.qrCodeSizeMeters < 0f) {
+                            "qrCodeSizeMeters must be a non-negative value."
+                        } else {
+                            "the device does not support QR code size estimation and " +
+                                "qrCodeSizeMeters is 0, which requires size estimation."
+                        }
+                )
             }
         }
 
@@ -260,6 +308,9 @@ internal class OpenXrRuntime(
                         config.augmentedImageDatabase?.let {
                             OpenXrAugmentedImageDatabase.fromAugmentedImageDatabase(it)
                         },
+                    qrCodeTracking = config.qrCodeTracking.mode,
+                    qrCodeSizeMeters = config.qrCodeSizeMeters,
+                    spatialAnnotationTracking = config.getSpatialAnnotationTracking().mode,
                 )
             ) {
                 -2L ->
@@ -299,6 +350,7 @@ internal class OpenXrRuntime(
                 perceptionManager.xrResources.removeUpdatable(
                     perceptionManager.xrResources.arDevice
                 )
+                perceptionManager.xrResources.arDevice.resetTrackingState()
             }
         }
 
@@ -339,34 +391,28 @@ internal class OpenXrRuntime(
             }
         }
 
+        if (config.getSpatialAnnotationTracking() != this.config.getSpatialAnnotationTracking()) {
+            if (config.getSpatialAnnotationTracking() == SpatialAnnotationTrackingMode.DISABLED) {
+                perceptionManager.stopSpatialAnnotationTracking(emptyList())
+            }
+        }
+
         this.config = config
-    }
-
-    @OptIn(androidx.xr.runtime.PreviewSpatialApi::class)
-    override fun isSupported(configMode: ConfigMode): Boolean {
-        if (configMode == GeospatialMode.SPATIAL) {
-            return nativeIsGeospatialSupported()
-        }
-        if (configMode == GeospatialMode.INERTIAL) {
-            return false
-        }
-        return SUPPORTED_CONFIG_MODES.contains(configMode)
-    }
-
-    override fun getPreferredDisplayBlendMode(): DisplayBlendMode {
-        val blendMode = nativeGetPreferredBlendMode()
-        return blendMode ?: DisplayBlendMode.NO_DISPLAY
     }
 
     override fun destroy() {
         // TODO: b/422830134 - Remove this check once there are multiple OpenXrManagers.
         contextList.remove(context)
         if (contextList.isEmpty()) {
-            nativeDeInit()
-            nativePointer = 0L
-            sessionPointer = 0L
-            instancePointer = 0L
-            perceptionManager.clear()
+            try {
+                perceptionManager.clear()
+            } finally {
+                nativeDeInit()
+                nativePointer = INVALID_HANDLE
+                sessionPointer = INVALID_HANDLE
+                instancePointer = INVALID_HANDLE
+                isSessionProvidedByRuntime = false
+            }
         }
     }
 
@@ -398,19 +444,11 @@ internal class OpenXrRuntime(
         }
 
         if (apiKey == null) {
-            // TODO: b/498318910 - Replace logging with bespoke API to communicate this
-            XrLog.verbose("No API Key provided, using keyless authentication.")
             nativeSetKeylessAuth()
         } else {
-            // TODO: b/498318910 - Replace logging with bespoke API to communicate this
-            XrLog.verbose("Using provided API Key.")
             nativeSetApiKeyAuth(apiKey)
         }
     }
-
-    private external fun nativeGetPreferredBlendMode(): DisplayBlendMode?
-
-    private external fun nativeIsGeospatialSupported(): Boolean
 
     private external fun nativeGetPointer(): Long
 
@@ -418,6 +456,14 @@ internal class OpenXrRuntime(
         context: Context,
         startPollingThread: Boolean,
         instancePointer: Long,
+        instanceProcAddr: Long,
+    ): Boolean
+
+    private external fun nativeInit(
+        context: Context,
+        startPollingThread: Boolean,
+        instancePointer: Long,
+        sessionPointer: Long,
         instanceProcAddr: Long,
     ): Boolean
 
@@ -437,6 +483,9 @@ internal class OpenXrRuntime(
         objectLabels: LongArray,
         geospatial: Int,
         augmentedImageDatabase: OpenXrAugmentedImageDatabase? = null,
+        qrCodeTracking: Int,
+        qrCodeSizeMeters: Float = 0f,
+        spatialAnnotationTracking: Int,
     ): Long
 
     private external fun nativeGetFaceTrackerCalibration(): Boolean

@@ -20,7 +20,6 @@ package androidx.compose.foundation.text.selection.gestures
 
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,18 +28,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.selection.Selection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionHandleInfoKey
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.foundation.text.selection.fetchTextLayoutResult
 import androidx.compose.foundation.text.selection.gestures.util.assertSelectionHandlesShown
 import androidx.compose.foundation.text.selection.gestures.util.longPress
 import androidx.compose.foundation.text.selection.isSelectionHandle
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
@@ -73,21 +70,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Subject
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(AndroidJUnit4::class)
 class LazyColumnMultiTextRegressionTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
     private val stateRestorationTester = StateRestorationTester(rule)
     private val textCount = 20
 
@@ -112,8 +108,6 @@ class LazyColumnMultiTextRegressionTest {
         assertSelection().isEqualTo(initialSelection)
     }
 
-    // Copy currently doesn't work when the text leaves the view of a lazy layout
-    @Ignore("b/298067102")
     @Test
     fun whenTextScrollsOutOfLazyLayoutBounds_copyCorrectlySetsClipboard() = runTest {
         resetClipboard()
@@ -121,7 +115,7 @@ class LazyColumnMultiTextRegressionTest {
         assertSelection().isNotNull()
         scrollDown()
         performCopy()
-        assertClipboardTextEquals("01234")
+        assertClipboardTextEquals("01234".toCharArray().joinToString(separator = "\n"))
     }
 
     @Test
@@ -209,7 +203,7 @@ class LazyColumnMultiTextRegressionTest {
     @Suppress("DEPRECATION")
     private inner class TestScope(
         private val pointerAreaTag: String,
-        private val selectionState: MutableState<Selection?>,
+        private val selectionState: SelectionState,
         private val clipboardManager: ClipboardManager,
         private val clipboard: Clipboard,
         private val textToolbar: TextToolbarWrapper,
@@ -218,7 +212,7 @@ class LazyColumnMultiTextRegressionTest {
     ) {
         val initialText = "Initial text"
         val selection: Selection?
-            get() = Snapshot.withoutReadObservation { selectionState.value }
+            get() = Snapshot.withoutReadObservation { selectionState.selection }
 
         val textToolbarRect: Rect?
             get() = textToolbar.mostRecentRect
@@ -402,7 +396,7 @@ class LazyColumnMultiTextRegressionTest {
     @Suppress("DEPRECATION")
     private fun runTest(block: TestScope.() -> Unit) {
         val tag = "tag"
-        val selection = mutableStateOf<Selection?>(null)
+        val state = SelectionState()
         val testViewConfiguration = TestViewConfiguration(minimumTouchTargetSize = DpSize.Zero)
         val spyTextActionModeCallback = SpyTextActionModeCallback()
         lateinit var clipboardManager: ClipboardManager
@@ -423,11 +417,7 @@ class LazyColumnMultiTextRegressionTest {
                     LocalViewConfiguration provides testViewConfiguration,
                 ) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        SelectionContainer(
-                            modifier = Modifier.height(100.dp),
-                            selection = selection.value,
-                            onSelectionChange = { selection.value = it },
-                        ) {
+                        SelectionContainer(modifier = Modifier.height(100.dp), state = state) {
                             LazyColumn(modifier = Modifier.testTag(tag)) {
                                 items(count = textCount) {
                                     BasicText(
@@ -450,7 +440,7 @@ class LazyColumnMultiTextRegressionTest {
         val scope =
             TestScope(
                 tag,
-                selection,
+                state,
                 clipboardManager,
                 clipboard,
                 textToolbar,

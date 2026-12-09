@@ -29,6 +29,8 @@ import androidx.sqlite.driver.AndroidSQLiteDriver
 import instantiateImpl
 import java.io.File
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -510,6 +512,73 @@ class BuilderTest {
             }
             .hasMessageThat()
             .isEqualTo("Number of writers must be greater than 0")
+    }
+
+    @Test
+    fun setConnectionPoolTimeout() {
+        val myDb =
+            databaseBuilder<TestDatabase>("test.db")
+                .setConnectionPoolTimeout(500.milliseconds)
+                .build()
+        assertThat(myDb.getConfiguration().connectionPoolTimeout).isEqualTo(500.milliseconds)
+        myDb.close()
+    }
+
+    @Test
+    fun setConnectionPoolTimeout_invalid() {
+        assertThrows<IllegalArgumentException> {
+                databaseBuilder<TestDatabase>("test.db").setConnectionPoolTimeout(0.seconds)
+            }
+            .hasMessageThat()
+            .isEqualTo("Timeout must be positive")
+
+        assertThrows<IllegalArgumentException> {
+                databaseBuilder<TestDatabase>("test.db").setConnectionPoolTimeout((-1).seconds)
+            }
+            .hasMessageThat()
+            .isEqualTo("Timeout must be positive")
+    }
+
+    @Test
+    fun allowDataLossOnRecovery_default() {
+        val myDb = databaseBuilder<TestDatabase>("test.db").build()
+        assertThat(myDb.getConfiguration().allowDataLossOnRecovery).isEqualTo(false)
+        myDb.close()
+    }
+
+    @Test
+    fun allowDataLossOnRecovery_enabled() {
+        val myDb = databaseBuilder<TestDatabase>("test.db").allowDataLossOnRecovery(true).build()
+        assertThat(myDb.getConfiguration().allowDataLossOnRecovery).isEqualTo(true)
+        myDb.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalRoomApi::class)
+    fun setPreparedStatementCacheSize() {
+        val defaultDb = databaseBuilder<TestDatabase>("test.db").build()
+        assertThat(defaultDb.getConfiguration().preparedStatementCacheSize).isEqualTo(25)
+        defaultDb.close()
+
+        val customDb =
+            databaseBuilder<TestDatabase>("test.db").setPreparedStatementCacheSize(50).build()
+        assertThat(customDb.getConfiguration().preparedStatementCacheSize).isEqualTo(50)
+        customDb.close()
+
+        val disabledCacheDb =
+            databaseBuilder<TestDatabase>("test.db").setPreparedStatementCacheSize(0).build()
+        assertThat(disabledCacheDb.getConfiguration().preparedStatementCacheSize).isEqualTo(0)
+        disabledCacheDb.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalRoomApi::class)
+    fun setPreparedStatementCacheSize_invalid() {
+        assertThrows<IllegalArgumentException> {
+                databaseBuilder<TestDatabase>("test.db").setPreparedStatementCacheSize(-1)
+            }
+            .hasMessageThat()
+            .isEqualTo("Cache size must be >= 0")
     }
 
     internal abstract class TestDatabase : RoomDatabase()

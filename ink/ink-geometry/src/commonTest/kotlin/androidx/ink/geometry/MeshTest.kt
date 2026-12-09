@@ -16,12 +16,13 @@
 
 package androidx.ink.geometry
 
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.testing.awaitNativePointerCleanupAfter
-import androidx.ink.nativeloader.testing.awaitNativePointerCleanupSupported
 import androidx.kruth.assertThat
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
+@OptIn(InkInternalOnlyApi::class)
 class MeshTest {
 
     @Test
@@ -89,15 +90,12 @@ class MeshTest {
 
     @Test
     fun meshAndMeshFormatNativePointers_cleanedUpWhenOutOfScope() {
-        if (!awaitNativePointerCleanupSupported()) {
-            return
-        }
         awaitNativePointerCleanupAfter {
             val mesh = Mesh()
             // The MeshFormat object is only created as part of Mesh, so can only test it through
             // this.
             // It's currently created on init, not lazily, but this test shouldn't depend on that.
-            val unused = mesh.format
+            @Suppress("UNUSED_VARIABLE") val unused = mesh.format
         }
     }
 }

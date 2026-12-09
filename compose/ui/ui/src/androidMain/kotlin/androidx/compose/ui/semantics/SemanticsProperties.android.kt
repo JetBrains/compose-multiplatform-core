@@ -16,9 +16,15 @@
 
 package androidx.compose.ui.semantics
 
-object SemanticsPropertiesAndroid {
+import android.credentials.GetCredentialException
+import android.credentials.GetCredentialRequest
+import android.credentials.GetCredentialResponse
+import android.os.OutcomeReceiver
+import androidx.annotation.RequiresApi
+
+public object SemanticsPropertiesAndroid {
     /** @see SemanticsPropertyReceiver.testTagsAsResourceId */
-    val TestTagsAsResourceId =
+    public val TestTagsAsResourceId: SemanticsPropertyKey<Boolean> =
         SemanticsPropertyKey<Boolean>(
             name = "TestTagsAsResourceId",
             isImportantForAccessibility = false,
@@ -26,8 +32,17 @@ object SemanticsPropertiesAndroid {
         )
 
     /** @see SemanticsPropertyReceiver.accessibilityClassName */
-    val AccessibilityClassName =
+    public val AccessibilityClassName: SemanticsPropertyKey<String> =
         AccessibilityKey<String>("AccessibilityClassName") { parentValue, _ -> parentValue }
+
+    /** @see SemanticsPropertyReceiver.credentialRequest */
+    @get:RequiresApi(34)
+    public val CredentialRequest: SemanticsPropertyKey<CredentialRequestData> =
+        SemanticsPropertyKey<CredentialRequestData>(
+            name = "CredentialRequest",
+            isImportantForAccessibility = false,
+            mergePolicy = { parentValue, _ -> parentValue },
+        )
 }
 
 /**
@@ -46,11 +61,11 @@ object SemanticsPropertiesAndroid {
  * @param accessibilityExtraKey The key used to store the value in the extras [android.os.Bundle].
  * @param mergePolicy The merge policy to use when merging descendant semantics.
  */
-fun <T> SemanticsPropertyKey(
+public fun <T> SemanticsPropertyKey(
     name: String,
     accessibilityExtraKey: String,
     mergePolicy: (T?, T) -> T? = { parentValue, _ -> parentValue },
-) =
+): SemanticsPropertyKey<T> =
     SemanticsPropertyKey(
         name = name,
         isImportantForAccessibility = false,
@@ -74,22 +89,54 @@ fun <T> SemanticsPropertyKey(
  * semantics node of the app (and no child nodes set it back to false), then every testTag will be
  * mapped.
  */
-var SemanticsPropertyReceiver.testTagsAsResourceId by
+public var SemanticsPropertyReceiver.testTagsAsResourceId: Boolean by
     SemanticsPropertiesAndroid.TestTagsAsResourceId
 
-/*
+/**
  * Semantics that maps directly to the [android.view.accessibility.AccessibilityNodeInfo.className].
  * Accessibility services will use this to describe the element or do customizations.
  *
- * Developers will rarely set it directly. In most cases the [android.view.accessibility.AccessibilityNodeInfo.className] is derived from other semantics automatically. This property can be useful for niche use cases where deriving the classname is
- * not possible or a special customisation is required.
+ * Developers will rarely set it directly. In most cases the
+ * [android.view.accessibility.AccessibilityNodeInfo.className] is derived from other semantics
+ * automatically. This property can be useful for niche use cases where deriving the classname is
+ * not possible or a special customization is required.
  *
- * Note that when you assign this semantics, it will override a AccessibilityNodeInfo's classname
- * that would otherwise be determined automatically through the presence of other semantics properties.
+ * Note that when you assign this semantics, it will override a
+ * [android.view.accessibility.AccessibilityNodeInfo]'s classname that would otherwise be determined
+ * automatically through the presence of other semantics properties.
  *
  * The value of this property is not an arbitrary string. It should correspond to the type or a
  * constant defined on Android platform. For example, to assign a button classname you would use
- * "android.widget.Button".
+ * `"android.widget.Button"`.
  */
-var SemanticsPropertyReceiver.accessibilityClassName by
+public var SemanticsPropertyReceiver.accessibilityClassName: String by
     SemanticsPropertiesAndroid.AccessibilityClassName
+
+/**
+ * Transports a credential request and its callback through the semantics tree.
+ *
+ * @param request credential request containing configuration for retrieving credentials
+ * @param callback callback to receive the credential response or exception
+ */
+@RequiresApi(34)
+public class CredentialRequestData(
+    public val request: GetCredentialRequest,
+    public val callback: OutcomeReceiver<GetCredentialResponse, GetCredentialException>,
+)
+
+/**
+ * Semantics property for defining a pending credential request on a node. When this property is
+ * set, Compose will populate the Android [android.view.ViewStructure] with the provided request to
+ * integrate with the Autofill framework's Credential Manager support.
+ */
+@get:RequiresApi(34)
+@set:RequiresApi(34)
+public var SemanticsPropertyReceiver.credentialRequest: CredentialRequestData
+    get() =
+        throw UnsupportedOperationException(
+            "You cannot retrieve a semantics property directly - " +
+                "use one of the SemanticsConfiguration.getOr* methods instead"
+        )
+    set(value) {
+        set(SemanticsPropertiesAndroid.CredentialRequest, value)
+    }

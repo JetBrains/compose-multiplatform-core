@@ -147,10 +147,9 @@ class ExtensionsWindowLayoutInfoAdapterTest {
                     OEMFoldingFeature(featureBounds, TYPE_HINGE, STATE_HALF_OPENED)
                 }
 
-            val invalidFeatures =
-                source.mapNotNull { feature ->
-                    ExtensionsWindowLayoutInfoAdapter.translate(windowMetrics, feature)
-                }
+            val invalidFeatures = source.mapNotNull { feature ->
+                ExtensionsWindowLayoutInfoAdapter.translate(windowMetrics, feature)
+            }
 
             assertTrue(source.isNotEmpty())
             assertTrue(
@@ -160,6 +159,7 @@ class ExtensionsWindowLayoutInfoAdapterTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testTranslate_engagementMode() {
         assumeTrue(ExtensionsUtil.safeVendorApiLevel >= 10)
@@ -180,6 +180,7 @@ class ExtensionsWindowLayoutInfoAdapterTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testTranslate_engagementMode_defaultValue() {
         assumeTrue(ExtensionsUtil.safeVendorApiLevel < 10)
@@ -201,6 +202,7 @@ class ExtensionsWindowLayoutInfoAdapterTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testTranslate_engagementMode_EmptyWhenFlagsAreZero() {
         // This test only runs on API 10+ where flags can be explicitly 0 (indicating no modes on)

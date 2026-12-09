@@ -14,26 +14,31 @@
  * limitations under the License.
  */
 
-@file:Suppress("DEPRECATION")
-
 package androidx.xr.scenecore.spatial.core
 
 import android.app.Activity
-import androidx.xr.runtime.NodeHolder
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Vector3
+import androidx.xr.scenecore.runtime.GeometryAffordanceState
+import androidx.xr.scenecore.runtime.InputEventListener
 import androidx.xr.scenecore.runtime.MaterialResource
+import androidx.xr.scenecore.runtime.MeshFeature
+import androidx.xr.scenecore.runtime.NodeHolder
 import androidx.xr.scenecore.runtime.impl.PerceptionSpaceScenePoseImpl
-import androidx.xr.scenecore.testing.FakeMeshFeature
 import androidx.xr.scenecore.testing.FakeScheduledExecutorService
 import com.android.extensions.xr.ShadowXrExtensions
 import com.android.extensions.xr.node.Node
+import com.android.extensions.xr.node.ShadowInputEvent
+import com.android.extensions.xr.node.Vec3
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.spy
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -46,17 +51,14 @@ class MeshEntityImplTest : AndroidXrEntityImplTest() {
     override val fakeExecutor = FakeScheduledExecutorService()
     private lateinit var activitySpace: ActivitySpaceImpl
     private lateinit var meshEntityImpl: MeshEntityImpl
-    private lateinit var fakeMeshFeature: FakeMeshFeature
+    private val mockMeshFeature: MeshFeature = mock<MeshFeature>()
 
     override lateinit var activity: Activity
 
     override fun createEntity(node: Node): AndroidXrEntity {
-        val nodeHolder = NodeHolder<Node>(node, Node::class.java)
-        fakeMeshFeature = spy(FakeMeshFeature(nodeHolder))
-
         return MeshEntityImpl(
             activity,
-            fakeMeshFeature,
+            mockMeshFeature,
             null,
             xrExtensions,
             sceneNodeRegistry,
@@ -98,11 +100,11 @@ class MeshEntityImplTest : AndroidXrEntityImplTest() {
 
     private fun createMeshEntity(activity: Activity): MeshEntityImpl {
         val nodeHolder = NodeHolder<Node>(xrExtensions.createNode(), Node::class.java)
-        fakeMeshFeature = spy(FakeMeshFeature(nodeHolder))
+        whenever(mockMeshFeature.getNodeHolder()).thenReturn(nodeHolder)
 
         return MeshEntityImpl(
             activity,
-            fakeMeshFeature,
+            mockMeshFeature,
             activitySpace,
             xrExtensions,
             sceneNodeRegistry,
@@ -114,7 +116,7 @@ class MeshEntityImplTest : AndroidXrEntityImplTest() {
     fun dispose_featureDisposed() {
         meshEntityImpl.dispose()
 
-        verify(fakeMeshFeature).dispose()
+        verify(mockMeshFeature).dispose()
     }
 
     @Test
@@ -124,7 +126,88 @@ class MeshEntityImplTest : AndroidXrEntityImplTest() {
 
         meshEntityImpl.setMaterial(material, subsetIndex)
 
-        verify(fakeMeshFeature).setMaterial(material, subsetIndex)
+        verify(mockMeshFeature).setMaterial(material, subsetIndex)
+    }
+
+    @Test
+    fun recommendedAffordanceScale_defaultsToEntityScale() {
+        assertThat(meshEntityImpl.recommendedAffordanceScale).isEqualTo(meshEntityImpl.getScale())
+    }
+
+    @Test
+    fun setRecommendedAffordanceScale_updatesValueWithoutChangingEntityScale() {
+        val entityScale = meshEntityImpl.getScale()
+        val recommendedScale = Vector3(2f, 3f, 4f)
+
+        meshEntityImpl.recommendedAffordanceScale = recommendedScale
+
+        assertThat(meshEntityImpl.recommendedAffordanceScale).isEqualTo(recommendedScale)
+        assertThat(meshEntityImpl.getScale()).isEqualTo(entityScale)
+    }
+
+    @Test
+    fun recommendedAffordanceRotation_defaultsToIdentity() {
+        assertThat(meshEntityImpl.recommendedAffordanceRotation).isEqualTo(Quaternion.Identity)
+    }
+
+    @Test
+    fun handleGeometryInputEvent_queuedEvents_eachListenerCallSeesItsOwnSnapshot() {
+        val firstScale = Vector3(2f, 2f, 2f)
+        val secondScale = Vector3(3f, 3f, 3f)
+        val firstRotation = Quaternion.fromAxisAngle(Vector3.Up, 45f)
+        val secondRotation = Quaternion.fromAxisAngle(Vector3.Up, 90f)
+        val observed = mutableListOf<Triple<GeometryAffordanceState, Vector3, Quaternion>>()
+        meshEntityImpl.addInputEventListener(
+            fakeExecutor,
+            InputEventListener {
+                observed.add(
+                    Triple(
+                        meshEntityImpl.affordanceState,
+                        meshEntityImpl.recommendedAffordanceScale,
+                        meshEntityImpl.recommendedAffordanceRotation,
+                    )
+                )
+            },
+        )
+        val inputEvent = ShadowInputEvent.create(Vec3(0f, 0f, 0f), Vec3(0f, 0f, -1f))
+
+        // Both events are queued before the executor runs, as with rapid dual-hand input.
+        meshEntityImpl.handleGeometryInputEvent(
+            inputEvent,
+            GeometryAffordanceState.ROTATION,
+            firstScale,
+            firstRotation,
+        )
+        meshEntityImpl.handleGeometryInputEvent(
+            inputEvent,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            secondScale,
+            secondRotation,
+        )
+        fakeExecutor.runAll()
+
+        assertThat(observed)
+            .containsExactly(
+                Triple(GeometryAffordanceState.ROTATION, firstScale, firstRotation),
+                Triple(GeometryAffordanceState.TWO_HANDED_SCALE, secondScale, secondRotation),
+            )
+            .inOrder()
+        assertThat(meshEntityImpl.getPose()).isEqualTo(Pose.Identity)
+    }
+
+    @Test
+    fun handleGeometryInputEvent_withoutInputListener_doesNotQueueSnapshot() {
+        fakeExecutor.runAll()
+
+        meshEntityImpl.handleGeometryInputEvent(
+            ShadowInputEvent.create(Vec3(0f, 0f, 0f), Vec3(0f, 0f, -1f)),
+            GeometryAffordanceState.TRANSLATION,
+            Vector3(2f, 2f, 2f),
+            Quaternion.Identity,
+        )
+
+        assertThat(fakeExecutor.hasNext()).isFalse()
+        assertThat(meshEntityImpl.affordanceState).isEqualTo(GeometryAffordanceState.NONE)
     }
 
     companion object {

@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -105,9 +106,6 @@ import kotlinx.coroutines.launch
  * For more information, see the
  * [Scroll indicators](https://developer.android.com/training/wearables/components/scroll) guide.
  *
- * Example of a sample ScrollIndicator with Column:
- *
- * @sample androidx.wear.compose.material3.samples.ScrollIndicatorWithColumnSample
  * @param state The scrollState to use as the basis for the ScrollIndicatorState.
  * @param modifier The modifier to be applied to the component - usually set to
  *   `Modifier.align(Alignment.CenterEnd)`.
@@ -148,7 +146,7 @@ public fun ScrollIndicator(
  * A composable that displays a visual indicator of scrolling progress within a scrollable
  * container.
  *
- * Creates an [ScrollIndicator] based on the values in a [ScalingLazyListState] object that a
+ * Creates a [ScrollIndicator] based on the values in a [ScalingLazyListState] object that a
  * [ScalingLazyColumn] uses.
  *
  * Typically used with the [ScreenScaffold] but can be used to decorate any full screen situation.
@@ -162,9 +160,6 @@ public fun ScrollIndicator(
  * For more information, see the
  * [Scroll indicators](https://developer.android.com/training/wearables/components/scroll) guide.
  *
- * Example of a sample ScrollIndicator with ScalingLazyColumn:
- *
- * @sample androidx.wear.compose.material3.samples.ScrollIndicatorWithSLCSample
  * @param state the [ScalingLazyListState] to use as the basis for the ScrollIndicatorState.
  * @param modifier The modifier to be applied to the component
  * @param colors [ScrollIndicatorColors] that will be used to resolve the indicator and track colors
@@ -207,7 +202,7 @@ public fun ScrollIndicator(
  * A composable that displays a visual indicator of scrolling progress within a scrollable
  * container.
  *
- * Creates an [ScrollIndicator] based on the values in a [TransformingLazyColumnState] object that a
+ * Creates a [ScrollIndicator] based on the values in a [TransformingLazyColumnState] object that a
  * [androidx.wear.compose.foundation.lazy.TransformingLazyColumn] uses.
  *
  * Typically used with the [ScreenScaffold] but can be used to decorate any full screen situation.
@@ -224,6 +219,10 @@ public fun ScrollIndicator(
  * Example of a sample ScrollIndicator with TransformingLazyColumn:
  *
  * @sample androidx.wear.compose.material3.samples.ScrollIndicatorWithTLCSample
+ *
+ * ![ScrollIndicatorWithTLCSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_ScrollIndicatorWithTLCSample_CompositeImage.png)
+ *
  * @param state the [TransformingLazyColumnState] to use as the basis for the ScrollIndicatorState.
  * @param modifier The modifier to be applied to the component
  * @param colors [ScrollIndicatorColors] that will be used to resolve the indicator and track colors
@@ -244,14 +243,17 @@ public fun ScrollIndicator(
     positionAnimationSpec: AnimationSpec<Float> = ScrollIndicatorDefaults.PositionAnimationSpec,
 ) {
     val overscrollEffect = rememberOverscrollEffect()?.let { it as? OffsetOverscrollEffect }
+    val reduceMotionEnabled = LocalReduceMotion.current
 
     IndicatorImpl(
         state =
-            TransformingLazyColumnStateAdapter(
-                state = state,
-                overscrollEffect = overscrollEffect,
-                reduceMotionEnabled = LocalReduceMotion.current,
-            ),
+            remember(state, overscrollEffect, reduceMotionEnabled) {
+                TransformingLazyColumnStateAdapter(
+                    state = state,
+                    overscrollEffect = overscrollEffect,
+                    reduceMotionEnabled = reduceMotionEnabled,
+                )
+            },
         indicatorHeight = ScrollIndicatorDefaults.indicatorHeight,
         indicatorWidth = ScrollIndicatorDefaults.indicatorWidth,
         paddingHorizontal = ScrollIndicatorDefaults.edgePadding,
@@ -267,7 +269,7 @@ public fun ScrollIndicator(
  * A composable that displays a visual indicator of scrolling progress within a scrollable
  * container.
  *
- * Creates an [ScrollIndicator] based on the values in a [LazyListState] object that a [LazyColumn]
+ * Creates a [ScrollIndicator] based on the values in a [LazyListState] object that a [LazyColumn]
  * uses.
  *
  * To comply with Wear Material Design guidelines, this composable should be aligned to the center
@@ -279,9 +281,6 @@ public fun ScrollIndicator(
  * For more information, see the
  * [Scroll indicators](https://developer.android.com/training/wearables/components/scroll) guide.
  *
- * Example of a sample ScrollIndicator with LazyColumn:
- *
- * @sample androidx.wear.compose.material3.samples.ScrollIndicatorWithLCSample
  * @param state the [LazyListState] to use as the basis for the ScrollIndicatorState.
  * @param modifier The modifier to be applied to the component
  * @param colors [ScrollIndicatorColors] that will be used to resolve the indicator and track colors
@@ -360,6 +359,7 @@ public object ScrollIndicatorDefaults {
     internal val indicatorHeight = 50.dp
 
     internal val indicatorWidth
+        @ReadOnlyComposable
         @Composable
         get(): Dp {
             return if (isLargeScreen()) 6.dp else 5.dp
@@ -547,13 +547,13 @@ internal fun IndicatorImpl(
             // This snapshotFlow listens to changes in position, size and visibility
             // of ScrollIndicatorState and starts necessary animations if needed
             snapshotFlow {
-                    DisplayState(
-                        state.positionFraction,
-                        state.sizeFraction,
-                        arcLengthPx,
-                        state.jiggleAmount,
-                    )
-                }
+                DisplayState(
+                    state.positionFraction,
+                    state.sizeFraction,
+                    arcLengthPx,
+                    state.jiggleAmount,
+                )
+            }
                 .collectLatest {
                     // Workaround for b/315149417. When position and height are equal to 0,
                     // we consider that as non-initialized state.
@@ -683,7 +683,7 @@ internal class ScrollStateAdapter(
             }
         }
 
-    override var jiggleAmount: Float = 0.0f
+    override var jiggleAmount: Float by mutableFloatStateOf(0.0f)
 
     override val sizeFraction: Float
         get() {
@@ -731,7 +731,7 @@ internal class ScalingLazyColumnStateAdapter(
     private var currentSizeFraction: Float = 0f
     private var previousItemsCount: Int = 0
 
-    override var jiggleAmount: Float = 0.0f
+    override var jiggleAmount: Float by mutableFloatStateOf(0.0f)
 
     // TODO: b/368270238 - Fix calculation on a small content size.
     override val positionFraction: Float
@@ -925,11 +925,21 @@ internal class TransformingLazyColumnStateAdapter(
     override var jiggleAmount: Float by mutableFloatStateOf(0.0f)
 
     override fun hashCode(): Int {
-        return state.hashCode()
+        var result = state.hashCode()
+        result = 31 * result + (overscrollEffect?.hashCode() ?: 0)
+        result = 31 * result + reduceMotionEnabled.hashCode()
+        return result
     }
 
     override fun equals(other: Any?): Boolean {
-        return (other as? TransformingLazyColumnStateAdapter)?.state == state
+        if (this === other) return true
+        if (other !is TransformingLazyColumnStateAdapter) return false
+
+        if (state != other.state) return false
+        if (overscrollEffect != other.overscrollEffect) return false
+        if (reduceMotionEnabled != other.reduceMotionEnabled) return false
+
+        return true
     }
 
     private fun TransformingLazyColumnLayoutInfo.decimalLastItemIndex(): Float =
@@ -985,7 +995,7 @@ internal class LazyColumnStateAdapter(
     private var latestSizeFraction: Float = 0f
     private var previousItemsCount: Int = 0
 
-    override var jiggleAmount: Float = 0.0f
+    override var jiggleAmount: Float by mutableFloatStateOf(0.0f)
 
     // TODO: b/368270238 - Fix calculation on a small content size.
     override val positionFraction: Float

@@ -23,9 +23,15 @@ sealed class Screen(val route: String) {
 
     object RemoteCompactButtonDemosScreen : Screen("remoteCompactButtonDemosScreen")
 
+    object RemoteEdgeButtonDemosScreen : Screen("remoteEdgeButtonDemosScreen")
+
     object RemoteIconButtonDemosScreen : Screen("remoteIconButtonDemosScreen")
 
+    object RemoteIconToggleButtonDemosScreen : Screen("remoteIconToggleButtonDemosScreen")
+
     object RemoteTextButtonDemosScreen : Screen("remoteTextButtonDemosScreen")
+
+    object RemoteTextToggleButtonDemosScreen : Screen("remoteTextToggleButtonDemosScreen")
 
     object RemoteButtonGroupDemosScreen : Screen("remoteButtonGroupDemosScreen")
 
@@ -34,6 +40,15 @@ sealed class Screen(val route: String) {
     object RemoteCircularProgressIndicatorDemosScreen :
         Screen("remoteCircularProgressIndicatorDemosScreen")
 
+    object RemoteSegmentedCircularProgressIndicatorDemosScreen :
+        Screen("remoteSegmentedCircularProgressIndicatorDemosScreen")
+
+    object RemoteCurvedProgressIndicatorDemosScreen :
+        Screen("remoteCurvedProgressIndicatorDemosScreen")
+
+    object RemoteLinearProgressIndicatorDemosScreen :
+        Screen("remoteLinearProgressIndicatorDemosScreen")
+
     object RemoteAppCardDemosScreen : Screen("remoteAppCardDemosScreen")
 
     object RemoteCardDemosScreen : Screen("remoteCardDemosScreen")
@@ -41,4 +56,33 @@ sealed class Screen(val route: String) {
     object RemoteTitleCardDemosScreen : Screen("remoteTitleCardDemosScreen")
 
     object RemoteTextDemosScreen : Screen("remoteTextDemosScreen")
+
+    object RemoteHorizontalPageIndicator3DemoScreen :
+        Screen("remoteHorizontalPageIndicator3DemoScreen")
+
+    object RemoteHorizontalPageIndicator10DemoScreen :
+        Screen("remoteHorizontalPageIndicator10DemoScreen")
+
+    object RemoteVerticalPageIndicator3DemoScreen : Screen("remoteVerticalPageIndicator3DemoScreen")
+
+    object RemoteVerticalPageIndicator10DemoScreen :
+        Screen("remoteVerticalPageIndicator10DemoScreen")
+
+    object RemoteCheckboxButtonDemosScreen : Screen("remoteCheckboxButtonDemosScreen")
+
+    object RemoteRadioButtonDemosScreen : Screen("remoteRadioButtonDemosScreen")
+
+    object RemoteSwitchButtonDemosScreen : Screen("remoteSwitchButtonDemosScreen")
+
+    object RemoteSplitCheckboxButtonDemosScreen : Screen("remoteSplitCheckboxButtonDemosScreen")
+
+    object RemoteSplitRadioButtonDemosScreen : Screen("remoteSplitRadioButtonDemosScreen")
+
+    object RemoteSplitSwitchButtonDemosScreen : Screen("remoteSplitSwitchButtonDemosScreen")
+
+    object RemoteSliderDemosScreen : Screen("remoteSliderDemosScreen")
+
+    object RemoteStepperDemosScreen : Screen("remoteStepperDemosScreen")
+
+    object RemoteOneHandedGestureDemosScreen : Screen("remoteOneHandedGestureDemosScreen")
 }

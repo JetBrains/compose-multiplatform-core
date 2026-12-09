@@ -37,7 +37,6 @@ class IdleEventBroadcastReceiverTest() {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    @Config(minSdk = Build.VERSION_CODES.M)
     fun onReceive_idleModeChanged() {
         val pm = Shadows.shadowOf(context.getSystemService(PowerManager::class.java))
 
@@ -62,5 +61,36 @@ class IdleEventBroadcastReceiverTest() {
         pm.setIsDeviceLightIdleMode(true)
         receiver.onReceive(context, Intent(PowerManager.ACTION_DEVICE_LIGHT_IDLE_MODE_CHANGED))
         assertThat(onIdleCalled.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun onReceive_screenOff() {
+        val pm = Shadows.shadowOf(context.getSystemService(PowerManager::class.java))
+
+        pm.turnScreenOn(true)
+        receiver.onReceive(context, Intent(Intent.ACTION_SCREEN_OFF))
+        assertThat(onIdleCalled.get()).isEqualTo(0)
+
+        pm.turnScreenOn(false)
+        receiver.onReceive(context, Intent(Intent.ACTION_SCREEN_OFF))
+        assertThat(onIdleCalled.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun checkIdleStatus_screenAlreadyOff() {
+        val pm = Shadows.shadowOf(context.getSystemService(PowerManager::class.java))
+
+        pm.turnScreenOn(true)
+        receiver.checkIdleStatus(context, "initial_idle_check")
+        assertThat(onIdleCalled.get()).isEqualTo(0)
+
+        pm.turnScreenOn(false)
+        receiver.checkIdleStatus(context, "initial_idle_check")
+        assertThat(onIdleCalled.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun filter_containsActionScreenOff() {
+        assertThat(IdleEventBroadcastReceiver.filter.hasAction(Intent.ACTION_SCREEN_OFF)).isTrue()
     }
 }

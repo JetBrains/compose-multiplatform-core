@@ -18,7 +18,9 @@ package androidx.wear.compose.remote.material3.previews
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.remote.creation.compose.action.Action
+import androidx.compose.remote.creation.compose.action.RemoteAction
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
+import androidx.compose.remote.creation.compose.capture.toRemoteImageVector
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -27,41 +29,56 @@ import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.Profile
-import androidx.compose.remote.tooling.preview.RemotePreview
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.wear.compose.remote.material3.RemoteAppCard
+import androidx.wear.compose.remote.material3.RemoteCardDefaults
 import androidx.wear.compose.remote.material3.RemoteIcon
 import androidx.wear.compose.remote.material3.RemoteText
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @WearPreviewDevices
 @Composable
 fun RemoteAppCardPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteAppCardDefault() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteAppCardDefault() } }
 
 @WearPreviewDevices
 @Composable
 fun RemoteAppCardWithAppNameTimeTitlePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteAppCardWithAppNameTimeTitle() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteAppCardWithAppNameTimeTitle() } }
 
 @WearPreviewDevices
 @Composable
 fun RemoteAppCardWithAppNameTitleSubtitlePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteAppCardWithAppNameTitleSubtitle() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) =
+    RemoteContentPreview(profile = profile) {
+        Container { RemoteAppCardWithAppNameTitleSubtitle() }
+    }
+
+@WearPreviewDevices
+@Composable
+fun RemoteAppCardWithBorderPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteAppCardWithBorder() } }
 
 @Composable
 @RemoteComposable
 fun RemoteAppCardDefault() {
     RemoteAppCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         appName = { RemoteText("App Name".rs) },
         time = { RemoteText("now".rs) },
-        appImage = { RemoteIcon(imageVector = Icons.Filled.Favorite, contentDescription = null) },
+        appImage = {
+            RemoteIcon(
+                imageVector = Icons.Filled.Favorite.toRemoteImageVector(),
+                contentDescription = null,
+            )
+        },
         title = { RemoteText("Card Title".rs) },
     ) {
         RemoteText("Card Content".rs)
@@ -72,7 +89,7 @@ fun RemoteAppCardDefault() {
 @RemoteComposable
 fun RemoteAppCardWithAppNameTimeTitle() {
     RemoteAppCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         appName = { RemoteText("App Name".rs) },
         time = { RemoteText("now".rs) },
         title = { RemoteText("Card Title".rs) },
@@ -85,9 +102,48 @@ fun RemoteAppCardWithAppNameTimeTitle() {
 @RemoteComposable
 fun RemoteAppCardWithAppNameTitleSubtitle() {
     RemoteAppCard(
-        onClick = Action.Empty,
+        onClick = RemoteAction.None,
         appName = { RemoteText("App Name".rs) },
         title = { RemoteText("Card Title".rs) },
+    ) {
+        RemoteText("Card Content".rs)
+    }
+}
+
+@WearPreviewDevices
+@Composable
+fun RemoteAppCardWithTwoLineContentPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteAppCardWithTwoLineContent() } }
+
+@Composable
+@RemoteComposable
+fun RemoteAppCardWithTwoLineContent() {
+    RemoteAppCard(
+        onClick = RemoteAction.None,
+        appName = { RemoteText("App Name".rs) },
+        time = { RemoteText("now".rs) },
+        title = { RemoteText("Card Title".rs) },
+    ) {
+        RemoteText("First Line Content\nSecond Line Content".rs)
+    }
+}
+
+@Composable
+@RemoteComposable
+fun RemoteAppCardWithBorder() {
+    RemoteAppCard(
+        onClick = RemoteAction.None,
+        appName = { RemoteText("App Name".rs) },
+        time = { RemoteText("now".rs) },
+        appImage = {
+            RemoteIcon(
+                imageVector = Icons.Filled.Favorite.toRemoteImageVector(),
+                contentDescription = null,
+            )
+        },
+        title = { RemoteText("Card Title".rs) },
+        border = RemoteCardDefaults.outlinedCardBorder(),
     ) {
         RemoteText("Card Content".rs)
     }
@@ -99,5 +155,5 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize().padding(16.rdp),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }

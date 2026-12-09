@@ -28,17 +28,19 @@ import androidx.compose.runtime.composer.DebugStringFormattable
 import androidx.compose.runtime.composer.RememberManager
 import androidx.compose.runtime.composer.gapbuffer.SlotTable
 import androidx.compose.runtime.composer.gapbuffer.asGapBufferSlotTable
-import androidx.compose.runtime.composer.gapbuffer.changelist.ChangeList
 import androidx.compose.runtime.composer.linkbuffer.asLinkBufferSlotTable
 import androidx.compose.runtime.internal.AtomicReference
 import androidx.compose.runtime.internal.RememberEventDispatcher
 import androidx.compose.runtime.internal.trace
 import androidx.compose.runtime.platform.makeSynchronizedObject
 import androidx.compose.runtime.platform.synchronized
+import androidx.compose.runtime.snapshots.IndirectState
+import androidx.compose.runtime.snapshots.IndirectStateObserver
 import androidx.compose.runtime.snapshots.ReaderKind
 import androidx.compose.runtime.snapshots.StateObjectImpl
 import androidx.compose.runtime.snapshots.fastAll
 import androidx.compose.runtime.snapshots.fastAny
+import androidx.compose.runtime.snapshots.observeIndirectStateRecalculations
 import androidx.compose.runtime.tooling.CompositionErrorContextImpl
 import androidx.compose.runtime.tooling.CompositionObserver
 import androidx.compose.runtime.tooling.CompositionObserverHandle
@@ -481,7 +483,7 @@ internal class CompositionImpl(
      * The parent composition from [rememberCompositionContext], for sub-compositions, or the an
      * instance of [Recomposer] for root compositions.
      */
-    @get:TestOnly val parent: CompositionContext,
+    val parent: CompositionContext,
 
     /** The applier to use to update the tree managed by the composition. */
     private val applier: Applier<*>,
@@ -554,12 +556,53 @@ internal class CompositionImpl(
      */
     private val conditionallyInvalidatedScopes = MutableScatterSet<RecomposeScopeImpl>()
 
-    /** A map of object read during derived states to the corresponding derived state. */
-    private val derivedStates = ScopeMap<Any, DerivedState<*>>()
+    /** A map of object read during derived states to the corresponding derived/computed state. */
+    private val indirectStates = ScopeMap<Any, IndirectState<*>>()
+
+    /** The outermost [ComputedState] that is currently being calculated. */
+    private var currentComputedState: ComputedState<*>? = null
+
+    /**
+     * The number of [DerivedState] instances that have started, but not finished, being calculated.
+     * This represents how many [DerivedState] reads deep a calculation currently is, with 0
+     * indicating that no [DerivedState] read is executing, 1 indicating a read with no nesting is
+     * currently executing, and 2+ indicating that a nested read is currently executing.
+     */
+    var derivedStateDepth: Int = 0
+        private set
+
+    internal val indirectStateObserver =
+        object : IndirectStateObserver {
+            /**
+             * The number of times that [currentComputedState] appears on the calculation stack.
+             * This is usually 1 when [currentComputedState] is non-null, but may increment if the
+             * calculation lambda is re-entrant.
+             */
+            private var currentComputedStateReentrantDepth = 0
+
+            override fun start(state: IndirectState<*>) {
+                if (state is DerivedState<*>) {
+                    derivedStateDepth++
+                } else if (state === currentComputedState) {
+                    currentComputedStateReentrantDepth++
+                }
+            }
+
+            override fun done(state: IndirectState<*>, calculatedValue: Any?) {
+                if (state is DerivedState<*>) {
+                    derivedStateDepth--
+                } else if (
+                    state === currentComputedState && --currentComputedStateReentrantDepth == 0
+                ) {
+                    composer.currentRecomposeScope?.recordDerivedStateValue(state, calculatedValue)
+                    currentComputedState = null
+                }
+            }
+        }
 
     /** Used for testing. Returns dependencies of derived states that are currently observed. */
     internal val derivedStateDependencies
-        @TestOnly @Suppress("AsCollectionCall") get() = derivedStates.map.asMap().keys
+        @TestOnly @Suppress("AsCollectionCall") get() = indirectStates.map.asMap().keys
 
     /** Used for testing. Returns the conditional scopes being tracked by the composer */
     internal val conditionalScopes: List<RecomposeScopeImpl>
@@ -680,6 +723,10 @@ internal class CompositionImpl(
      */
     var composable: @Composable () -> Unit = {}
 
+    @get:TestOnly
+    internal val processedObservationCount
+        get() = observationsProcessed.size
+
     override val isComposing: Boolean
         get() = composer.isComposing
 
@@ -756,8 +803,15 @@ internal class CompositionImpl(
 
     private fun composeInitialWithReuse(content: @Composable () -> Unit) {
         composer.startReuseFromRoot()
-        composeInitial(content)
-        composer.endReuseFromRoot()
+        var completed = false
+        try {
+            composeInitial(content)
+            completed = true
+        } finally {
+            // Failed initial composition aborts reuse state in the composer, so only perform the
+            // normal root-reuse unwind after a successful compose.
+            if (completed) composer.endReuseFromRoot()
+        }
     }
 
     private fun ensureRunning() {
@@ -892,7 +946,9 @@ internal class CompositionImpl(
             synchronized(lock) {
                 drainPendingModificationsForCompositionLocked()
                 guardInvalidationsLocked { invalidations ->
-                    composer.composeContent(invalidations, content, shouldPause)
+                    observeIndirectStateRecalculations(indirectStateObserver) {
+                        composer.composeContent(invalidations, content, shouldPause)
+                    }
                 }
             }
         }
@@ -947,6 +1003,12 @@ internal class CompositionImpl(
                         dispatchAbandons()
                     }
                 }
+
+                // Clear pending observation scopes that may still be pending. This will occur
+                // if the composition was composed with forward writes but change notifications for
+                // those writes are still pending when it was disposed().
+                observationsProcessed.clear()
+
                 composer.dispose()
             }
         }
@@ -986,7 +1048,7 @@ internal class CompositionImpl(
 
     override fun observesAnyOf(values: Set<Any>): Boolean {
         values.fastForEach { value ->
-            if (value in observations || value in derivedStates) return true
+            if (value in observations || value in indirectStates) return true
         }
         return false
     }
@@ -1064,7 +1126,7 @@ internal class CompositionImpl(
                 value.invalidateForResult(null)
             } else {
                 addPendingInvalidationsLocked(value, forgetConditionalScopes)
-                derivedStates.forEachScopeOf(value) {
+                indirectStates.forEachScopeOf(value) {
                     addPendingInvalidationsLocked(it, forgetConditionalScopes)
                 }
             }
@@ -1086,7 +1148,7 @@ internal class CompositionImpl(
     }
 
     private fun cleanUpDerivedStateObservations() {
-        derivedStates.removeScopeIf { derivedState -> derivedState !in observations }
+        indirectStates.removeScopeIf { derivedState -> derivedState !in observations }
         if (conditionallyInvalidatedScopes.isNotEmpty()) {
             conditionallyInvalidatedScopes.removeIf { scope -> !scope.isConditional }
         }
@@ -1094,7 +1156,25 @@ internal class CompositionImpl(
 
     override fun recordReadOf(value: Any) {
         // Not acquiring lock since this happens during composition with it already held
-        if (!areChildrenComposing) {
+        val currentComputingState = currentComputedState
+        if (currentComputingState != null) {
+            if (value is StateObjectImpl) {
+                value.recordReadIn(ReaderKind.Composition)
+            }
+            indirectStates.add(value, currentComputingState)
+            if (value is DerivedState<*>) {
+                val record = value.currentRecord
+                record.dependencies.forEach { dependency, _ ->
+                    if (dependency is StateObjectImpl) {
+                        dependency.recordReadIn(ReaderKind.Composition)
+                    }
+                    indirectStates.add(dependency, currentComputingState)
+                }
+            }
+            return
+        }
+
+        if (!areChildrenComposing && derivedStateDepth == 0) {
             composer.currentRecomposeScope?.let { scope ->
                 scope.used = true
 
@@ -1112,15 +1192,25 @@ internal class CompositionImpl(
                     // Record derived state dependency mapping
                     if (value is DerivedState<*>) {
                         val record = value.currentRecord
-                        derivedStates.removeScope(value)
-                        record.dependencies.forEachKey { dependency ->
+                        indirectStates.removeScope(value)
+                        record.dependencies.forEach { dependency, _ ->
                             if (dependency is StateObjectImpl) {
                                 dependency.recordReadIn(ReaderKind.Composition)
                             }
-                            derivedStates.add(dependency, value)
+                            indirectStates.add(dependency, value)
                         }
                         scope.recordDerivedStateValue(value, record.currentValue)
+                    } else if (value is ComputedState<*>) {
+                        // Dependencies from the previous pass are re-recorded by the calculation.
+                        indirectStates.removeScope(value)
                     }
+                }
+
+                if (value is ComputedState<*>) {
+                    // A non-nested ComputedState signaled it was read, and it is about to execute
+                    // its calculation lambda. Track the new outer ComputedState to correctly
+                    // associate nested state reads.
+                    currentComputedState = value
                 }
             }
         }
@@ -1131,7 +1221,11 @@ internal class CompositionImpl(
         observations.forEachScopeOf(value) { scope ->
             if (scope.invalidateForResult(value) == InvalidationResult.IMMINENT) {
                 // If we process this during recordWriteOf, ignore it when recording modifications
-                observationsProcessed.add(value, scope)
+                // We ignore IndirectState<*> as it will never be sent as an invalidation; only
+                // the objects it reads will.
+                if (value !is IndirectState<*>) {
+                    observationsProcessed.add(value, scope)
+                }
             }
         }
     }
@@ -1142,7 +1236,7 @@ internal class CompositionImpl(
 
             // If writing to dependency of a derived value and the value is changed, invalidate the
             // scopes that read the derived value.
-            derivedStates.forEachScopeOf(value) { invalidateScopeOfLocked(it) }
+            indirectStates.forEachScopeOf(value) { invalidateScopeOfLocked(it) }
         }
 
     override fun recompose(): Boolean =
@@ -1161,9 +1255,12 @@ internal class CompositionImpl(
             drainPendingModificationsForCompositionLocked()
             guardChanges {
                 guardInvalidationsLocked { invalidations ->
-                    composer.recompose(invalidations, shouldPause).also { shouldDrain ->
-                        // Apply would normally do this for us; do it now if apply shouldn't happen.
-                        if (!shouldDrain) drainPendingModificationsLocked()
+                    observeIndirectStateRecalculations(indirectStateObserver) {
+                        composer.recompose(invalidations, shouldPause).also { shouldDrain ->
+                            // Apply would normally do this for us; do it now if apply shouldn't
+                            // happen.
+                            if (!shouldDrain) drainPendingModificationsLocked()
+                        }
                     }
                 }
             }
@@ -1173,7 +1270,11 @@ internal class CompositionImpl(
         references: List<Pair<MovableContentStateReference, MovableContentStateReference?>>
     ) {
         runtimeCheck(references.fastAll { it.first.composition == this })
-        guardChanges { composer.insertMovableContentReferences(references) }
+        guardChanges {
+            observeIndirectStateRecalculations(indirectStateObserver) {
+                composer.insertMovableContentReferences(references)
+            }
+        }
     }
 
     override fun disposeUnusedMovableContent(state: MovableContentState) {
@@ -1377,18 +1478,17 @@ internal class CompositionImpl(
     ): InvalidationResult {
         val delegate =
             synchronized(lock) {
-                val delegate =
-                    invalidationDelegate?.let { changeDelegate ->
-                        // Invalidations are delegated when recomposing changes to movable content
-                        // that is destined to be moved. The movable content is composed in the
-                        // destination composer but all the recompose scopes point the current
-                        // composer and will arrive here. this redirects the invalidations that
-                        // will be moved to the destination composer instead of recording an
-                        // invalid invalidation in the from composer.
-                        if (slotStorage.groupContainsAnchor(invalidationDelegateGroup, anchor)) {
-                            changeDelegate
-                        } else null
-                    }
+                val delegate = invalidationDelegate?.let { changeDelegate ->
+                    // Invalidations are delegated when recomposing changes to movable content
+                    // that is destined to be moved. The movable content is composed in the
+                    // destination composer but all the recompose scopes point the current
+                    // composer and will arrive here. this redirects the invalidations that
+                    // will be moved to the destination composer instead of recording an
+                    // invalid invalidation in the from composer.
+                    if (slotStorage.groupContainsAnchor(invalidationDelegateGroup, anchor)) {
+                        changeDelegate
+                    } else null
+                }
                 if (delegate == null) {
                     if (tryImminentInvalidation(scope, instance)) {
                         // The invalidation was redirected to the composer.
@@ -1401,7 +1501,7 @@ internal class CompositionImpl(
                         // invalidations[scope] containing ScopeInvalidated means it was invalidated
                         // unconditionally.
                         invalidations.set(scope, ScopeInvalidated)
-                    } else if (instance !is DerivedState<*>) {
+                    } else if (instance !is IndirectState<*>) {
                         // If observer is not set, we only need to add derived states to
                         // invalidation, as regular states are always going to invalidate.
                         invalidations.set(scope, ScopeInvalidated)
@@ -1426,10 +1526,10 @@ internal class CompositionImpl(
         observations.remove(instance, scope)
     }
 
-    internal fun removeDerivedStateObservation(state: DerivedState<*>) {
+    internal fun removeDerivedStateObservation(state: IndirectState<*>) {
         // remove derived state if it is not observed in other scopes
         if (state !in observations) {
-            derivedStates.removeScope(state)
+            indirectStates.removeScope(state)
         }
     }
 
@@ -1476,7 +1576,7 @@ internal class CompositionImpl(
                 }
             }
             observations.clear()
-            derivedStates.clear()
+            indirectStates.clear()
             invalidations.clear()
             changes.clear()
             lateChanges.clear()
@@ -1496,13 +1596,36 @@ internal object ScopeInvalidated
 internal class CompositionObserverHolder(
     var observer: CompositionObserver? = null,
     var root: Boolean = false,
-    private val parent: CompositionContext,
+    parent: CompositionContext,
 ) {
+    /** Resolved once, as [CompositionContext.observerHolder] never changes for a given parent. */
+    private val parentHolder: CompositionObserverHolder? = parent.observerHolder
+
+    /** The observer pinned by [pin] for the current composition pass, returned from [current]. */
+    var pinnedObserver: CompositionObserver? = null
+        private set
+
+    /** True between [pin] and [unpin], even if the pinned observer is `null`. */
+    private var pinned = false
+
+    /** Resolves [current] and keeps returning it from [current] until [unpin] is called. */
+    fun pin(): CompositionObserver? {
+        val observer = current()
+        pinnedObserver = observer
+        pinned = true
+        return observer
+    }
+
+    fun unpin() {
+        pinnedObserver = null
+        pinned = false
+    }
+
     fun current(): CompositionObserver? {
+        if (pinned) return pinnedObserver
         return if (root) {
             observer
         } else {
-            val parentHolder = parent.observerHolder
             val parentObserver = parentHolder?.observer
             if (parentObserver != observer) {
                 observer = parentObserver

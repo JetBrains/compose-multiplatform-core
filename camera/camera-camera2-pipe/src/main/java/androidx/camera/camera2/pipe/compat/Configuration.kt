@@ -24,23 +24,22 @@ import android.os.Build
 import android.util.Size
 import android.view.Surface
 import android.view.SurfaceHolder
-import androidx.annotation.RequiresApi
 import androidx.camera.camera2.pipe.CameraColorSpace
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.OutputStream.DynamicRangeProfile
 import androidx.camera.camera2.pipe.OutputStream.MirrorMode
 import androidx.camera.camera2.pipe.OutputStream.OutputType
 import androidx.camera.camera2.pipe.OutputStream.SensorPixelMode
 import androidx.camera.camera2.pipe.OutputStream.StreamUseCase
 import androidx.camera.camera2.pipe.OutputStream.TimestampBase
-import androidx.camera.camera2.pipe.UnsafeWrapper
 import androidx.camera.camera2.pipe.compat.OutputConfigurationWrapper.Companion.SURFACE_GROUP_ID_NONE
 import androidx.camera.camera2.pipe.core.Log
 import androidx.camera.camera2.pipe.core.checkNOrHigher
 import androidx.camera.camera2.pipe.core.checkOOrHigher
 import androidx.camera.camera2.pipe.core.checkPOrHigher
+import androidx.camera.common.CameraId
+import androidx.camera.common.UnsafeWrapper
+import java.lang.Class
 import java.util.concurrent.Executor
-import kotlin.reflect.KClass
 
 /**
  * A data class that mirrors the fields in [android.hardware.camera2.params.SessionConfiguration] so
@@ -139,7 +138,6 @@ internal interface OutputConfigurationWrapper : UnsafeWrapper {
     }
 }
 
-@RequiresApi(24)
 internal class AndroidOutputConfiguration(
     private val output: OutputConfiguration,
     override val surfaceSharing: Boolean,
@@ -147,7 +145,6 @@ internal class AndroidOutputConfiguration(
     override val physicalCameraId: CameraId?,
 ) : OutputConfigurationWrapper {
 
-    @RequiresApi(24)
     companion object {
         /**
          * Create and validate an OutputConfiguration for Camera2. null is returned when a
@@ -166,6 +163,7 @@ internal class AndroidOutputConfiguration(
             surfaceSharing: Boolean = false,
             surfaceGroupId: Int = SURFACE_GROUP_ID_NONE,
             physicalCameraId: CameraId? = null,
+            useReadoutTimestamp: Boolean? = null,
         ): OutputConfigurationWrapper? {
             // Create the OutputConfiguration using the groupId via the constructor (if set)
             val configuration: OutputConfiguration
@@ -178,8 +176,8 @@ internal class AndroidOutputConfiguration(
                 configuration = Api35Compat.newImageReaderOutputConfiguration(format, size)
             } else if (outputType == OutputType.SURFACE) {
                 check(surface != null) {
-                    "OutputConfigurations defined with ${OutputType.SURFACE} must provide a"
-                    "non-null surface!"
+                    "OutputConfigurations defined with ${OutputType.SURFACE} must provide a " +
+                        "non-null surface!"
                 }
                 // OutputConfiguration will, on some OS versions, attempt to read the surface
                 // size from the Surface object. If the Surface has been destroyed, this check
@@ -283,6 +281,17 @@ internal class AndroidOutputConfiguration(
                 }
             }
 
+            if (useReadoutTimestamp != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    Api34Compat.setReadoutTimestampEnabled(configuration, useReadoutTimestamp)
+                } else {
+                    throw IllegalStateException(
+                        "useReadoutTimestamp is not supported on API ${Build.VERSION.SDK_INT} " +
+                            "(requires API 34)"
+                    )
+                }
+            }
+
             // Create and return the Android
             return AndroidOutputConfiguration(
                 configuration,
@@ -362,9 +371,9 @@ internal class AndroidOutputConfiguration(
         get() = output.surfaceGroupId
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? =
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
         when (type) {
-            OutputConfiguration::class -> output as T
+            OutputConfiguration::class.java -> output as T
             else -> null
         }
 

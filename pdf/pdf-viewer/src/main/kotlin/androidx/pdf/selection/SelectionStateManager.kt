@@ -23,43 +23,56 @@ import android.os.RemoteException
 import android.util.SparseArray
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import androidx.annotation.GuardedBy
 import androidx.annotation.IntDef
 import androidx.annotation.VisibleForTesting
+import androidx.pdf.ExperimentalPdfApi
 import androidx.pdf.PdfDocument
 import androidx.pdf.PdfFeature
 import androidx.pdf.PdfPoint
-import androidx.pdf.annotation.models.ImagePdfObject
-import androidx.pdf.annotation.models.toImageSelection
+import androidx.pdf.annotation.content.ImagePdfObject
 import androidx.pdf.centerPoint
 import androidx.pdf.content.PageSelection
 import androidx.pdf.content.PdfPageContent
 import androidx.pdf.content.PdfPageGotoLinkContent
 import androidx.pdf.content.PdfPageLinkContent
 import androidx.pdf.content.SelectionBoundary
-import androidx.pdf.content.toViewSelection
 import androidx.pdf.exceptions.RequestFailedException
 import androidx.pdf.exceptions.RequestMetadata
+import androidx.pdf.ocr.OcrContext
+import androidx.pdf.ocr.OcrProvider
+import androidx.pdf.ocr.OcrResult
+import androidx.pdf.ocr.getAllText
+import androidx.pdf.ocr.getText
+import androidx.pdf.ocr.getWordAt
 import androidx.pdf.selection.model.GoToLinkSelection
 import androidx.pdf.selection.model.HyperLinkSelection
 import androidx.pdf.selection.model.ImageSelection
 import androidx.pdf.selection.model.TextSelection
 import androidx.pdf.util.CONTENT_SELECTION_REQUEST_NAME
 import androidx.pdf.util.ExceptionUtils.isHandledRemoteException
+import androidx.pdf.util.bitmapSize
+import androidx.pdf.util.toImageSelection
+import androidx.pdf.util.toViewSelection
 import androidx.pdf.view.PageManager
 import androidx.pdf.view.layout.PageLayoutManager
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Owns and updates all mutable state related to content selection in [androidx.pdf.view.PdfView]
  */
+@OptIn(ExperimentalPdfApi::class)
 internal class SelectionStateManager(
     private val pdfDocument: PdfDocument,
     private val backgroundScope: CoroutineScope,
@@ -68,6 +81,7 @@ internal class SelectionStateManager(
     private val pageLayoutManager: PageLayoutManager?,
     private val pageManager: PageManager?,
     internal var isImageSelectionEnabled: Boolean = false,
+    internal var ocrProvider: OcrProvider? = null,
     initialSelection: SelectionModel? = null,
 ) {
     /** The current [Selection] */
@@ -92,12 +106,51 @@ internal class SelectionStateManager(
 
         val selection = initialSelection.documentSelection.selection
         if (selection is ImageSelection && selection.isPlaceholder) {
-            // This is a placeholder from a restored state.
-            // We need to re-fetch the image content asynchronously.
-            val bounds = selection.bounds.first()
-            backgroundScope.launch { maybeSelectImageAtPoint(bounds.pageNum, bounds.centerPoint) }
+            if (isImageSelectionEnabled) {
+                // This is a placeholder from a restored state.
+                // We need to re-fetch the image content asynchronously.
+                val bounds = selection.bounds.first()
+                val pageNum = bounds.pageNum
+                backgroundScope.launch {
+                    val imageObject = getImageObjectAt(pageNum, bounds.centerPoint) ?: return@launch
+                    val imageSelection = imageObject.toImageSelection(pageNum)
+                    updateImageSelection(pageNum = pageNum, imageSelection = imageSelection)
+                }
+            }
 
             // Return null for the initial state, as the real selection will be set later.
+            return null
+        }
+
+        if (initialSelection.isOcr) {
+            if (ocrProvider != null) {
+                val startPoint = initialSelection.startBoundary.location
+                val endPoint = initialSelection.endBoundary.location
+                val pageNum = startPoint.pageNum
+                backgroundScope.launch {
+                    val imageObject = getImageObjectAt(pageNum, startPoint) ?: return@launch
+                    selectTextInImage(
+                        pageNum = pageNum,
+                        imageObject = imageObject,
+                        fixedPoint = startPoint,
+                        draggedPoint = endPoint,
+                    )
+                }
+            }
+            return null
+        }
+
+        if (initialSelection.isPlaceholder) {
+            val startPoint = initialSelection.startBoundary.location
+            val endPoint = initialSelection.endBoundary.location
+            backgroundScope.launch {
+                // This prevents the selection highlights from abruptly popping into the UI several
+                // seconds late after the user has already resumed interacting with the document.
+                withTimeoutOrNull(RESTORE_SELECTION_TIMEOUT_MS.milliseconds) {
+                    updateTextSelection(startPoint, endPoint)
+                    setSelectionJob?.join()
+                } ?: run { setSelectionJob?.cancel() }
+            }
             return null
         }
 
@@ -105,11 +158,35 @@ internal class SelectionStateManager(
         return initialSelection
     }
 
+    private suspend fun getOcrResult(pageNum: Int, imageObject: ImagePdfObject): OcrResult? {
+        return try {
+            ocrProvider?.recognizeText(imageObject.bitmap)
+        } catch (e: IllegalArgumentException) {
+            val exception =
+                RequestFailedException(
+                    requestMetadata =
+                        RequestMetadata(
+                            requestName = CONTENT_SELECTION_REQUEST_NAME,
+                            pageRange = pageNum..pageNum,
+                        ),
+                    throwable = e,
+                    // Non-critical failure, user can retry the operation.
+                    showError = false,
+                )
+            errorFlow.emit(exception)
+            null
+        }
+    }
+
     /**
      * Replay at few values in case of an UI signal issued while [androidx.pdf.view.PdfView] is not
      * collecting
      */
-    private val _selectionUiSignalBus = MutableSharedFlow<SelectionUiSignal>(replay = 3)
+    private val _selectionUiSignalBus =
+        MutableSharedFlow<SelectionUiSignal>(
+            replay = 3,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
 
     /**
      * This [SharedFlow] serves as an event bus of sorts to signal our host
@@ -122,9 +199,15 @@ internal class SelectionStateManager(
 
     private var draggingState: DraggingState? = null
 
+    /** Context for the current OCR selection, if any */
+    private var ocrContext: OcrContext? = null
+
+    private val fullPageSelectionCacheLock = Any()
+
     /**
      * Cache for full-page selection bounds results for selection handle drag session and select all
      */
+    @GuardedBy("fullPageSelectionCacheLock")
     private val fullPageSelectionCache = SparseArray<PageSelection?>()
 
     /**
@@ -167,37 +250,55 @@ internal class SelectionStateManager(
         )
 
         val prevJob = setSelectionJob
-        setSelectionJob =
-            backgroundScope.launch {
-                prevJob?.cancelAndJoin()
+        setSelectionJob = backgroundScope.launch {
+            prevJob?.cancelAndJoin()
 
-                // Check for an image at this point.
-                if (maybeSelectImageAtPoint(pdfPoint.pageNum, pdfPoint)) {
-                    return@launch
-                }
-
-                // Check for a link at this point.
-                pageManager?.getPageLinks(pdfPoint.pageNum)?.let { links ->
-                    if (selectGoToLinkAtPoint(links.gotoLinks, pdfPoint)) return@launch
-                    if (selectExternalLinkAtPoint(links.externalLinks, pdfPoint)) return@launch
-                }
-
-                // Check for a text at this point.
-                updateRangeSelectionAsync(pdfPoint, pdfPoint)
+            // Check for an image at this point.
+            ocrContext = null
+            if (selectImageOrImageTextAtPoint(pdfPoint.pageNum, pdfPoint)) {
+                return@launch
             }
+
+            // Check for a link at this point.
+            pageManager?.getPageLinks(pdfPoint.pageNum)?.let { links ->
+                if (selectGoToLinkAtPoint(links.gotoLinks, pdfPoint)) return@launch
+                if (selectExternalLinkAtPoint(links.externalLinks, pdfPoint)) return@launch
+            }
+
+            // Check for a text at this point.
+            updateTextSelection(pdfPoint, pdfPoint)
+        }
     }
 
-    suspend fun maybeSelectImageAtPoint(pageNum: Int, point: PdfPoint): Boolean {
-        if (!isImageSelectionEnabled) return false
-        try {
-            val imageObject =
-                pdfDocument.getTopPageObjectAtPosition(pageNum, PointF(point.x, point.y))
+    suspend fun selectImageOrImageTextAtPoint(pageNum: Int, point: PdfPoint): Boolean {
+        // Short-circuit if neither feature is enabled
+        if (!isImageSelectionEnabled && ocrProvider == null) return false
 
-            if (imageObject != null && imageObject is ImagePdfObject) {
-                val imageSelection = imageObject.toImageSelection(pageNum)
-                updateImageSelection(pageNum = pageNum, imageSelection = imageSelection)
-                return true
-            }
+        val imageObject = getImageObjectAt(pageNum, point) ?: return false
+
+        // OCR Selection: Prioritize selecting granular text within the image if an OCR
+        // provider is available. This allows users to interact with specific words as they
+        // would with regular PDF text.
+        if (ocrProvider != null && selectTextInImage(pageNum, imageObject, point)) {
+            return true
+        }
+
+        // Full Image Selection fallback: If OCR is unavailable or no word was found at the
+        // touch point, fallback to selecting the entire image object if image selection is
+        // enabled.
+        if (isImageSelectionEnabled) {
+            val imageSelection = imageObject.toImageSelection(pageNum)
+            updateImageSelection(pageNum = pageNum, imageSelection = imageSelection)
+            return true
+        }
+
+        return false
+    }
+
+    private suspend fun getImageObjectAt(pageNum: Int, point: PdfPoint): ImagePdfObject? {
+        return try {
+            pdfDocument.getTopPageObjectAtPosition(pageNum, PointF(point.x, point.y))
+                as? ImagePdfObject
         } catch (e: RemoteException) {
             if (!e.isHandledRemoteException) throw e
 
@@ -213,8 +314,58 @@ internal class SelectionStateManager(
                     showError = false,
                 )
             errorFlow.emit(exception)
+            null
         }
+    }
 
+    /**
+     * Selects text in [imageObject] using OCR.
+     *
+     * Selects a single word if [draggedPoint] is null, or a range between [fixedPoint] and
+     * [draggedPoint] otherwise.
+     *
+     * @param pageNum page number
+     * @param imageObject image to scan
+     * @param fixedPoint selection anchor
+     * @param draggedPoint selection end point
+     * @return true if selection succeeds
+     */
+    private suspend fun selectTextInImage(
+        pageNum: Int,
+        imageObject: ImagePdfObject,
+        fixedPoint: PdfPoint,
+        draggedPoint: PdfPoint? = null,
+    ): Boolean {
+        val ocrResult = getOcrResult(pageNum, imageObject) ?: return false
+
+        val context =
+            OcrContext(
+                ocrResult = ocrResult,
+                pageNum = pageNum,
+                imageRect = imageObject.bounds,
+                bitmapSize = imageObject.bitmapSize,
+            )
+
+        val text =
+            if (draggedPoint != null) {
+                context.getText(fixedPoint, draggedPoint)
+            } else {
+                context.getWordAt(fixedPoint)
+            }
+
+        if (text != null) {
+            // set ocrContext for drag requests.
+            ocrContext = context
+            updateSelectionAsync(pageNum..pageNum) {
+                SelectionModel.create(
+                    pageNum = pageNum,
+                    selection = text,
+                    isRtl = false,
+                    isOcr = true,
+                )
+            }
+            return true
+        }
         return false
     }
 
@@ -309,7 +460,8 @@ internal class SelectionStateManager(
     /** Synchronously resets all state of this manager */
     fun clearCurrentSelection() {
         draggingState = null
-        fullPageSelectionCache.clear()
+        ocrContext = null
+        synchronized(fullPageSelectionCacheLock) { fullPageSelectionCache.clear() }
         setSelectionJob?.cancel()
         setSelectionJob = null
         _selectionUiSignalBus.tryEmit(SelectionUiSignal.ToggleActionMode(show = false))
@@ -335,6 +487,22 @@ internal class SelectionStateManager(
     // PdfDocument
     fun selectAllText() {
         val currentSelection = selectionModel.value ?: return
+
+        // If OCR selection is active, select all text within the image
+        ocrContext?.let { context ->
+            val pageNum = context.pageNum
+            updateSelectionAsync(pageNum..pageNum) {
+                val allText = context.getAllText()
+                SelectionModel.create(
+                    pageNum = pageNum,
+                    selection = allText,
+                    isRtl = false,
+                    isOcr = true,
+                )
+            }
+            return
+        }
+
         val startPage = currentSelection.startBoundary.location.pageNum
         val endPage = currentSelection.endBoundary.location.pageNum
 
@@ -456,27 +624,50 @@ internal class SelectionStateManager(
                 prevDraggingState.dragging.location.translateBy(dx, dy)
             else PdfPoint(location.pageNum, PointF(location.x, location.y))
 
-        updateRangeSelectionAsync(
-            fixedPoint = prevDraggingState.fixed.location,
-            draggedPoint = newEndPoint,
-        )
+        updateSelectionRange(prevDraggingState.fixed.location, newEndPoint)
 
         // Hide the action mode while the user is actively dragging the handles
         _selectionUiSignalBus.tryEmit(SelectionUiSignal.ToggleActionMode(show = false))
         return true
     }
 
+    private fun updateSelectionRange(fixedPoint: PdfPoint, draggedPoint: PdfPoint) {
+        if (ocrContext != null) {
+            handleOcrDrag(fixedPoint, draggedPoint)
+        } else {
+            updateTextSelection(fixedPoint, draggedPoint)
+        }
+    }
+
+    /** Handles selection dragging for images using cached OCR results. */
+    private fun handleOcrDrag(fixedPoint: PdfPoint, draggedPoint: PdfPoint) {
+        val context = ocrContext ?: return
+        val pageNum = context.pageNum
+        if (draggedPoint.pageNum != pageNum) return
+        if (!context.imageRect.contains(draggedPoint.x, draggedPoint.y)) return
+
+        updateSelectionAsync(pageNum..pageNum) {
+            val selectedText = context.getText(fixedPoint, draggedPoint)
+            SelectionModel.create(
+                pageNum = pageNum,
+                selection = selectedText,
+                isRtl = false,
+                isOcr = true,
+            )
+        }
+    }
+
     private fun maybeHandleGestureEnd(): Boolean {
         val result = draggingState != null
         draggingState = null
-        // If this gesture actually ended a handle drag operation, trigger haptic feedback and
-        // reveal the action mode
+        // If this gesture actually ended a handle drag operation, trigger haptic feedback
         if (result) {
             _selectionUiSignalBus.tryEmit(
                 SelectionUiSignal.PlayHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
             )
-            _selectionUiSignalBus.tryEmit(SelectionUiSignal.ToggleActionMode(show = true))
         }
+        // Do not show the action mode here, as it will be shown once background processing of the
+        // current selection is completed.
         return result
     }
 
@@ -501,9 +692,8 @@ internal class SelectionStateManager(
         _selectionUiSignalBus.tryEmit(SelectionUiSignal.Invalidate)
     }
 
-    private fun updateRangeSelectionAsync(fixedPoint: PdfPoint, draggedPoint: PdfPoint) {
-        val oldSelectionModel = selectionModel.value
-        if (oldSelectionModel == null || fixedPoint.pageNum == draggedPoint.pageNum) {
+    private fun updateTextSelection(fixedPoint: PdfPoint, draggedPoint: PdfPoint) {
+        if (fixedPoint.pageNum == draggedPoint.pageNum) {
             return updateSinglePageSelection(fixedPoint, draggedPoint)
         }
         updateMultiplePageSelection(fixedPoint, draggedPoint)
@@ -570,12 +760,15 @@ internal class SelectionStateManager(
     ): List<PageSelection?> {
         val selections = mutableListOf<PageSelection?>()
         for (currentPage in startPage..endPage) {
-            val cachedSelection = fullPageSelectionCache[currentPage]
+            val cachedSelection =
+                synchronized(fullPageSelectionCacheLock) { fullPageSelectionCache[currentPage] }
             if (cachedSelection != null) {
                 selections.add(cachedSelection)
             } else {
                 val selection = pdfDocument.getSelectAllSelectionBounds(currentPage)
-                fullPageSelectionCache.put(currentPage, selection)
+                synchronized(fullPageSelectionCacheLock) {
+                    fullPageSelectionCache.put(currentPage, selection)
+                }
                 selections.add(selection)
             }
         }
@@ -650,6 +843,11 @@ internal class SelectionStateManager(
                 this.start.point != null &&
                 this.stop.point != null
         }
+
+    companion object {
+        private const val RESTORE_SELECTION_TIMEOUT_MS = 1000L
+        private const val MAX_RESTORE_SELECTION_TIMEOUT_MS = 10000L
+    }
 }
 
 /**

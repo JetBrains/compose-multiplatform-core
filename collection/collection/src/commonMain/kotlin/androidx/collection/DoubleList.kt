@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 // Facade class name cannot be updated, the Kt name has been released
-@file:Suppress("NOTHING_TO_INLINE", "RedundantVisibilityModifier", "FacadeClassJvmName")
+@file:Suppress(
+    "NOTHING_TO_INLINE",
+    "RedundantVisibilityModifier",
+    "FacadeClassJvmName",
+)
 @file:OptIn(ExperimentalContracts::class)
 
 package androidx.collection
@@ -30,7 +34,7 @@ import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
 
 // -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-// DO NOT MAKE CHANGES to the kotlin source file.
+// DO NOT MAKE CHANGES to the Kotlin source file.
 //
 // This file was generated from a template in the template directory.
 // Make a change to the original template and run the generateCollections.sh script
@@ -166,7 +170,9 @@ public sealed class DoubleList(initialCapacity: Int) {
      */
     public inline fun first(predicate: (element: Double) -> Boolean): Double {
         contract { callsInPlace(predicate) }
-        forEach { item -> if (predicate(item)) return item }
+        forEach { item ->
+            if (predicate(item)) return item
+        }
         throw NoSuchElementException("DoubleList contains no element matching the predicate.")
     }
 
@@ -182,7 +188,9 @@ public sealed class DoubleList(initialCapacity: Int) {
     public inline fun <R> fold(initial: R, operation: (acc: R, element: Double) -> R): R {
         contract { callsInPlace(operation) }
         var acc = initial
-        forEach { item -> acc = operation(acc, item) }
+        forEach { item ->
+            acc = operation(acc, item)
+        }
         return acc
     }
 
@@ -196,7 +204,9 @@ public sealed class DoubleList(initialCapacity: Int) {
     ): R {
         contract { callsInPlace(operation) }
         var acc = initial
-        forEachIndexed { i, item -> acc = operation(i, acc, item) }
+        forEachIndexed { i, item ->
+            acc = operation(i, acc, item)
+        }
         return acc
     }
 
@@ -212,7 +222,9 @@ public sealed class DoubleList(initialCapacity: Int) {
     public inline fun <R> foldRight(initial: R, operation: (element: Double, acc: R) -> R): R {
         contract { callsInPlace(operation) }
         var acc = initial
-        forEachReversed { item -> acc = operation(item, acc) }
+        forEachReversed { item ->
+            acc = operation(item, acc)
+        }
         return acc
     }
 
@@ -226,7 +238,9 @@ public sealed class DoubleList(initialCapacity: Int) {
     ): R {
         contract { callsInPlace(operation) }
         var acc = initial
-        forEachReversedIndexed { i, item -> acc = operation(i, item, acc) }
+        forEachReversedIndexed { i, item ->
+            acc = operation(i, item, acc)
+        }
         return acc
     }
 
@@ -411,29 +425,38 @@ public sealed class DoubleList(initialCapacity: Int) {
     }
 
     /**
-     * Searches this list the specified element in the range defined by [fromIndex] and [toIndex].
-     * The list is expected to be sorted into ascending order according to the natural ordering of
-     * its elements, otherwise the result is undefined.
+     * Searches this list for the specified [element] in the range defined by [fromIndex] and
+     * [toIndex]. The list is expected to be sorted into ascending order according to the natural
+     * ordering of its elements, otherwise the result is undefined.
      *
-     * [fromIndex] must be >= 0 and < [toIndex], and [toIndex] must be <= [size], otherwise an an
+     * Unlike [binarySearch] taking a [Double] element, this overload accepts an [Int] directly for
+     * convenience and performs exact comparisons without tolerance checks.
+     *
+     * [fromIndex] must be >= 0 and < [toIndex], and [toIndex] must be <= [size], otherwise an
      * [IndexOutOfBoundsException] will be thrown.
      *
-     * @return the index of the element if it is contained in the list within the specified range.
+     * @return the index of the element if it is contained in the list within the specified range,
      *   otherwise, the inverted insertion point `(-insertionPoint - 1)`. The insertion point is
      *   defined as the index at which the element should be inserted, so that the list remains
      *   sorted.
      */
     @JvmOverloads
-    public fun binarySearch(element: Int, fromIndex: Int = 0, toIndex: Int = size): Int {
-        if (fromIndex < 0 || fromIndex >= toIndex || toIndex > _size) {
-            throwIndexOutOfBoundsException("")
+    public fun binarySearch(
+        element: Int,
+        @androidx.annotation.IntRange(from = 0) fromIndex: Int = 0,
+        @androidx.annotation.IntRange(from = 0) toIndex: Int = _size,
+    ): Int {
+        if (fromIndex < 0 || fromIndex > toIndex || toIndex > _size) {
+            throw IndexOutOfBoundsException(
+                "fromIndex ($fromIndex) and toIndex ($toIndex) must be in range 0..$_size"
+            )
         }
 
         var low = fromIndex
         var high = toIndex - 1
 
         while (low <= high) {
-            val mid = low + high ushr 1
+            val mid = (low + high) ushr 1
             val midVal = content[mid]
             if (midVal < element) {
                 low = mid + 1
@@ -448,6 +471,83 @@ public sealed class DoubleList(initialCapacity: Int) {
     }
 
     /**
+     * Searches this list for the specified [element] in the range defined by [fromIndex] and
+     * [toIndex] within the given [tolerance]. The list is expected to be sorted into ascending
+     * order according to the natural ordering of its elements, otherwise the result is undefined.
+     *
+     * [fromIndex] must be >= 0 and < [toIndex], and [toIndex] must be <= [size], otherwise an
+     * [IndexOutOfBoundsException] will be thrown.
+     *
+     * @return the index of the element if it is contained in the list within the specified range
+     *   and tolerance, otherwise, the inverted insertion point `(-insertionPoint - 1)`. The
+     *   insertion point is defined as the index at which the element should be inserted, so that
+     *   the list remains sorted.
+     */
+    @JvmOverloads
+    public fun binarySearch(
+        element: Double,
+        tolerance: Double = 0.0,
+        @androidx.annotation.IntRange(from = 0) fromIndex: Int = 0,
+        @androidx.annotation.IntRange(from = 0) toIndex: Int = _size,
+    ): Int {
+        if (fromIndex < 0 || fromIndex > toIndex || toIndex > _size) {
+            throw IndexOutOfBoundsException(
+                "fromIndex ($fromIndex) and toIndex ($toIndex) must be in range 0..$_size"
+            )
+        }
+
+        var low = fromIndex
+        var high = toIndex - 1
+
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val midVal = content[mid]
+            if (kotlin.math.abs(midVal - element) <= tolerance) {
+                return mid // key found within tolerance
+            } else if (midVal < element) {
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+
+        return -(low + 1) // key not found within tolerance.
+    }
+
+    /**
+     * Searches this [DoubleList] or its range for an element for which the given [comparison]
+     * function returns zero using binary search algorithm.
+     */
+    public inline fun binarySearch(
+        @androidx.annotation.IntRange(from = 0) fromIndex: Int = 0,
+        @androidx.annotation.IntRange(from = 0) toIndex: Int = _size,
+        comparison: (element: Double) -> Int,
+    ): Int {
+        if (fromIndex < 0 || fromIndex > toIndex || toIndex > _size) {
+            throw IndexOutOfBoundsException(
+                "fromIndex ($fromIndex) and toIndex ($toIndex) must be in range 0..$_size"
+            )
+        }
+        var low = fromIndex
+        var high = toIndex - 1
+
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val midVal = content[mid]
+            val cmp = comparison(midVal)
+
+            if (cmp < 0) {
+                low = mid + 1
+            } else if (cmp > 0) {
+                high = mid - 1
+            } else {
+                return mid
+            }
+        }
+        return -(low + 1)
+    }
+
+    /**
      * Creates a String from the elements separated by [separator] and using [prefix] before and
      * [postfix] after, if supplied.
      *
@@ -459,7 +559,7 @@ public sealed class DoubleList(initialCapacity: Int) {
     public fun joinToString(
         separator: CharSequence = ", ",
         prefix: CharSequence = "",
-        postfix: CharSequence = "", // I know this should be suffix, but this is kotlin's name
+        postfix: CharSequence = "", // I know this should be "suffix", but this is kotlin's name
         limit: Int = -1,
         truncated: CharSequence = "...",
     ): String = buildString {
@@ -491,7 +591,7 @@ public sealed class DoubleList(initialCapacity: Int) {
     public inline fun joinToString(
         separator: CharSequence = ", ",
         prefix: CharSequence = "",
-        postfix: CharSequence = "", // I know this should be suffix, but this is kotlin's name
+        postfix: CharSequence = "", // I know this should be "suffix", but this is kotlin's name
         limit: Int = -1,
         truncated: CharSequence = "...",
         crossinline transform: (Double) -> CharSequence,
@@ -515,7 +615,9 @@ public sealed class DoubleList(initialCapacity: Int) {
     /** Returns a hash code based on the contents of the [DoubleList]. */
     override fun hashCode(): Int {
         var hashCode = 0
-        forEach { element -> hashCode += 31 * element.hashCode() }
+        forEach { element ->
+            hashCode += 31 * element.hashCode()
+        }
         return hashCode
     }
 
@@ -605,7 +707,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
      * @return `true` if the [MutableDoubleList] was changed or `false` if [elements] was empty
      * @throws IndexOutOfBoundsException if [index] isn't between 0 and [size], inclusive.
      */
-    public fun addAll(@IntRange(from = 0) index: Int, elements: DoubleArray): Boolean {
+    public fun addAll(
+        @IntRange(from = 0) index: Int,
+        elements: DoubleArray,
+    ): Boolean {
         if (index !in 0.._size) {
             throwIndexOutOfBoundsException("")
         }
@@ -632,7 +737,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
      * @return `true` if the [MutableDoubleList] was changed or `false` if [elements] was empty
      * @throws IndexOutOfBoundsException if [index] isn't between 0 and [size], inclusive
      */
-    public fun addAll(@IntRange(from = 0) index: Int, elements: DoubleList): Boolean {
+    public fun addAll(
+        @IntRange(from = 0) index: Int,
+        elements: DoubleList,
+    ): Boolean {
         if (index !in 0.._size) {
             throwIndexOutOfBoundsException("")
         }
@@ -761,6 +869,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
      */
     public fun removeAll(elements: DoubleList): Boolean {
         val initialSize = _size
+        if (elements === this) {
+            clear()
+            return initialSize != 0
+        }
         for (i in 0..elements.lastIndex) {
             remove(elements[i])
         }
@@ -769,12 +881,20 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
 
     /** Removes all [elements] from the [MutableDoubleList]. */
     public operator fun minusAssign(elements: DoubleArray) {
-        elements.forEach { element -> remove(element) }
+        elements.forEach { element ->
+            remove(element)
+        }
     }
 
     /** Removes all [elements] from the [MutableDoubleList]. */
     public operator fun minusAssign(elements: DoubleList) {
-        elements.forEach { element -> remove(element) }
+        if (elements === this) {
+            clear()
+            return
+        }
+        elements.forEach { element ->
+            remove(element)
+        }
     }
 
     /**
@@ -806,7 +926,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
      * @throws IndexOutOfBoundsException if [start] or [end] isn't between 0 and [size], inclusive
      * @throws IllegalArgumentException if [start] is greater than [end]
      */
-    public fun removeRange(@IntRange(from = 0) start: Int, @IntRange(from = 0) end: Int) {
+    public fun removeRange(
+        @IntRange(from = 0) start: Int,
+        @IntRange(from = 0) end: Int,
+    ) {
         if (start !in 0.._size || end !in 0.._size) {
             throwIndexOutOfBoundsException("Index must be between 0 and size")
         }
@@ -866,7 +989,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
      * @return the previous value set at [index]
      * @throws IndexOutOfBoundsException if [index] isn't between 0 and [lastIndex], inclusive
      */
-    public operator fun set(@IntRange(from = 0) index: Int, element: Double): Double {
+    public operator fun set(
+        @IntRange(from = 0) index: Int,
+        element: Double,
+    ): Double {
         if (index !in 0 until _size) {
             throwIndexOutOfBoundsException("Index must be between 0 and size")
         }
@@ -893,10 +1019,10 @@ public class MutableDoubleList(initialCapacity: Int = 16) : DoubleList(initialCa
 
 private val EmptyDoubleList: DoubleList = MutableDoubleList(0)
 
-/** @return a read-only [DoubleList] with nothing in it. */
+/** Returns a read-only [DoubleList] with nothing in it. */
 public fun emptyDoubleList(): DoubleList = EmptyDoubleList
 
-/** @return a read-only [DoubleList] with nothing in it. */
+/** Returns a read-only [DoubleList] with nothing in it. */
 public fun doubleListOf(): DoubleList = EmptyDoubleList
 
 /** @return a new read-only [DoubleList] with [element1] as the only item in the list. */
@@ -917,7 +1043,7 @@ public fun doubleListOf(element1: Double, element2: Double, element3: Double): D
 public fun doubleListOf(vararg elements: Double): DoubleList =
     MutableDoubleList(elements.size).apply { plusAssign(elements) }
 
-/** @return a new empty [MutableDoubleList] with the default capacity. */
+/** Returns a new empty [MutableDoubleList] with the default capacity. */
 public inline fun mutableDoubleListOf(): MutableDoubleList = MutableDoubleList()
 
 /** @return a new [MutableDoubleList] with [element1] as the only item in the list. */
@@ -959,7 +1085,7 @@ public inline fun mutableDoubleListOf(vararg elements: Double): MutableDoubleLis
  * Builds a new [DoubleList] by populating a [MutableDoubleList] using the given [builderAction].
  *
  * The instance passed as a receiver to the [builderAction] is valid only inside that function.
- * Using it outside of the function produces an unspecified behavior.
+ * Using it outside the function produces an unspecified behavior.
  *
  * @param builderAction Lambda in which the [MutableDoubleList] can be populated.
  */
@@ -972,7 +1098,7 @@ public inline fun buildDoubleList(builderAction: MutableDoubleList.() -> Unit): 
  * Builds a new [DoubleList] by populating a [MutableDoubleList] using the given [builderAction].
  *
  * The instance passed as a receiver to the [builderAction] is valid only inside that function.
- * Using it outside of the function produces an unspecified behavior.
+ * Using it outside the function produces an unspecified behavior.
  *
  * @param initialCapacity Hint for the expected number of elements added in the [builderAction].
  * @param builderAction Lambda in which the [MutableDoubleList] can be populated.

@@ -17,7 +17,6 @@
 package androidx.appfunctions
 
 import android.app.appsearch.GenericDocument
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
@@ -27,15 +26,19 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.RestrictTo
 import androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP
 import androidx.annotation.WorkerThread
+import androidx.appfunctions.internal.AppFunctionLibraryConfiguration.isLoggingEnabled
 import androidx.appfunctions.internal.AppFunctionSerializableFactory
 import androidx.appfunctions.internal.Constants.APP_FUNCTIONS_TAG
+import androidx.appfunctions.internal.GenericDocumentUtils
+import androidx.appfunctions.internal.getClass
+import androidx.appfunctions.internal.requireBundle
+import androidx.appfunctions.internal.serializableproxies.BuiltInSerializableProxies
 import androidx.appfunctions.metadata.AppFunctionAllOfTypeMetadata
 import androidx.appfunctions.metadata.AppFunctionComponentsMetadata
 import androidx.appfunctions.metadata.AppFunctionObjectTypeMetadata
 import androidx.appfunctions.metadata.AppFunctionParameterMetadata
 import androidx.appfunctions.metadata.AppFunctionResponseMetadata
 import com.google.errorprone.annotations.CanIgnoreReturnValue
-import java.time.LocalDateTime
 
 /**
  * A data class to contain information to be communicated between AppFunctions apps and agents.
@@ -820,11 +823,13 @@ internal constructor(
             val factory = getSerializableFactory(serializableClass)
             factory.fromAppFunctionData(this)
         } catch (e: Exception) {
-            Log.d(
-                APP_FUNCTIONS_TAG,
-                "Something went wrong while deserialize $this to $serializableClass",
-                e,
-            )
+            if (isLoggingEnabled) {
+                Log.d(
+                    APP_FUNCTIONS_TAG,
+                    "Something went wrong while deserialize $this to $serializableClass",
+                    e,
+                )
+            }
             throw IllegalArgumentException(
                 "Unable to deserialize $serializableClass. Is the class annotated with @AppFunctionSerializable?"
             )
@@ -843,7 +848,7 @@ internal constructor(
      */
     @RestrictTo(LIBRARY_GROUP)
     public fun <T : Any> deserialize(qualifiedName: String): T {
-        return deserialize<T>(getSerializableClass(qualifiedName))
+        return deserialize<T>(getClass(qualifiedName))
     }
 
     private fun <T : Any> unsafeGetProperty(key: String, arrayClass: Class<T>): T? {
@@ -922,38 +927,44 @@ internal constructor(
     @WorkerThread
     @RestrictTo(LIBRARY_GROUP)
     public fun visitAppFunctionUriGrants(visitor: (AppFunctionUriGrant) -> Unit) {
-        if (qualifiedName == AppFunctionUriGrant::class.java.canonicalName) {
+        visitGenericDocumentUriGrants(genericDocument, visitor)
+    }
+
+    private fun visitGenericDocumentUriGrants(
+        document: GenericDocument,
+        visitor: (AppFunctionUriGrant) -> Unit,
+    ) {
+        if (document.schemaType == APP_FUNCTION_URI_GRANT_QUALIFIED_NAME) {
             val uriGrant =
                 try {
-                    deserialize(AppFunctionUriGrant::class.java)
+                    AppFunctionData(document, Bundle.EMPTY)
+                        .deserialize(AppFunctionUriGrant::class.java)
                 } catch (e: Exception) {
-                    Log.d(
-                        APP_FUNCTIONS_TAG,
-                        "Unexpected error while visiting AppFunctionUriGrant",
-                        e,
-                    )
+                    if (isLoggingEnabled) {
+                        Log.d(
+                            APP_FUNCTIONS_TAG,
+                            "Unexpected error while visiting AppFunctionUriGrant",
+                            e,
+                        )
+                    }
                     null
                 }
 
             if (uriGrant != null) {
                 visitor.invoke(uriGrant)
             }
+            // AppFunctionUriGrant has no nested AppFunctionUriGrant.
+            return
         }
 
-        for (key in genericDocument.propertyNames) {
-            // AppFunctionUriGrant would only be stored as either singular AppFunctionData or list
-            // of AppFunctionData.
-            try {
-                getAppFunctionData(key)?.visitAppFunctionUriGrants(visitor)
-            } catch (_: Exception) {
-                // Swallow the exception as it is an unsafe read in the first place
-            }
-            try {
-                for (data in getAppFunctionDataList(key) ?: emptyList()) {
-                    data.visitAppFunctionUriGrants(visitor)
-                }
-            } catch (_: Exception) {
-                // Swallow the exception as it is an unsafe read in the first place
+        for (key in document.propertyNames) {
+            // Nested AppFunctionData, singular or list, is stored as an array of GenericDocument.
+            // Read it directly rather than via getAppFunctionData/getAppFunctionDataList, which
+            // throw an expensive exception for every non-document property.
+            @Suppress("UNCHECKED_CAST")
+            val childDocs = document.getProperty(key) as? Array<GenericDocument> ?: continue
+            for (childDoc in childDocs) {
+                visitGenericDocumentUriGrants(childDoc, visitor)
             }
         }
     }
@@ -967,7 +978,7 @@ internal constructor(
      * fun callCreateNoteFunction(metadata: AppFunctionMetadata) {
      *   val appFunctionData = AppFunctionData.Builder(
      *     metadata.parameters,
-     *     metadata.components,
+     *     metadata.packageMetadata.components,
      *   ).apply {
      *     setString("title", "Note Title")
      *     // If the function doesn't accept "owner" as parameter, it would throw an error
@@ -1071,7 +1082,24 @@ internal constructor(
             componentMetadata: AppFunctionComponentsMetadata,
         ) : this(AppFunctionDataSpec.create(responseMetadata, componentMetadata))
 
-        private constructor(spec: AppFunctionDataSpec) {
+        /**
+         * Constructs a [Builder] to create [AppFunctionData] for an
+         * [AppFunctionElicitationResponse.FormData] answering [elicitationRequest].
+         *
+         * Set the elicited value under
+         * [AppFunctionElicitationResponse.FormData.PROPERTY_ELICITATION_VALUE].
+         *
+         * @param elicitationRequest the [AppFunctionElicitationRequest.Form] defining the expected
+         *   response data type
+         */
+        public constructor(
+            elicitationRequest: AppFunctionElicitationRequest.Form
+        ) : this(AppFunctionDataSpec.create(elicitationRequest))
+
+        // This constructor cannot be internal because the generated factory that does not live
+        // in the same module need to use it for data serialization/deserialization.
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        public constructor(spec: AppFunctionDataSpec) {
             this.spec = spec
             this.qualifiedName = spec.objectQualifiedName
             genericDocumentBuilder =
@@ -1088,10 +1116,12 @@ internal constructor(
             if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 13) {
                 genericDocumentBuilder.setId(id)
             } else {
-                Log.wtf(
-                    APP_FUNCTIONS_TAG,
-                    "setId method in GenericDocument isn't supported on the current device.",
-                )
+                if (isLoggingEnabled) {
+                    Log.wtf(
+                        APP_FUNCTIONS_TAG,
+                        "setId method in GenericDocument isn't supported on the current device.",
+                    )
+                }
             }
         }
 
@@ -1508,7 +1538,45 @@ internal constructor(
         }
     }
 
+    /**
+     * Converts this [AppFunctionData] to a [Bundle].
+     *
+     * @throws IllegalArgumentException if this data is nested deeper than the maximum depth or
+     *   contains an unsupported property type.
+     */
+    internal fun toBundle(): Bundle =
+        Bundle().apply {
+            putBundle(KEY_DOCUMENT, GenericDocumentUtils.toBundle(genericDocument))
+            if (!extras.isEmpty) {
+                putBundle(KEY_EXTRAS, extras)
+            }
+        }
+
     public companion object {
+        private const val KEY_DOCUMENT = "document"
+        private const val KEY_EXTRAS = "extras"
+
+        /**
+         * Creates an [AppFunctionData] from a [Bundle] created by [toBundle].
+         *
+         * @throws IllegalArgumentException if [bundle] is malformed or nested too deeply.
+         */
+        internal fun fromBundle(bundle: Bundle): AppFunctionData =
+            try {
+                val document = GenericDocumentUtils.fromBundle(bundle.requireBundle(KEY_DOCUMENT))
+                val extras =
+                    if (bundle.containsKey(KEY_EXTRAS)) {
+                        bundle.requireBundle(KEY_EXTRAS)
+                    } else {
+                        Bundle()
+                    }
+                AppFunctionData(document, extras)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Malformed AppFunctionData bundle", e)
+            }
+
         private const val DEFAULT_BOOLEAN: Boolean = false
         private const val DEFAULT_FLOAT: Float = 0F
         private const val DEFAULT_DOUBLE: Double = 0.0
@@ -1516,60 +1584,150 @@ internal constructor(
         private const val DEFAULT_LONG: Long = 0L
 
         private const val LEGACY_ID_FIELD_KEY = "id"
+        // Must match the schema type written by $AppFunctionUriGrantFactory.
+        private const val APP_FUNCTION_URI_GRANT_QUALIFIED_NAME =
+            "androidx.appfunctions.AppFunctionUriGrant"
 
         private fun extrasKey(key: String) = "property/$key"
 
         private fun extrasKey(key: String, index: Int) = "property/$key[$index]"
 
-        // TODO(b/399823985): Codegen the mapping table to prevent using reflection
-        private fun <T : Any> getSerializableClass(qualifiedName: String): Class<T> {
-            return try {
-                @Suppress("UNCHECKED_CAST")
-                Class.forName(qualifiedName) as Class<T>
-            } catch (e: Exception) {
-                Log.d(APP_FUNCTIONS_TAG, "Unable to find serializable class $qualifiedName", e)
-                throw IllegalArgumentException("Unable to find serializable class $qualifiedName")
-            }
-        }
-
-        // TODO(b/399823985): Codegen the mapping table to prevent using reflection
         private fun <T : Any> getSerializableFactory(
             serializableClass: Class<T>
         ): AppFunctionSerializableFactory<T> {
-            val packageName = getPackageName(serializableClass)
+            val builtInFactory = BuiltInSerializableProxies.getFactory(serializableClass)
+            if (builtInFactory != null) {
+                return builtInFactory
+            }
+
             // Using `serializableClass.name` and not `serializableClass.simpleName` to be able to
             // reference nested classes (e.g. OuterClass$InnerClass), to avoid ambiguity between
             // inner classes of the same name.
             val serializableSimpleName = serializableClass.name.substringAfterLast('.')
-
             val factorySimpleName = "${'$'}${serializableSimpleName}Factory"
-            val factoryClassName = "${packageName}.${factorySimpleName}"
+            val packageName = serializableClass.packageName
 
             return try {
+                val factoryClassName = "$packageName.$factorySimpleName"
                 val factoryClass = Class.forName(factoryClassName)
                 @Suppress("UNCHECKED_CAST")
                 factoryClass.getDeclaredConstructor().newInstance()
                     as AppFunctionSerializableFactory<T>
             } catch (e: Exception) {
-                Log.d(
-                    APP_FUNCTIONS_TAG,
-                    "Unable to create AppFunctionSerializableFactory for $serializableClass",
-                    e,
-                )
+                if (isLoggingEnabled) {
+                    Log.d(
+                        APP_FUNCTIONS_TAG,
+                        "Unable to create AppFunctionSerializableFactory for $serializableClass",
+                        e,
+                    )
+                }
                 throw IllegalArgumentException(
                     "Unable to create AppFunctionSerializableFactory for $serializableClass"
                 )
             }
         }
 
-        private fun getPackageName(serializableClass: Class<*>): String {
-            val setOfProxyTypes = setOf(LocalDateTime::class.simpleName, Uri::class.simpleName)
-            val serializableProxyPackageName = "androidx.appfunctions.internal.serializableproxies"
-            if (setOfProxyTypes.contains(serializableClass.simpleName)) {
-                return serializableProxyPackageName
-            }
+        /**
+         * Serialize [serializable] to [AppFunctionData] representing an AllOf type object.
+         *
+         * The caller can use this to construct the [AppFunctionData] that conforms with the
+         * provided [metadata].
+         *
+         * @param metadata [AppFunctionAllOfTypeMetadata] defining the AllOf type structure.
+         * @param componentMetadata [AppFunctionComponentsMetadata] that has the shared data types.
+         * @param serializable The serializable that is annotated with [AppFunctionSerializable].
+         * @throws IllegalArgumentException if failed to serialize [serializable].
+         * @see [AppFunctionAllOfTypeMetadata]
+         * @see [AppFunctionComponentsMetadata]
+         */
+        @JvmStatic
+        public inline fun <reified T : Any> serialize(
+            metadata: AppFunctionAllOfTypeMetadata,
+            componentMetadata: AppFunctionComponentsMetadata,
+            serializable: T,
+        ): AppFunctionData {
+            return serialize(metadata, componentMetadata, serializable, T::class.java)
+        }
 
-            return serializableClass.packageName
+        /**
+         * Serialize [serializable] to [AppFunctionData] representing an AllOf type object.
+         *
+         * The caller can use this to construct the [AppFunctionData] that conforms with the
+         * provided [metadata].
+         *
+         * @param metadata [AppFunctionAllOfTypeMetadata] defining the AllOf type structure.
+         * @param componentMetadata [AppFunctionComponentsMetadata] that has the shared data types.
+         * @param serializable The serializable that is annotated with [AppFunctionSerializable].
+         * @param serializableClass The class of [serializable].
+         * @throws IllegalArgumentException if failed to serialize [serializable].
+         * @see [AppFunctionAllOfTypeMetadata]
+         * @see [AppFunctionComponentsMetadata]
+         */
+        @JvmStatic
+        public fun <T : Any> serialize(
+            metadata: AppFunctionAllOfTypeMetadata,
+            componentMetadata: AppFunctionComponentsMetadata,
+            serializable: T,
+            serializableClass: Class<T>,
+        ): AppFunctionData {
+            return serialize(
+                AppFunctionDataSpec.create(
+                    metadata.getPseudoObjectTypeMetadata(componentMetadata),
+                    componentMetadata,
+                ),
+                serializable,
+                serializableClass,
+            )
+        }
+
+        /**
+         * Serialize [serializable] to [AppFunctionData] representing an object.
+         *
+         * The caller can use this to construct the [AppFunctionData] that conforms with the
+         * provided [metadata].
+         *
+         * @param metadata [AppFunctionObjectTypeMetadata] defining the object structure.
+         * @param componentMetadata [AppFunctionComponentsMetadata] that has the shared data types.
+         * @param serializable The serializable that is annotated with [AppFunctionSerializable].
+         * @throws IllegalArgumentException if failed to serialize [serializable].
+         * @see [AppFunctionObjectTypeMetadata]
+         * @see [AppFunctionComponentsMetadata]
+         */
+        @JvmStatic
+        public inline fun <reified T : Any> serialize(
+            metadata: AppFunctionObjectTypeMetadata,
+            componentMetadata: AppFunctionComponentsMetadata,
+            serializable: T,
+        ): AppFunctionData {
+            return serialize(metadata, componentMetadata, serializable, T::class.java)
+        }
+
+        /**
+         * Serialize [serializable] to [AppFunctionData] representing an object.
+         *
+         * The caller can use this to construct the [AppFunctionData] that conforms with the
+         * provided [metadata].
+         *
+         * @param metadata [AppFunctionObjectTypeMetadata] defining the object structure.
+         * @param componentMetadata [AppFunctionComponentsMetadata] that has the shared data types.
+         * @param serializable The serializable that is annotated with [AppFunctionSerializable].
+         * @param serializableClass The class of [serializable].
+         * @throws IllegalArgumentException if failed to serialize [serializable].
+         * @see [AppFunctionObjectTypeMetadata]
+         * @see [AppFunctionComponentsMetadata]
+         */
+        @JvmStatic
+        public fun <T : Any> serialize(
+            metadata: AppFunctionObjectTypeMetadata,
+            componentMetadata: AppFunctionComponentsMetadata,
+            serializable: T,
+            serializableClass: Class<T>,
+        ): AppFunctionData {
+            return serialize(
+                AppFunctionDataSpec.create(metadata, componentMetadata),
+                serializable,
+                serializableClass,
+            )
         }
 
         /**
@@ -1582,39 +1740,35 @@ internal constructor(
          *   [AppFunctionData].
          * @see [AppFunctionSerializable]
          */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         @JvmStatic
         public fun <T : Any> serialize(
             serializable: T,
             serializableClass: Class<T>,
         ): AppFunctionData {
+            return serialize(null, serializable, serializableClass)
+        }
+
+        internal fun <T : Any> serialize(
+            spec: AppFunctionDataSpec?,
+            serializable: T,
+            serializableClass: Class<T>,
+        ): AppFunctionData {
             return try {
                 val factory = getSerializableFactory(serializableClass)
-                factory.toAppFunctionData(serializable)
+                factory.toAppFunctionData(spec, serializable)
             } catch (e: Exception) {
-                Log.d(
-                    APP_FUNCTIONS_TAG,
-                    "Something went wrong while serialize $serializable of class $serializableClass",
-                    e,
-                )
+                if (isLoggingEnabled) {
+                    Log.d(
+                        APP_FUNCTIONS_TAG,
+                        "Something went wrong while serialize $serializable of class $serializableClass",
+                        e,
+                    )
+                }
                 throw IllegalArgumentException(
                     "Unable to serialize $serializableClass. Is the class annotated with @AppFunctionSerializable?"
                 )
             }
-        }
-
-        /**
-         * Serializes [serializable] to an [AppFunctionData].
-         *
-         * @param serializable The instance of [qualifiedName].
-         * @param qualifiedName The qualified name of the class [serializable].
-         * @return [AppFunctionData] with properties from [serializable].
-         * @throws IllegalArgumentException If unable to serialize [serializable] to an
-         *   [AppFunctionData].
-         * @see [AppFunctionSerializable]
-         */
-        @RestrictTo(LIBRARY_GROUP)
-        public fun <T : Any> serialize(serializable: T, qualifiedName: String): AppFunctionData {
-            return serialize(serializable, getSerializableClass<T>(qualifiedName))
         }
 
         /** Represents an empty [AppFunctionData]. */

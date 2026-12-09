@@ -16,10 +16,10 @@
 
 package androidx.compose.ui.focus
 
+import androidx.collection.MutableObjectList
+import androidx.collection.mutableObjectListOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.annotation.RememberInComposition
-import androidx.compose.runtime.collection.MutableVector
-import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.ui.focus.FocusDirection.Companion.Enter
 import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.visitChildren
@@ -49,9 +49,10 @@ private const val InvalidFocusRequesterInvocation =
  * @see androidx.compose.ui.focus.focusRequester
  */
 @Stable
-class FocusRequester @RememberInComposition constructor() {
+public class FocusRequester @RememberInComposition public constructor() {
 
-    internal val focusRequesterNodes: MutableVector<FocusRequesterModifierNode> = mutableVectorOf()
+    internal val focusRequesterNodes: MutableObjectList<FocusRequesterModifierNode> =
+        mutableObjectListOf()
 
     /**
      * Use this function to request focus. If the system grants focus to a component associated with
@@ -65,7 +66,7 @@ class FocusRequester @RememberInComposition constructor() {
         replaceWith = ReplaceWith("this.requestFocus()"),
         level = DeprecationLevel.HIDDEN,
     )
-    fun requestFocus() {
+    public fun requestFocus() {
         requestFocus(Enter)
     }
 
@@ -80,7 +81,7 @@ class FocusRequester @RememberInComposition constructor() {
      *   canceled.
      * @sample androidx.compose.ui.samples.RequestFocusSample
      */
-    fun requestFocus(focusDirection: FocusDirection = Enter): Boolean {
+    public fun requestFocus(focusDirection: FocusDirection = Enter): Boolean {
         return findFocusTarget { it.requestFocus(focusDirection) }
     }
 
@@ -98,7 +99,7 @@ class FocusRequester @RememberInComposition constructor() {
      *   modifiers associated with this [FocusRequester]. False otherwise.
      * @sample androidx.compose.ui.samples.CaptureFocusSample
      */
-    fun captureFocus(): Boolean {
+    public fun captureFocus(): Boolean {
         if (focusRequesterNodes.isEmpty()) {
             println("$FocusWarning: $FocusRequesterNotInitialized")
             return false
@@ -124,7 +125,7 @@ class FocusRequester @RememberInComposition constructor() {
      *   operation, one of the components associated with this [focusRequester] freed focus.
      * @sample androidx.compose.ui.samples.CaptureFocusSample
      */
-    fun freeFocus(): Boolean {
+    public fun freeFocus(): Boolean {
         if (focusRequesterNodes.isEmpty()) {
             println("$FocusWarning: $FocusRequesterNotInitialized")
             return false
@@ -153,7 +154,7 @@ class FocusRequester @RememberInComposition constructor() {
     //            " restoreFocusedChild to restore focus.",
     //    level = DeprecationLevel.WARNING,
     // )
-    fun saveFocusedChild(): Boolean {
+    public fun saveFocusedChild(): Boolean {
         if (focusRequesterNodes.isEmpty()) {
             println("$FocusWarning: $FocusRequesterNotInitialized")
             return false
@@ -171,7 +172,7 @@ class FocusRequester @RememberInComposition constructor() {
      *   associated with this [FocusRequester]
      * @sample androidx.compose.ui.samples.RestoreFocusSample
      */
-    fun restoreFocusedChild(): Boolean {
+    public fun restoreFocusedChild(): Boolean {
         if (focusRequesterNodes.isEmpty()) {
             println("$FocusWarning: $FocusRequesterNotInitialized")
             return false
@@ -181,13 +182,13 @@ class FocusRequester @RememberInComposition constructor() {
         return success
     }
 
-    companion object {
+    public companion object {
         /**
          * Default [focusRequester], which when used in [Modifier.focusProperties][focusProperties]
          * implies that we want to use the default system focus order, that is based on the position
          * of the items on the screen.
          */
-        val Default = FocusRequester()
+        public val Default: FocusRequester = FocusRequester()
 
         /**
          * Cancelled [focusRequester], which when used in
@@ -196,7 +197,7 @@ class FocusRequester @RememberInComposition constructor() {
          *
          * @sample androidx.compose.ui.samples.CancelFocusMoveSample
          */
-        val Cancel = FocusRequester()
+        public val Cancel: FocusRequester = FocusRequester()
 
         /** Used to indicate that the focus has been redirected during an enter/exit lambda. */
         internal val Redirect = FocusRequester()
@@ -206,38 +207,38 @@ class FocusRequester @RememberInComposition constructor() {
          *
          * @sample androidx.compose.ui.samples.CreateFocusRequesterRefsSample
          */
-        object FocusRequesterFactory {
-            operator fun component1() = FocusRequester()
+        public object FocusRequesterFactory {
+            public operator fun component1(): FocusRequester = FocusRequester()
 
-            operator fun component2() = FocusRequester()
+            public operator fun component2(): FocusRequester = FocusRequester()
 
-            operator fun component3() = FocusRequester()
+            public operator fun component3(): FocusRequester = FocusRequester()
 
-            operator fun component4() = FocusRequester()
+            public operator fun component4(): FocusRequester = FocusRequester()
 
-            operator fun component5() = FocusRequester()
+            public operator fun component5(): FocusRequester = FocusRequester()
 
-            operator fun component6() = FocusRequester()
+            public operator fun component6(): FocusRequester = FocusRequester()
 
-            operator fun component7() = FocusRequester()
+            public operator fun component7(): FocusRequester = FocusRequester()
 
-            operator fun component8() = FocusRequester()
+            public operator fun component8(): FocusRequester = FocusRequester()
 
-            operator fun component9() = FocusRequester()
+            public operator fun component9(): FocusRequester = FocusRequester()
 
-            operator fun component10() = FocusRequester()
+            public operator fun component10(): FocusRequester = FocusRequester()
 
-            operator fun component11() = FocusRequester()
+            public operator fun component11(): FocusRequester = FocusRequester()
 
-            operator fun component12() = FocusRequester()
+            public operator fun component12(): FocusRequester = FocusRequester()
 
-            operator fun component13() = FocusRequester()
+            public operator fun component13(): FocusRequester = FocusRequester()
 
-            operator fun component14() = FocusRequester()
+            public operator fun component14(): FocusRequester = FocusRequester()
 
-            operator fun component15() = FocusRequester()
+            public operator fun component15(): FocusRequester = FocusRequester()
 
-            operator fun component16() = FocusRequester()
+            public operator fun component16(): FocusRequester = FocusRequester()
         }
 
         /**
@@ -246,7 +247,7 @@ class FocusRequester @RememberInComposition constructor() {
          *
          * @sample androidx.compose.ui.samples.CreateFocusRequesterRefsSample
          */
-        fun createRefs(): FocusRequesterFactory = FocusRequesterFactory
+        public fun createRefs(): FocusRequesterFactory = FocusRequesterFactory
     }
 
     /**

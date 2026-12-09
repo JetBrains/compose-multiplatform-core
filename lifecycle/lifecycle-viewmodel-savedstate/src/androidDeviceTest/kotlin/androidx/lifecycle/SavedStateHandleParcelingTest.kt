@@ -20,6 +20,7 @@ import android.os.Bundle.CREATOR
 import android.os.Parcel
 import android.os.Parcel.obtain
 import android.os.Parcelable
+import android.util.SparseArray
 import androidx.lifecycle.SavedStateHandle.Companion.createHandle
 import androidx.test.annotation.UiThreadTest
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,7 +41,7 @@ class SavedStateHandleParcelingTest {
         handle.getLiveData<String>("livedata").value = "para"
         handle["notlive"] = 261
         handle["array"] = intArrayOf(2, 3, 9)
-        val savedState = handle.savedStateProvider().saveState()
+        val savedState = handle.asContainer().saveState()
         val parcel = obtain()
         savedState.writeToParcel(parcel, 0)
         parcel.setDataPosition(0)
@@ -57,7 +58,7 @@ class SavedStateHandleParcelingTest {
         val handle = SavedStateHandle()
         handle["custom"] = CustomTestParcelable("test")
         handle["customArray"] = arrayOf(CustomTestParcelable("test"), CustomTestParcelable("test2"))
-        val savedState = handle.savedStateProvider().saveState()
+        val savedState = handle.asContainer().saveState()
         val parcel = obtain()
         savedState.writeToParcel(parcel, 0)
         parcel.setDataPosition(0)
@@ -83,9 +84,65 @@ class SavedStateHandleParcelingTest {
         assertThat(handle.contains("string"), `is`(true))
         handle.remove<Any>("string")
         assertThat(handle.contains("string"), `is`(false))
-        val savedState = handle.savedStateProvider().saveState()
+        val savedState = handle.asContainer().saveState()
         val newHandle = createHandle(savedState, defaultState)
         assertThat(newHandle.contains("string"), `is`(false))
+    }
+
+    @UiThreadTest
+    @Test
+    fun testSparseArray() {
+        val handle = SavedStateHandle()
+        val parcelableSparseArray =
+            SparseArray<CustomTestParcelable>().apply {
+                put(1, CustomTestParcelable("one"))
+                put(2, CustomTestParcelable("two"))
+            }
+        val bundleSparseArray =
+            SparseArray<Bundle>().apply {
+                put(0, Bundle().apply { putString("nested", "value") })
+            }
+        handle["parcelableSparseArray"] = parcelableSparseArray
+        handle["bundleSparseArray"] = bundleSparseArray
+
+        val savedState = handle.asContainer().saveState()
+        val parcel = obtain()
+        savedState.writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        val newBundle = CREATOR.createFromParcel(parcel)
+        val newHandle = createHandle(newBundle, null)
+
+        val restoredParcelableSparseArray =
+            newHandle.get<SparseArray<CustomTestParcelable>>("parcelableSparseArray")!!
+        assertThat(restoredParcelableSparseArray.size(), `is`(2))
+        assertThat(restoredParcelableSparseArray[1], `is`(CustomTestParcelable("one")))
+        assertThat(restoredParcelableSparseArray[2], `is`(CustomTestParcelable("two")))
+
+        val restoredBundleSparseArray = newHandle.get<SparseArray<Bundle>>("bundleSparseArray")!!
+        assertThat(restoredBundleSparseArray.size(), `is`(1))
+        assertThat(restoredBundleSparseArray[0].getString("nested"), `is`("value"))
+    }
+
+    @UiThreadTest
+    @Test
+    fun testSparseArrayFromDefaultState() {
+        val sparseArray =
+            SparseArray<Bundle>().apply {
+                put(1, Bundle().apply { putInt("color", 0xFF0000) })
+            }
+        val defaultState = Bundle().apply { putSparseParcelableArray("sparseKey", sparseArray) }
+        val handle = createHandle(null, defaultState)
+
+        val savedState = handle.asContainer().saveState()
+        val parcel = obtain()
+        savedState.writeToParcel(parcel, 0)
+        parcel.setDataPosition(0)
+        val newBundle = CREATOR.createFromParcel(parcel)
+        val newHandle = createHandle(newBundle, null)
+
+        val restored = newHandle.get<SparseArray<Bundle>>("sparseKey")!!
+        assertThat(restored.size(), `is`(1))
+        assertThat(restored[1].getInt("color"), `is`(0xFF0000))
     }
 }
 

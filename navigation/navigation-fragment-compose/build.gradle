@@ -30,8 +30,8 @@ plugins {
 }
 
 dependencies {
-    api("androidx.compose.runtime:runtime:1.5.4")
-    api("androidx.compose.ui:ui:1.5.4")
+    api("androidx.compose.runtime:runtime:1.10.5")
+    api("androidx.compose.ui:ui:1.10.5")
     api("androidx.fragment:fragment:1.6.2")
     api(project(":navigation:navigation-common"))
     api(project(":navigation:navigation-fragment"))
@@ -46,7 +46,7 @@ dependencies {
     androidTestImplementation("androidx.activity:activity:1.7.2")
     androidTestImplementation("androidx.fragment:fragment-ktx:1.6.2")
     androidTestImplementation("androidx.lifecycle:lifecycle-viewmodel:2.8.2")
-    androidTestImplementation(project(":compose:material:material"))
+    androidTestImplementation("androidx.compose.material:material:1.13.1")
     androidTestImplementation(project(":compose:runtime:runtime"))
     androidTestImplementation(project(":compose:ui:ui"))
     androidTestImplementation(project(":compose:ui:ui-test"))

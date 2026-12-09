@@ -15,6 +15,7 @@
  */
 
 @file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.integration.core
 
@@ -26,15 +27,21 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.util.Range
+import androidx.annotation.OptIn
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.ExtendableBuilder
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -42,6 +49,8 @@ import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.ExtensionsUtil
+import androidx.camera.testing.impl.SurfaceTextureProvider
+import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeSessionProcessor
 import androidx.camera.testing.impl.util.Camera2InteropUtil
 import androidx.camera.testing.impl.util.Camera2InteropUtil.builder
@@ -54,6 +63,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +82,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
@@ -79,14 +92,25 @@ import org.junit.runners.Parameterized
 class Camera2InteropIntegrationTest(val implName: String, val cameraConfig: CameraXConfig) {
 
     @get:Rule
-    val useCamera =
-        CameraUtil.grantCameraPermissionAndPreTestAndPostTest(PreTestCameraIdList(cameraConfig))
+    val useCamera: TestRule =
+        RuleChain.outerRule(WakelockEmptyActivityRule())
+            .around(
+                CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
+                    PreTestCameraIdList(cameraConfig)
+                )
+            )
 
     private var processCameraProvider: ProcessCameraProvider? = null
     private lateinit var cameraSelector: CameraSelector
     lateinit var captureCallback: Camera2InteropUtil.CaptureCallback
 
     companion object {
+        // Use VIDEO_RECORD rather than CUSTOM: it is valid on every BACKWARD_COMPATIBLE camera
+        // and differs from the PREVIEW intent of the ImageAnalysis-only repeating request, so
+        // the override stays observable. Some HALs (e.g. Unisoc on itel-w6004) stop streaming
+        // when CUSTOM is requested.
+        private const val TEST_CAPTURE_INTENT = CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD
+
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun data() = listOf(arrayOf(Camera2Config::class.simpleName, Camera2Config.defaultConfig()))
@@ -243,7 +267,7 @@ class Camera2InteropIntegrationTest(val implName: String, val cameraConfig: Came
     fun setCaptureRequestOptions_valueShouldExist(): Unit = runBlocking {
         // Arrange.
         val testKey = CaptureRequest.CONTROL_CAPTURE_INTENT
-        val testValue = CaptureRequest.CONTROL_CAPTURE_INTENT_CUSTOM
+        val testValue = TEST_CAPTURE_INTENT
         val testLifecycle = TestLifecycleOwner(Lifecycle.State.RESUMED)
 
         // Act.
@@ -261,7 +285,7 @@ class Camera2InteropIntegrationTest(val implName: String, val cameraConfig: Came
     fun setCaptureRequestOptions_valueShouldExist_afterLifeCycleStopStart(): Unit = runBlocking {
         // Arrange.
         val testKey = CaptureRequest.CONTROL_CAPTURE_INTENT
-        val testValue = CaptureRequest.CONTROL_CAPTURE_INTENT_CUSTOM
+        val testValue = TEST_CAPTURE_INTENT
         val testLifecycle = TestLifecycleOwner(Lifecycle.State.RESUMED)
         withContext(Dispatchers.Main) {
             processCameraProvider!!
@@ -284,7 +308,7 @@ class Camera2InteropIntegrationTest(val implName: String, val cameraConfig: Came
     fun clearCaptureRequestOptions_valueShouldNotExist(): Unit = runBlocking {
         // Arrange.
         val testKey = CaptureRequest.CONTROL_CAPTURE_INTENT
-        val testValue = CaptureRequest.CONTROL_CAPTURE_INTENT_CUSTOM
+        val testValue = TEST_CAPTURE_INTENT
         val testLifecycle = TestLifecycleOwner(Lifecycle.State.RESUMED)
         lateinit var camera: Camera
         withContext(Dispatchers.Main) {
@@ -302,16 +326,94 @@ class Camera2InteropIntegrationTest(val implName: String, val cameraConfig: Came
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    @Test
+    fun setSessionCaptureCallback_invokedForBothRepeatingAndOneShotRequests(): Unit = runBlocking {
+        // Arrange
+        val repeatingCaptureLatch = CountDownLatch(5)
+        val stillCaptureLatch = CountDownLatch(1)
+
+        val captureCallback =
+            object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    repeatingCaptureLatch.countDown()
+                }
+            }
+
+        val stillCaptureCallback =
+            object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    stillCaptureLatch.countDown()
+                }
+            }
+
+        val previewBuilder = Preview.Builder()
+        val imageCaptureBuilder = ImageCapture.Builder()
+
+        // Set session capture callback on ImageCapture using Extender
+        Camera2Interop.Extender(imageCaptureBuilder).setSessionCaptureCallback(stillCaptureCallback)
+
+        // Set session capture callback on Preview using Extender
+        Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(captureCallback)
+
+        val preview = previewBuilder.build()
+        val imageCapture = imageCaptureBuilder.build()
+
+        withContext(Dispatchers.Main) {
+            preview.setSurfaceProvider(
+                SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider()
+            )
+            processCameraProvider!!.bindToLifecycle(
+                TestLifecycleOwner(Lifecycle.State.RESUMED),
+                cameraSelector,
+                preview,
+                imageCapture,
+            )
+        }
+
+        // Assert repeating capture callback receives repeating requests
+        assertThat(repeatingCaptureLatch.await(5, TimeUnit.SECONDS)).isTrue()
+
+        // Act: take a picture
+        val pictureTakenLatch = CountDownLatch(1)
+        imageCapture.takePicture(
+            CameraXExecutors.mainThreadExecutor(),
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    image.close()
+                    pictureTakenLatch.countDown()
+                }
+
+                override fun onError(exception: ImageCaptureException) {}
+            },
+        )
+
+        // Assert: still picture succeeds AND stillCaptureCallback (set via
+        // setSessionCaptureCallback) is invoked for the one-shot request
+        assertThat(pictureTakenLatch.await(10, TimeUnit.SECONDS)).isTrue()
+        assertThat(stillCaptureLatch.await(10, TimeUnit.SECONDS)).isTrue()
+    }
+
     @Test
     @SdkSuppress(minSdkVersion = 28)
     @Suppress("DEPRECATION")
     fun setPhysicalCameraId_valueShouldExist(): Unit = runBlocking {
-        // Arrange: Skip the test if the camera is not a logical camera.
-        val physicalCameraIds: MutableSet<String>? =
-            getCameraCharacteristics(cameraSelector).physicalCameraIds
-        assumeTrue(!physicalCameraIds!!.isEmpty())
+        // Arrange: Skip the test if the camera is not a logical camera with supported physical
+        // cameras. Using CameraInfo.physicalCameraInfos ensures non-backward-compatible physical
+        // cameras and devices covered by ExcludePhysicalCameraIdQuirk are filtered out.
+        val physicalCameraInfos =
+            processCameraProvider!!.getCameraInfo(cameraSelector).physicalCameraInfos
+        assumeTrue(physicalCameraInfos.isNotEmpty())
 
-        val testCameraId = physicalCameraIds.iterator().next()
+        val testCameraId = Camera2InteropUtil.getCameraId(implName, physicalCameraInfos.first())
         val testLifecycle = TestLifecycleOwner(Lifecycle.State.RESUMED)
 
         // Act.

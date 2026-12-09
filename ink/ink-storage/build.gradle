@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import androidx.build.IosMetalHelper
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
 
@@ -22,33 +23,38 @@ plugins {
 }
 
 androidXMultiplatform {
-    // Only supported on non-Android JVM for Linux on x86_64
+    // Only supported on non-Android JVM for Linux on x86_64/arm64 and Mac on
+    // arm64
     jvm()
+
+    ios()
 
     androidLibrary {
         namespace = "androidx.ink.storage"
-        compileSdk { version = release(35) }
     }
 
     defaultPlatform(PlatformIdentifier.JVM)
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":ink:ink-nativeloader"))
-        }
-
-        jvmAndAndroidMain.dependencies {
             implementation(project(":ink:ink-brush"))
+            implementation(project(":ink:ink-geometry"))
+            implementation(project(":ink:ink-nativeloader"))
             implementation(project(":ink:ink-strokes"))
         }
 
-        androidMain.dependencies {
-            implementation(project(":ink:ink-rendering"))
+        nativeMain.dependencies {
+            implementation(libs.okio)
+        }
+
+        commonTest.dependencies {
+            implementation(libs.kotlinTest)
+            implementation(libs.okio)
+            implementation(project(":kruth:kruth"))
         }
 
         jvmAndAndroidTest.dependencies {
             implementation(libs.junit)
-            implementation(libs.kotlinTest)
             implementation(libs.truth)
         }
 
@@ -59,6 +65,8 @@ androidXMultiplatform {
         }
     }
 }
+
+IosMetalHelper.enableIosMetalSupport(project, tasks.named("iosSimulatorArm64Test"))
 
 androidx {
     name = "Ink Storage"

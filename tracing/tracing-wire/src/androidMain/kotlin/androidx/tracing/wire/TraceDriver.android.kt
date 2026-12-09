@@ -24,6 +24,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import androidx.annotation.RestrictTo
+import androidx.annotation.RestrictTo.Scope
 import androidx.tracing.AbstractTraceDriver
 import androidx.tracing.AbstractTraceSink
 import androidx.tracing.EmptyTraceContext
@@ -33,6 +34,8 @@ import androidx.tracing.Trace
 import androidx.tracing.TraceAttributes
 import androidx.tracing.TraceContext
 import androidx.tracing.Tracer
+import androidx.tracing.currentTaskId
+import androidx.tracing.wire.TraceDriver.Companion.getStubTraceDriver
 
 /**
  * Constructs a [TraceDriver] instance on Android.
@@ -77,6 +80,9 @@ internal constructor(
      *   from uninteresting or noisy categories. The default implementation of this check allows all
      *   trace categories as long as a Perfetto tracing session is active ([Trace.isEnabled]).
      *
+     *   Note: Disabling all categories still writes process and thread metadata packets. To fully
+     *   disable tracing, use [getStubTraceDriver] instead.
+     *
      *   Note:This method should be **extremely** low overhead given it's called every time a
      *   [Tracer] can emit trace events.
      *
@@ -106,7 +112,7 @@ internal constructor(
         attributes = attributes,
     )
 
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @get:RestrictTo(Scope.LIBRARY_GROUP)
     public val context: TraceContext =
         if (isGloballyEnabled) {
             TraceContext(
@@ -125,25 +131,31 @@ internal constructor(
             // This is only used to eagerly create the ThreadTrack for the main thread.
             // On Android, pid == tid for main thread.
             val longPid = pid.toLong()
-            val processName = getProcessName(context = contextProvider().applicationContext)
+            // Don't call contextProvider().applicationContext, because this code might be
+            // running prior to Application.onCreate().
+            val processName = getProcessName(context = contextProvider())
             // Eagerly populate a process track
             this.context.createProcessTrack(id = pid, name = processName)
             // Eager populate the main thread track
             // For the main thread on Android pid = tid
             // Main thread
             val mainTrack =
-                this.context.process.getOrCreateThreadTrack(id = longPid, name = processName)
+                this.context.process.getOrCreateThreadTrack(
+                    id = longPid,
+                    kernelTaskId = longPid,
+                    name = processName,
+                )
             // Thread Tracks
-            // There are multiple ways of obtaining tids.
-            // You can use android.Os.gettid(). This makes a JNI call under the hood (libcore)
-            // [SLOW].
-            // This method returns an `Int`.
-            // The fastest way of getting a `tid` is by relying on `Thread.currentThread().id`.
-            val thread = Thread.currentThread()
-            val tid = thread.id
+            val taskId = currentTaskId()
             // Populate additional thread tracks if necessary.
-            if (tid != longPid) {
-                this.context.process.getOrCreateThreadTrack(id = tid, name = thread.name)
+            if (taskId != longPid) {
+                val thread = Thread.currentThread()
+                val tid = thread.id
+                this.context.process.getOrCreateThreadTrack(
+                    id = tid,
+                    kernelTaskId = taskId,
+                    name = thread.name,
+                )
             }
             // Trace attributes
             if (attributes != null) {

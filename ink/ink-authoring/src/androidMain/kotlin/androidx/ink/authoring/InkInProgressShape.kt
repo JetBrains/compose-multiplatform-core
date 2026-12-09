@@ -19,39 +19,60 @@ package androidx.ink.authoring
 import android.util.Log
 import androidx.annotation.RestrictTo
 import androidx.ink.brush.Brush
-import androidx.ink.brush.ExperimentalInkCustomBrushApi
-import androidx.ink.brush.TextureAnimationProgressHelper
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.geometry.Box
 import androidx.ink.geometry.BoxAccumulator
 import androidx.ink.strokes.InProgressStroke
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
+import androidx.ink.strokes.StrokePaintAnimationClock
 import kotlin.random.Random
 
 /**
- * An implementation of [InProgressShape] that simply wraps [androidx.ink.strokes.InProgressStroke].
+ * An implementation of [InProgressShape] that wraps [androidx.ink.strokes.InProgressStroke] to
+ * build standard Jetpack Ink [Stroke] objects from [Brush] specifications.
+ *
+ * This is the [InProgressShape] created by [InkShapeWorkflow.create], and can also be composed
+ * inside a custom [InProgressShape] to delegate standard Ink stroke construction (or to transform
+ * pointer inputs into a standard Ink stroke, such as snapping a freehand gesture to a straight line
+ * rendered with an Ink [Brush]).
+ *
+ * When delegating to [InkInProgressShape] within a custom [ShapeWorkflow], render instances using
+ * [InkShapeWorkflow.inProgressShapeRenderer].
+ *
+ * @param strokePaintAnimationClock Clock providing animation state for animated brush paints.
+ * @sample androidx.ink.authoring.samples.createStraightLineInkInProgressShape
  */
-@OptIn(ExperimentalInkCustomBrushApi::class)
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-@ExperimentalCustomShapeWorkflowApi
-public class InkInProgressShape : InProgressShape<Brush, Stroke> {
+@ExperimentalInkCustomShapeWorkflowApi
+@OptIn(ExperimentalInkAnimationApi::class)
+public class InkInProgressShape
+@ExperimentalInkAnimationApi
+public constructor(private val strokePaintAnimationClock: StrokePaintAnimationClock) :
+    InProgressShape<Brush, Stroke> {
+
+    /** Creates an [InkInProgressShape] with default non-animated paint clock state. */
+    public constructor() : this(StrokePaintAnimationClock.STOPPED_CLOCK)
 
     internal val inProgressStroke = InProgressStroke()
 
-    private var brush: Brush? = null
-    private var noiseSeed: Int = Int.MIN_VALUE
-
     /**
-     * When enabled, the same integer random noise seed is kept across calls to [start] and
-     * [prepareToRecycle]. This isn't needed for standard Ink behavior, but can be useful when this
-     * [InProgressShape] is delegated to in the implementation of another [InProgressShape]. The
-     * default behavior is for a new noise seed to be used each time.
+     * The per-stroke seed value currently being used to seed the brush's noise behaviors, if any.
+     *
+     * Updated on each call to [start] (to a random value if not explicitly provided) and reset to
+     * `0` by [prepareToRecycle]. When a custom [InProgressShape] delegates to [InkInProgressShape]
+     * and needs to call [start] multiple times during a single gesture (for example, to rebuild a
+     * straight line or snapped shape with a [Brush] that uses randomized tip effects without those
+     * effects flickering between frames), pass this value to [start] to preserve tip effect
+     * continuity across restarts.
+     *
+     * @sample androidx.ink.authoring.samples.createStraightLineInkInProgressShape
      */
-    @get:JvmName("shouldPreserveNoiseSeed") public var shouldPreserveNoiseSeed: Boolean = false
-
-    private var shapeChangesWithTime = false
-    internal var textureAnimationDurationMillis: Long = Long.MIN_VALUE
+    public var noiseSeed: Int = 0
         private set
+
+    private var hasBrushPaintAnimation = false
+    private var hasBrushTipAnimation = false
 
     private var canceled = false
 
@@ -59,12 +80,6 @@ public class InkInProgressShape : InProgressShape<Brush, Stroke> {
 
     private var updateSinceResetUpdatedRegion = false
     private var cancelSinceResetUpdatedRegion = false
-
-    private var startSystemElapsedTimeMillis = Long.MIN_VALUE
-
-    /** The most recent value passed to [update]. Acts as the current time for all calculations. */
-    internal var lastUpdateSystemElapsedTimeMillis = Long.MIN_VALUE
-        private set
 
     /** Used by [getUpdatedRegion]. */
     private val scratchUpdatedRegion = BoxAccumulator()
@@ -78,18 +93,48 @@ public class InkInProgressShape : InProgressShape<Brush, Stroke> {
      */
     private val scratchBoxAccumulator = BoxAccumulator()
 
-    @OptIn(ExperimentalInkCustomBrushApi::class)
+    /**
+     * Starts this shape with the given [shapeSpec] and [systemElapsedTimeMillis], choosing a new
+     * random value for [noiseSeed].
+     *
+     * @param shapeSpec The [Brush] used to style the upcoming inputs.
+     * @param systemElapsedTimeMillis The system time corresponding to an elapsed time of 0 for this
+     *   shape (see [InProgressShape.start]).
+     */
     override fun start(shapeSpec: Brush, systemElapsedTimeMillis: Long) {
+        start(shapeSpec, systemElapsedTimeMillis, noiseSeed = Random.Default.nextInt())
+    }
+
+    /**
+     * Starts this shape with the given [shapeSpec], [systemElapsedTimeMillis], and [noiseSeed].
+     *
+     * Behaves like [InProgressShape.start], except it uses the explicitly supplied [noiseSeed]
+     * instead of choosing a random value. This is useful for reproducible behavior or when a custom
+     * [InProgressShape] delegates to [InkInProgressShape] and restarts it mid-gesture while
+     * preserving the previous [noiseSeed] so randomized tip effects do not flicker between frames.
+     *
+     * @param shapeSpec The [Brush] used to style the upcoming inputs.
+     * @param systemElapsedTimeMillis The system time corresponding to an elapsed time of 0 for this
+     *   shape (see [InProgressShape.start]).
+     * @param noiseSeed The per-stroke seed value used to seed the brush's noise behaviors, if any.
+     * @sample androidx.ink.authoring.samples.createStraightLineInkInProgressShape
+     */
+    public fun start(shapeSpec: Brush, systemElapsedTimeMillis: Long, noiseSeed: Int) {
         prepareToRecycle()
-        this.brush = shapeSpec
-        if (!shouldPreserveNoiseSeed) {
-            this.noiseSeed = Random.Default.nextInt()
-        }
-        inProgressStroke.start(brush = shapeSpec, noiseSeed = noiseSeed)
-        startSystemElapsedTimeMillis = systemElapsedTimeMillis
-        shapeChangesWithTime = inProgressStroke.changesWithTime()
-        textureAnimationDurationMillis =
-            TextureAnimationProgressHelper.getAnimationDurationMillis(shapeSpec.family)
+        this.noiseSeed = noiseSeed
+        val brushFamilyLoopDurationMillis = shapeSpec.family.paintAnimationLoopDurationMillis
+        val basePaintAnimationPhase =
+            StrokePaintAnimationClock.calculateBasePaintAnimationPhaseForNewStroke(
+                clockStateMillis = strokePaintAnimationClock.getClockStateMillis(),
+                brushFamilyLoopDurationMillis = brushFamilyLoopDurationMillis,
+            )
+        inProgressStroke.start(
+            brush = shapeSpec,
+            noiseSeed = noiseSeed,
+            basePaintAnimationPhase = basePaintAnimationPhase,
+        )
+        hasBrushPaintAnimation = brushFamilyLoopDurationMillis > 0L
+        hasBrushTipAnimation = inProgressStroke.changesWithTime()
     }
 
     override fun enqueueInputs(realInputs: StrokeInputBatch, predictedInputs: StrokeInputBatch) {
@@ -97,22 +142,16 @@ public class InkInProgressShape : InProgressShape<Brush, Stroke> {
             inProgressStroke.enqueueInputs(realInputs, predictedInputs)
         } catch (t: Throwable) {
             // TODO(b/306361370): Throw here once input is more sanitized.
-            Log.w(
-                InkInProgressShape::class.simpleName,
-                "Error during InProgressStroke.enqueueInputs",
-                t,
-            )
+            Log.w("InkInProgressShape", "Error during InProgressStroke.enqueueInputs", t)
         }
     }
 
-    override fun changesWithTime(): Boolean =
-        shapeChangesWithTime || textureAnimationDurationMillis > 0
+    override fun changesWithTime(): Boolean = hasBrushTipAnimation || hasBrushPaintAnimation
 
     override fun update(shapeDurationMillis: Long) {
         // Update these values even if the underlying [InProgressStroke] doesn't need updating, so
         // that
-        // texture animations can be properly rendered.
-        lastUpdateSystemElapsedTimeMillis = startSystemElapsedTimeMillis + shapeDurationMillis
+        // brush paint animations can be properly rendered.
         updateSinceResetUpdatedRegion = true
         runCatching { inProgressStroke.updateShape(shapeDurationMillis) }
             .exceptionOrNull()
@@ -140,15 +179,14 @@ public class InkInProgressShape : InProgressShape<Brush, Stroke> {
         }
         if (updateSinceResetUpdatedRegion) {
             scratchUpdatedRegion.add(inProgressStroke.populateUpdatedRegion(scratchBoxAccumulator))
-            // When a stroke has texture animation, assume it needs to fully re-render with each
-            // timestamp
-            // change. This means the updated region is mostly equivalent to the stroke's bounding
-            // box,
-            // but also include the stroke's updated region in case there's an update that lies
-            // outside
-            // the current bounding box - for example, an overshot prediction being erased or the
-            // disappearing end of a laser pointer style stroke.
-            if (textureAnimationDurationMillis > 0) {
+            // When a stroke has brush paint animation, assume it needs to fully re-render with each
+            // timestamp change. This means the updated region is mostly equivalent to the stroke's
+            // bounding box, but also include the stroke's updated region in case there's an update
+            // that
+            // lies outside the current bounding box - for example, an overshot prediction being
+            // erased or
+            // the disappearing end of a laser pointer style stroke.
+            if (hasBrushPaintAnimation) {
                 scratchUpdatedRegion.add(getBoundingBox())
             }
         }
@@ -187,13 +225,12 @@ public class InkInProgressShape : InProgressShape<Brush, Stroke> {
         }
 
     override fun prepareToRecycle() {
-        startSystemElapsedTimeMillis = Long.MIN_VALUE
-        lastUpdateSystemElapsedTimeMillis = Long.MIN_VALUE
         updateSinceResetUpdatedRegion = false
         cancelSinceResetUpdatedRegion = false
         canceled = false
-        textureAnimationDurationMillis = Long.MIN_VALUE
-        shapeChangesWithTime = false
+        hasBrushPaintAnimation = false
+        hasBrushTipAnimation = false
+        noiseSeed = 0
         inProgressStroke.clear()
     }
 }

@@ -31,15 +31,16 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteException
 import androidx.sqlite.SQLiteStatement
-import androidx.sqlite.async.executeSQL
 import androidx.sqlite.execSQL
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -58,6 +59,7 @@ import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -71,24 +73,6 @@ abstract class BaseConnectionPoolTest {
 
     @Test
     fun preparedStatementIsEvictedOnConnectionClose() = runTest {
-        class CloseAwareStatement(val actual: SQLiteStatement) : SQLiteStatement by actual {
-            var isClosed = false
-
-            override fun close() {
-                actual.close()
-                isClosed = true
-            }
-        }
-        class PreparedCountingConnection(val actual: SQLiteConnection) :
-            SQLiteConnection by actual {
-            val preparedStatements = mutableMapOf<String, CloseAwareStatement>()
-
-            override fun prepare(sql: String): SQLiteStatement {
-                val result = CloseAwareStatement(actual.prepare(sql))
-                preparedStatements[sql] = result
-                return result
-            }
-        }
         var connection: PreparedCountingConnection? = null
         val actualDriver = setupDriver()
         val driver =
@@ -105,24 +89,15 @@ abstract class BaseConnectionPoolTest {
         pool.useReaderConnection { connection -> connection.usePrepared(query) {} }
         pool.useReaderConnection { connection -> connection.usePrepared(query) {} }
 
-        val statementMap = checkNotNull(connection).preparedStatements
-        assertThat(statementMap.keys).containsExactly(query)
-        assertThat(statementMap.values.none { it.isClosed }).isTrue()
+        val prepared = checkNotNull(connection).preparedStatements
+        assertThat(prepared.map { it.sql }).containsExactly(query)
+        assertThat(prepared.none { it.isClosed }).isTrue()
         pool.close()
-        assertThat(statementMap.values.all { it.isClosed }).isTrue()
+        assertThat(prepared.all { it.isClosed }).isTrue()
     }
 
     @Test
     fun preparedStatementIsCached() = runTest {
-        class PreparedCountingConnection(val actual: SQLiteConnection) :
-            SQLiteConnection by actual {
-            val preparedStatements = mutableListOf<String>()
-
-            override fun prepare(sql: String): SQLiteStatement {
-                preparedStatements.add(sql)
-                return actual.prepare(sql)
-            }
-        }
         val connectionArrCount = AtomicInt(0)
         val connectionsArr = arrayOfNulls<PreparedCountingConnection>(4)
         val actualDriver = setupDriver()
@@ -164,9 +139,53 @@ abstract class BaseConnectionPoolTest {
         }
 
         assertThat(connectionArrCount.get()).isEqualTo(1)
-        assertThat(connectionsArr.first()?.preparedStatements)
+        assertThat(connectionsArr.first()?.preparedStatements?.map { it.sql })
             .containsExactly("PRAGMA query_only = 1", query)
         pool.close()
+    }
+
+    @Test
+    fun preparedStatementInUseDuringPoolClose() = runTest {
+        var trackingConnection: PreparedCountingConnection? = null
+        val actualDriver = setupDriver()
+        val driver =
+            object : SQLiteDriver by actualDriver {
+                override fun open(fileName: String): SQLiteConnection {
+                    return PreparedCountingConnection(actualDriver.open(fileName)).also {
+                        trackingConnection = it
+                    }
+                }
+            }
+        val pool = newSingleConnectionPool(driver, fileName)
+        val idleSql = "SELECT 1"
+        val activeSql = "SELECT 1 UNION ALL SELECT 2"
+
+        // Populate cache with an idle statement.
+        pool.useReaderConnection { connection ->
+            connection.usePrepared(idleSql) { stmt -> assertThat(stmt.step()).isTrue() }
+        }
+
+        pool.useReaderConnection { connection ->
+            connection.usePrepared(activeSql) { activeStmt ->
+                assertThat(activeStmt.step()).isTrue()
+                assertThat(activeStmt.getLong(0)).isEqualTo(1L)
+
+                // Close the pool while activeStmt is still checked out.
+                pool.close()
+
+                val statements = checkNotNull(trackingConnection).preparedStatementsBySql
+                assertThat(statements.getValue(idleSql).single().isClosed).isTrue()
+                assertThat(statements.getValue(activeSql).single().isClosed).isFalse()
+
+                // The active statement must still be usable until it is closed.
+                assertThat(activeStmt.step()).isTrue()
+                assertThat(activeStmt.getLong(0)).isEqualTo(2L)
+                assertThat(activeStmt.step()).isFalse()
+            }
+        }
+
+        val statements = checkNotNull(trackingConnection).preparedStatementsBySql
+        assertThat(statements.getValue(activeSql).single().isClosed).isTrue()
     }
 
     @Test
@@ -242,15 +261,15 @@ abstract class BaseConnectionPoolTest {
         pool.useReaderConnection { initialConnection ->
             coroutineScope {
                 launch {
-                        pool.useReaderConnection { reusedConnection ->
-                            reusedConnection.usePrepared("SELECT * FROM Pet") {
-                                while (it.step()) {
-                                    count++
-                                }
+                    pool.useReaderConnection { reusedConnection ->
+                        reusedConnection.usePrepared("SELECT * FROM Pet") {
+                            while (it.step()) {
+                                count++
                             }
-                            assertThat(reusedConnection).isEqualTo(initialConnection)
                         }
+                        assertThat(reusedConnection).isEqualTo(initialConnection)
                     }
+                }
                     .join()
             }
         }
@@ -272,15 +291,15 @@ abstract class BaseConnectionPoolTest {
         pool.useReaderConnection { initialConnection ->
             coroutineScope {
                 async {
-                        pool.useReaderConnection { reusedConnection ->
-                            reusedConnection.usePrepared("SELECT * FROM Pet") {
-                                while (it.step()) {
-                                    count++
-                                }
+                    pool.useReaderConnection { reusedConnection ->
+                        reusedConnection.usePrepared("SELECT * FROM Pet") {
+                            while (it.step()) {
+                                count++
                             }
-                            assertThat(reusedConnection).isEqualTo(initialConnection)
                         }
+                        assertThat(reusedConnection).isEqualTo(initialConnection)
                     }
+                }
                     .await()
             }
         }
@@ -361,13 +380,12 @@ abstract class BaseConnectionPoolTest {
             .isEqualTo("Intermediate Error")
 
         pool.useWriterConnection { it.executeSQL("PRAGMA user_version = 5") }
-        val result =
-            pool.useReaderConnection {
-                it.usePrepared("PRAGMA user_version") {
-                    it.step()
-                    it.getLong(0)
-                }
+        val result = pool.useReaderConnection {
+            it.usePrepared("PRAGMA user_version") {
+                it.step()
+                it.getLong(0)
             }
+        }
         assertThat(result).isEqualTo(5)
         pool.close()
     }
@@ -481,7 +499,7 @@ abstract class BaseConnectionPoolTest {
         val job =
             launch(singleThreadContext) {
                 while (leakedContext == null && leakedConnection == null) {
-                    delay(20)
+                    delay(20.milliseconds)
                 }
                 withContext(leakedContext!!) {
                     assertThrows<SQLiteException> {
@@ -527,8 +545,8 @@ abstract class BaseConnectionPoolTest {
                 }
                 launch(multiThreadContext) {
                     assertThrows<TimeoutCancellationException> {
-                        withTimeout(200) {
-                            delay(50) // to let statement above be used first
+                        withTimeout(200.milliseconds) {
+                            delay(50.milliseconds) // to let statement above be used first
                             connection.usePrepared("SELECT * FROM Pet") {
                                 fail("Statement should never prepare")
                             }
@@ -605,7 +623,16 @@ abstract class BaseConnectionPoolTest {
     }
 
     @Test
-    fun cancelCoroutineWaitingForConnection() = runTest {
+    fun cancelCoroutineWaitingForConnection_beforeTimeout() = runTest {
+        cancelCoroutineWaitingForConnection(DEFAULT_CONNECTION_POOL_TIMEOUT)
+    }
+
+    @Test
+    fun cancelCoroutineWaitingForConnection_afterTimeout() = runTest {
+        cancelCoroutineWaitingForConnection(50.milliseconds)
+    }
+
+    private suspend fun TestScope.cancelCoroutineWaitingForConnection(timeout: Duration) {
         val multiThreadContext = newFixedThreadPoolContext(2, "Test-Threads")
         val driver = setupDriver()
         val pool =
@@ -614,6 +641,7 @@ abstract class BaseConnectionPoolTest {
                 fileName = fileName,
                 maxNumOfReaders = 1,
                 maxNumOfWriters = 1,
+                timeout = timeout,
             )
         val coroutineStartedMutex = Mutex(locked = true)
         var acquiredSecondConnection = false
@@ -624,13 +652,52 @@ abstract class BaseConnectionPoolTest {
                     pool.useWriterConnection { acquiredSecondConnection = true }
                 }
             coroutineStartedMutex.withLock {
-                delay(300)
+                delay(200.milliseconds)
                 job.cancelAndJoin()
             }
         }
         pool.close()
         multiThreadContext.close()
         assertThat(acquiredSecondConnection).isFalse()
+    }
+
+    @Test
+    fun cancelCoroutineDuringTransaction() = runTest {
+        val multiThreadContext = newFixedThreadPoolContext(2, "Test-Threads")
+        val driver = setupDriver()
+        val pool =
+            newConnectionPool(
+                driver = driver,
+                fileName = fileName,
+                maxNumOfReaders = 1,
+                maxNumOfWriters = 1,
+            )
+        pool.useWriterConnection { connection -> connection.executeSQL("CREATE TABLE t (id INT)") }
+        val insideTransaction = CompletableDeferred<Unit>()
+        val holdTransaction = CompletableDeferred<Unit>()
+        val job =
+            launch(multiThreadContext) {
+                pool.useWriterConnection { connection ->
+                    connection.withTransaction(Transactor.SQLiteTransactionType.DEFERRED) {
+                        executeSQL("INSERT INTO t VALUES (1)")
+                        insideTransaction.complete(Unit)
+                        holdTransaction.await()
+                    }
+                }
+            }
+        insideTransaction.await()
+        job.cancelAndJoin()
+
+        // Verify that after cancelling an in-flight transaction the connection can immediately be
+        // acquired again and the previous transaction was rolled back
+        pool.useWriterConnection { connection ->
+            connection.usePrepared("SELECT COUNT(*) FROM t") { stmt ->
+                assertThat(stmt.step()).isTrue()
+                assertThat(stmt.getLong(0)).isEqualTo(0)
+            }
+        }
+        pool.close()
+        multiThreadContext.close()
     }
 
     @Test
@@ -652,16 +719,16 @@ abstract class BaseConnectionPoolTest {
         repeat(1000) {
             val jobToCancel =
                 launch(multiThreadContext + CoroutineName("TheOneWhichIsCancelled")) {
-                    pool.useWriterConnection { delay(Random.nextLong(5)) }
+                    pool.useWriterConnection { delay(Random.nextLong(5).milliseconds) }
                 }
             jobsToWaitFor.add(
                 launch(multiThreadContext + CoroutineName("TheExtraOne")) {
-                    pool.useWriterConnection { delay(Random.nextLong(5)) }
+                    pool.useWriterConnection { delay(Random.nextLong(5).milliseconds) }
                 }
             )
             jobsToWaitFor.add(
                 launch(multiThreadContext + CoroutineName("TheOneWhoCancels")) {
-                    delay(Random.nextLong(5))
+                    delay(Random.nextLong(5).milliseconds)
                     jobToCancel.cancel()
                 }
             )
@@ -703,7 +770,7 @@ abstract class BaseConnectionPoolTest {
                             )
                     }
                 coroutineStartedMutex.withLock {
-                    delay(300)
+                    delay(300.milliseconds)
                     job.join()
                 }
             }
@@ -723,10 +790,10 @@ abstract class BaseConnectionPoolTest {
                 fileName = fileName,
                 maxNumOfReaders = 1,
                 maxNumOfWriters = 1,
+                timeout = 100.milliseconds,
             )
         check(pool is ConnectionPoolImpl)
         pool.onTimeout = THROW_TIMEOUT_EXCEPTION
-        pool.timeout = 100.milliseconds
 
         val firstBarrier = CompletableDeferred<Unit>()
         val secondBarrier = CompletableDeferred<Unit>()
@@ -772,10 +839,10 @@ abstract class BaseConnectionPoolTest {
                 fileName = fileName,
                 maxNumOfReaders = 1,
                 maxNumOfWriters = 1,
+                timeout = 100.milliseconds,
             )
         check(pool is ConnectionPoolImpl)
         pool.onTimeout = 0 // do nothing
-        pool.timeout = 100.milliseconds
 
         val items = mutableListOf<String>()
         coroutineScope {
@@ -783,7 +850,7 @@ abstract class BaseConnectionPoolTest {
             launch(multiThreadContext) {
                 pool.useReaderConnection {
                     busyBarrier.complete(Unit)
-                    delay(200)
+                    delay(200.milliseconds)
                     items.add("BusyJob")
                 }
             }
@@ -798,7 +865,16 @@ abstract class BaseConnectionPoolTest {
     }
 
     @Test
-    fun timeoutCoroutineWithResource() = runBlocking {
+    fun timeoutCoroutineWithResource_throwingTimeout() = runBlocking {
+        timeoutCoroutineWithResource(THROW_TIMEOUT_EXCEPTION)
+    }
+
+    @Test
+    fun timeoutCoroutineWithResource_loggingTimeout() = runBlocking {
+        timeoutCoroutineWithResource(LOG_TIMEOUT_EXCEPTION)
+    }
+
+    private suspend fun CoroutineScope.timeoutCoroutineWithResource(timeoutMode: Int) {
         val openedConnections = AtomicInt(0)
         val driver =
             object : SQLiteDriver {
@@ -849,15 +925,23 @@ abstract class BaseConnectionPoolTest {
         // with resources correctly as recommended in
         // https://kotlinlang.org/docs/cancellation-and-timeouts.html#asynchronous-timeout-and-resources
         check(pool is ConnectionPoolImpl)
-        pool.onTimeout = THROW_TIMEOUT_EXCEPTION
+        pool.onTimeout = timeoutMode
         pool.timeout = 20.milliseconds
         coroutineScope {
-            repeat(10_000) {
+            // For throw on timeout, use lots of coroutines to stress test onTimeout since
+            // they are quick due to throwing. For log on timeout, use a smaller amount of
+            // coroutines since they keep trying to acquire a connection.
+            val repeatAmount =
+                when (timeoutMode) {
+                    THROW_TIMEOUT_EXCEPTION -> 10_000
+                    else -> 200
+                }
+            repeat(repeatAmount) {
                 launch(Dispatchers.IO) {
                     try {
-                        pool.useReaderConnection { delay(10) }
-                    } catch (_: SQLiteException) {
-                        // Timeout
+                        pool.useReaderConnection { delay(10.milliseconds) }
+                    } catch (th: SQLiteException) {
+                        if (timeoutMode != THROW_TIMEOUT_EXCEPTION) throw th
                     }
                 }
             }
@@ -866,6 +950,7 @@ abstract class BaseConnectionPoolTest {
         // at the end of various acquire with timeouts all 100 connections should be back in the
         // pool along with the permits
         pool.timeout = 0.milliseconds
+        pool.onTimeout = THROW_TIMEOUT_EXCEPTION
         assertThrows<SQLiteException> { pool.useReaderConnection {} }
             .hasMessageThat()
             .apply {
@@ -890,7 +975,7 @@ abstract class BaseConnectionPoolTest {
             )
         assertThrows<TimeoutCancellationException> {
             pool.useWriterConnection {
-                withTimeout(0) { fail("withTimeout body should never run") }
+                withTimeout(0.milliseconds) { fail("withTimeout body should never run") }
             }
         }
         pool.useWriterConnection { connection ->
@@ -1013,15 +1098,14 @@ abstract class BaseConnectionPoolTest {
         pool.useWriterConnection { connection ->
             connection.executeSQL("CREATE TEMP TABLE Cat (name)")
             val name = "Pelusa"
-            val result =
-                connection.exclusiveTransaction {
-                    val newName =
-                        usePrepared("INSERT INTO Cat (name) VALUES ('$name') RETURNING *") { stmt ->
-                            assertThat(stmt.step()).isTrue()
-                            stmt.getText(0).also { assertThat(it).isEqualTo(name) }
-                        }
-                    rollback(newName)
-                }
+            val result = connection.exclusiveTransaction {
+                val newName =
+                    usePrepared("INSERT INTO Cat (name) VALUES ('$name') RETURNING *") { stmt ->
+                        assertThat(stmt.step()).isTrue()
+                        stmt.getText(0).also { assertThat(it).isEqualTo(name) }
+                    }
+                rollback(newName)
+            }
             assertThat(result).isEqualTo(name)
         }
         pool.close()
@@ -1487,19 +1571,28 @@ abstract class BaseConnectionPoolTest {
         connection.close()
     }
 
-    internal fun newSingleConnectionPool(driver: SQLiteDriver, fileName: String): ConnectionPool =
-        newSingleConnectionPool(connectionFactory = { driver.open(fileName) })
+    internal fun newSingleConnectionPool(
+        driver: SQLiteDriver,
+        fileName: String,
+        statementCacheSize: Int = 25,
+    ): ConnectionPool =
+        newSingleConnectionPool(
+            connectionFactory = { driver.open(fileName) },
+            statementCacheSize = statementCacheSize,
+        )
 
     internal fun newConnectionPool(
         driver: SQLiteDriver,
         fileName: String,
         maxNumOfReaders: Int,
         maxNumOfWriters: Int,
+        timeout: Duration = DEFAULT_CONNECTION_POOL_TIMEOUT,
     ): ConnectionPool =
         newConnectionPool(
             connectionFactory = { driver.open(fileName) },
             maxNumOfReaders,
             maxNumOfWriters,
+            timeout = timeout,
         )
 
     private class TestingRollbackException : Throwable()
@@ -1510,6 +1603,30 @@ internal suspend fun <R> ConnectionPool.useReaderConnection(block: suspend (Tran
 
 internal suspend fun <R> ConnectionPool.useWriterConnection(block: suspend (Transactor) -> R): R =
     this.useConnection(isReadOnly = false, block)
+
+private class CloseAwareStatement(val sql: String, val actual: SQLiteStatement) :
+    SQLiteStatement by actual {
+    var isClosed = false
+
+    override fun close() {
+        actual.close()
+        isClosed = true
+    }
+}
+
+private class PreparedCountingConnection(val actual: SQLiteConnection) :
+    SQLiteConnection by actual {
+    val preparedStatements = mutableListOf<CloseAwareStatement>()
+
+    val preparedStatementsBySql: Map<String, List<CloseAwareStatement>>
+        get() = preparedStatements.groupBy { it.sql }
+
+    override fun prepare(sql: String): SQLiteStatement {
+        return CloseAwareStatement(sql, actual.prepare(sql)).also {
+            preparedStatements.add(it)
+        }
+    }
+}
 
 private class FakeSQLiteStatement : SQLiteStatement {
     override fun bindBlob(index: Int, value: ByteArray) {}

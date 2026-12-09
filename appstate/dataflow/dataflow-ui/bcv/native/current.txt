@@ -1,0 +1,9 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, mingwX64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosDeviceArm64, watchosSimulatorArm64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <androidx.appstate.dataflow:dataflow-ui>
+final fun <#A: kotlin/Any> (androidx.appstate.dataflow/DataflowRegistry).androidx.appstate.dataflow.ui/UiContent(androidx.appstate.dataflow/DataKey<#A>, kotlin/Function3<#A, androidx.compose.runtime/Composer, kotlin/Int, kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int) // androidx.appstate.dataflow.ui/UiContent|UiContent@androidx.appstate.dataflow.DataflowRegistry(androidx.appstate.dataflow.DataKey<0:0>;kotlin.Function3<0:0,androidx.compose.runtime.Composer,kotlin.Int,kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){0§<kotlin.Any>}[0]

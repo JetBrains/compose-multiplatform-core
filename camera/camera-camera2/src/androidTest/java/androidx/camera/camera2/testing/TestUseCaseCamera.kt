@@ -19,6 +19,7 @@ package androidx.camera.camera2.testing
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import androidx.camera.camera2.adapter.CameraSessionLifecycleAdapter
 import androidx.camera.camera2.adapter.CameraStateAdapter
 import androidx.camera.camera2.adapter.SessionConfigAdapter
 import androidx.camera.camera2.adapter.ZslControlNoOpImpl
@@ -26,7 +27,6 @@ import androidx.camera.camera2.compat.StreamConfigurationMapCompat
 import androidx.camera.camera2.compat.quirk.CameraQuirks
 import androidx.camera.camera2.compat.workaround.NoOpInactiveSurfaceCloser
 import androidx.camera.camera2.compat.workaround.NoOpTemplateParamsOverride
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.config.CameraConfig
 import androidx.camera.camera2.config.UseCaseCameraConfig
 import androidx.camera.camera2.config.UseCaseCameraContext
@@ -43,9 +43,9 @@ import androidx.camera.camera2.impl.UseCaseCameraState
 import androidx.camera.camera2.impl.UseCaseSurfaceManager
 import androidx.camera.camera2.impl.UseCaseThreads
 import androidx.camera.camera2.pipe.CameraGraph
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.RequestTemplate
+import androidx.camera.common.CameraId
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.UseCase
 import androidx.camera.core.imagecapture.CameraCapturePipeline
@@ -79,10 +79,7 @@ class TestUseCaseCamera(
     val cameraQuirks =
         CameraQuirks(
             cameraMetadata,
-            StreamConfigurationMapCompat(
-                streamConfigurationMap,
-                OutputSizesCorrector(cameraMetadata, streamConfigurationMap),
-            ),
+            StreamConfigurationMapCompat(streamConfigurationMap, cameraMetadata),
         )
     val sessionConfigAdapter = SessionConfigAdapter(useCases)
     val useCaseCameraContext: UseCaseCameraContext
@@ -101,7 +98,7 @@ class TestUseCaseCamera(
                 cameraMetadata = cameraMetadata,
             )
 
-        val cameraStateAdapter = CameraStateAdapter()
+        val cameraStateAdapter = CameraStateAdapter(CameraSessionLifecycleAdapter())
         val useCaseCameraConfig =
             UseCaseCameraConfig.create(
                 cameraGraphConfigProvider = configProvider,
@@ -126,7 +123,7 @@ class TestUseCaseCamera(
                         override suspend fun submitStillCaptures(
                             configs: List<CaptureConfig>,
                             requestTemplate: RequestTemplate,
-                            sessionConfigOptions: Config,
+                            sessionConfigOptions: () -> Config?,
                             @ImageCapture.CaptureMode captureMode: Int,
                             @ImageCapture.FlashType flashType: Int,
                             @ImageCapture.FlashMode flashMode: Int,

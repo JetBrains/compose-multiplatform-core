@@ -16,13 +16,13 @@
 
 package androidx.xr.scenecore
 
-import android.annotation.SuppressLint
 import android.net.Uri
 import androidx.annotation.MainThread
 import androidx.annotation.RestrictTo
 import androidx.xr.runtime.Session
 import androidx.xr.scenecore.runtime.ExrImageResource as RtImageBasedLightingAsset
 import androidx.xr.scenecore.runtime.RenderingRuntime
+import androidx.xr.scenecore.runtime.requiresApiLevel
 import java.nio.file.Path
 
 /**
@@ -33,7 +33,7 @@ import java.nio.file.Path
 public class ImageBasedLightingAsset
 internal constructor(
     internal val session: Session?,
-    internal val image: RtImageBasedLightingAsset,
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public val image: RtImageBasedLightingAsset,
 ) : AutoCloseable {
 
     /**
@@ -84,9 +84,7 @@ internal constructor(
             renderingRuntime: RenderingRuntime,
             name: String,
         ): ImageBasedLightingAsset {
-            require(name.endsWith(".zip", ignoreCase = true)) {
-                "Only preprocessed skybox files with the .zip extension are supported."
-            }
+            requireZipPath(name)
 
             return createImageBasedLightingAsset(
                 session,
@@ -94,6 +92,7 @@ internal constructor(
             )
         }
 
+        @Suppress("DEPRECATION")
         @SuppressWarnings("RestrictTo")
         internal suspend fun createFromZip(
             session: Session,
@@ -124,10 +123,8 @@ internal constructor(
          */
         @MainThread
         @JvmStatic
-        // TODO: b/413661481 - Remove this suppression prior to JXR stable release.
-        @SuppressLint("NewApi")
         public suspend fun createFromZip(session: Session, path: Path): ImageBasedLightingAsset {
-            require(!path.isAbsolute) {
+            require(requiresApiLevel(26) { !path.isAbsolute }) {
                 "ImageBasedLightingAsset.createFromZip() expects a path relative to `assets/`, received absolute path $path."
             }
             return createFromZip(session, session.renderingRuntime, path.toString())
@@ -149,8 +146,13 @@ internal constructor(
          */
         @MainThread
         @JvmStatic
-        public suspend fun createFromZip(session: Session, uri: Uri): ImageBasedLightingAsset =
-            createFromZip(session, session.renderingRuntime, uri.toString())
+        public suspend fun createFromZip(session: Session, uri: Uri): ImageBasedLightingAsset {
+            requireZipPath(uri.path)
+            return createImageBasedLightingAsset(
+                session,
+                session.renderingRuntime.loadExrImageByAssetName(uri.toString()),
+            )
+        }
 
         /**
          * Public factory function for a preprocessed [ImageBasedLightingAsset], where the
@@ -181,6 +183,12 @@ internal constructor(
             session: Session,
             imageBasedLightingResource: RtImageBasedLightingAsset,
         ): ImageBasedLightingAsset = ImageBasedLightingAsset(session, imageBasedLightingResource)
+
+        private fun requireZipPath(path: String?) {
+            require(path?.endsWith(".zip", ignoreCase = true) == true) {
+                "Only preprocessed skybox files with the .zip extension are supported."
+            }
+        }
     }
 
     override fun equals(other: Any?): Boolean {

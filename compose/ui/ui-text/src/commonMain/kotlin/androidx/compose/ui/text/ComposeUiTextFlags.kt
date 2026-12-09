@@ -19,50 +19,53 @@ package androidx.compose.ui.text
 import kotlin.jvm.JvmField
 
 /**
- * This is a collection of flags which are used to guard against regressions in some of the
- * "riskier" refactors or new feature support that is added to this module. These flags are always
- * "on" in the published artifact of this module, however these flags allow end consumers of this
- * module to toggle them "off" in case this new path is causing a regression.
+ * Flags that guard new code paths in this module. These flags are on by default. Apps can turn them
+ * off if a new path causes a bug.
  *
- * These flags are considered temporary, and there should be no expectation for these flags be
- * around for an extended period of time. If you have a regression that one of these flags fixes, it
- * is strongly encouraged for you to file a bug ASAP.
+ * These flags are short-term. Do not rely on them staying around. If turning a flag off fixes a
+ * bug, please file an issue right away.
  *
  * **Usage:**
  *
- * In order to turn a feature off in a debug environment, it is recommended to set this to false in
- * as close to the initial loading of the application as possible. Changing this value after compose
- * library code has already been loaded can result in undefined behavior.
+ * In a debug build, set a flag to `false` as early as possible when the app starts. Changing it
+ * after Compose text code loads can cause bugs.
  *
  *      class MyApplication : Application() {
  *          override fun onCreate() {
- *              ComposeUiTextFlags.SomeFeatureEnabled = false
+ *              ComposeUiTextFlags.isPackedTextStylesEnabled = false
  *              super.onCreate()
  *          }
  *      }
  *
- * In order to turn this off in a release environment, it is recommended to additionally utilize R8
- * rules which force a single value for the entire build artifact. This can result in the new code
- * paths being completely removed from the artifact, which can often have nontrivial positive
- * performance impact.
+ * In a release build, R8 rules can also lock the flag for the whole build. This lets R8 strip the
+ * unused code path from the app.
  *
  *      -assumevalues class androidx.compose.ui.text.ComposeUiTextFlags {
- *          public static boolean SomeFeatureEnabled return false
+ *          public static boolean isPackedTextStylesEnabled return false
  *      }
  */
 @ExperimentalTextApi
-object ComposeUiTextFlags {
+public object ComposeUiTextFlags {
 
     /**
-     * When `true`, [SpanStyle] shadow interpolation will correctly fade transparency when one of
-     * the shadows is null, avoiding black artifacts.
+     * When `true`, [SpanStyle], [ParagraphStyle], [TextStyle], and [AnnotatedString] use a compact
+     * memory format. When `false`, these classes use their old format.
      *
-     * When `false`, [SpanStyle] shadow interpolation will treat null shadows as `Shadow()`, which
-     * defaults to opaque black. This can cause color artifacts when animating to or from a null
-     * shadow.
+     * Do not mix objects built before and after changing this flag. Set this flag in
+     * `Application.onCreate` before any [TextStyle], [SpanStyle], [ParagraphStyle], or
+     * [AnnotatedString] is used.
      */
-    // TODO(b/474421710) remove me
+    // TODO(b/576496490): Remove isPackedTextStylesEnabled after soak
     @field:Suppress("MutableBareField")
     @JvmField
-    var isCorrectShadowLerpWithNullsEnabled: Boolean = true
+    public var isPackedTextStylesEnabled: Boolean = true
+}
+
+/**
+ * Locks in [ComposeUiTextFlags.isPackedTextStylesEnabled] when Compose text code first checks the
+ * flag. This stops the mode from changing while the app runs.
+ */
+@OptIn(ExperimentalTextApi::class)
+internal object PackedTextStylesLatch {
+    @JvmField internal val isEnabled: Boolean = ComposeUiTextFlags.isPackedTextStylesEnabled
 }

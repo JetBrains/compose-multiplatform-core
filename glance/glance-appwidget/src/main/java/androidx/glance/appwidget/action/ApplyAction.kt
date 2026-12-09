@@ -19,6 +19,7 @@ package androidx.glance.appwidget.action
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.widget.RemoteViews
@@ -77,90 +78,95 @@ private fun getPendingIntentForAction(
     when (action) {
         is StartActivityAction -> {
             val params = editParams(action.parameters)
+            val intent = getStartActivityIntent(action, translationContext, params)
+            val uniqueUri =
+                createUniqueUri(
+                    translationContext,
+                    viewId,
+                    ActionTrampolineType.CALLBACK,
+                    intent.flags.toString(),
+                )
+            val requestCode = getRequestCode(uniqueUri)
+            if (intent.data == null) {
+                setIdentifier(intent, uniqueUri)
+            }
             return PendingIntent.getActivity(
                 translationContext.context,
-                0,
-                getStartActivityIntent(action, translationContext, params).apply {
-                    // If there is no data URI set already, add a unique URI to ensure we get a
-                    // distinct PendingIntent.
-                    if (data == null) {
-                        data =
-                            createUniqueUri(
-                                translationContext,
-                                viewId,
-                                ActionTrampolineType.CALLBACK,
-                                flags.toString(),
-                            )
-                    }
-                },
+                requestCode,
+                intent,
                 mutability or PendingIntent.FLAG_UPDATE_CURRENT,
                 action.activityOptions,
             )
         }
         is StartServiceAction -> {
-            val intent =
-                getServiceIntent(action, translationContext).apply {
-                    if (data == null) {
-                        data =
-                            createUniqueUri(
-                                translationContext,
-                                viewId,
-                                ActionTrampolineType.CALLBACK,
-                                flags.toString(),
-                            )
-                    }
-                }
+            val intent = getServiceIntent(action, translationContext)
+            val uniqueUri =
+                createUniqueUri(
+                    translationContext,
+                    viewId,
+                    ActionTrampolineType.CALLBACK,
+                    intent.flags.toString(),
+                )
+            val requestCode = getRequestCode(uniqueUri)
+            if (intent.data == null) {
+                setIdentifier(intent, uniqueUri)
+            }
             return if (
                 action.isForegroundService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ) {
                 ApplyActionApi26Impl.getForegroundServicePendingIntent(
                     context = translationContext.context,
                     intent = intent,
+                    requestCode = requestCode,
                 )
             } else {
                 PendingIntent.getService(
                     translationContext.context,
-                    0,
+                    requestCode,
                     intent,
                     mutability or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             }
         }
         is SendBroadcastAction -> {
+            val intent = getBroadcastReceiverIntent(action, translationContext)
+            val uniqueUri =
+                createUniqueUri(
+                    translationContext,
+                    viewId,
+                    ActionTrampolineType.CALLBACK,
+                    intent.flags.toString(),
+                )
+            val requestCode = getRequestCode(uniqueUri)
+            if (intent.data == null) {
+                setIdentifier(intent, uniqueUri)
+            }
             return PendingIntent.getBroadcast(
                 translationContext.context,
-                0,
-                getBroadcastReceiverIntent(action, translationContext).apply {
-                    if (data == null) {
-                        data =
-                            createUniqueUri(
-                                translationContext,
-                                viewId,
-                                ActionTrampolineType.CALLBACK,
-                                flags.toString(),
-                            )
-                    }
-                },
+                requestCode,
+                intent,
                 mutability or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
         is RunCallbackAction -> {
+            val intent =
+                ActionCallbackBroadcastReceiver.createIntent(
+                    translationContext,
+                    action.callbackClass,
+                    editParams(action.parameters),
+                )
+            val uniqueUri =
+                createUniqueUri(
+                    translationContext,
+                    viewId,
+                    ActionTrampolineType.CALLBACK,
+                )
+            val requestCode = getRequestCode(uniqueUri)
+            setIdentifier(intent, uniqueUri)
             return PendingIntent.getBroadcast(
                 translationContext.context,
-                0,
-                ActionCallbackBroadcastReceiver.createIntent(
-                        translationContext,
-                        action.callbackClass,
-                        editParams(action.parameters),
-                    )
-                    .apply {
-                        data =
-                            createUniqueUri(
-                                translationContext,
-                                viewId,
-                                ActionTrampolineType.CALLBACK,
-                            )
-                    },
+                requestCode,
+                intent,
                 mutability or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
@@ -168,23 +174,25 @@ private fun getPendingIntentForAction(
             requireNotNull(translationContext.actionBroadcastReceiver) {
                 "In order to use LambdaAction, actionBroadcastReceiver must be provided"
             }
+            val intent =
+                LambdaActionBroadcasts.createIntent(
+                    translationContext.actionBroadcastReceiver,
+                    action.key,
+                    translationContext.appWidgetId,
+                )
+            val uniqueUri =
+                createUniqueUri(
+                    translationContext,
+                    viewId,
+                    ActionTrampolineType.CALLBACK,
+                    action.key,
+                )
+            val requestCode = getRequestCode(uniqueUri)
+            setIdentifier(intent, uniqueUri)
             return PendingIntent.getBroadcast(
                 translationContext.context,
-                0,
-                LambdaActionBroadcasts.createIntent(
-                        translationContext.actionBroadcastReceiver,
-                        action.key,
-                        translationContext.appWidgetId,
-                    )
-                    .apply {
-                        data =
-                            createUniqueUri(
-                                translationContext,
-                                viewId,
-                                ActionTrampolineType.CALLBACK,
-                                action.key,
-                            )
-                    },
+                requestCode,
+                intent,
                 mutability or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
@@ -214,6 +222,16 @@ private fun getPendingIntentForAction(
     }
 }
 
+private fun getRequestCode(uniqueUri: Uri): Int {
+    return if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)) 0 else uniqueUri.hashCode()
+}
+
+private fun setIdentifier(intent: Intent, uniqueUri: Uri) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ApplyActionApi29Impl.setIntentIdentifier(intent, uniqueUri.toString())
+    }
+}
+
 private fun getFillInIntentForAction(
     action: Action,
     translationContext: TranslationContext,
@@ -229,13 +247,14 @@ private fun getFillInIntentForAction(
                 )
                 .apply {
                     if (data == null) {
-                        data =
+                        val uniqueUri =
                             createUniqueUri(
                                 translationContext,
                                 viewId,
                                 ActionTrampolineType.CALLBACK,
                                 flags.toString(),
                             )
+                        setIdentifier(this, uniqueUri)
                     }
                 }
         }
@@ -369,17 +388,22 @@ private object ApplyActionApi31Impl {
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
-private object ApplyActionApi29Impl {
-    fun setIntentIdentifier(intent: Intent, viewId: Int): Intent =
-        intent.apply { identifier = viewId.toString() }
+internal object ApplyActionApi29Impl {
+    fun setIntentIdentifier(intent: Intent, viewId: String): Intent = intent.apply {
+        identifier = viewId
+    }
 }
 
 @RequiresApi(Build.VERSION_CODES.O)
 internal object ApplyActionApi26Impl {
-    fun getForegroundServicePendingIntent(context: Context, intent: Intent): PendingIntent {
+    fun getForegroundServicePendingIntent(
+        context: Context,
+        intent: Intent,
+        requestCode: Int = 0,
+    ): PendingIntent {
         return PendingIntent.getForegroundService(
             context,
-            0,
+            requestCode,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

@@ -16,6 +16,7 @@
 package androidx.compose.ui.input.pointer
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,10 +29,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,7 +45,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PointerInputViewConfigurationTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val tag = "Tagged Layout"
 
@@ -81,14 +82,17 @@ class PointerInputViewConfigurationTest {
                     TestViewConfiguration(touchSlop = viewConfigurationTouchSlop)
             ) {
                 Box(
-                    pointerInput {
-                            pointerInputViewConfigurations.add(viewConfigurationTouchSlop)
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent()
+                    Modifier.size(100.dp)
+                        .then(
+                            pointerInput {
+                                pointerInputViewConfigurations.add(viewConfigurationTouchSlop)
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent()
+                                    }
                                 }
                             }
-                        }
+                        )
                         .testTag(tag)
                 )
             }

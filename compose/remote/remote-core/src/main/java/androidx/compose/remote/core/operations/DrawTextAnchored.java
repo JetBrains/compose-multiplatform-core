@@ -71,7 +71,10 @@ public class DrawTextAnchored extends PaintOperation implements VariableSupport,
         mOutX = Float.isNaN(mX) ? context.getFloat(Utils.idFromNan(mX)) : mX;
         mOutY = Float.isNaN(mY) ? context.getFloat(Utils.idFromNan(mY)) : mY;
         mOutPanX = Float.isNaN(mPanX) ? context.getFloat(Utils.idFromNan(mPanX)) : mPanX;
-        mOutPanY = Float.isNaN(mPanY) ? context.getFloat(Utils.idFromNan(mPanY)) : mPanY;
+        mOutPanY =
+                (Float.isNaN(mPanY) && Utils.idFromNan(mPanY) > 0)
+                        ? context.getFloat(Utils.idFromNan(mPanY))
+                        : mPanY;
     }
 
     @Override
@@ -264,5 +267,55 @@ public class DrawTextAnchored extends PaintOperation implements VariableSupport,
                 .add("panX", mPanX, mOutPanX)
                 .add("panY", mPanY, mOutPanY)
                 .add("flags", mFlags);
+    }
+
+    /** Returns {@code mTextID}. */
+    public int getTextID() {
+        return mTextID;
+    }
+
+    /** Returns the raw x anchor, preserving NaN-encoded variable IDs. */
+    public float getX() {
+        return mX;
+    }
+
+    /** Returns the raw y anchor, preserving NaN-encoded variable IDs. */
+    public float getY() {
+        return mY;
+    }
+
+    /** Returns the raw horizontal pan, preserving NaN-encoded variable IDs. */
+    public float getPanX() {
+        return mPanX;
+    }
+
+    /** Returns the raw vertical pan, preserving NaN-encoded variable IDs. */
+    public float getPanY() {
+        return mPanY;
+    }
+
+    /** Returns {@code mOutX}. */
+    public float getOutX() {
+        return mOutX;
+    }
+
+    /** Returns {@code mOutY}. */
+    public float getOutY() {
+        return mOutY;
+    }
+
+    /** Returns {@code mOutPanX}. */
+    public float getOutPanX() {
+        return mOutPanX;
+    }
+
+    /** Returns {@code mOutPanY}. */
+    public float getOutPanY() {
+        return mOutPanY;
+    }
+
+    /** Returns {@code mFlags}. */
+    public int getFlags() {
+        return mFlags;
     }
 }

@@ -24,8 +24,10 @@ internal class FakeXrNativeInstanceProvider : XrNativeInstanceProvider {
 
     override val requirements: Set<Feature> = emptySet()
 
-    override fun initialize(context: Context) {
-        return
+    internal val addedExtensions: MutableList<String> = mutableListOf()
+
+    override fun initialize(context: Context, extraExtensions: List<String>) {
+        addedExtensions.addAll(extraExtensions)
     }
 
     /** The handle of the native instance if available for the runtime. */
@@ -33,4 +35,7 @@ internal class FakeXrNativeInstanceProvider : XrNativeInstanceProvider {
 
     /** The handle of the function table if available for the runtime. */
     override val xrInstanceProcAddr: Long = 2222L
+
+    /** The handle of the native session if available for the runtime. */
+    override val xrSessionHandle: Long = 3333L
 }

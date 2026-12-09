@@ -2256,8 +2256,11 @@ public class NotificationCompatTest extends BaseInstrumentationTestCase<TestActi
                 new NotificationCompat.MessagingStyle(
                         new Person.Builder().setName("test name").build())
                         .setGroupConversation(true);
-        Bundle bundle = new Bundle();
-        messagingStyle.addCompatExtras(bundle);
+        Notification notification = new NotificationCompat.Builder(mContext, "test id")
+                .setSmallIcon(1)
+                .setStyle(messagingStyle)
+                .build();
+        Bundle bundle = notification.extras;
 
         NotificationCompat.MessagingStyle resultMessagingStyle =
                 new NotificationCompat.MessagingStyle(new Person.Builder().setName("temp").build());
@@ -2265,6 +2268,62 @@ public class NotificationCompatTest extends BaseInstrumentationTestCase<TestActi
 
         assertTrue(resultMessagingStyle.isGroupConversation());
         assertEquals("test name", resultMessagingStyle.getUser().getName());
+    }
+
+    @SdkSuppress(minSdkVersion = 28)
+    @Test
+    public void testMessagingStyle_compatExtrasGatedOnAndroidP() {
+        NotificationCompat.MessagingStyle messagingStyle =
+                new NotificationCompat.MessagingStyle(
+                        new Person.Builder().setName("test name").build())
+                        .setGroupConversation(true);
+        messagingStyle.addMessage("text", 200, new Person.Builder().setName("sender").build());
+
+        Notification notification = new NotificationCompat.Builder(mContext, "test id")
+                .setSmallIcon(1)
+                .setStyle(messagingStyle)
+                .build();
+
+        Bundle extras = notification.extras;
+
+        // Compat extras should NOT be written on SDK >= 28
+        assertFalse(extras.containsKey(NotificationCompat.EXTRA_MESSAGING_STYLE_USER));
+
+        // Framework extras SHOULD be written
+        assertTrue(extras.containsKey(Notification.EXTRA_MESSAGING_PERSON));
+        assertTrue(extras.containsKey(Notification.EXTRA_MESSAGES));
+
+        // We should be able to restore correctly
+        NotificationCompat.MessagingStyle restored = NotificationCompat.MessagingStyle
+                .extractMessagingStyleFromNotification(notification);
+        assertNotNull(restored);
+        assertEquals("test name", restored.getUser().getName());
+        assertEquals(1, restored.getMessages().size());
+        assertEquals("sender", restored.getMessages().get(0).getPerson().getName());
+    }
+
+    @SdkSuppress(minSdkVersion = 24)
+    @Test
+    public void testMessagingStyle_messageExtrasPreserved() {
+        NotificationCompat.MessagingStyle messagingStyle =
+                new NotificationCompat.MessagingStyle(
+                        new Person.Builder().setName("test name").build());
+
+        Message message = new Message("text", 200, new Person.Builder().setName("sender").build());
+        message.getExtras().putString("custom_key", "custom_value");
+        messagingStyle.addMessage(message);
+
+        Notification notification = new NotificationCompat.Builder(mContext, "test id")
+                .setSmallIcon(1)
+                .setStyle(messagingStyle)
+                .build();
+
+        NotificationCompat.MessagingStyle restored = NotificationCompat.MessagingStyle
+                .extractMessagingStyleFromNotification(notification);
+        assertNotNull(restored);
+        assertEquals(1, restored.getMessages().size());
+        Message restoredMessage = restored.getMessages().get(0);
+        assertEquals("custom_value", restoredMessage.getExtras().getString("custom_key"));
     }
 
     @Test
@@ -3567,10 +3626,216 @@ public class NotificationCompatTest extends BaseInstrumentationTestCase<TestActi
     public void emptyProjectedExtender() {
         NotificationCompat.ProjectedExtender projectedExtender =
                 new NotificationCompat.ProjectedExtender();
+        assertFalse(projectedExtender.shouldUseExtenderActions());
+        assertTrue(projectedExtender.getActions().isEmpty());
         Notification notification = new NotificationCompat.Builder(mContext, "test channel")
                 .extend(projectedExtender).build();
-        assertTrue(notification.extras.getBundle(
-                NotificationCompat.ProjectedExtender.EXTRA_PROJECTED_EXTENDER).isEmpty());
+        Bundle projectedExtensions =
+                notification.extras.getBundle(
+                        NotificationCompat.ProjectedExtender.EXTRA_PROJECTED_EXTENDER);
+        assertTrue(projectedExtensions.isEmpty());
+        NotificationCompat.ProjectedExtender recoveredExtender =
+                new NotificationCompat.ProjectedExtender(notification);
+        assertFalse(recoveredExtender.shouldUseExtenderActions());
+        assertTrue(recoveredExtender.getActions().isEmpty());
+    }
+
+    @Test
+    public void projectedExtenderAddGetClearActions() {
+        NotificationCompat.ProjectedExtender projectedExtender =
+                new NotificationCompat.ProjectedExtender();
+        assertFalse(projectedExtender.shouldUseExtenderActions());
+        assertTrue(projectedExtender.getActions().isEmpty());
+
+        NotificationCompat.Action action1 =
+                new NotificationCompat.Action.Builder(0, "Action 1", createIntent("action1"))
+                        .build();
+        NotificationCompat.Action action2 =
+                new NotificationCompat.Action.Builder(0, "Action 2", createIntent("action2"))
+                        .build();
+        NotificationCompat.Action action3 =
+                new NotificationCompat.Action.Builder(0, "Action 3", createIntent("action3"))
+                        .build();
+
+        projectedExtender.addAction(action1);
+        assertTrue(projectedExtender.shouldUseExtenderActions());
+        assertEquals(Collections.singletonList(action1), projectedExtender.getActions());
+
+        projectedExtender.addActions(Arrays.asList(action2, action3));
+        assertTrue(projectedExtender.shouldUseExtenderActions());
+        assertEquals(Arrays.asList(action1, action2, action3), projectedExtender.getActions());
+
+        projectedExtender.clearActions();
+        assertFalse(projectedExtender.shouldUseExtenderActions());
+        assertTrue(projectedExtender.getActions().isEmpty());
+
+        projectedExtender.addActions(Collections.emptyList());
+        assertTrue(projectedExtender.shouldUseExtenderActions());
+        assertTrue(projectedExtender.getActions().isEmpty());
+
+        projectedExtender.clearActions();
+        assertFalse(projectedExtender.shouldUseExtenderActions());
+        assertTrue(projectedExtender.getActions().isEmpty());
+    }
+
+    @Test
+    public void projectedExtenderClearActionsFromNotification() {
+        NotificationCompat.Action action =
+                new NotificationCompat.Action.Builder(0, "Action", createIntent("action"))
+                        .build();
+        NotificationCompat.ProjectedExtender projectedExtender =
+                new NotificationCompat.ProjectedExtender()
+                        .addAction(action)
+                        .clearActions();
+        Notification notification =
+                new NotificationCompat.Builder(mContext, "test channel")
+                        .setSmallIcon(0)
+                        .setContentTitle("title")
+                        .setContentText("text")
+                        .extend(projectedExtender)
+                        .build();
+
+        Bundle projectedExtensions =
+                notification.extras.getBundle(
+                        NotificationCompat.ProjectedExtender.EXTRA_PROJECTED_EXTENDER);
+        assertNotNull(projectedExtensions);
+        assertFalse(
+                projectedExtensions.containsKey(
+                        NotificationCompat.ProjectedExtender.KEY_SHOULD_USE_EXTENDER_ACTIONS));
+        assertFalse(
+                projectedExtensions.containsKey(
+                        NotificationCompat.ProjectedExtender.KEY_ACTIONS));
+        assertTrue(projectedExtensions.isEmpty());
+
+        NotificationCompat.ProjectedExtender recoveredExtender =
+                new NotificationCompat.ProjectedExtender(notification);
+        assertFalse(recoveredExtender.shouldUseExtenderActions());
+        assertTrue(recoveredExtender.getActions().isEmpty());
+    }
+
+    @Test
+    public void projectedExtenderEmptyAddActionsFromNotification() {
+        NotificationCompat.ProjectedExtender projectedExtender =
+                new NotificationCompat.ProjectedExtender().addActions(Collections.emptyList());
+        Notification notification =
+                new NotificationCompat.Builder(mContext, "test channel")
+                        .setSmallIcon(0)
+                        .setContentTitle("title")
+                        .setContentText("text")
+                        .extend(projectedExtender)
+                        .build();
+
+        Bundle projectedExtensions =
+                notification.extras.getBundle(
+                        NotificationCompat.ProjectedExtender.EXTRA_PROJECTED_EXTENDER);
+        assertNotNull(projectedExtensions);
+        assertTrue(
+                projectedExtensions.getBoolean(
+                        NotificationCompat.ProjectedExtender.KEY_SHOULD_USE_EXTENDER_ACTIONS));
+        assertFalse(
+                projectedExtensions.containsKey(
+                        NotificationCompat.ProjectedExtender.KEY_ACTIONS));
+
+        NotificationCompat.ProjectedExtender recoveredExtender =
+                new NotificationCompat.ProjectedExtender(notification);
+        assertTrue(recoveredExtender.shouldUseExtenderActions());
+        assertTrue(recoveredExtender.getActions().isEmpty());
+    }
+
+    @Test
+    public void projectedExtenderActionsSetsExtras() {
+        PendingIntent replyIntent = createIntent("reply");
+        RemoteInput remoteInput = new RemoteInput.Builder("reply_key")
+                .setLabel("Reply label")
+                .build();
+        NotificationCompat.Action replyAction =
+                new NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_menu_send, "Quick Reply", replyIntent)
+                        .addRemoteInput(remoteInput)
+                        .build();
+
+        NotificationCompat.ProjectedExtender projectedExtender =
+                new NotificationCompat.ProjectedExtender().addAction(replyAction);
+        NotificationCompat.Builder builder =
+                new NotificationCompat.Builder(mContext, "test channel")
+                        .setSmallIcon(0)
+                        .setContentTitle("title")
+                        .setContentText("text");
+
+        builder = projectedExtender.extend(builder);
+        Notification notification = builder.build();
+
+        Bundle projectedExtensions =
+                notification.extras.getBundle(
+                        NotificationCompat.ProjectedExtender.EXTRA_PROJECTED_EXTENDER);
+        assertNotNull(projectedExtensions);
+        ArrayList<Notification.Action> actions =
+                BundleCompat.getParcelableArrayList(
+                        projectedExtensions,
+                        NotificationCompat.ProjectedExtender.KEY_ACTIONS,
+                        Notification.Action.class);
+        assertNotNull(actions);
+        assertEquals(1, actions.size());
+        Notification.Action actualAction = actions.get(0);
+        assertEquals("Quick Reply", actualAction.title.toString());
+        assertEquals(replyIntent, actualAction.actionIntent);
+        assertNotNull(actualAction.getRemoteInputs());
+        assertEquals(1, actualAction.getRemoteInputs().length);
+        assertEquals("reply_key", actualAction.getRemoteInputs()[0].getResultKey());
+    }
+
+    @Test
+    public void projectedExtenderActionsFromNotification() {
+        PendingIntent contentIntent = createIntent("content");
+        PendingIntent replyIntent = createIntent("reply");
+        PendingIntent dismissIntent = createIntent("dismiss");
+        RemoteInput remoteInput = new RemoteInput.Builder("reply_key")
+                .setLabel("Reply label")
+                .build();
+
+        NotificationCompat.Action replyAction =
+                new NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_menu_send, "Quick Reply", replyIntent)
+                        .addRemoteInput(remoteInput)
+                        .build();
+        NotificationCompat.Action dismissAction =
+                new NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_delete, "Dismiss", dismissIntent)
+                        .build();
+
+        NotificationCompat.ProjectedExtender projectedExtender =
+                new NotificationCompat.ProjectedExtender()
+                        .setContentIntent(contentIntent)
+                        .addAction(replyAction)
+                        .addAction(dismissAction);
+        NotificationCompat.Builder builder =
+                new NotificationCompat.Builder(mContext, "test channel")
+                        .setSmallIcon(0)
+                        .setContentTitle("title")
+                        .setContentText("text");
+
+        builder = projectedExtender.extend(builder);
+        Notification notification = builder.build();
+
+        NotificationCompat.ProjectedExtender recoveredExtender =
+                new NotificationCompat.ProjectedExtender(notification);
+        assertEquals(contentIntent, recoveredExtender.getContentIntent());
+        assertTrue(recoveredExtender.shouldUseExtenderActions());
+        List<NotificationCompat.Action> recoveredActions = recoveredExtender.getActions();
+        assertEquals(2, recoveredActions.size());
+
+        NotificationCompat.Action recoveredReply = recoveredActions.get(0);
+        assertEquals("Quick Reply", recoveredReply.getTitle().toString());
+        assertEquals(replyIntent, recoveredReply.getActionIntent());
+        assertEquals(android.R.drawable.ic_menu_send, recoveredReply.getIconCompat().getResId());
+        assertNotNull(recoveredReply.getRemoteInputs());
+        assertEquals(1, recoveredReply.getRemoteInputs().length);
+        assertEquals("reply_key", recoveredReply.getRemoteInputs()[0].getResultKey());
+
+        NotificationCompat.Action recoveredDismiss = recoveredActions.get(1);
+        assertEquals("Dismiss", recoveredDismiss.getTitle().toString());
+        assertEquals(dismissIntent, recoveredDismiss.getActionIntent());
+        assertEquals(android.R.drawable.ic_delete, recoveredDismiss.getIconCompat().getResId());
     }
 
     @Test

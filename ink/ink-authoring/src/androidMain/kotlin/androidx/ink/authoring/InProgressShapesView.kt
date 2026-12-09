@@ -24,7 +24,6 @@ import android.graphics.Path
 import android.os.Build
 import android.util.AttributeSet
 import android.util.Log
-import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -32,7 +31,7 @@ import androidx.annotation.AttrRes
 import androidx.annotation.RestrictTo
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
-import androidx.collection.MutableIntObjectMap
+import androidx.collection.MutableLongObjectMap
 import androidx.core.graphics.withMatrix
 import androidx.core.view.ViewCompat
 import androidx.ink.authoring.internal.CanvasInProgressStrokesRenderHelperV21
@@ -42,9 +41,13 @@ import androidx.ink.authoring.internal.FinishedStroke
 import androidx.ink.authoring.internal.InProgressStrokesManager
 import androidx.ink.authoring.internal.InProgressStrokesRenderHelper
 import androidx.ink.authoring.latency.LatencyDataCallback
+import androidx.ink.brush.ExperimentalInkAnimationApi
+import androidx.ink.nativeloader.InkInternalOnlyApi
+import androidx.ink.rendering.android.view.StrokePaintAnimator
 import androidx.ink.strokes.ImmutableStrokeInputBatch
 import androidx.ink.strokes.StrokeInput
 import androidx.ink.strokes.StrokeInputBatch
+import androidx.ink.strokes.StrokePaintAnimationClock
 import androidx.test.espresso.idling.CountingIdlingResource
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -56,12 +59,27 @@ private const val CM_PER_INCH = 2.54f
 /**
  * Displays in-progress shapes, as defined by a [ShapeWorkflow], as [MotionEvent] user inputs are
  * provided incrementally. This is a more generalized version of [InProgressStrokesView] for
- * specialized developer needs for custom shapes. For normal usage, [InProgressStrokesView] is
- * recommended. For a Jetpack Compose equivalent which also provides a default input handler, see
- * [androidx.ink.authoring.compose.InProgressShapes] instead.
+ * specialized developer needs for custom shapes. For normal Ink stroke authoring,
+ * [InProgressStrokesView] is recommended. For a Jetpack Compose equivalent which also provides a
+ * default input handler, see [androidx.ink.authoring.compose.InProgressShapes] instead.
+ *
+ * To use this view:
+ * 1. Set [customShapeWorkflow] before the first call to [startShape] or [eagerInit].
+ * 2. Register an [InProgressShapesCompletedListener] via [addCompletedShapesListener] to receive
+ *    completed shapes, render them in your app's dry-layer [View], and call [removeCompletedShapes]
+ *    in the same UI thread run loop to avoid visual flicker.
+ * 3. Forward pointer input to [startShape], [addToShape], [finishShape], and [cancelShape] (or
+ *    [cancelUnfinishedShapes]), calling [View.requestUnbufferedDispatch] on down events for low
+ *    latency.
+ *
+ * @sample androidx.ink.authoring.samples.configureInProgressShapesViewSample
  */
-@ExperimentalCustomShapeWorkflowApi
-@OptIn(ExperimentalLatencyDataApi::class)
+@ExperimentalInkCustomShapeWorkflowApi
+@OptIn(
+    ExperimentalInkAnimationApi::class,
+    ExperimentalInkLatencyDataApi::class,
+    InkInternalOnlyApi::class,
+)
 @UiThread
 public class InProgressShapesView<
     ShapeSpecT : Any,
@@ -71,15 +89,6 @@ public class InProgressShapesView<
 @JvmOverloads
 constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr: Int = 0) :
     FrameLayout(context, attrs, defStyleAttr) {
-
-    /**
-     * Force the HWUI-based high latency implementation to be used under the hood, even if the
-     * system supports low latency inking.
-     *
-     * This must be set to its desired value before the first call to [startShape] or [eagerInit].
-     */
-    @Deprecated("Prefer to allow the underlying implementation details to be chosen automatically.")
-    internal var useHighLatencyRenderHelper: Boolean = false
 
     /**
      * Set a minimum delay from when the user finishes a shape until rendering is handed off to the
@@ -138,7 +147,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * element.
      *
      * Note that this parameter does not affect the contents of the shapes at all, nor how they
-     * appear when drawn in a separate composable after
+     * appear when drawn in a separate [View] after
      * [InProgressShapesCompletedListener.onShapesCompleted] is called - just how the shapes appear
      * when they are still in progress in this view.
      */
@@ -181,8 +190,10 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
         }
 
     // Note: public experimental properties are not allowed because the accessors will not appear
-    // experimental to Java clients. There are public accessors for this property below.
-    @ExperimentalLatencyDataApi private var latencyDataCallback: LatencyDataCallback? = null
+    // experimental to Java clients. There are public accessors for these properties below.
+    private var strokePaintAnimationClock: StrokePaintAnimationClock =
+        StrokePaintAnimationClock.STOPPED_CLOCK
+    @ExperimentalInkLatencyDataApi private var latencyDataCallback: LatencyDataCallback? = null
 
     @get:VisibleForTesting
     @set:VisibleForTesting
@@ -200,6 +211,67 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
             ensureInit().inProgressStrokesManager.awaitAfterStartOfHandoffTestLatch = value
         }
 
+    // TODO(b/512471476): Simplify these functions to a `public var` when it's no longer
+    // experimental.
+    /**
+     * Returns the [StrokePaintAnimationClock] that drives animations for completed shapes in this
+     * view.
+     *
+     * Defaults to [StrokePaintAnimationClock.STOPPED_CLOCK].
+     *
+     * See [setStrokePaintAnimationClock].
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+    @ExperimentalInkAnimationApi
+    public fun getStrokePaintAnimationClock(): StrokePaintAnimationClock = strokePaintAnimationClock
+
+    /**
+     * Sets the [StrokePaintAnimationClock] that drives animations for completed shapes in this
+     * view.
+     *
+     * Passes [StrokePaintAnimationClock.getClockStateMillis] as `animatorClockStateMillis` to
+     * [CompletedShapeRenderer.draw] while this view renders completed shapes before
+     * [removeCompletedShapes]. Defaults to [StrokePaintAnimationClock.STOPPED_CLOCK]. To keep
+     * animations synchronized across handoff, pass the same [StrokePaintAnimationClock] (for
+     * example, a `StrokePaintAnimator`) to your [ShapeWorkflow] and dry-layer renderer.
+     *
+     * Call this before the first call to [startShape] or [eagerInit].
+     *
+     * @param strokePaintAnimationClock clock providing the animation state for
+     *   [CompletedShapeRenderer.draw]
+     * @throws IllegalStateException if this view has already initialized via [startShape] or
+     *   [eagerInit]
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+    @ExperimentalInkAnimationApi
+    public fun setStrokePaintAnimationClock(strokePaintAnimationClock: StrokePaintAnimationClock) {
+        check(initializedState == null) {
+            "Cannot set strokePaintAnimationClock after initialization."
+        }
+        this.strokePaintAnimationClock = strokePaintAnimationClock
+    }
+
+    /**
+     * Sets the [StrokePaintAnimator] that drives animations for completed shapes in this view.
+     *
+     * Passes [StrokePaintAnimator.getClockStateMillis] as `animatorClockStateMillis` to
+     * [CompletedShapeRenderer.draw] while this view renders completed shapes before
+     * [removeCompletedShapes]. By default, this view passes `0L`. To keep animations synchronized
+     * across handoff, pass the same [StrokePaintAnimator] to your [ShapeWorkflow] and dry-layer
+     * renderer.
+     *
+     * Call this before the first call to [startShape] or [eagerInit].
+     *
+     * @param strokePaintAnimator animator providing the clock state for
+     *   [CompletedShapeRenderer.draw]
+     * @throws IllegalStateException if this view has already initialized via [startShape] or
+     *   [eagerInit]
+     */
+    @ExperimentalInkAnimationApi
+    public fun setPaintAnimator(strokePaintAnimator: StrokePaintAnimator) {
+        setStrokePaintAnimationClock(strokePaintAnimator)
+    }
+
     internal fun canSynchronouslyWaitForFlush(): Boolean =
         ensureInit().inProgressStrokesManager.canSynchronouslyWaitForFlush()
 
@@ -215,7 +287,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * also avoid allocations (since allocation may trigger the garbage collector).
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-    @ExperimentalLatencyDataApi
+    @ExperimentalInkLatencyDataApi
     public fun getLatencyDataCallback(): LatencyDataCallback? {
         return latencyDataCallback
     }
@@ -227,7 +299,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * See [getLatencyDataCallback]
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-    @ExperimentalLatencyDataApi
+    @ExperimentalInkLatencyDataApi
     public fun setLatencyDataCallback(value: LatencyDataCallback?) {
         latencyDataCallback = value
     }
@@ -244,7 +316,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * publicly documented to only occur on [startShape] and [eagerInit], so don't add it anywhere
      * else in the non-test API.
      */
-    @OptIn(ExperimentalCustomShapeWorkflowApi::class)
+    @OptIn(ExperimentalInkCustomShapeWorkflowApi::class)
     private fun ensureInit(): InitializedState {
         return initializedState
             ?: InitializedState(
@@ -266,11 +338,13 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
     }
 
     /** Contains everything that is initialized with [startShape] or [eagerInit]. */
+    @UiThread
     private inner class InitializedState(
         shapeWorkflow: ShapeWorkflow<ShapeSpecT, InProgressShapeT, CompletedShapeT>
     ) {
 
-        val finishedStrokesView = FinishedShapesView(context, shapeWorkflow)
+        val finishedStrokesView =
+            FinishedShapesView(context, shapeWorkflow, strokePaintAnimationClock)
 
         private val inProgressStrokesManagerListener =
             object : InProgressStrokesManager.Listener<CompletedShapeT> {
@@ -294,14 +368,22 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
                         "ObsoleteSdkInt",
                         "DEPRECATION",
                     ) // TODO(b/262911421): Should not need to suppress.
-                    if (useHighLatencyRenderHelper) {
-                        CanvasInProgressStrokesRenderHelperV21(this@InProgressShapesView, renderer)
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        CanvasInProgressStrokesRenderHelperV33(this@InProgressShapesView, renderer)
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        CanvasInProgressStrokesRenderHelperV29(this@InProgressShapesView, renderer)
-                    } else {
-                        CanvasInProgressStrokesRenderHelperV21(this@InProgressShapesView, renderer)
+                    when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                            CanvasInProgressStrokesRenderHelperV33(
+                                this@InProgressShapesView,
+                                renderer,
+                            )
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                            CanvasInProgressStrokesRenderHelperV29(
+                                this@InProgressShapesView,
+                                renderer,
+                            )
+                        else ->
+                            CanvasInProgressStrokesRenderHelperV21(
+                                this@InProgressShapesView,
+                                renderer,
+                            )
                     }
                 }
                 .also { it.maskPath = maskPath }
@@ -349,11 +431,11 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
     private val finishedStrokes = mutableMapOf<InProgressStrokeId, CompletedShapeT>()
 
     // The simplified version of the API assumes that there is only one stroke in progress with a
-    // given pointer ID at a time (i.e. that each stroke in a gesture is finished or cancelled
-    // before
-    // strokes in the next gesture are started, input for strokes from different gestures are not
-    // interleaved).
-    private val pointerIdToInProgressStrokeId = MutableIntObjectMap<InProgressStrokeId>()
+    // given (device ID, pointer ID) pair at a time (i.e. that each stroke in a gesture on a given
+    // device is finished or cancelled before strokes in the next gesture on that device are
+    // started,
+    // and input for strokes from different gestures on the same device are not interleaved).
+    private val deviceAndPointerIdToInProgressStrokeId = MutableLongObjectMap<InProgressStrokeId>()
 
     /**
      * Add a listener to be notified when shapes are finished. These shapes will continue to be
@@ -451,7 +533,12 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
                 strokeUnitLengthCm =
                     strokeUnitLengthCm(motionEventToWorldTransform, shapeToWorldTransform),
             )
-            .also { strokeId -> pointerIdToInProgressStrokeId.put(pointerId, strokeId) }
+            .also { strokeId ->
+                deviceAndPointerIdToInProgressStrokeId.put(
+                    deviceAndPointerId(event, pointerId),
+                    strokeId,
+                )
+            }
 
     private fun strokeUnitLengthCm(
         motionEventToWorldTransform: Matrix,
@@ -497,7 +584,9 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * equivalent to [View.requestUnbufferedDispatch] for unbuffered [MotionEvent] data, then be
      * sure to request it for optimal performance.
      *
-     * @param input The [StrokeInput] that started a shape.
+     * @param input The first [StrokeInput] in a shape. Its [StrokeInput.elapsedTimeMillis] is
+     *   usually `0`, though a non-zero value is allowed when the shape's elapsed-time zero point
+     *   lies earlier than this input.
      * @param shapeSpec Specification for the shape being started.
      * @param shapeToViewTransform The [Matrix] that converts shape coordinates as provided in
      *   [input] into the coordinate space of this [InProgressShapesView] for rendering.
@@ -545,8 +634,10 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      *
      * @param event The next [MotionEvent] as part of a shape's input data, typically a
      *   [MotionEvent.ACTION_MOVE].
-     * @param pointerId The index of the relevant pointer in the [event]. If [pointerId] does not
-     *   correspond to an in-progress shape, this call is ignored and `false` is returned.
+     * @param pointerId The identifier of the relevant pointer within [event], as determined by
+     *   [MotionEvent.getPointerId] and used as an input to [MotionEvent.findPointerIndex]. Note
+     *   that this is the ID of the pointer, not its index. If [pointerId] does not correspond to an
+     *   in-progress shape, this call is ignored and `false` is returned.
      * @param prediction An optional predicted [MotionEvent] containing predicted inputs between
      *   event and the time of the next frame, as generated by
      *   [androidx.input.motionprediction.MotionEventPredictor.predict].
@@ -561,7 +652,8 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
         addToShape(
             event,
             pointerId,
-            pointerIdToInProgressStrokeId[pointerId] ?: return false,
+            deviceAndPointerIdToInProgressStrokeId[deviceAndPointerId(event, pointerId)]
+                ?: return false,
             prediction,
         )
         return true
@@ -634,10 +726,15 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * @param shapeId The [InProgressStrokeId] of the shape to be finished.
      */
     public fun finishShape(event: MotionEvent, pointerId: Int, shapeId: InProgressStrokeId) {
-        // Remove the strokeId from the map. If it corresponded to this pointer ID (the usual case),
-        // we can do that in the fast way.
-        if (!pointerIdToInProgressStrokeId.remove(pointerId, shapeId)) {
-            pointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
+        // Remove the strokeId from the map. If it corresponded to this (device ID, pointer ID) pair
+        // (the usual case), we can do that in the fast way.
+        if (
+            !deviceAndPointerIdToInProgressStrokeId.remove(
+                deviceAndPointerId(event, pointerId),
+                shapeId,
+            )
+        ) {
+            deviceAndPointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
         }
         initializedState?.inProgressStrokesManager?.finishStroke(event, pointerId, shapeId)
     }
@@ -655,7 +752,9 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * @return Whether the pointer corresponded to an in-progress shape.
      */
     public fun finishShape(event: MotionEvent, pointerId: Int): Boolean {
-        val strokeId = pointerIdToInProgressStrokeId.remove(pointerId) ?: return false
+        val strokeId =
+            deviceAndPointerIdToInProgressStrokeId.remove(deviceAndPointerId(event, pointerId))
+                ?: return false
         val state = initializedState ?: return false
         state.inProgressStrokesManager.finishStroke(event, pointerId, strokeId)
         return true
@@ -675,7 +774,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
         // In general, use of the StrokeInput[Batch] API won't be mixed with the MotionEvent API
         // (especially the version that isn't keeping track of StrokeId explicitly), so this map
         // will be empty. Even if not, we would expect it to be short.
-        pointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
+        deviceAndPointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
         initializedState?.inProgressStrokesManager?.finishStroke(input, shapeId)
     }
 
@@ -708,7 +807,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
     @JvmOverloads
     public fun cancelShape(shapeId: InProgressStrokeId, event: MotionEvent? = null) {
         // Linear scan, but we expect the number of in-progress strokes to be small.
-        pointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
+        deviceAndPointerIdToInProgressStrokeId.removeIf { _, v -> v == shapeId }
         initializedState?.inProgressStrokesManager?.cancelStroke(shapeId, event)
     }
 
@@ -721,7 +820,9 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * @return Whether the pointer corresponded to an in-progress shape.
      */
     public fun cancelShape(event: MotionEvent, pointerId: Int): Boolean {
-        val strokeId = pointerIdToInProgressStrokeId.remove(pointerId) ?: return false
+        val strokeId =
+            deviceAndPointerIdToInProgressStrokeId.remove(deviceAndPointerId(event, pointerId))
+                ?: return false
         val state = initializedState ?: return false
         state.inProgressStrokesManager.cancelStroke(strokeId, event)
         return true
@@ -729,7 +830,20 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
 
     /** Cancel all in-progress shapes. */
     public fun cancelUnfinishedShapes() {
+        deviceAndPointerIdToInProgressStrokeId.clear()
         initializedState?.inProgressStrokesManager?.cancelUnfinishedStrokes()
+    }
+
+    /** Cancel all in-progress shapes for the specified device ID. */
+    public fun cancelUnfinishedShapes(deviceId: Int) {
+        val state = initializedState ?: return
+        deviceAndPointerIdToInProgressStrokeId.removeIf { deviceAndPointerId, strokeId ->
+            (unpackDeviceId(deviceAndPointerId) == deviceId).also { willRemove ->
+                if (willRemove) {
+                    state.inProgressStrokesManager.cancelStroke(strokeId, event = null)
+                }
+            }
+        }
     }
 
     /** Returns true if there are any in-progress shapes. */
@@ -738,9 +852,18 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
         return state.inProgressStrokesManager.hasUnfinishedStrokes()
     }
 
+    /** Returns true if there are any in-progress shapes for the specified device ID. */
+    public fun hasUnfinishedShapes(deviceId: Int): Boolean {
+        if (initializedState == null) return false
+        deviceAndPointerIdToInProgressStrokeId.forEachKey { deviceAndPointerId ->
+            if (unpackDeviceId(deviceAndPointerId) == deviceId) return true
+        }
+        return false
+    }
+
     /**
      * Request that [handoffDebounceTimeMs] be temporarily ignored to hand off rendering to the
-     * client's dry layer via [InProgressStrokesFinishedListener.onStrokesFinished]. This will be
+     * client's dry layer via [InProgressShapesCompletedListener.onShapesCompleted]. This will be
      * done as soon as safely possible, still at a time when a rendering flicker can be avoided.
      * Afterwards, handoff debouncing will resume as normal.
      *
@@ -748,6 +871,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * subsequent shapes.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+    @ExperimentalInkHandoffApi
     public fun requestHandoff() {
         initializedState?.inProgressStrokesManager?.requestImmediateHandoff()
     }
@@ -758,7 +882,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * there are any shapes to hand off and it is possible for the implementation to complete that
      * within the provided timeout while waiting on the UI thread. In normal operation, prefer to
      * call [finishShape] or [cancelShape] for each of your in progress shapes and wait for the
-     * callback to [InProgressStrokesFinishedListener.onStrokesFinished], possibly accelerated by
+     * callback to [InProgressShapesCompletedListener.onShapesCompleted], possibly accelerated by
      * [requestHandoff] if you have set a non-zero value for [handoffDebounceTimeMs]. This function
      * is for situations where an immediate shutdown is necessary, such as
      * [android.app.Activity.onPause]. This must be called on the UI thread, and may block it for up
@@ -778,15 +902,16 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      *   to return `true`. Note that all strokes will be canceled or finished regardless of the
      *   return value.
      */
-    @JvmOverloads
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+    @JvmOverloads
+    @ExperimentalInkHandoffApi
     public fun flush(
         timeout: Long,
         timeoutUnit: TimeUnit,
         cancelAllInProgress: Boolean = false,
     ): Boolean {
         val state = initializedState ?: return true // Nothing to flush if it's not initialized.
-        pointerIdToInProgressStrokeId.clear()
+        deviceAndPointerIdToInProgressStrokeId.clear()
         return state.inProgressStrokesManager.flush(timeout, timeoutUnit, cancelAllInProgress)
     }
 
@@ -801,6 +926,7 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * circumstances.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+    @ExperimentalInkHandoffApi
     @VisibleForTesting
     public fun sync(timeout: Long, timeoutUnit: TimeUnit) {
         // Nothing to sync if it's not initialized.
@@ -824,9 +950,11 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
      * being rendered elsewhere in the view hierarchy. This means they are saved in a location where
      * they will be picked up in a view's next call to [onDraw], and that view's [invalidate] method
      * has been called. If these two operations are not done within the same UI thread run loop
-     * (usually side by side - see example below), then there will be brief rendering errors -
-     * either a visual gap where the shape is not drawn during a frame, or a double draw where the
-     * shape is drawn twice and translucent shapes appear more opaque than they should.
+     * (usually side by side), then there will be brief rendering errors - either a visual gap where
+     * the shape is not drawn during a frame, or a double draw where the shape is drawn twice and
+     * translucent shapes appear more opaque than they should.
+     *
+     * @sample androidx.ink.authoring.samples.onShapesCompletedHandoffSample
      */
     public fun removeCompletedShapes(strokeIds: Set<InProgressStrokeId>) {
         for (id in strokeIds) finishedStrokes.remove(id)
@@ -843,8 +971,14 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
         initializedState?.removeFinishedShapesView()
     }
 
-    private companion object {
+    internal companion object {
         val IDENTITY_MATRIX = Matrix()
+
+        internal fun deviceAndPointerId(event: MotionEvent, pointerId: Int): Long =
+            (event.deviceId.toLong() shl 32) or (pointerId.toLong() and 0xFFFF_FFFFL)
+
+        internal fun unpackDeviceId(deviceAndPointerId: Long): Int =
+            (deviceAndPointerId ushr 32).toInt()
     }
 }
 
@@ -852,25 +986,14 @@ constructor(context: Context, attrs: AttributeSet? = null, @AttrRes defStyleAttr
  * Renders finished shapes until the client says they are ready to render the shapes themselves with
  * [InProgressShapesView.removeCompletedShapes].
  */
-@OptIn(ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkAnimationApi::class, ExperimentalInkCustomShapeWorkflowApi::class)
 @SuppressLint("ViewConstructor") // Not inflated through XML
 @UiThread
 private class FinishedShapesView<CompletedShapeT : Any>(
     context: Context,
     private val shapeWorkflow: ShapeWorkflow<*, *, CompletedShapeT>,
+    private val strokePaintAnimationClock: StrokePaintAnimationClock,
 ) : View(context) {
-
-    /** The raw timestamp used for animation progress calculations. */
-    private var animationFrameElapsedTimeMillis = 0L
-
-    /** Registered just while the view is attached to update [animationFrameElapsedTimeMillis]. */
-    private val choreographerCallback: Choreographer.FrameCallback =
-        Choreographer.FrameCallback { frameTimeNanos ->
-            animationFrameElapsedTimeMillis = frameTimeNanos / 1_000_000
-            if (isAttachedToWindow) {
-                Choreographer.getInstance().postFrameCallback(choreographerCallback)
-            }
-        }
 
     /*
      * The finished shapes still being rendered by this view, with map iteration order in shape
@@ -897,15 +1020,16 @@ private class FinishedShapesView<CompletedShapeT : Any>(
     }
 
     override fun onDraw(canvas: Canvas) {
+        val animatorClockStateMillis = strokePaintAnimationClock.getClockStateMillis()
         val renderer = shapeWorkflow.completedShapeRenderer
         var scheduleNextFrameImmediately = false
         for ((_, finishedStroke) in finishedStrokes) {
             canvas.withMatrix(finishedStroke.strokeToViewTransform) {
                 renderer.draw(
-                    canvas,
-                    finishedStroke.stroke,
-                    finishedStroke.strokeToViewTransform,
-                    systemElapsedTimeMillis = animationFrameElapsedTimeMillis,
+                    canvas = canvas,
+                    shape = finishedStroke.stroke,
+                    strokeToScreenTransform = finishedStroke.strokeToViewTransform,
+                    animatorClockStateMillis = animatorClockStateMillis,
                 )
                 if (renderer.changesWithTime(finishedStroke.stroke)) {
                     scheduleNextFrameImmediately = true
@@ -915,15 +1039,5 @@ private class FinishedShapesView<CompletedShapeT : Any>(
         if (scheduleNextFrameImmediately) {
             postInvalidate()
         }
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        Choreographer.getInstance().postFrameCallback(choreographerCallback)
-    }
-
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        Choreographer.getInstance().removeFrameCallback(choreographerCallback)
     }
 }

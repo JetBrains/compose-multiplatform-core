@@ -21,7 +21,6 @@ import static androidx.annotation.RestrictTo.Scope;
 import static java.util.Objects.requireNonNull;
 
 import androidx.annotation.RestrictTo;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.Background;
 
@@ -32,13 +31,18 @@ import org.jspecify.annotations.NonNull;
  */
 @RestrictTo(Scope.LIBRARY)
 @RequiresCarApi(9)
-@ExperimentalCarApi
 public final class BackgroundConstraints {
 
+    /**
+     * Allow all backgrounds.
+     */
     public static final @NonNull BackgroundConstraints UNCONSTRAINED =
             new BackgroundConstraints.Builder().build();
 
 
+    /**
+     * Constraints that only allow color backgrounds.
+     */
     public static final @NonNull BackgroundConstraints COLOR_ONLY =
             new BackgroundConstraints.Builder().setImageAllowed(false).build();
 

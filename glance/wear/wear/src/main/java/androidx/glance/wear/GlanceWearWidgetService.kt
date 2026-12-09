@@ -19,6 +19,7 @@ package androidx.glance.wear
 import android.content.ComponentName
 import android.content.Intent
 import android.os.IBinder
+import androidx.annotation.CallSuper
 import androidx.glance.wear.core.WearWidgetProviderInfo
 import androidx.glance.wear.parcel.IWearWidgetProvider
 import androidx.glance.wear.parcel.LegacyTileProviderImpl
@@ -41,9 +42,11 @@ import kotlinx.coroutines.launch
  */
 public abstract class GlanceWearWidgetService : LifecycleService() {
 
+    // Ensure super is called for lifecycle methods. Clients should not rely on the lifecycle of
+    // the service.
+    @CallSuper
     override fun onCreate() {
         super.onCreate()
-        // TODO: b/483999057 - Add CallSuper annotation to lifecycle methods.
         if (!isRobolectricBuild()) {
             updateServiceMapping()
         }
@@ -82,6 +85,19 @@ public abstract class GlanceWearWidgetService : LifecycleService() {
 
             else -> null
         }
+    }
+
+    // Ensure super is called for lifecycle methods. Clients should not rely on the lifecycle of
+    // the service.
+    @CallSuper
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        super.onStartCommand(intent, flags, startId)
+
+    // Ensure super is called for lifecycle methods. Clients should not rely on the lifecycle of
+    // the service.
+    @CallSuper
+    override fun onDestroy() {
+        super.onDestroy()
     }
 
     private fun updateServiceMapping() {

@@ -13,17 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:OptIn(ExperimentalAppFunctionsApi::class)
 
 package androidx.appfunction.integration.test.sharedschema
 
 import android.app.PendingIntent
 import android.net.Uri
+import android.os.PatternMatcher
 import androidx.appfunctions.AppFunctionIntValueConstraint
+import androidx.appfunctions.AppFunctionPatternMatcher
 import androidx.appfunctions.AppFunctionResourceContainer
 import androidx.appfunctions.AppFunctionSchemaCapability
 import androidx.appfunctions.AppFunctionSerializable
+import androidx.appfunctions.AppFunctionStringValueConstraint
 import androidx.appfunctions.AppFunctionTextResource
 import androidx.appfunctions.AppFunctionUriGrant
+import androidx.appfunctions.AppFunctionUriValueConstraint
+import androidx.appfunctions.ExperimentalAppFunctionsApi
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -40,7 +46,7 @@ data class SetField<T>(
     val value: T
 )
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class UpdateNoteParams(
     val title: SetField<String>? = null,
     val nullableTitle: SetField<String?>? = null,
@@ -50,11 +56,12 @@ data class UpdateNoteParams(
     val modifiedTime: SetField<LocalDateTime>? = null,
 )
 
-@AppFunctionSerializable data class Attachment(val uri: String, val nested: Attachment? = null)
+@AppFunctionSerializable(isDescribedByKDoc = false)
+data class Attachment(val uri: String, val nested: Attachment? = null)
 
-@AppFunctionSerializable data class Owner(val name: String)
+@AppFunctionSerializable(isDescribedByKDoc = false) data class Owner(val name: String)
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class CreateNoteParams(
     val title: String,
     val content: List<String>,
@@ -78,7 +85,7 @@ data class Note(
     val modifiedTime: LocalDateTime? = null,
 )
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class OpenableNote(
     val title: String,
     val content: List<String>,
@@ -93,9 +100,10 @@ interface AppFunctionOpenable {
     val intentToOpen: PendingIntent
 }
 
-@AppFunctionSerializable data class DateTime(val localDateTime: LocalDateTime)
+@AppFunctionSerializable(isDescribedByKDoc = false)
+data class DateTime(val localDateTime: LocalDateTime)
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class ProxyTypesWrapper(
     val localDateTime: LocalDateTime,
     val localDate: LocalDate,
@@ -105,7 +113,7 @@ data class ProxyTypesWrapper(
     val zoneId: ZoneId,
 )
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class ClassWithOptionalValues(
     // Int
     val optionalNonNullInt: Int = 1,
@@ -257,7 +265,7 @@ data class ClassWithOptionalValues(
     }
 }
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class FilesData(
     val readOnlyUri: AppFunctionUriGrant,
     val writeOnlyUri: AppFunctionUriGrant,
@@ -265,31 +273,78 @@ data class FilesData(
     val persistReadWriteUri: AppFunctionUriGrant,
 )
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 sealed interface OneOfSealedInterface {
     val interfaceProperty: String
 }
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class ASubclass(override val interfaceProperty: String, val str: String) : OneOfSealedInterface
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class BSubclass(
     override val interfaceProperty: String,
     val integer: Int,
     override val resources: List<AppFunctionTextResource>,
 ) : OneOfSealedInterface, AppFunctionResourceContainer
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class OneOfSealedNestedSerializable(val sealedInterface: OneOfSealedInterface)
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class IntEnumSerializable(
     @property:AppFunctionIntValueConstraint(enumValues = [10, 20]) val value: Int
 )
 
-@AppFunctionSerializable
+@AppFunctionSerializable(isDescribedByKDoc = false)
+data class UriConstraintSerializable(
+    @property:AppFunctionUriValueConstraint(allowedSchemes = ["content", "file"]) val uri: Uri,
+    @property:AppFunctionStringValueConstraint(
+        patternMatchers =
+            [AppFunctionPatternMatcher("[0-9]+", PatternMatcher.PATTERN_ADVANCED_GLOB)],
+        format = "numeric",
+    )
+    val numericString: String,
+)
+
+@AppFunctionSerializable(isDescribedByKDoc = false)
 data class ResourceFunctionResponse(
     val stringValue: String,
     override val resources: List<AppFunctionTextResource>,
 ) : AppFunctionResourceContainer
+
+/** The MultiServiceNote. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class MultiServiceNote(
+    /** The multiservice note title. */
+    val title: String,
+    /** The multiservice note content. */
+    val content: List<String>,
+)
+
+/** The MultiServiceCreateNoteParams. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class MultiServiceCreateNoteParams(
+    /** The multiservice note title. */
+    val title: String,
+    /** The multiservice note content. */
+    val content: List<String>,
+)
+
+@AppFunctionSerializable(isDescribedByKDoc = false)
+data class MultiServiceProxyTypesWrapper(
+    val localDateTime: LocalDateTime,
+    val localDate: LocalDate,
+    val localTime: LocalTime,
+    val uri: Uri,
+    val instant: Instant,
+    val zoneId: ZoneId,
+)
+
+@AppFunctionSerializable(isDescribedByKDoc = false)
+data class MultiServiceFilesData(
+    val readOnlyUri: AppFunctionUriGrant,
+    val writeOnlyUri: AppFunctionUriGrant,
+    val readWriteUri: AppFunctionUriGrant,
+    val persistReadWriteUri: AppFunctionUriGrant,
+)

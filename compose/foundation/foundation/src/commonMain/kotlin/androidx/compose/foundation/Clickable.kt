@@ -17,6 +17,8 @@
 package androidx.compose.foundation
 
 import androidx.annotation.CallSuper
+import androidx.annotation.EmptySuper
+import androidx.annotation.VisibleForTesting
 import androidx.collection.mutableLongObjectMapOf
 import androidx.compose.foundation.gestures.changedToDownIgnoreConsumed
 import androidx.compose.foundation.gestures.isChangedToDown
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isOutOfBounds
@@ -63,6 +66,7 @@ import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoundEffect
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.debugInspectorInfo
 import androidx.compose.ui.semantics.Role
@@ -118,12 +122,12 @@ import kotlinx.coroutines.launch
         "Replaced with new overload that only supports IndicationNodeFactory instances inside LocalIndication, and does not use composed",
     level = DeprecationLevel.HIDDEN,
 )
-fun Modifier.clickable(
+public fun Modifier.clickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
     onClick: () -> Unit,
-) =
+): Modifier =
     composed(
         inspectorInfo =
             debugInspectorInfo {
@@ -194,7 +198,7 @@ fun Modifier.clickable(
  *   [MutableInteractionSource] will be created if needed.
  * @param onClick will be called when user clicks on the element
  */
-fun Modifier.clickable(
+public fun Modifier.clickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
@@ -255,14 +259,14 @@ fun Modifier.clickable(
  *   the element or do customizations
  * @param onClick will be called when user clicks on the element
  */
-fun Modifier.clickable(
+public fun Modifier.clickable(
     interactionSource: MutableInteractionSource?,
     indication: Indication?,
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
     onClick: () -> Unit,
-) =
+): Modifier =
     clickableWithIndicationIfNeeded(
         interactionSource = interactionSource,
         indication = indication,
@@ -319,7 +323,7 @@ fun Modifier.clickable(
         "Replaced with new overload that only supports IndicationNodeFactory instances inside LocalIndication, and does not use composed",
     level = DeprecationLevel.HIDDEN,
 )
-fun Modifier.combinedClickable(
+public fun Modifier.combinedClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
@@ -328,7 +332,7 @@ fun Modifier.combinedClickable(
     onDoubleClick: (() -> Unit)? = null,
     hapticFeedbackEnabled: Boolean = true,
     onClick: () -> Unit,
-) =
+): Modifier =
     composed(
         inspectorInfo =
             debugInspectorInfo {
@@ -413,7 +417,7 @@ fun Modifier.combinedClickable(
  *   [MutableInteractionSource] will be created if needed.
  * @param onClick will be called when user clicks on the element
  */
-fun Modifier.combinedClickable(
+public fun Modifier.combinedClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
@@ -442,7 +446,7 @@ fun Modifier.combinedClickable(
 }
 
 @Deprecated(message = "Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
-fun Modifier.combinedClickable(
+public fun Modifier.combinedClickable(
     enabled: Boolean = true,
     onClickLabel: String? = null,
     role: Role? = null,
@@ -450,7 +454,7 @@ fun Modifier.combinedClickable(
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-) =
+): Modifier =
     composed(
         inspectorInfo =
             debugInspectorInfo {
@@ -538,7 +542,7 @@ fun Modifier.combinedClickable(
  * @param hapticFeedbackEnabled whether to use the default [HapticFeedback] behavior
  * @param onClick will be called when user clicks on the element
  */
-fun Modifier.combinedClickable(
+public fun Modifier.combinedClickable(
     interactionSource: MutableInteractionSource?,
     indication: Indication?,
     enabled: Boolean = true,
@@ -549,7 +553,7 @@ fun Modifier.combinedClickable(
     onDoubleClick: (() -> Unit)? = null,
     hapticFeedbackEnabled: Boolean = true,
     onClick: () -> Unit,
-) =
+): Modifier =
     clickableWithIndicationIfNeeded(
         interactionSource = interactionSource,
         indication = indication,
@@ -570,7 +574,7 @@ fun Modifier.combinedClickable(
     }
 
 @Deprecated(message = "Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
-fun Modifier.combinedClickable(
+public fun Modifier.combinedClickable(
     interactionSource: MutableInteractionSource?,
     indication: Indication?,
     enabled: Boolean = true,
@@ -580,7 +584,7 @@ fun Modifier.combinedClickable(
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-) =
+): Modifier =
     clickableWithIndicationIfNeeded(
         interactionSource = interactionSource,
         indication = indication,
@@ -928,6 +932,9 @@ internal open class ClickableNode(
         if (enabled) {
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
+            if (down.type == PointerType.Mouse) {
+                requestFocusOnMouseDownIfNeeded()
+            }
         }
     }
 
@@ -946,7 +953,7 @@ internal open class ClickableNode(
         if (enabled) {
             gestureState = GestureState.Recognized
             handlePressInteractionRelease(downEvent!!.position, indirectPointer = false)
-            onClick()
+            performClick()
         }
         this.downEvent = null
     }
@@ -956,7 +963,7 @@ internal open class ClickableNode(
         if (enabled) {
             gestureState = GestureState.Recognized
             handlePressInteractionRelease(indirectDownEvent!!.position, indirectPointer = true)
-            onClick()
+            performClick()
         }
         this.indirectDownEvent = null
     }
@@ -1049,7 +1056,7 @@ internal open class ClickableNode(
     final override fun onClickKeyDownEvent(event: KeyEvent) = false
 
     final override fun onClickKeyUpEvent(event: KeyEvent): Boolean {
-        onClick()
+        performClick()
         return true
     }
 }
@@ -1219,19 +1226,18 @@ private class CombinedClickableNode(
             handlePressInteractionStart(down)
 
             if (onLongClick != null) {
-                longPressJob =
-                    coroutineScope.launch {
-                        delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
-                        if (hapticFeedbackEnabled) {
-                            currentValueOf(LocalHapticFeedback)
-                                .performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        longPressTriggered = true
-                        tapJob?.cancel()
-                        tapJob = null
-                        longPressJob = null
+                longPressJob = coroutineScope.launch {
+                    delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
+                    onLongClick?.invoke()
+                    if (hapticFeedbackEnabled) {
+                        currentValueOf(LocalHapticFeedback)
+                            .performHapticFeedback(HapticFeedbackType.LongPress)
                     }
+                    longPressTriggered = true
+                    tapJob?.cancel()
+                    tapJob = null
+                    longPressJob = null
+                }
             }
         }
     }
@@ -1260,19 +1266,18 @@ private class CombinedClickableNode(
             handlePressInteractionStart(down)
 
             if (onLongClick != null) {
-                indirectLongPressJob =
-                    coroutineScope.launch {
-                        delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
-                        if (hapticFeedbackEnabled) {
-                            currentValueOf(LocalHapticFeedback)
-                                .performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        indirectLongPressTriggered = true
-                        indirectTapJob?.cancel()
-                        indirectTapJob = null
-                        indirectLongPressJob = null
+                indirectLongPressJob = coroutineScope.launch {
+                    delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
+                    onLongClick?.invoke()
+                    if (hapticFeedbackEnabled) {
+                        currentValueOf(LocalHapticFeedback)
+                            .performHapticFeedback(HapticFeedbackType.LongPress)
                     }
+                    indirectLongPressTriggered = true
+                    indirectTapJob?.cancel()
+                    indirectTapJob = null
+                    indirectLongPressJob = null
+                }
             }
         }
     }
@@ -1286,14 +1291,16 @@ private class CombinedClickableNode(
                     onDoubleClick?.invoke()
                 } else {
                     if (onDoubleClick != null) {
-                        tapJob =
-                            coroutineScope.launch {
-                                delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
-                                onClick()
-                                tapJob = null
-                            }
+                        // Play the click sound immediately, even if it later becomes a double click
+                        playClickSound()
+                        tapJob = coroutineScope.launch {
+                            delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
+                            // Only call onClick() since we already played the sound
+                            onClick()
+                            tapJob = null
+                        }
                     } else {
-                        onClick()
+                        performClick()
                     }
                 }
             }
@@ -1315,14 +1322,16 @@ private class CombinedClickableNode(
                     onDoubleClick?.invoke()
                 } else {
                     if (onDoubleClick != null) {
-                        indirectTapJob =
-                            coroutineScope.launch {
-                                delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
-                                onClick()
-                                indirectTapJob = null
-                            }
+                        // Play the click sound immediately, even if it later becomes a double click
+                        playClickSound()
+                        indirectTapJob = coroutineScope.launch {
+                            delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
+                            // Only call onClick() since we already played the sound
+                            onClick()
+                            indirectTapJob = null
+                        }
                     } else {
-                        onClick()
+                        performClick()
                     }
                 }
             }
@@ -1513,11 +1522,10 @@ private class CombinedClickableNode(
         var handledByLongClick = false
         if (onLongClick != null) {
             if (longKeyPressJobs[keyCode] == null) {
-                longKeyPressJobs[keyCode] =
-                    coroutineScope.launch {
-                        delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
-                    }
+                longKeyPressJobs[keyCode] = coroutineScope.launch {
+                    delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
+                    onLongClick?.invoke()
+                }
                 handledByLongClick = true
             }
         }
@@ -1532,6 +1540,7 @@ private class CombinedClickableNode(
                 // a double click. Instead, we need to invoke onClick for the previous click, since
                 // that is now counted as a standalone click instead of the first of a double click.
                 if (!doubleClickState.doubleTapMinTimeMillisElapsed) {
+                    // Only call onClick() since we already played the sound
                     onClick()
                     doubleKeyClickStates.remove(keyCode)
                 }
@@ -1565,6 +1574,8 @@ private class CombinedClickableNode(
                 doubleKeyClickStates[keyCode] == null -> {
                     // We only track the second click if the first click was not a long click
                     if (!longClickInvoked) {
+                        // Play the click sound immediately, even if it later becomes a double click
+                        playClickSound()
                         doubleKeyClickStates[keyCode] =
                             DoubleKeyClickState(
                                 coroutineScope.launch {
@@ -1577,7 +1588,9 @@ private class CombinedClickableNode(
                                     // Delay the remainder until we are at timeout
                                     delay(timeout - minTime)
                                     // If there was no second key press after the timeout, invoke
-                                    // onClick as normal
+                                    // onClick as normal. Only call onClick() since we already
+                                    // played
+                                    // the sound
                                     onClick()
                                 }
                             )
@@ -1594,7 +1607,7 @@ private class CombinedClickableNode(
             }
         } else {
             if (!longClickInvoked) {
-                onClick()
+                performClick()
             }
         }
         return true
@@ -1676,6 +1689,15 @@ internal abstract class AbstractClickableNode(
     private var lazilyCreateIndication = shouldLazilyCreateIndication()
 
     private fun shouldLazilyCreateIndication() = userProvidedInteractionSource == null
+
+    protected fun playClickSound() {
+        currentValueOf(LocalSoundEffect)?.playClickSound()
+    }
+
+    protected fun performClick() {
+        playClickSound()
+        onClick()
+    }
 
     open fun SemanticsPropertyReceiver.applyAdditionalSemantics() {}
 
@@ -1873,7 +1895,13 @@ internal abstract class AbstractClickableNode(
                 interactionSource = MutableInteractionSource()
             }
             focusableNode.update(interactionSource)
-            val node = factory.create(interactionSource!!)
+            val platformFactory =
+                if (isPlatformIndicationRequired) {
+                    platformIndication(factory)
+                } else {
+                    factory
+                }
+            val node = platformFactory.create(interactionSource!!)
             delegate(node)
             indicationNode = node
         }
@@ -1969,7 +1997,7 @@ internal abstract class AbstractClickableNode(
      * Called when focus is lost, to allow cleaning up and resetting the state for ongoing key
      * presses
      */
-    protected open fun onCancelKeyInput() {}
+    @EmptySuper protected open fun onCancelKeyInput() {}
 
     final override fun onPreKeyEvent(event: KeyEvent) = false
 
@@ -1982,7 +2010,7 @@ internal abstract class AbstractClickableNode(
         }
         onClick(
             action = {
-                onClick()
+                performClick()
                 true
             },
             label = onClickLabel,
@@ -2002,12 +2030,11 @@ internal abstract class AbstractClickableNode(
         interactionSource?.let { interactionSource ->
             val press = PressInteraction.Press(event.position)
             if (delayPressInteraction()) {
-                delayJob =
-                    coroutineScope.launch {
-                        delay(TapIndicationDelay)
-                        interactionSource.emit(press)
-                        indirectPointerPressInteraction = press
-                    }
+                delayJob = coroutineScope.launch {
+                    delay(TapIndicationDelay)
+                    interactionSource.emit(press)
+                    indirectPointerPressInteraction = press
+                }
             } else {
                 indirectPointerPressInteraction = press
                 coroutineScope.launch { interactionSource.emit(press) }
@@ -2019,12 +2046,11 @@ internal abstract class AbstractClickableNode(
         interactionSource?.let { interactionSource ->
             val press = PressInteraction.Press(event.position)
             if (delayPressInteraction()) {
-                delayJob =
-                    coroutineScope.launch {
-                        delay(TapIndicationDelay)
-                        interactionSource.emit(press)
-                        pressInteraction = press
-                    }
+                delayJob = coroutineScope.launch {
+                    delay(TapIndicationDelay)
+                    interactionSource.emit(press)
+                    pressInteraction = press
+                }
             } else {
                 pressInteraction = press
                 coroutineScope.launch { interactionSource.emit(press) }
@@ -2150,6 +2176,12 @@ internal abstract class AbstractClickableNode(
             hoverInteraction = null
         }
     }
+
+    protected fun requestFocusOnMouseDownIfNeeded() {
+        if (isRequestFocusOnMouseDown()) {
+            focusableNode.requestFocus()
+        }
+    }
 }
 
 internal fun DelegatingNode.hasWaitingParent(): Boolean {
@@ -2176,3 +2208,12 @@ private fun unsupportedIndicationExceptionMessage(indication: Indication): Strin
 private fun IndirectPointerInputChange.changedToUp() = !isConsumed && previousPressed && !pressed
 
 private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPressed && !pressed
+
+// https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
+internal expect val isRequestFocusOnMouseDown: Boolean
+
+// For testing only
+@VisibleForTesting internal var isRequestFocusOnMouseDownOverride: Boolean? = null
+
+internal fun isRequestFocusOnMouseDown() =
+    isRequestFocusOnMouseDownOverride ?: isRequestFocusOnMouseDown

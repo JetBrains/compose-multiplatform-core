@@ -25,7 +25,7 @@ import androidx.xr.runtime.math.Pose
  *
  * @property devicePose the [Pose] of the device
  */
-internal class OpenXrDevice internal constructor() : ArDevice, Updatable {
+internal class OpenXrDevice() : ArDevice, Updatable {
 
     override var devicePose: Pose = Pose()
         private set
@@ -43,6 +43,10 @@ internal class OpenXrDevice internal constructor() : ArDevice, Updatable {
 
         devicePose = deviceState.pose ?: devicePose
         trackingState = deviceState.trackingState
+    }
+
+    internal fun resetTrackingState() {
+        trackingState = TrackingState.STOPPED
     }
 
     private external fun nativeGetDeviceState(monotonicTimeNs: Long): DeviceState

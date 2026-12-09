@@ -19,6 +19,7 @@ package androidx.camera.core.streamsharing;
 import static androidx.camera.core.DynamicRange.BIT_DEPTH_UNSPECIFIED;
 import static androidx.camera.core.DynamicRange.ENCODING_HDR_UNSPECIFIED;
 import static androidx.camera.core.DynamicRange.ENCODING_SDR;
+import static androidx.camera.core.DynamicRange.ENCODING_SDR_SMPTE_2094_50;
 import static androidx.camera.core.DynamicRange.ENCODING_UNSPECIFIED;
 
 import androidx.camera.core.DynamicRange;
@@ -28,6 +29,8 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -52,6 +55,31 @@ public class DynamicRangeUtils {
         }
 
         return intersectDynamicRange(dynamicRanges);
+    }
+
+    /**
+     * Resolves the supported dynamic ranges from use case configs.
+     *
+     * <p>Returns the intersection of the supported dynamic ranges of the use case configs that set
+     * {@link androidx.camera.core.impl.ImageInputConfig#OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES}, or
+     * null if none of them sets it. The intersection can be empty if they have no common dynamic
+     * range, in which case no dynamic range can be resolved.
+     */
+    public static @Nullable Set<DynamicRange> resolveSupportedDynamicRanges(
+            @NonNull Set<UseCaseConfig<?>> useCaseConfigs) {
+        Set<DynamicRange> result = null;
+        for (UseCaseConfig<?> useCaseConfig : useCaseConfigs) {
+            Set<DynamicRange> supportedDynamicRanges = useCaseConfig.getSupportedDynamicRanges();
+            if (supportedDynamicRanges == null) {
+                continue;
+            }
+            if (result == null) {
+                result = new HashSet<>(supportedDynamicRanges);
+            } else {
+                result.retainAll(supportedDynamicRanges);
+            }
+        }
+        return result != null ? Collections.unmodifiableSet(result) : null;
     }
 
     /**
@@ -94,10 +122,12 @@ public class DynamicRangeUtils {
         }
 
         // Handle HDR unspecified.
-        if (encoding1.equals(ENCODING_HDR_UNSPECIFIED) && !encoding2.equals(ENCODING_SDR)) {
+        if (encoding1.equals(ENCODING_HDR_UNSPECIFIED) && !encoding2.equals(ENCODING_SDR)
+                && !encoding2.equals(ENCODING_SDR_SMPTE_2094_50)) {
             return encoding2;
         }
-        if (encoding2.equals(ENCODING_HDR_UNSPECIFIED) && !encoding1.equals(ENCODING_SDR)) {
+        if (encoding2.equals(ENCODING_HDR_UNSPECIFIED) && !encoding1.equals(ENCODING_SDR)
+                && !encoding1.equals(ENCODING_SDR_SMPTE_2094_50)) {
             return encoding1;
         }
 

@@ -19,7 +19,8 @@ import android.content.Context
 import android.content.res.Resources
 import android.util.TypedValue
 import androidx.core.util.TypedValueCompat
-import androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion
+import androidx.xr.runtime.SpatialApiVersionHelper
+import androidx.xr.runtime.SpatialApiVersions
 import androidx.xr.runtime.math.FieldOfView
 import androidx.xr.runtime.math.Vector2
 import androidx.xr.runtime.math.Vector3
@@ -30,9 +31,14 @@ import androidx.xr.scenecore.runtime.PerceivedResolutionResult
 import androidx.xr.scenecore.runtime.PixelDimensions
 import androidx.xr.scenecore.runtime.ScenePose
 import androidx.xr.scenecore.runtime.Space
+import androidx.xr.scenecore.spatial.core.RuntimeUtils.getDefaultPixelsPerMeter
 import com.android.extensions.xr.XrExtensions
 import com.android.extensions.xr.node.Node
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.min
 
 /** BasePanelEntity provides implementations of capabilities common to PanelEntities. */
@@ -43,18 +49,66 @@ internal abstract class BasePanelEntity(
     sceneNodeRegistry: SceneNodeRegistry,
     executor: ScheduledExecutorService,
 ) : AndroidXrEntity(context, node, extensions, sceneNodeRegistry, executor), PanelEntity {
-    protected val defaultPixelDensity: Float
-        get() {
-            // Spatial api versions 1 and 2+, have different density behaviors. In 2+, pixels per
-            // meter should remain a constant value even when system density changes.
-            return if (spatialApiVersion >= 2) {
-                extensions.underlyingObject.config.defaultPixelsPerMeter()
-            } else {
-                extensions.config.defaultPixelsPerMeter(
-                    Resources.getSystem().displayMetrics.density
-                )
+    protected val defaultPixelDensity: Float by lazy { getDefaultPixelsPerMeter(extensions) }
+
+    protected val isSetSizePending = AtomicBoolean(false)
+
+    private val setSizeCompleteListeners = AtomicReference<Map<Runnable, Executor>>(emptyMap())
+
+    /**
+     * Checks if the entity is currently waiting for an asynchronous size update to complete.
+     *
+     * This is used to synchronize UI state (such as hiding/restoring content) with the completion
+     * of the underlying resize transaction.
+     */
+    internal val isWaitingForSetSize: Boolean
+        get() = isSetSizePending.get()
+
+    /**
+     * Registers a callback to be invoked after an asynchronous set size operation completes.
+     *
+     * The callback is guaranteed to be invoked whether the underlying IPC call succeeds or fails
+     * (e.g., throws an exception), ensuring listeners can safely recover their state.
+     *
+     * The listener will be executed on the provided [executor].
+     *
+     * @param executor The executor on which to run the listener.
+     * @param listener The task to execute upon completion.
+     */
+    internal fun addOnSetSizeCompleteListener(executor: Executor, listener: Runnable) {
+        setSizeCompleteListeners.updateAndGet { it + (listener to executor) }
+    }
+
+    /**
+     * Unregisters a previously added size-change listener. The provided `listener` must be the same
+     * instance used for registration to prevent memory leaks.
+     *
+     * @param listener The listener instance to unregister.
+     */
+    internal fun removeOnSetSizeCompleteListener(listener: Runnable) {
+        setSizeCompleteListeners.updateAndGet { it - listener }
+    }
+
+    protected fun notifyOnSetSizeComplete() {
+        val currentListeners = setSizeCompleteListeners.get()
+        for ((listener, executor) in currentListeners) {
+            try {
+                executor.execute(listener)
+            } catch (e: RejectedExecutionException) {
+                // Catch this exception to prevent the loop from terminating early,
+                // ensuring subsequent listeners are still notified.
+            } catch (e: RuntimeException) {
+                // Catch this exception to prevent the loop from terminating early,
+                // ensuring subsequent listeners are still notified.
             }
         }
+    }
+
+    override fun dispose() {
+        isSetSizePending.set(false)
+        setSizeCompleteListeners.set(emptyMap())
+        super.dispose()
+    }
 
     protected val defaultCornerRadiusInMeters: Float
         get() {
@@ -135,6 +189,30 @@ internal abstract class BasePanelEntity(
             extensions.createNodeTransaction().use { transaction ->
                 transaction.setCornerRadius(node, value).apply()
             }
+        }
+
+    @PanelEntity.BlendingMode private var blendingMode_: Int = PanelEntity.BlendingMode.TRANSPARENT
+
+    @PanelEntity.BlendingMode
+    override var blendingMode: Int
+        get() = blendingMode_
+        set(value) {
+            if (SpatialApiVersionHelper.spatialApiVersion < SpatialApiVersions.SPATIAL_API_V4) {
+                if (value != PanelEntity.BlendingMode.TRANSPARENT) {
+                    throw UnsupportedOperationException(
+                        "Setting a non-TRANSPARENT blendingMode requires SpatialApiVersions.SPATIAL_API_V4 or higher."
+                    )
+                }
+                return
+            }
+            extensions.createNodeTransaction().use { transaction ->
+                transaction.underlyingObject.setPanelBlendMode(
+                    node.underlyingObject,
+                    RuntimeUtils.convertPanelBlendingMode(value),
+                )
+                transaction.apply()
+            }
+            blendingMode_ = value
         }
 
     override fun transformPixelCoordinatesToLocalPosition(coordinates: Vector2): Vector3 {

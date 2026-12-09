@@ -40,6 +40,7 @@ dependencies {
     implementation(libs.kotlinCoroutinesGuava)
     implementation("com.google.errorprone:error_prone_annotations:2.30.0")
     kapt("androidx.appsearch:appsearch-compiler:1.1.0")
+    kapt("org.jetbrains.kotlin:kotlin-metadata-jvm:2.3.20")
 
     // Compiler dependencies
     // TODO(b/413622177): Enable KSP on appfunctions module to generate proxy factory.
@@ -67,6 +68,8 @@ dependencies {
     androidTestCompileOnly(project(":appfunctions:appfunctions-stubs"))
     androidTestImplementation(libs.kotlinTest)
     androidTestImplementation(libs.testMonitor)
+    androidTestImplementation(libs.kotlinCoroutinesTest)
+    androidTestImplementation("androidx.concurrent:concurrent-futures-ktx:1.1.0")
 }
 
 // Restricts AppSearch generated code to library to avoid it surfacing in public API.
@@ -77,7 +80,7 @@ kapt {
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     namespace = "androidx.appfunctions"
 }
 
@@ -86,5 +89,6 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY
     inceptionYear = "2024"
     description = "Provides the core functionality to use AppFunctions."
+    kotlinTarget = KotlinTarget.KOTLIN_2_3
     enableRobolectric()
 }

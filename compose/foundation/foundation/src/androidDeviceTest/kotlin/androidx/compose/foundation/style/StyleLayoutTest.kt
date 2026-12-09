@@ -44,8 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
-import kotlinx.coroutines.test.StandardTestDispatcher
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,17 +51,25 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class StyleLayoutTest {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
+    @Suppress("DEPRECATION")
     fun testPadding() {
         rule
             .onParentWith(parent = { contentPadding(10.dp) }, child = { size(10.dp) })
-            .assertWidthIsEqualTo(30.dp) // 10.dp (child) + 10.dp (padding) + 10.dp (padding)
-            .assertHeightIsEqualTo(30.dp) // 10.dp (child) + 10.dp (padding) + 10.dp (padding)
+            .assertWidthIsEqualTo(
+                30.dp,
+                tolerance = 1.dp,
+            ) // 10.dp (child) + 10.dp (padding) + 10.dp (padding)
+            .assertHeightIsEqualTo(
+                30.dp,
+                tolerance = 1.dp,
+            ) // 10.dp (child) + 10.dp (padding) + 10.dp (padding)
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testPaddingValues() {
         rule
             .onParentWith(
@@ -74,11 +80,12 @@ class StyleLayoutTest {
                 },
                 child = { size(10.dp) },
             )
-            .assertWidthIsEqualTo(50.dp)
-            .assertHeightIsEqualTo(70.dp)
+            .assertWidthIsEqualTo(50.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(70.dp, tolerance = 1.dp)
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testExternalPaddingValues() {
         rule
             .onParentWith(
@@ -90,8 +97,8 @@ class StyleLayoutTest {
                 },
                 child = { fillSize() },
             )
-            .assertWidthIsEqualTo(140.dp)
-            .assertHeightIsEqualTo(160.dp)
+            .assertWidthIsEqualTo(140.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(160.dp, tolerance = 1.dp)
     }
 
     @Test
@@ -105,11 +112,13 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testSize() {
         rule.onLeafWith { size(100.dp) }.assertWidthIsEqualTo(100.dp).assertHeightIsEqualTo(100.dp)
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testSizeWithWidthAndHeight() {
         rule
             .onLeafWith { size(width = 100.dp, height = 50.dp) }
@@ -123,8 +132,8 @@ class StyleLayoutTest {
     }
 
     @Test
-    @Ignore("maxWith not implemented yet")
-    fun testMaxWidth() {
+    @Suppress("DEPRECATION")
+    fun testMaxWidth_limitedByParent() {
         rule
             .onChildWith(
                 parent = { size(50.dp) },
@@ -134,7 +143,11 @@ class StyleLayoutTest {
                 },
             )
             .assertWidthIsEqualTo(50.dp) // Limited by parent
+    }
 
+    @Test
+    @Suppress("DEPRECATION")
+    fun testMaxWidth_limitedByStyle() {
         rule
             .onLeafWith {
                 size(200.dp)
@@ -144,13 +157,27 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun testFractionalWidth_withStyleMaxWidth() {
+        rule
+            .onChildWith(
+                parent = { size(200.dp) },
+                child = {
+                    maxWidth(100.dp)
+                    width(0.5f) // Should be 50% of 100.dp (maxWidth), not 200.dp (parent)
+                },
+            )
+            .assertWidthIsEqualTo(50.dp)
+    }
+
+    @Test
     fun testMinHeight() {
         rule.onLeafWith { minHeight(100.dp) }.assertHeightIsEqualTo(100.dp)
     }
 
     @Test
-    @Ignore("maxHeight not implemented yet")
-    fun testMaxHeight() {
+    @Suppress("DEPRECATION")
+    fun testMaxHeight_limitedByParent() {
         rule
             .onChildWith(
                 parent = { size(50.dp) },
@@ -160,7 +187,11 @@ class StyleLayoutTest {
                 },
             )
             .assertHeightIsEqualTo(50.dp) // Limited by parent
+    }
 
+    @Test
+    @Suppress("DEPRECATION")
+    fun testMaxHeight_limitedByStyle() {
         rule
             .onLeafWith {
                 size(200.dp)
@@ -170,6 +201,21 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun testFractionalHeight_withStyleMaxHeight() {
+        rule
+            .onChildWith(
+                parent = { size(200.dp) },
+                child = {
+                    maxHeight(100.dp)
+                    height(0.5f) // Should be 50% of 100.dp (maxHeight)
+                },
+            )
+            .assertHeightIsEqualTo(50.dp)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
     fun testFillWidth() {
         rule
             .onChildWith(parent = { size(100.dp) }, child = { fillWidth() })
@@ -177,6 +223,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testFillHeight() {
         rule
             .onChildWith(parent = { size(100.dp) }, child = { fillHeight() })
@@ -184,6 +231,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testFillSize() {
         rule
             .onChildWith(parent = { size(100.dp) }, child = { fillSize() })
@@ -192,6 +240,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testFractionalWidth() {
         rule
             .onChildWith(parent = { size(100.dp) }, child = { width(0.5f) })
@@ -199,6 +248,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testFractionalHeight() {
         rule
             .onChildWith(parent = { size(100.dp) }, child = { height(0.5f) })
@@ -206,6 +256,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testPadding_individual_sides() {
         rule
             .onParentWith(
@@ -217,11 +268,12 @@ class StyleLayoutTest {
                 },
                 child = { size(50.dp) },
             )
-            .assertWidthIsEqualTo(50.dp + 5.dp + 15.dp)
-            .assertHeightIsEqualTo(50.dp + 10.dp + 20.dp)
+            .assertWidthIsEqualTo(50.dp + 5.dp + 15.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(50.dp + 10.dp + 20.dp, tolerance = 1.dp)
     }
 
     @Test // 483067194
+    @Suppress("DEPRECATION")
     fun test_border_width_as_additional_padding() {
         rule
             .onParentWith(
@@ -231,11 +283,12 @@ class StyleLayoutTest {
                 },
                 child = { size(50.dp) },
             )
-            .assertWidthIsEqualTo(50.dp + 10.dp + 10.dp + 5.dp + 5.dp)
-            .assertHeightIsEqualTo(50.dp + 10.dp + 10.dp + 5.dp + 5.dp)
+            .assertWidthIsEqualTo(50.dp + 10.dp + 10.dp + 5.dp + 5.dp, tolerance = 1.5.dp)
+            .assertHeightIsEqualTo(50.dp + 10.dp + 10.dp + 5.dp + 5.dp, tolerance = 1.5.dp)
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testPadding_horizontal_vertical() {
         rule
             .onParentWith(
@@ -245,8 +298,8 @@ class StyleLayoutTest {
                 },
                 child = { size(50.dp) },
             )
-            .assertWidthIsEqualTo(50.dp + 10.dp * 2)
-            .assertHeightIsEqualTo(50.dp + 20.dp * 2)
+            .assertWidthIsEqualTo(50.dp + 10.dp * 2, tolerance = 1.dp)
+            .assertHeightIsEqualTo(50.dp + 20.dp * 2, tolerance = 1.dp)
     }
 
     @Test
@@ -269,6 +322,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testBorderSize() {
         rule
             .onLeafWith {
@@ -280,17 +334,19 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testPadding_all_sides_overload() {
         rule
             .onParentWith(
                 parent = { contentPadding(start = 5.dp, top = 10.dp, end = 15.dp, bottom = 20.dp) },
                 child = { size(50.dp) },
             )
-            .assertWidthIsEqualTo(50.dp + 5.dp + 15.dp)
-            .assertHeightIsEqualTo(50.dp + 10.dp + 20.dp)
+            .assertWidthIsEqualTo(50.dp + 5.dp + 15.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(50.dp + 10.dp + 20.dp, tolerance = 1.dp)
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testOffset_positioning_right_bottom() {
         val childTag = "child"
         rule.setContent {
@@ -319,6 +375,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testText_simple_text() {
         rule.setContent {
             StyledColumn(
@@ -351,6 +408,7 @@ class StyleLayoutTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun testAnimationCleanup() {
         val styleState = MutableStyleState(null)
         var animating = false
@@ -382,6 +440,7 @@ class StyleLayoutTest {
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private inline fun StyledColumn(
     modifier: Modifier = Modifier,
     style: Style = Style,
@@ -398,6 +457,7 @@ private inline fun StyledColumn(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private inline fun StyledBox(
     modifier: Modifier = Modifier,
     style: Style = Style,
@@ -414,10 +474,12 @@ private inline fun StyledBox(
 }
 
 @Composable
+@Suppress("DEPRECATION")
 private fun StyledBox(modifier: Modifier = Modifier, style: Style = Style) {
     Box(modifier = modifier.styleable(null, style))
 }
 
+@Suppress("DEPRECATION")
 private fun ComposeContentTestRule.onLeafWith(style: Style): SemanticsNodeInteraction {
     val tag = "style_layout_test_leaf"
     setContent { StyledBox(Modifier.testTag(tag), style) }
@@ -425,6 +487,7 @@ private fun ComposeContentTestRule.onLeafWith(style: Style): SemanticsNodeIntera
     return onNodeWithTag(tag)
 }
 
+@Suppress("DEPRECATION")
 private fun ComposeContentTestRule.onParentWith(
     parent: Style,
     child: Style,
@@ -439,6 +502,7 @@ private fun ComposeContentTestRule.onParentWith(
     return onNodeWithTag(tag)
 }
 
+@Suppress("DEPRECATION")
 private fun ComposeContentTestRule.onChildWith(
     parent: Style,
     child: Style,

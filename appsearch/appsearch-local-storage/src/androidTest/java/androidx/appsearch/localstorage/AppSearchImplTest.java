@@ -16,14 +16,12 @@
 
 package androidx.appsearch.localstorage;
 
-import static androidx.appsearch.app.AppSearchResult.RESULT_ABORTED;
 import static androidx.appsearch.app.AppSearchResult.RESULT_INVALID_ARGUMENT;
 import static androidx.appsearch.app.AppSearchResult.RESULT_NOT_FOUND;
 import static androidx.appsearch.app.AppSearchResult.RESULT_OUT_OF_SPACE;
 import static androidx.appsearch.localstorage.util.PrefixUtil.addPrefixToDocument;
 import static androidx.appsearch.localstorage.util.PrefixUtil.createPrefix;
 import static androidx.appsearch.localstorage.util.PrefixUtil.getPrefix;
-import static androidx.appsearch.localstorage.util.PrefixUtil.removePrefixesFromDocument;
 import static androidx.appsearch.localstorage.visibilitystore.VisibilityStore.BLOB_ANDROID_V_OVERLAY_DATABASE_NAME;
 import static androidx.appsearch.localstorage.visibilitystore.VisibilityStore.BLOB_VISIBILITY_DATABASE_NAME;
 import static androidx.appsearch.localstorage.visibilitystore.VisibilityStore.DOCUMENT_ANDROID_V_OVERLAY_DATABASE_NAME;
@@ -45,12 +43,14 @@ import android.content.Context;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 
+import androidx.annotation.OptIn;
 import androidx.appsearch.app.AppSearchAccount;
 import androidx.appsearch.app.AppSearchBatchResult;
 import androidx.appsearch.app.AppSearchBlobHandle;
 import androidx.appsearch.app.AppSearchResult;
 import androidx.appsearch.app.AppSearchSchema;
-import androidx.appsearch.app.Features;
+import androidx.appsearch.app.EmbeddingVector;
+import androidx.appsearch.app.ExperimentalAppSearchApi;
 import androidx.appsearch.app.GenericDocument;
 import androidx.appsearch.app.GetByDocumentIdRequest;
 import androidx.appsearch.app.GetSchemaResponse;
@@ -67,9 +67,9 @@ import androidx.appsearch.app.SearchSuggestionResult;
 import androidx.appsearch.app.SearchSuggestionSpec;
 import androidx.appsearch.app.SetSchemaResponse;
 import androidx.appsearch.app.StorageInfo;
+import androidx.appsearch.app.WrappedBlobEncryptionKey;
 import androidx.appsearch.exceptions.AppSearchException;
 import androidx.appsearch.flags.Flags;
-import androidx.appsearch.localstorage.stats.CallStats;
 import androidx.appsearch.localstorage.stats.InitializeStats;
 import androidx.appsearch.localstorage.stats.OptimizeStats;
 import androidx.appsearch.localstorage.stats.PersistToDiskStats;
@@ -82,6 +82,7 @@ import androidx.appsearch.localstorage.visibilitystore.CallerAccess;
 import androidx.appsearch.localstorage.visibilitystore.VisibilityChecker;
 import androidx.appsearch.localstorage.visibilitystore.VisibilityStore;
 import androidx.appsearch.localstorage.visibilitystore.VisibilityToDocumentConverter;
+import androidx.appsearch.localstorage.visibilitystore.VisibilityUtil;
 import androidx.appsearch.observer.DocumentChangeInfo;
 import androidx.appsearch.observer.ObserverSpec;
 import androidx.appsearch.observer.SchemaChangeInfo;
@@ -101,28 +102,28 @@ import com.google.android.appsearch.proto.PackageIdentifierProto;
 import com.google.android.appsearch.proto.VisibilityConfigProto;
 import com.google.android.icing.IcingSearchEngine;
 import com.google.android.icing.IcingSearchEngineInterface;
+import com.google.android.icing.proto.BlobProto;
 import com.google.android.icing.proto.DebugInfoProto;
 import com.google.android.icing.proto.DebugInfoVerbosity;
+import com.google.android.icing.proto.DocumentGroupInfoProto;
 import com.google.android.icing.proto.DocumentProto;
-import com.google.android.icing.proto.GetOptimizeInfoResultProto;
 import com.google.android.icing.proto.GetSchemaResultProto;
 import com.google.android.icing.proto.HandleExpiredDocumentsResultProto;
 import com.google.android.icing.proto.IcingSearchEngineOptions;
 import com.google.android.icing.proto.InitializeResultProto;
+import com.google.android.icing.proto.MaintainAnnIndexOptions;
+import com.google.android.icing.proto.MaintainAnnIndexResultProto;
 import com.google.android.icing.proto.PersistToDiskResultProto;
 import com.google.android.icing.proto.PersistType;
-import com.google.android.icing.proto.PropertyConfigProto;
 import com.google.android.icing.proto.PropertyProto;
 import com.google.android.icing.proto.PutResultProto;
 import com.google.android.icing.proto.ResetResultProto;
 import com.google.android.icing.proto.SchemaProto;
 import com.google.android.icing.proto.SchemaTypeConfigProto;
-import com.google.android.icing.proto.SetSchemaRequestProto;
 import com.google.android.icing.proto.SetSchemaResultProto;
 import com.google.android.icing.proto.StatusProto;
 import com.google.android.icing.proto.StorageInfoProto;
 import com.google.android.icing.proto.StorageInfoResultProto;
-import com.google.android.icing.proto.StringIndexingConfig;
 import com.google.android.icing.proto.TermMatchType;
 import com.google.android.icing.protobuf.ByteString;
 import com.google.common.collect.ImmutableList;
@@ -202,180 +203,6 @@ public class AppSearchImplTest {
         mAppSearchImpl.close();
     }
 
-    /**
-     * Ensure that we can rewrite an incoming schema type by adding the database as a prefix. While
-     * also keeping any other existing schema types that may already be part of Icing's persisted
-     * schema.
-     *
-     * <p> This test is disabled when database-scoped schema operations are enabled, since
-     * rewriteSchema will not be called with existing types from multiple prefixes in that case.
-     */
-    @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_DATABASE_SCOPED_SCHEMA_OPERATIONS)
-    public void testRewriteSchema_addType() throws Exception {
-        SchemaProto.Builder existingSchemaBuilder = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$existingDatabase/Foo").build());
-
-        // Create a copy so we can modify it.
-        List<SchemaTypeConfigProto> existingTypes =
-                new ArrayList<>(existingSchemaBuilder.getTypesList());
-        SchemaTypeConfigProto schemaTypeConfigProto1 = SchemaTypeConfigProto.newBuilder()
-                .setSchemaType("Foo").build();
-        SchemaTypeConfigProto schemaTypeConfigProto2 = SchemaTypeConfigProto.newBuilder()
-                .setSchemaType("TestType")
-                .addProperties(PropertyConfigProto.newBuilder()
-                        .setPropertyName("subject")
-                        .setDataType(PropertyConfigProto.DataType.Code.STRING)
-                        .setCardinality(PropertyConfigProto.Cardinality.Code.OPTIONAL)
-                        .setStringIndexingConfig(StringIndexingConfig.newBuilder()
-                                .setTokenizerType(
-                                        StringIndexingConfig.TokenizerType.Code.PLAIN)
-                                .setTermMatchType(TermMatchType.Code.PREFIX)
-                                .build()
-                        ).build()
-                ).addProperties(PropertyConfigProto.newBuilder()
-                        .setPropertyName("link")
-                        .setDataType(PropertyConfigProto.DataType.Code.DOCUMENT)
-                        .setCardinality(PropertyConfigProto.Cardinality.Code.OPTIONAL)
-                        .setSchemaType("RefType")
-                        .build()
-                ).build();
-        SchemaTypeConfigProto schemaTypeConfigProto3 = SchemaTypeConfigProto.newBuilder()
-                .setSchemaType("RefType")
-                .addParentTypes("Foo")
-                .build();
-        SchemaProto newSchema = SchemaProto.newBuilder()
-                .addTypes(schemaTypeConfigProto1)
-                .addTypes(schemaTypeConfigProto2)
-                .addTypes(schemaTypeConfigProto3)
-                .build();
-
-        AppSearchImpl.RewrittenSchemaResults rewrittenSchemaResults = AppSearchImpl.rewriteSchema(
-                createPrefix("package", "newDatabase"), existingSchemaBuilder,
-                newSchema, mAppSearchImpl.useDatabaseScopedSchemaOperations());
-
-        // We rewrote all the new types that were added. And nothing was removed.
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.keySet()).containsExactly(
-                "package$newDatabase/Foo", "package$newDatabase/TestType",
-                "package$newDatabase/RefType");
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.get(
-                "package$newDatabase/Foo").getSchemaType()).isEqualTo(
-                "package$newDatabase/Foo");
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.get(
-                "package$newDatabase/TestType").getSchemaType()).isEqualTo(
-                "package$newDatabase/TestType");
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.get(
-                "package$newDatabase/RefType").getSchemaType()).isEqualTo(
-                "package$newDatabase/RefType");
-        assertThat(rewrittenSchemaResults.mDeletedPrefixedTypes).isEmpty();
-
-        SchemaProto expectedSchema = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$newDatabase/Foo").build())
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$newDatabase/TestType")
-                        .addProperties(PropertyConfigProto.newBuilder()
-                                .setPropertyName("subject")
-                                .setDataType(PropertyConfigProto.DataType.Code.STRING)
-                                .setCardinality(PropertyConfigProto.Cardinality.Code.OPTIONAL)
-                                .setStringIndexingConfig(StringIndexingConfig.newBuilder()
-                                        .setTokenizerType(
-                                                StringIndexingConfig.TokenizerType.Code.PLAIN)
-                                        .setTermMatchType(TermMatchType.Code.PREFIX)
-                                        .build()
-                                ).build()
-                        ).addProperties(PropertyConfigProto.newBuilder()
-                                .setPropertyName("link")
-                                .setDataType(PropertyConfigProto.DataType.Code.DOCUMENT)
-                                .setCardinality(PropertyConfigProto.Cardinality.Code.OPTIONAL)
-                                .setSchemaType("package$newDatabase/RefType")
-                                .build()
-                        ).build())
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$newDatabase/RefType")
-                        .addParentTypes("package$newDatabase/Foo")
-                        .build())
-                .build();
-
-        existingTypes.addAll(expectedSchema.getTypesList());
-        assertThat(existingSchemaBuilder.getTypesList()).containsExactlyElementsIn(existingTypes);
-    }
-
-    /**
-     * Ensure that we track all types that were rewritten in the input schema. Even if they were
-     * not technically "added" to the existing schema.
-     */
-    @Test
-    public void testRewriteSchema_rewriteType() throws Exception {
-        SchemaProto.Builder existingSchemaBuilder = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$existingDatabase/Foo").build());
-
-        SchemaProto newSchema = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("Foo").build())
-                .build();
-
-        AppSearchImpl.RewrittenSchemaResults rewrittenSchemaResults = AppSearchImpl.rewriteSchema(
-                createPrefix("package", "existingDatabase"), existingSchemaBuilder,
-                newSchema, mAppSearchImpl.useDatabaseScopedSchemaOperations());
-
-        // Nothing was removed, but the method did rewrite the type name.
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.keySet()).containsExactly(
-                "package$existingDatabase/Foo");
-        assertThat(rewrittenSchemaResults.mDeletedPrefixedTypes).isEmpty();
-
-        // Same schema since nothing was added, but the database field should be populated if
-        // useDatabaseScopedSchemaOperations() is true
-        SchemaProto expectedSchema = existingSchemaBuilder.build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedSchema = getSchemaProtoWithDatabase(expectedSchema);
-        }
-        assertThat(existingSchemaBuilder.getTypesList())
-                .containsExactlyElementsIn(expectedSchema.getTypesList());
-    }
-
-    /**
-     * Ensure that we track which types from the existing schema are deleted when a new schema is
-     * set.
-     */
-    @Test
-    public void testRewriteSchema_deleteType() throws Exception {
-        SchemaProto.Builder existingSchemaBuilder = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$existingDatabase/Foo").build());
-
-        SchemaProto newSchema = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("Bar").build())
-                .build();
-
-        AppSearchImpl.RewrittenSchemaResults rewrittenSchemaResults = AppSearchImpl.rewriteSchema(
-                createPrefix("package", "existingDatabase"), existingSchemaBuilder,
-                newSchema, mAppSearchImpl.useDatabaseScopedSchemaOperations());
-
-        // Bar type was rewritten, but Foo ended up being deleted since it wasn't included in the
-        // new schema.
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes)
-                .containsKey("package$existingDatabase/Bar");
-        assertThat(rewrittenSchemaResults.mRewrittenPrefixedTypes.keySet().size()).isEqualTo(1);
-        assertThat(rewrittenSchemaResults.mDeletedPrefixedTypes)
-                .containsExactly("package$existingDatabase/Foo");
-
-        // Same schema since nothing was added.
-        SchemaProto expectedSchema = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$existingDatabase/Bar"))
-                .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedSchema = getSchemaProtoWithDatabase(expectedSchema);
-        }
-
-        assertThat(existingSchemaBuilder.getTypesList())
-                .containsExactlyElementsIn(expectedSchema.getTypesList());
-    }
-
     @Test
     public void testAddDocumentTypePrefix() {
         DocumentProto insideDocument = DocumentProto.newBuilder()
@@ -409,135 +236,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    public void testRemoveDocumentTypePrefixes() throws Exception {
-        DocumentProto insideDocument = DocumentProto.newBuilder()
-                .setUri("inside-id")
-                .setSchema("package$databaseName/type")
-                .setNamespace("package$databaseName/namespace")
-                .build();
-        DocumentProto documentProto = DocumentProto.newBuilder()
-                .setUri("id")
-                .setSchema("package$databaseName/type")
-                .setNamespace("package$databaseName/namespace")
-                .addProperties(PropertyProto.newBuilder().addDocumentValues(insideDocument))
-                .build();
-
-        DocumentProto expectedInsideDocument = DocumentProto.newBuilder()
-                .setUri("inside-id")
-                .setSchema("type")
-                .setNamespace("namespace")
-                .build();
-
-        DocumentProto expectedDocumentProto = DocumentProto.newBuilder()
-                .setUri("id")
-                .setSchema("type")
-                .setNamespace("namespace")
-                .addProperties(PropertyProto.newBuilder().addDocumentValues(expectedInsideDocument))
-                .build();
-
-        DocumentProto.Builder actualDocument = documentProto.toBuilder();
-        assertThat(removePrefixesFromDocument(actualDocument)).isEqualTo(
-                "package$databaseName/");
-        assertThat(actualDocument.build()).isEqualTo(expectedDocumentProto);
-    }
-
-    @Test
-    public void testRemoveDatabasesFromDocumentThrowsException() {
-        // Set two different database names in the document, which should never happen
-        DocumentProto documentProto = DocumentProto.newBuilder()
-                .setUri("id")
-                .setSchema("prefix1/type")
-                .setNamespace("prefix2/namespace")
-                .build();
-
-        DocumentProto.Builder actualDocument = documentProto.toBuilder();
-        AppSearchException e = assertThrows(AppSearchException.class, () ->
-                removePrefixesFromDocument(actualDocument));
-        assertThat(e).hasMessageThat().contains("Found unexpected multiple prefix names");
-    }
-
-    @Test
-    public void testNestedRemoveDatabasesFromDocumentThrowsException() {
-        // Set two different database names in the outer and inner document, which should never
-        // happen.
-        DocumentProto insideDocument = DocumentProto.newBuilder()
-                .setUri("inside-id")
-                .setSchema("prefix1/type")
-                .setNamespace("prefix1/namespace")
-                .build();
-        DocumentProto documentProto = DocumentProto.newBuilder()
-                .setUri("id")
-                .setSchema("prefix2/type")
-                .setNamespace("prefix2/namespace")
-                .addProperties(PropertyProto.newBuilder().addDocumentValues(insideDocument))
-                .build();
-
-        DocumentProto.Builder actualDocument = documentProto.toBuilder();
-        AppSearchException e = assertThrows(AppSearchException.class, () ->
-                removePrefixesFromDocument(actualDocument));
-        assertThat(e).hasMessageThat().contains("Found unexpected multiple prefix names");
-    }
-
-    @Test
-    public void testTriggerCheckOptimizeByMutationSize() throws Exception {
-        // Insert schema
-        List<AppSearchSchema> schemas =
-                Collections.singletonList(new AppSearchSchema.Builder("type").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Insert a document and then remove it to generate garbage.
-        GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        mAppSearchImpl.remove("package", "database", "namespace", "id",
-                /*removeStatsBuilder=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Verify there is garbage documents.
-        GetOptimizeInfoResultProto optimizeInfo = mAppSearchImpl.getOptimizeInfoResultLocked(
-                /*callStatsBuilder=*/null);
-        assertThat(optimizeInfo.getOptimizableDocs()).isEqualTo(1);
-
-        // Increase mutation counter and stop before reach the threshold
-        mAppSearchImpl.checkForOptimize(AppSearchImpl.CHECK_OPTIMIZE_INTERVAL - 1,
-                /*optimizeStatsBuilder=*/null, /*callStatsBuilder=*/ null);
-
-        // Verify the optimize() isn't triggered.
-        optimizeInfo = mAppSearchImpl.getOptimizeInfoResultLocked(/*callStatsBuilder=*/null);
-        assertThat(optimizeInfo.getOptimizableDocs()).isEqualTo(1);
-
-        // Increase the counter and reach the threshold, optimize() should be triggered.
-        OptimizeStats.Builder builder = new OptimizeStats.Builder();
-        mAppSearchImpl.checkForOptimize(/*mutateBatchSize=*/ 1, builder,
-                /*callStatsBuilder=*/ null);
-
-        // Verify optimize() is triggered.
-        optimizeInfo = mAppSearchImpl.getOptimizeInfoResultLocked(/*callStatsBuilder=*/null);
-        assertThat(optimizeInfo.getOptimizableDocs()).isEqualTo(0);
-        assertThat(optimizeInfo.getEstimatedOptimizableBytes()).isEqualTo(0);
-
-        // Verify the stats have been set.
-        OptimizeStats oStats = builder.build();
-        assertThat(oStats.getOriginalDocumentCount()).isEqualTo(1);
-        assertThat(oStats.getDeletedDocumentCount()).isEqualTo(1);
-    }
-
-    @Test
     public void testReset() throws Exception {
         // Insert schema
         List<AppSearchSchema> schemas = ImmutableList.of(
@@ -551,6 +249,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -643,6 +342,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -724,7 +424,6 @@ public class AppSearchImplTest {
         assertThat(initStats.getStatusCode()).isEqualTo(AppSearchResult.RESULT_OK);
         assertThat(initStats.hasReset()).isFalse();
     }
-
 
     @Test
     public void testResetNativeGetStorageInfoFails_retryWithoutReset() throws Exception {
@@ -895,7 +594,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testReset_withBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -918,6 +616,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -949,7 +648,9 @@ public class AppSearchImplTest {
         AppSearchBlobHandle blobHandle = AppSearchBlobHandle.createWithSha256(
                 blobDigest, mContext.getPackageName(), "database1", "namespace1");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
-                mContext.getPackageName(), "database1", blobHandle, /*callStatsBuilder=*/ null);
+                mContext.getPackageName(), "database1", blobHandle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /*callStatsBuilder=*/ null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
             outputStream.write(blobData);
@@ -957,10 +658,14 @@ public class AppSearchImplTest {
         }
         // Commit and read the blob.
         mAppSearchImpl.commitBlob(mContext.getPackageName(), "database1", blobHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/ null);
         byte[] readBytes = new byte[20 * 1024];
         try (ParcelFileDescriptor readPfd = mAppSearchImpl.openReadBlob(
                 mContext.getPackageName(), "database1", blobHandle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/ null);
                 InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
             inputStream.read(readBytes);
@@ -1046,6 +751,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1071,6 +777,7 @@ public class AppSearchImplTest {
         // Put a blob
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
                 mContext.getPackageName(), "database1", blobHandle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/ null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -1079,10 +786,14 @@ public class AppSearchImplTest {
         }
         // Commit and read the blob.
         mAppSearchImpl.commitBlob(mContext.getPackageName(), "database1", blobHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/ null);
         readBytes = new byte[20 * 1024];
         try (ParcelFileDescriptor readPfd = mAppSearchImpl.openReadBlob(
                 mContext.getPackageName(), "database1", blobHandle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/ null);
                 InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
             inputStream.read(readBytes);
@@ -1095,149 +806,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    public void testResetWithSchemaDatabaseMigration() throws Exception {
-        IcingSearchEngineOptions.Builder optionsBuilder =
-                IcingSearchEngineOptions.newBuilder(mUnlimitedConfig.toIcingSearchEngineOptions(
-                        mAppSearchDir.getAbsolutePath(),  /* isVmEnabled= */ false));
-        // Initialize Icing without schema database enabled.
-        IcingSearchEngine icingSearchEngine = new IcingSearchEngine(
-                optionsBuilder.setEnableSchemaDatabase(false).build());
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                mUnlimitedConfig,
-                new AppSearchUserPlugins.Builder()
-                        // Initializing with a custom icing instance will cause AppSearch to assume
-                        // isVmEnabled. Therefore we cannot call AppSearch::setSchema below since
-                        // it'll still use database-scoped operations.
-                        .setIcingSearchEngine(icingSearchEngine).build(),
-                ALWAYS_OPTIMIZE);
-
-        SchemaProto existingSchema = mAppSearchImpl.getSchemaProtoLocked(
-                /*callStatsBuilder=*/ null);
-        // Insert some schemas in 2 databases. We need to use the full SchemaProto and call Icing's
-        // set schema API directly as AppSearch will use database-scoped schema operation since
-        // we initialized with a custom icing instance (which AppSearch understands as having VM
-        // enabled). This will fail as the Icing instance has not enabled schema database.
-        SchemaProto expectedProto =
-                SchemaProto.newBuilder()
-                        .addTypes(
-                                SchemaTypeConfigProto.newBuilder()
-                                        .setSchemaType("package$database1/Type1")
-                                        .setDescription("")
-                                        .setVersion(0))
-                        .addTypes(
-                                SchemaTypeConfigProto.newBuilder()
-                                        .setSchemaType("package$database1/Type2")
-                                        .setDescription("")
-                                        .setVersion(0))
-                        .addTypes(
-                                SchemaTypeConfigProto.newBuilder()
-                                        .setSchemaType("package$database2/Type3")
-                                        .setDescription("")
-                                        .setVersion(0))
-                        .build();
-        SchemaProto fullSchema =
-                SchemaProto.newBuilder(existingSchema)
-                        .addAllTypes(expectedProto.getTypesList())
-                        .build();
-        SetSchemaRequestProto requestProto =
-                SetSchemaRequestProto.newBuilder()
-                        .setSchema(fullSchema)
-                        .setIgnoreErrorsAndDeleteDocuments(false)
-                        .build();
-        assertThat(icingSearchEngine.setSchemaWithRequestProto(requestProto).getStatus().getCode())
-                .isEqualTo(StatusProto.Code.OK);
-
-        // We need to get the full schema here since Icing doesn't have schema database enabled,
-        // which also disables the getSchemaForPrefix API. The schema should be exactly the same
-        // as what we've just set, without the database fields being populated.
-        assertThat(mAppSearchImpl.getSchemaProtoLocked(/*callStatsBuilder=*/ null).getTypesList())
-                .containsExactlyElementsIn(fullSchema.getTypesList());
-
-        // Reinitialize Icing and AppSearch, this time with schema database enabled.
-        InitializeStats.Builder initStatsBuilder = new InitializeStats.Builder();
-        icingSearchEngine = new IcingSearchEngine(
-                optionsBuilder.setEnableSchemaDatabase(true).build());
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                mUnlimitedConfig,
-                new AppSearchUserPlugins.Builder()
-                        .setInitStatsBuilder(initStatsBuilder)
-                        .setIcingSearchEngine(icingSearchEngine).build(),
-                ALWAYS_OPTIMIZE);
-
-        // Initialization should NOT trigger a recovery
-        InitializeStats initStats = initStatsBuilder.build();
-        assertThat(initStats.getNativeDocumentStoreRecoveryCause())
-                .isEqualTo(InitializeStats.RECOVERY_CAUSE_NONE);
-        assertThat(initStats.getNativeIndexRestorationCause())
-                .isEqualTo(InitializeStats.RECOVERY_CAUSE_NONE);
-
-        // GetSchema for db1 and db2. The old schema should have the database field populated
-        // after the migration
-        SchemaProto expectedDb1Proto = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$database1/Type1")
-                        .setDatabase("package$database1/")
-                        .setDescription("")
-                        .setVersion(0))
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$database1/Type2")
-                        .setDatabase("package$database1/")
-                        .setDescription("")
-                        .setVersion(0))
-                .build();
-        SchemaProto expectedDb2Proto = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$database2/Type3")
-                        .setDatabase("package$database2/")
-                        .setDescription("")
-                        .setVersion(0))
-                .build();
-        assertThat(
-                mAppSearchImpl.getSchemaProtoForPrefixLocked("package$database1/").getTypesList())
-                .containsExactlyElementsIn(expectedDb1Proto.getTypesList());
-        assertThat(
-                mAppSearchImpl.getSchemaProtoForPrefixLocked("package$database2/").getTypesList())
-                .containsExactlyElementsIn(expectedDb2Proto.getTypesList());
-
-        // SetSchema for database 1 again. We can use the AppSearch API this time since we've
-        // enabled database-scoped schema operation for Icing too. Check that the old db1 schema
-        // gets overridden and db2 is not affected
-        List<AppSearchSchema> schemas = Collections.singletonList(
-                new AppSearchSchema.Builder("Type4").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database1",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ true,
-                /*version=*/ 0,
-                /*setSchemaStatsBuilder=*/ null,
-                /*calLStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // expectedDb1Proto has changed. The proto should contain the database field.
-        expectedDb1Proto = SchemaProto.newBuilder()
-                .addTypes(SchemaTypeConfigProto.newBuilder()
-                        .setSchemaType("package$database1/Type4")
-                        .setDatabase("package$database1/")
-                        .setDescription("")
-                        .setVersion(0))
-                .build();
-        assertThat(
-                mAppSearchImpl.getSchemaProtoForPrefixLocked("package$database1/").getTypesList())
-                .containsExactlyElementsIn(expectedDb1Proto.getTypesList());
-        assertThat(
-                mAppSearchImpl.getSchemaProtoForPrefixLocked("package$database2/").getTypesList())
-                .containsExactlyElementsIn(expectedDb2Proto.getTypesList());
-    }
-
-    @Test
-    @RequiresFlagsEnabled({
-            Flags.FLAG_ENABLE_RESET_VISIBILITY_STORE,
-            Flags.FLAG_ENABLE_DATABASE_SCOPED_SCHEMA_OPERATIONS})
     public void testResetVisibilityStore() throws Exception {
         // Setup Icing mock to success to all calls in initialize expect the setSchema call of
         // VisibilityStore.
@@ -1296,22 +864,18 @@ public class AppSearchImplTest {
         SearchSpec searchSpec =
                 new SearchSpec.Builder().setTermMatch(TermMatchType.Code.PREFIX_VALUE).build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package", "EmptyDatabase", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).isEmpty();
     }
 
     @Test
+    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_CLIENT_SIDE_PAGINATION)
     public void testQueryWithPageSizeLimit() throws Exception {
         IcingSearchEngineOptions icingOptions =
                 IcingSearchEngineOptions.newBuilder(mUnlimitedConfig.toIcingSearchEngineOptions(
                                 mAppSearchDir.getAbsolutePath(),  /* isVmEnabled= */ false))
                         .setEnableStrictPageByteSizeLimit(true)
-                        // We need to enable schema database as by passing in a custom Icing
-                        // instance, AppSearch assumes that the VM is enabled and will use
-                        // database-scoped schema operations. We need Icing's options to match
-                        // this in order for setSchema to work properly.
-                        .setEnableSchemaDatabase(true)
                         .build();
         IcingSearchEngine icingSearchEngine = new IcingSearchEngine(icingOptions);
         AppSearchConfig appSearchConfig = new AppSearchConfigImpl(
@@ -1342,6 +906,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1370,7 +935,7 @@ public class AppSearchImplTest {
                 new SearchSpec.Builder().setTermMatch(
                         TermMatchType.Code.PREFIX_VALUE).setResultCountPerPage(5).build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).hasSize(5);
         assertThat(searchResultPage.getNextPageToken()).isNotEqualTo(
@@ -1411,6 +976,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1424,6 +990,7 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 /*logger=*/ null,
@@ -1435,7 +1002,7 @@ public class AppSearchImplTest {
                 .setTermMatch(TermMatchType.Code.PREFIX_VALUE)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         assertThat(searchResultPage.getResults()).isEmpty();
@@ -1455,6 +1022,7 @@ public class AppSearchImplTest {
                         /* accountPropertyPaths= */ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1481,6 +1049,7 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 batchResultBuilder,
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
@@ -1506,6 +1075,7 @@ public class AppSearchImplTest {
                         "database1",
                         "",
                         searchSpec,
+                        /*callerAccess=*/ null,
                         /* logger= */ null,
                         /* callStatsBuilder= */ null);
 
@@ -1528,6 +1098,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1547,6 +1118,7 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 batchResultBuilder,
                 /*sendChangeNotifications=*/ false,
                 /*logger=*/ null,
@@ -1563,7 +1135,7 @@ public class AppSearchImplTest {
                 .setTermMatch(TermMatchType.Code.PREFIX_VALUE)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         assertThat(searchResultPage.getResults()).hasSize(3);
@@ -1589,6 +1161,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1604,6 +1177,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1623,7 +1197,7 @@ public class AppSearchImplTest {
         SearchSpec searchSpec =
                 new SearchSpec.Builder().setTermMatch(TermMatchType.Code.PREFIX_VALUE).build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package2", "database2", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).isEmpty();
 
@@ -1639,6 +1213,7 @@ public class AppSearchImplTest {
 
         // No query filters specified. package2 should only get its own documents back.
         searchResultPage = mAppSearchImpl.query("package2", "database2", "", searchSpec,
+                /*callerAccess=*/ null,
                 /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).hasSize(1);
@@ -1662,6 +1237,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1677,6 +1253,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1699,7 +1276,7 @@ public class AppSearchImplTest {
                 .addFilterPackageNames("package1")
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package2", "database2", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).isEmpty();
 
@@ -1719,6 +1296,7 @@ public class AppSearchImplTest {
                 .addFilterPackageNames("package2")
                 .build();
         searchResultPage = mAppSearchImpl.query("package2", "database2", "", searchSpec,
+                /*callerAccess=*/ null,
                 /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).hasSize(1);
@@ -1766,6 +1344,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1786,6 +1365,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1801,6 +1381,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1963,6 +1544,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1979,6 +1561,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2026,7 +1609,7 @@ public class AppSearchImplTest {
                 .setOrder(SearchSpec.ORDER_ASCENDING)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         // Only package1 documents should be returned
         assertThat(searchResultPage.getResults()).hasSize(2);
@@ -2048,7 +1631,7 @@ public class AppSearchImplTest {
                 .setJoinSpec(join)
                 .build();
         searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Only package1 documents should be returned, for both the outer and nested searches
@@ -2074,7 +1657,7 @@ public class AppSearchImplTest {
                 .setJoinSpec(join)
                 .build();
         searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Package1 documents should be returned, but no packages should be joined
@@ -2098,7 +1681,7 @@ public class AppSearchImplTest {
                 .setJoinSpec(join)
                 .build();
         searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Only package1 documents should be returned, for both the outer and nested searches
@@ -2120,7 +1703,7 @@ public class AppSearchImplTest {
                 .setJoinSpec(join)
                 .build();
         searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         // Should work as expected
         assertThat(searchResultPage.getResults()).hasSize(2);
@@ -2151,6 +1734,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
 
@@ -2179,6 +1763,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).hasSize(3);
         assertThat(suggestions.get(0).getSuggestedResult()).isEqualTo("termone");
@@ -2191,6 +1776,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/2).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).hasSize(2);
         assertThat(suggestions.get(0).getSuggestedResult()).isEqualTo("termone");
@@ -2217,6 +1803,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
 
@@ -2233,6 +1820,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).getSuggestedResult()).isEqualTo("termone");
@@ -2248,6 +1836,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
     }
@@ -2272,6 +1861,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
 
@@ -2295,6 +1885,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).containsExactly(tartResult, twoResult, threeResult);
 
@@ -2312,6 +1903,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).containsExactly(twistResult, threeResult);
     }
@@ -2336,6 +1928,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
 
@@ -2366,6 +1959,7 @@ public class AppSearchImplTest {
                 /*suggestionQueryExpression=*/"t",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10)
                         .addFilterNamespaces("namespace1").build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).getSuggestedResult()).isEqualTo("term1");
@@ -2377,6 +1971,7 @@ public class AppSearchImplTest {
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10)
                         .addFilterNamespaces("namespace1", "namespace2")
                         .build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).hasSize(2);
         assertThat(suggestions.get(0).getSuggestedResult()).isEqualTo("term1");
@@ -2404,6 +1999,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         GenericDocument doc = new GenericDocument.Builder<>("namespace1", "id1", "type")
@@ -2418,6 +2014,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t:",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
         suggestions = mAppSearchImpl.searchSuggestion(
@@ -2425,6 +2022,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t-",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
         suggestions = mAppSearchImpl.searchSuggestion(
@@ -2432,6 +2030,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"t  ",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
         suggestions = mAppSearchImpl.searchSuggestion(
@@ -2439,6 +2038,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"{t}",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
         suggestions = mAppSearchImpl.searchSuggestion(
@@ -2446,6 +2046,7 @@ public class AppSearchImplTest {
                 "database",
                 /*suggestionQueryExpression=*/"(t)",
                 new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/ null);
         assertThat(suggestions).isEmpty();
     }
@@ -2470,6 +2071,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         GenericDocument doc = new GenericDocument.Builder<>("namespace1", "id1", "type")
@@ -2487,6 +2089,7 @@ public class AppSearchImplTest {
                         new SearchSuggestionSpec.Builder(/*totalResultCount=*/10)
                                 .addFilterNamespaces("namespace1")
                                 .build(),
+                        new CallerAccess("package"),
                         /*callStatsBuilder=*/ null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_INVALID_ARGUMENT);
         assertThat(e).hasMessageThat().contains("suggestionQueryExpression cannot be empty.");
@@ -2505,6 +2108,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2535,7 +2139,7 @@ public class AppSearchImplTest {
                 .setResultCountPerPage(1)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Document2 will come first because it was inserted last and default return order is
@@ -2565,6 +2169,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2595,7 +2200,7 @@ public class AppSearchImplTest {
                 .setResultCountPerPage(1)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Document2 will come first because it was inserted last and default return order is
@@ -2638,6 +2243,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2701,6 +2307,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2776,6 +2383,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2806,7 +2414,7 @@ public class AppSearchImplTest {
                 .setResultCountPerPage(1)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Document2 will come first because it was inserted last and default return order is
@@ -2844,6 +2452,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2865,7 +2474,7 @@ public class AppSearchImplTest {
                 .setResultCountPerPage(2) // make sure all the results can be returned in one page.
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // We only have one document indexed
@@ -2893,6 +2502,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -2923,7 +2533,7 @@ public class AppSearchImplTest {
                 .setResultCountPerPage(1)
                 .build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package1", "database1", "",
-                searchSpec, /*logger=*/ null,
+                searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
 
         // Document2 will come first because it was inserted last and default return order is
@@ -2964,6 +2574,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3035,6 +2646,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3097,154 +2709,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled({
-            Flags.FLAG_ENABLE_RESULT_ABORTED,
-            Flags.FLAG_ENABLE_THROW_EXCEPTION_FOR_NATIVE_NOT_FOUND_PAGE_TOKEN})
-    public void testEvictedNextPageToken_flagEnabledShouldThrow() throws Exception {
-        // Insert package1 schema
-        List<AppSearchSchema> schema1 =
-                ImmutableList.of(new AppSearchSchema.Builder("schema1").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package1",
-                "database1",
-                schema1,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Insert two package1 documents
-        GenericDocument document1 = new GenericDocument.Builder<>("namespace", "id1",
-                "schema1").build();
-        GenericDocument document2 = new GenericDocument.Builder<>("namespace", "id2",
-                "schema1").build();
-        mAppSearchImpl.putDocument(
-                "package1",
-                "database1",
-                document1,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        mAppSearchImpl.putDocument(
-                "package1",
-                "database1",
-                document2,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Query for only 1 result per page
-        SearchSpec searchSpec = new SearchSpec.Builder()
-                .setTermMatch(TermMatchType.Code.PREFIX_VALUE)
-                .setResultCountPerPage(1)
-                .build();
-        SearchResultPage searchResultPage = mAppSearchImpl.globalQuery(
-                /*queryExpression=*/ "",
-                searchSpec,
-                new CallerAccess(/*callingPackageName=*/"package1"),
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Document2 will come first because it was inserted last and default return order is
-        // most recent.
-        assertThat(searchResultPage.getResults()).hasSize(1);
-        assertThat(searchResultPage.getResults().get(0).getGenericDocument()).isEqualTo(document2);
-
-        long nextPageToken = searchResultPage.getNextPageToken();
-        assertThat(nextPageToken).isNotEqualTo(0);
-
-        // Call Optimize.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-
-        // All page tokens are evicted after optimize, so AppSearchException with code
-        // RESULT_ABORTED will be thrown.
-        AppSearchException e = assertThrows(AppSearchException.class,
-                () -> mAppSearchImpl.getNextPage("package1",
-                        nextPageToken,
-                        /*maxResults=*/ Integer.MAX_VALUE,
-                        /*statsBuilder=*/ null,
-                /*callStatsBuilder=*/null));
-        assertThat(e.getResultCode()).isEqualTo(RESULT_ABORTED);
-        assertThat(e).hasMessageThat().contains(
-                "Page token not found. It is usually caused by pagination cache eviction.");
-    }
-
-    @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_THROW_EXCEPTION_FOR_NATIVE_NOT_FOUND_PAGE_TOKEN)
-    public void testEvictedNextPageToken_flagDisabledShouldReturnEmptyResult() throws Exception {
-        // Insert package1 schema
-        List<AppSearchSchema> schema1 =
-                ImmutableList.of(new AppSearchSchema.Builder("schema1").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package1",
-                "database1",
-                schema1,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Insert two package1 documents
-        GenericDocument document1 = new GenericDocument.Builder<>("namespace", "id1",
-                "schema1").build();
-        GenericDocument document2 = new GenericDocument.Builder<>("namespace", "id2",
-                "schema1").build();
-        mAppSearchImpl.putDocument(
-                "package1",
-                "database1",
-                document1,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        mAppSearchImpl.putDocument(
-                "package1",
-                "database1",
-                document2,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Query for only 1 result per page
-        SearchSpec searchSpec = new SearchSpec.Builder()
-                .setTermMatch(TermMatchType.Code.PREFIX_VALUE)
-                .setResultCountPerPage(1)
-                .build();
-        SearchResultPage searchResultPage = mAppSearchImpl.globalQuery(
-                /*queryExpression=*/ "",
-                searchSpec,
-                new CallerAccess(/*callingPackageName=*/"package1"),
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Document2 will come first because it was inserted last and default return order is
-        // most recent.
-        assertThat(searchResultPage.getResults()).hasSize(1);
-        assertThat(searchResultPage.getResults().get(0).getGenericDocument()).isEqualTo(document2);
-
-        long nextPageToken = searchResultPage.getNextPageToken();
-        assertThat(nextPageToken).isNotEqualTo(0);
-
-        // Call Optimize.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-
-        // All page tokens are evicted after optimize. getNextPage should return an empty page if
-        // the flag is disabled.
-        SearchResultPage searchResultPage2 =
-                mAppSearchImpl.getNextPage("package1", nextPageToken,
-                        /*maxResults=*/ Integer.MAX_VALUE,
-                        /*statsBuilder=*/ null,
-                        /*callStatsBuilder=*/null);
-        assertThat(searchResultPage2.getResults()).isEmpty();
-        assertThat(searchResultPage2.getNextPageToken()).isEqualTo(0);
-    }
-
-    @Test
     public void testRemoveEmptyDatabase_noExceptionThrown() throws Exception {
         SearchSpec searchSpec =
                 new SearchSpec.Builder().addFilterSchemas("FakeType").setTermMatch(
@@ -3288,6 +2752,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3303,9 +2768,7 @@ public class AppSearchImplTest {
                                         .setDescription("")
                                         .setVersion(0))
                         .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
         expectedTypes.addAll(existingSchemas);
@@ -3316,9 +2779,7 @@ public class AppSearchImplTest {
 
     @Test
     public void testSetSchemaNoChanges_doesntInteractWithIcing() throws Exception {
-        boolean canSkipIcingInteraction =
-                mAppSearchImpl.useDatabaseScopedSchemaOperations()
-                        && mAppSearchImpl.enableEarlySetSchemaExit();
+        boolean canSkipIcingInteraction = mAppSearchImpl.enableEarlySetSchemaExit();
 
         List<AppSearchSchema> schemas =
                 Collections.singletonList(new AppSearchSchema.Builder("Email").build());
@@ -3334,6 +2795,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3352,6 +2814,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3367,9 +2830,7 @@ public class AppSearchImplTest {
     @Test
     public void testSetSchemaNoChangesWithAddVisibilityChange_updatesVisibilityConfig()
             throws Exception {
-        boolean canSkipIcingInteraction =
-                mAppSearchImpl.useDatabaseScopedSchemaOperations()
-                        && mAppSearchImpl.enableEarlySetSchemaExit();
+        boolean canSkipIcingInteraction = mAppSearchImpl.enableEarlySetSchemaExit();
 
         InternalVisibilityConfig visibilityConfig =
                 new InternalVisibilityConfig.Builder("Email")
@@ -3390,6 +2851,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3407,6 +2869,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3460,6 +2923,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3482,6 +2946,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ true,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         schemaStatsBuilder,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3510,6 +2975,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3527,9 +2993,7 @@ public class AppSearchImplTest {
                                 .setDescription("")
                                 .setVersion(0))
                 .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         // Check both schema Email and Document saved correctly.
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
@@ -3548,6 +3012,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /*forceOverride=*/ false,
                         /*version=*/ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         // We are fail to set this call since forceOverride is false.
@@ -3565,6 +3030,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3577,9 +3043,7 @@ public class AppSearchImplTest {
                                 .setDescription("")
                                 .setVersion(0))
                 .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         expectedTypes = new ArrayList<>();
         expectedTypes.addAll(existingSchemas);
@@ -3607,6 +3071,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3618,6 +3083,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3645,9 +3111,7 @@ public class AppSearchImplTest {
                                 .setDescription("")
                                 .setVersion(0))
                 .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         // Check Email and Document is saved in database 1 and 2 correctly.
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
@@ -3666,6 +3130,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -3689,9 +3154,7 @@ public class AppSearchImplTest {
                                 .setDescription("")
                                 .setVersion(0))
                 .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         // Check nothing changed in database2.
         expectedTypes = new ArrayList<>();
@@ -3702,7 +3165,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testWriteAndReadBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3717,6 +3179,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -3726,9 +3189,13 @@ public class AppSearchImplTest {
 
         // commit the change and read the blob.
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
         byte[] readBytes = new byte[20 * 1024];
         try (ParcelFileDescriptor readPfd =  mAppSearchImpl.openReadBlob("package", "db1", handle,
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/null);
                 InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
             inputStream.read(readBytes);
@@ -3737,7 +3204,444 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testCommitEncryptedBlob_icingNotInVm_throwsUnavailable() throws Exception {
+        // AppSearchImpl creates its own Icing instance, which does not run in the pVM.
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        new AppSearchConfigImpl(
+                                new UnlimitedLimitConfig(), new LocalStorageIcingOptionsConfig()),
+                        new AppSearchUserPlugins.Builder()
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+        try (ParcelFileDescriptor writePfd =
+                        mAppSearchImpl.openWriteBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /* callStatsBuilder= */ null);
+                OutputStream outputStream =
+                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+            outputStream.write(data);
+            outputStream.flush();
+        }
+        byte[] symmetricKey = generateRandomBytes(32);
+        byte[] aeadParams = new byte[] {5, 6, 7, 8};
+
+        AppSearchException e =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.commitBlob(
+                                        "package",
+                                        "db1",
+                                        handle,
+                                        symmetricKey,
+                                        aeadParams,
+                                        /* ownerTag= */ null,
+                                        /* callStatsBuilder= */ null));
+
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_UNAVAILABLE);
+        // The blob is still pending, so it can be committed afterwards.
+        mAppSearchImpl.commitBlob(
+                "package",
+                "db1",
+                handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
+                /* callStatsBuilder= */ null);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testCommitEncryptedBlob_vmDisabled_throwsUnavailable() throws Exception {
+        // The Icing instance is injected like the pVM one, but the VM is disabled for the user.
+        // This is the state while a migration from the pVM back to the host is pending.
+        LaunchVmFeatures launchVmFeatures = new LaunchVmFeatures();
+        launchVmFeatures.setVmEnabled(false);
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        mUnlimitedConfig,
+                        new AppSearchUserPlugins.Builder()
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .setIcingSearchEngine(
+                                        new IcingSearchEngine(
+                                                mUnlimitedConfig.toIcingSearchEngineOptions(
+                                                        mAppSearchDir.getAbsolutePath(),
+                                                        /* isVmEnabled= */ false)))
+                                .setLaunchVmFeatures(launchVmFeatures)
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+        try (ParcelFileDescriptor writePfd =
+                        mAppSearchImpl.openWriteBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /* callStatsBuilder= */ null);
+                OutputStream outputStream =
+                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+            outputStream.write(data);
+            outputStream.flush();
+        }
+        byte[] symmetricKey = generateRandomBytes(32);
+        byte[] aeadParams = new byte[] {5, 6, 7, 8};
+
+        AppSearchException e =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.commitBlob(
+                                        "package",
+                                        "db1",
+                                        handle,
+                                        symmetricKey,
+                                        aeadParams,
+                                        /* ownerTag= */ null,
+                                        /* callStatsBuilder= */ null));
+
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_UNAVAILABLE);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testCommitEncryptedBlobAndOpenReadBlob() throws Exception {
+        // Encrypted blobs can only be committed when the Icing instance runs in the pVM, so
+        // inject the Icing instance like the pVM one and enable the VM for the user.
+        LaunchVmFeatures launchVmFeatures = new LaunchVmFeatures();
+        launchVmFeatures.setVmEnabled(true);
+        String visiblePrefix = PrefixUtil.createPrefix("package", "db1");
+        VisibilityChecker mockVisibilityChecker =
+                createMockVisibilityChecker(ImmutableSet.of(visiblePrefix + "ns"));
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        mUnlimitedConfig,
+                        new AppSearchUserPlugins.Builder()
+                                .setVisibilityChecker(mockVisibilityChecker)
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .setIcingSearchEngine(
+                                        new FakeVmIcingSearchEngine(
+                                                mUnlimitedConfig.toIcingSearchEngineOptions(
+                                                        mAppSearchDir.getAbsolutePath(),
+                                                        /* isVmEnabled= */ true)))
+                                .setLaunchVmFeatures(launchVmFeatures)
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        // Make the blob namespace visible to other packages so that it can be read globally.
+        mAppSearchImpl.setBlobNamespaceVisibility(
+                "package",
+                "db1",
+                ImmutableList.of(new InternalVisibilityConfig.Builder("ns").build()),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* callStatsBuilder= */ null);
+        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+        try (ParcelFileDescriptor writePfd =
+                        mAppSearchImpl.openWriteBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /* callStatsBuilder= */ null);
+                OutputStream outputStream =
+                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+            outputStream.write(data);
+            outputStream.flush();
+        }
+
+        byte[] symmetricKey = generateRandomBytes(32);
+        byte[] aeadParams = new byte[] {5, 6, 7, 8};
+        byte[] ownerTag = new byte[] {9, 10};
+
+        mAppSearchImpl.commitBlob(
+                "package",
+                "db1",
+                handle,
+                symmetricKey,
+                aeadParams,
+                ownerTag,
+                /* callStatsBuilder= */ null);
+
+        byte[] readBytes = new byte[20 * 1024];
+        try (ParcelFileDescriptor readPfd =
+                        mAppSearchImpl.openReadBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                new CallerAccess("package"),
+                                /* callStatsBuilder= */ null);
+                InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
+            inputStream.read(readBytes);
+        }
+        assertThat(readBytes).isEqualTo(data);
+
+        byte[] globalReadBytes = new byte[20 * 1024];
+        try (ParcelFileDescriptor readPfd =
+                        mAppSearchImpl.globalOpenReadBlob(
+                                handle, mSelfCallerAccess, /* callStatsBuilder= */ null);
+                InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
+            inputStream.read(globalReadBytes);
+        }
+        assertThat(globalReadBytes).isEqualTo(data);
+
+        byte[] serverPublicKey = generateRandomBytes(32);
+        byte[] serverAttestation = generateRandomBytes(16);
+        WrappedBlobEncryptionKey wrappedBlobEncryptionKey =
+                mAppSearchImpl.rewrapBlobKey(
+                        "package",
+                        "db1",
+                        handle,
+                        new CallerAccess("package"),
+                        serverPublicKey,
+                        serverAttestation,
+                        /* callStatsBuilder= */ null);
+        assertThat(wrappedBlobEncryptionKey.getWrappedDek()).isEqualTo(symmetricKey);
+        assertThat(wrappedBlobEncryptionKey.getAeadParams()).isEqualTo(aeadParams);
+
+        WrappedBlobEncryptionKey globalWrappedBlobEncryptionKey =
+                mAppSearchImpl.globalRewrapBlobKey(
+                        handle,
+                        serverPublicKey,
+                        serverAttestation,
+                        mSelfCallerAccess,
+                        /* callStatsBuilder= */ null);
+        assertThat(globalWrappedBlobEncryptionKey.getWrappedDek()).isEqualTo(symmetricKey);
+        assertThat(globalWrappedBlobEncryptionKey.getAeadParams()).isEqualTo(aeadParams);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testGlobalRewrapBlobKey_namespaceNotVisibleToCaller_throwsNotFound()
+            throws Exception {
+        LaunchVmFeatures launchVmFeatures = new LaunchVmFeatures();
+        launchVmFeatures.setVmEnabled(true);
+        // No blob namespace is visible to other packages.
+        VisibilityChecker mockVisibilityChecker = createMockVisibilityChecker(ImmutableSet.of());
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        mUnlimitedConfig,
+                        new AppSearchUserPlugins.Builder()
+                                .setVisibilityChecker(mockVisibilityChecker)
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .setIcingSearchEngine(
+                                        new FakeVmIcingSearchEngine(
+                                                mUnlimitedConfig.toIcingSearchEngineOptions(
+                                                        mAppSearchDir.getAbsolutePath(),
+                                                        /* isVmEnabled= */ true)))
+                                .setLaunchVmFeatures(launchVmFeatures)
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+        try (ParcelFileDescriptor writePfd =
+                        mAppSearchImpl.openWriteBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /* callStatsBuilder= */ null);
+                OutputStream outputStream =
+                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+            outputStream.write(data);
+            outputStream.flush();
+        }
+        mAppSearchImpl.commitBlob(
+                "package",
+                "db1",
+                handle,
+                /* symmetricKey= */ generateRandomBytes(32),
+                /* aeadParams= */ new byte[] {5, 6, 7, 8},
+                /* ownerTag= */ new byte[] {9, 10},
+                /* callStatsBuilder= */ null);
+
+        AppSearchException e =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.globalRewrapBlobKey(
+                                        handle,
+                                        /* serverPublicKey= */ generateRandomBytes(32),
+                                        /* serverAttestation= */ generateRandomBytes(16),
+                                        new CallerAccess("otherPackage"),
+                                        /* callStatsBuilder= */ null));
+
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testRewrapBlobKey_blobOfOtherPackage_throwsInvalidArgument() throws Exception {
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        mUnlimitedConfig,
+                        new AppSearchUserPlugins.Builder()
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        byte[] digest = calculateDigest(generateRandomBytes(10));
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+
+        AppSearchException e =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.rewrapBlobKey(
+                                        "otherPackage",
+                                        "db1",
+                                        handle,
+                                        new CallerAccess("otherPackage"),
+                                        /* serverPublicKey= */ generateRandomBytes(32),
+                                        /* serverAttestation= */ generateRandomBytes(16),
+                                        /* callStatsBuilder= */ null));
+
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_INVALID_ARGUMENT);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testRewrapBlobKey_unencryptedBlob_throwsNotFound() throws Exception {
+        // Blob keys can only be rewrapped when the Icing instance runs in the pVM, so
+        // inject the Icing instance like the pVM one and enable the VM for the user.
+        LaunchVmFeatures launchVmFeatures = new LaunchVmFeatures();
+        launchVmFeatures.setVmEnabled(true);
+        String visiblePrefix = PrefixUtil.createPrefix("package", "db1");
+        VisibilityChecker mockVisibilityChecker =
+                createMockVisibilityChecker(ImmutableSet.of(visiblePrefix + "ns"));
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        mUnlimitedConfig,
+                        new AppSearchUserPlugins.Builder()
+                                .setVisibilityChecker(mockVisibilityChecker)
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .setIcingSearchEngine(
+                                        new FakeVmIcingSearchEngine(
+                                                mUnlimitedConfig.toIcingSearchEngineOptions(
+                                                        mAppSearchDir.getAbsolutePath(),
+                                                        /* isVmEnabled= */ true)))
+                                .setLaunchVmFeatures(launchVmFeatures)
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        // Make the blob namespace visible to other packages so that it can be read globally.
+        mAppSearchImpl.setBlobNamespaceVisibility(
+                "package",
+                "db1",
+                ImmutableList.of(new InternalVisibilityConfig.Builder("ns").build()),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* callStatsBuilder= */ null);
+        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "db1", "ns");
+        try (ParcelFileDescriptor writePfd =
+                        mAppSearchImpl.openWriteBlob(
+                                "package",
+                                "db1",
+                                handle,
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /* callStatsBuilder= */ null);
+                OutputStream outputStream =
+                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+            outputStream.write(data);
+            outputStream.flush();
+        }
+        mAppSearchImpl.commitBlob(
+                "package",
+                "db1",
+                handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
+                /* callStatsBuilder= */ null);
+
+        AppSearchException e =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.rewrapBlobKey(
+                                        "package",
+                                        "db1",
+                                        handle,
+                                        new CallerAccess("package"),
+                                        new byte[32],
+                                        new byte[16],
+                                        /* callStatsBuilder= */ null));
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public void testRewrapBlobKey_icingNotInVm_throwsUnavailable() throws Exception {
+        // AppSearchImpl creates its own Icing instance, which does not run in the pVM.
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        new AppSearchConfigImpl(
+                                new UnlimitedLimitConfig(), new LocalStorageIcingOptionsConfig()),
+                        new AppSearchUserPlugins.Builder()
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+        AppSearchBlobHandle handle =
+                AppSearchBlobHandle.createWithSha256(
+                        calculateDigest(generateRandomBytes(20)), "package", "db1", "ns");
+
+        AppSearchException exception =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.rewrapBlobKey(
+                                        "package",
+                                        "db1",
+                                        handle,
+                                        new CallerAccess("package"),
+                                        new byte[32],
+                                        new byte[16],
+                                        /* callStatsBuilder= */ null));
+        assertThat(exception.getResultCode()).isEqualTo(AppSearchResult.RESULT_UNAVAILABLE);
+
+        AppSearchException globalException =
+                assertThrows(
+                        AppSearchException.class,
+                        () ->
+                                mAppSearchImpl.globalRewrapBlobKey(
+                                        handle,
+                                        new byte[32],
+                                        new byte[16],
+                                        mSelfCallerAccess,
+                                        /* callStatsBuilder= */ null));
+        assertThat(globalException.getResultCode()).isEqualTo(AppSearchResult.RESULT_UNAVAILABLE);
+    }
+
+    @Test
     public void testWriteAfterCommit_notAllowed() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3753,6 +3657,7 @@ public class AppSearchImplTest {
                 digest, "package", "db1", "ns");
         // Open a pfd for write, write the blob data without close the pfd.
         ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (FileOutputStream outputStream = new FileOutputStream(writePfd.getFileDescriptor())) {
             outputStream.write(data);
@@ -3761,6 +3666,9 @@ public class AppSearchImplTest {
 
         // Commit the blob.
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // Keep writing to the pfd for write.
@@ -3775,7 +3683,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testRemovePendingBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3790,6 +3697,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                     OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -3798,6 +3706,9 @@ public class AppSearchImplTest {
         }
 
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // Remove the committed blob
@@ -3807,13 +3718,13 @@ public class AppSearchImplTest {
         // Read will get NOT_FOUND
         AppSearchException e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null));
+                        new CallerAccess("package"),
+                        /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_NOT_FOUND);
         assertThat(e.getMessage()).contains("Cannot find the blob for handle");
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testRemoveCommittedBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3828,6 +3739,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -3842,13 +3754,15 @@ public class AppSearchImplTest {
         // Commit will get NOT_FOUND
         AppSearchException e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_NOT_FOUND);
         assertThat(e.getMessage()).contains("Cannot find the blob for handle");
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testRemoveAndReWriteBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3864,6 +3778,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                     OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -3878,6 +3793,7 @@ public class AppSearchImplTest {
 
         // reopen and rewrite
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -3887,9 +3803,13 @@ public class AppSearchImplTest {
 
         // commit the change and read the blob.
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
         byte[] readBytes = new byte[20 * 1024];
         try (ParcelFileDescriptor readPfd =  mAppSearchImpl.openReadBlob("package", "db1", handle,
+                new CallerAccess("package"),
                 /*callStatsBuilder=*/null);
                 InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
             inputStream.read(readBytes);
@@ -3898,7 +3818,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testOpenReadForWrite_notAllowed() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3913,6 +3832,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                     OutputStream outputStream = new ParcelFileDescriptor
                             .AutoCloseOutputStream(writePfd)) {
@@ -3922,13 +3842,17 @@ public class AppSearchImplTest {
 
         // commit the change and read the blob.
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // Open output stream on read-only pfd.
         assertThrows(IOException.class, () -> {
             try (ParcelFileDescriptor readPfd =
                          mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
+                                 new CallerAccess("package"),
+                                 /*callStatsBuilder=*/null);
                     OutputStream outputStream = new ParcelFileDescriptor
                             .AutoCloseOutputStream(readPfd)) {
                 outputStream.write(data);
@@ -3937,7 +3861,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testOpenWriteForRead_allowed() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3953,6 +3876,7 @@ public class AppSearchImplTest {
                 digest, "package", "db1", "ns");
         // openWriteBlob returns read and write fd.
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 InputStream inputStream = new ParcelFileDescriptor
                         .AutoCloseInputStream(writePfd)) {
@@ -3961,7 +3885,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testOpenMultipleBlobForWrite() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -3979,16 +3902,17 @@ public class AppSearchImplTest {
         // only allow open 1 fd for writing.
         try (ParcelFileDescriptor writePfd1 =
                      mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null);
                 ParcelFileDescriptor writePfd2 =
                         mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null)) {
+                                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                                /*callStatsBuilder=*/null)) {
             assertThat(writePfd1).isEqualTo(writePfd2);
         }
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testOpenMultipleBlobForRead() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -4005,6 +3929,7 @@ public class AppSearchImplTest {
 
         // write a blob first.
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -4013,160 +3938,25 @@ public class AppSearchImplTest {
         }
         // commit the change and read the blob.
         mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // allow open multiple fd for reading.
         try (ParcelFileDescriptor readPfd1 =
                      mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
+                             new CallerAccess("package"),
+                             /*callStatsBuilder=*/null);
                 ParcelFileDescriptor readPfd2 =
                         mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null)) {
+                                new CallerAccess("package"),
+                                /*callStatsBuilder=*/null)) {
             assertThat(readPfd1).isNotEqualTo(readPfd2);
         }
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testOptimizeBlob() throws Exception {
-        // Create a new AppSearchImpl with lower orphan blob time to live.
-        mAppSearchImpl.close();
-        File tempFolder = mTemporaryFolder.newFolder();
-        mAppSearchImpl = AppSearchImpl.create(
-                tempFolder, new AppSearchConfigImpl(new UnlimitedLimitConfig(),
-                        new LocalStorageIcingOptionsConfig() {
-                            @Override
-                            public long getOrphanBlobTimeToLiveMs() {
-                                // 0 will make it non-expire
-                                return 1L;
-                            }
-                        }),
-                new AppSearchUserPlugins.Builder()
-                        .setRevocableFileDescriptorStore(
-                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig)).build(),
-                ALWAYS_OPTIMIZE);
-
-        // Write the blob and commit it.
-        byte[] data = generateRandomBytes(20); // 20 Bytes
-        byte[] digest = calculateDigest(data);
-        AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
-                digest, "package", "db1", "namespace");
-        ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-        try (OutputStream outputStream = new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
-            outputStream.write(data);
-            outputStream.flush();
-        }
-        writePfd.close();
-        mAppSearchImpl.commitBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_COMMIT_BLOB,
-                PersistType.Code.FULL, /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Optimize remove the expired orphan blob.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-        AppSearchException e = assertThrows(AppSearchException.class, () -> {
-            mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-        });
-        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
-        assertThat(e.getMessage()).contains("Cannot find the blob for handle");
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testOptimizeBlobWithDocument() throws Exception {
-        // Create a new AppSearchImpl with lower orphan blob time to live.
-        mAppSearchImpl.close();
-        File tempFolder = mTemporaryFolder.newFolder();
-        mAppSearchImpl = AppSearchImpl.create(
-                tempFolder, new AppSearchConfigImpl(new UnlimitedLimitConfig(),
-                        new LocalStorageIcingOptionsConfig() {
-                            @Override
-                            public long getOrphanBlobTimeToLiveMs() {
-                                // 0 will make it non-expire
-                                return 1L;
-                            }
-                        }),
-                new AppSearchUserPlugins.Builder()
-                        .setRevocableFileDescriptorStore(
-                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig)).build(),
-                ALWAYS_OPTIMIZE);
-
-        // Write the blob and commit it.
-        byte[] data = generateRandomBytes(20); // 20 Bytes
-        byte[] digest = calculateDigest(data);
-        AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
-                digest, "package", "db1", "namespace");
-        ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-        try (OutputStream outputStream = new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
-            outputStream.write(data);
-            outputStream.flush();
-        }
-        writePfd.close();
-        mAppSearchImpl.commitBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-
-        // Put a document link that blob handle.
-        AppSearchSchema schema = new AppSearchSchema.Builder("Type")
-                .addProperty(new AppSearchSchema.BlobHandlePropertyConfig.Builder("blob")
-                        .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
-                        .build())
-                .build();
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "db1",
-                ImmutableList.of(schema),
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ true,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
-                .setPropertyBlobHandle("blob", handle)
-                .build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "db1",
-                document,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_PUT_DOCUMENT,
-                PersistType.Code.FULL, /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Optimize won't remove the blob since it has reference document.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-        byte[] readBytes = new byte[20];
-        try (ParcelFileDescriptor readPfd =  mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-                InputStream inputStream = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
-            inputStream.read(readBytes);
-        }
-        assertThat(readBytes).isEqualTo(data);
-
-        mAppSearchImpl.remove("package", "db1",  "namespace", "id", /*statsBuilder=*/ null,
-                /*callStatsBuilder=*/null);
-
-        // The blob is orphan now and optimize will remove it.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-        AppSearchException e = assertThrows(AppSearchException.class, () -> {
-            mAppSearchImpl.openReadBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null);
-        });
-        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
-        assertThat(e.getMessage()).contains("Cannot find the blob for handle");
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testRevokeFileDescriptor() throws Exception {
         mAppSearchImpl.close();
         // Initialize AppSearch with revocable file descriptor store.
@@ -4184,7 +3974,8 @@ public class AppSearchImplTest {
                 digest, "package", "db1", "ns");
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null)) {
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null)) {
             // Clear package data and all file descriptor to that package will be revoked.
             mAppSearchImpl.clearPackageData("package");
 
@@ -4199,7 +3990,8 @@ public class AppSearchImplTest {
         // reopen file descriptor could work.
         try (ParcelFileDescriptor writePfd2 =
                      mAppSearchImpl.openWriteBlob("package", "db1", handle,
-                /*callStatsBuilder=*/null)) {
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null)) {
             try (FileOutputStream outputStream =
                          new FileOutputStream(writePfd2.getFileDescriptor())) {
                 outputStream.write(data);
@@ -4215,8 +4007,6 @@ public class AppSearchImplTest {
         }
     }
 
-    // Verify the blob handle won't sent request to Icing. So no need to enable
-    // FLAG_ENABLE_BLOB_STORE.
     @Test
     public void testInvalidBlobHandle() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
@@ -4234,21 +4024,22 @@ public class AppSearchImplTest {
 
         AppSearchException e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openWriteBlob("wrongPackageName", "db1", handle,
-                /*callStatsBuilder=*/null));
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                        /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_INVALID_ARGUMENT);
         assertThat(e.getMessage()).contains("Blob package doesn't match calling package, "
                 + "calling package: wrongPackageName, blob package: package");
 
         e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openWriteBlob("package", "wrongDb", handle,
-                /*callStatsBuilder=*/null));
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                        /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_INVALID_ARGUMENT);
         assertThat(e.getMessage()).contains("Blob database doesn't match calling database, "
                 + "calling database: wrongDb, blob database: db1");
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testSetBlobVisibility() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -4271,6 +4062,7 @@ public class AppSearchImplTest {
 
         String prefix = PrefixUtil.createPrefix("package", "db1");
         mAppSearchImpl.setBlobNamespaceVisibility("package", "db1", ImmutableList.of(config),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         // Expect the config will be added prefix.
@@ -4306,36 +4098,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testSetBlobVisibility_notSupported() throws Exception {
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                new AppSearchConfigImpl(new UnlimitedLimitConfig(),
-                        new LocalStorageIcingOptionsConfig()),
-                AppSearchUserPlugins.EMPTY,
-                ALWAYS_OPTIMIZE);
-
-        SchemaVisibilityConfig visibleToConfig = new SchemaVisibilityConfig.Builder()
-                .addAllowedPackage(new PackageIdentifier("pkgBar", new byte[32]))
-                .addRequiredPermissions(ImmutableSet.of(1, 2))
-                .setPubliclyVisibleTargetPackage(new PackageIdentifier("pkgFoo", new byte[32]))
-                .build();
-        InternalVisibilityConfig config = new InternalVisibilityConfig.Builder("namespace")
-                .setNotDisplayedBySystem(false)
-                .addVisibleToConfig(visibleToConfig)
-                .build();
-
-        UnsupportedOperationException exception = assertThrows(UnsupportedOperationException.class,
-                () -> mAppSearchImpl.setBlobNamespaceVisibility(
-                        "package", "db1", ImmutableList.of(config),
-                        /*callStatsBuilder=*/null));
-        assertThat(exception).hasMessageThat().contains(
-                Features.SCHEMA_BLOB_HANDLE
-                        + " is not available on this AppSearch implementation.");
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testRemoveBlobVisibility() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -4368,6 +4130,7 @@ public class AppSearchImplTest {
         String prefix = PrefixUtil.createPrefix("package", "db1");
         mAppSearchImpl.setBlobNamespaceVisibility("package", "db1",
                 ImmutableList.of(config1, config2),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         // Expect the config will be added prefix.
@@ -4429,6 +4192,7 @@ public class AppSearchImplTest {
         // remove config1 by only set config2 to db
         mAppSearchImpl.setBlobNamespaceVisibility("package", "db1",
                 /*visibilityConfigs=*/ImmutableList.of(config2),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         // Check config 1 is removed from VisibilityStore
@@ -4483,34 +4247,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGlobalReadBlob_notSupported() throws Exception {
-        String visiblePrefix = PrefixUtil.createPrefix("package", "db1");
-        VisibilityChecker mockVisibilityChecker =
-                createMockVisibilityChecker(ImmutableSet.of(visiblePrefix + "visibleNamespace"));
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                new AppSearchConfigImpl(new UnlimitedLimitConfig(),
-                        new LocalStorageIcingOptionsConfig()),
-                new AppSearchUserPlugins.Builder()
-                        .setVisibilityChecker(mockVisibilityChecker).build(),
-                ALWAYS_OPTIMIZE);
-
-        byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
-        byte[] digest = calculateDigest(data);
-        AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
-                digest, "package", "db1", "ns");
-        // nonVisibleHandle is not visible to the caller.
-        UnsupportedOperationException exception = assertThrows(UnsupportedOperationException.class,
-                () -> mAppSearchImpl.globalOpenReadBlob(handle, mSelfCallerAccess,
-                /*callStatsBuilder=*/null));
-        assertThat(exception).hasMessageThat().contains(
-                Features.SCHEMA_BLOB_HANDLE
-                        + " is not available on this AppSearch implementation.");
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGlobalReadBlob() throws Exception {
         String visiblePrefix = PrefixUtil.createPrefix("package", "db1");
         VisibilityChecker mockVisibilityChecker =
@@ -4530,6 +4266,7 @@ public class AppSearchImplTest {
                 new InternalVisibilityConfig.Builder("visibleNamespace").build();
         mAppSearchImpl.setBlobNamespaceVisibility(
                 "package", "db1", ImmutableList.of(config),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
@@ -4538,26 +4275,34 @@ public class AppSearchImplTest {
                 digest, "package", "db1", "visibleNamespace");
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", visibleHandle,
-                /*callStatsBuilder=*/null);
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                          .AutoCloseOutputStream(writePfd)) {
             outputStream.write(data);
             outputStream.flush();
         }
         mAppSearchImpl.commitBlob("package", "db1", visibleHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         AppSearchBlobHandle nonVisibleHandle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "nonVisibleNamespace");
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", nonVisibleHandle,
-                /*callStatsBuilder=*/null);
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
             outputStream.write(data);
             outputStream.flush();
         }
         mAppSearchImpl.commitBlob("package", "db1", nonVisibleHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // visibleHandle is visible to the caller.
@@ -4579,7 +4324,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGlobalReadBlob_sameErrorMessage() throws Exception {
         String visiblePrefix = PrefixUtil.createPrefix("package", "db1");
         VisibilityChecker mockVisibilityChecker =
@@ -4599,6 +4343,7 @@ public class AppSearchImplTest {
                 new InternalVisibilityConfig.Builder("visibleNamespace").build();
         mAppSearchImpl.setBlobNamespaceVisibility(
                 "package", "db1", ImmutableList.of(config),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         byte[] data = generateRandomBytes(20 * 1024); // 20 KiB
@@ -4607,19 +4352,24 @@ public class AppSearchImplTest {
                 digest, "package", "db1", "visibleNamespace");
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", visibleHandle,
-                /*callStatsBuilder=*/null);
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                             /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
             outputStream.write(data);
             outputStream.flush();
         }
         mAppSearchImpl.commitBlob("package", "db1", visibleHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         AppSearchBlobHandle nonVisibleHandle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "nonVisibleNamespace");
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", nonVisibleHandle,
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                              /*callStatsBuilder=*/null);
                  OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -4627,6 +4377,9 @@ public class AppSearchImplTest {
             outputStream.flush();
         }
         mAppSearchImpl.commitBlob("package", "db1", nonVisibleHandle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         // visibleHandle is visible to the caller.
@@ -4676,6 +4429,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4695,8 +4449,8 @@ public class AppSearchImplTest {
         SearchSpec searchSpec =
                 new SearchSpec.Builder().setTermMatch(TermMatchType.Code.PREFIX_VALUE).build();
         SearchResultPage searchResultPage = mAppSearchImpl.query("package",
-                "database",  /*queryExpression=*/ "", searchSpec, /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
+                "database",  /*queryExpression=*/ "", searchSpec, /*callerAccess=*/ null,
+                /*logger=*/ null, /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).hasSize(1);
         assertThat(searchResultPage.getResults().get(0).getGenericDocument()).isEqualTo(document);
 
@@ -4705,7 +4459,7 @@ public class AppSearchImplTest {
 
         // Verify the document is cleared.
         searchResultPage = mAppSearchImpl.query("package2", "database2",
-                /*queryExpression=*/ "", searchSpec, /*logger=*/ null,
+                /*queryExpression=*/ "", searchSpec, /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null);
         assertThat(searchResultPage.getResults()).isEmpty();
 
@@ -4744,6 +4498,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4755,6 +4510,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4772,9 +4528,7 @@ public class AppSearchImplTest {
                                 .setDescription("")
                                 .setVersion(0))
                 .build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
         expectedTypes.addAll(existingSchemas);
@@ -4849,6 +4603,7 @@ public class AppSearchImplTest {
                     /*accountPropertyPaths=*/ ImmutableMap.of(),
                     /*forceOverride=*/ false,
                     /*version=*/ 0,
+                    /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                     /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
             assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4863,9 +4618,7 @@ public class AppSearchImplTest {
 
         // Verify these two packages are stored in AppSearch.
         SchemaProto expectedProto = expectedProtoBuilder.build();
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = getSchemaProtoWithDatabase(expectedProto);
-        }
+        expectedProto = getSchemaProtoWithDatabase(expectedProto);
 
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
         expectedTypes.addAll(existingSchemas);
@@ -4922,6 +4675,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4937,6 +4691,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4952,6 +4707,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -4960,59 +4716,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGetAllPrefixedSchemaTypes() throws Exception {
-        // Insert schema
-        List<AppSearchSchema> schemas1 =
-                Collections.singletonList(new AppSearchSchema.Builder("type1").build());
-        List<AppSearchSchema> schemas2 =
-                Collections.singletonList(new AppSearchSchema.Builder("type2").build());
-        List<AppSearchSchema> schemas3 =
-                Collections.singletonList(new AppSearchSchema.Builder("type3").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package1",
-                "database1",
-                schemas1,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package1",
-                "database2",
-                schemas2,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package2",
-                "database1",
-                schemas3,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAllPrefixedSchemaTypes()).containsExactly(
-                "package1$database1/type1",
-                "package1$database2/type2",
-                "package2$database1/type3",
-                "VS#Pkg$VS#Db/VisibilityType",  // plus the stored Visibility schema
-                "VS#Pkg$VS#Db/VisibilityPermissionType",
-                "VS#Pkg$VS#AndroidVDb/AndroidVOverlayType");
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGetAllPrefixedSchemaTypes_enableBlobStore() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -5037,6 +4740,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5048,6 +4752,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5059,6 +4764,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5088,6 +4794,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5138,7 +4845,7 @@ public class AppSearchImplTest {
                 new SearchSpec.Builder()
                         .setTermMatch(SearchSpec.TERM_MATCH_EXACT_ONLY)
                         .setRankingStrategy(SearchSpec.RANKING_STRATEGY_USAGE_COUNT)
-                        .build(), /*logger=*/ null,
+                        .build(), /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null).getResults();
         assertThat(page).hasSize(2);
         assertThat(page.get(0).getGenericDocument().getId()).isEqualTo("id1");
@@ -5149,7 +4856,7 @@ public class AppSearchImplTest {
                 new SearchSpec.Builder()
                         .setTermMatch(SearchSpec.TERM_MATCH_EXACT_ONLY)
                         .setRankingStrategy(SearchSpec.RANKING_STRATEGY_USAGE_LAST_USED_TIMESTAMP)
-                        .build(), /*logger=*/ null,
+                        .build(), /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null).getResults();
         assertThat(page).hasSize(2);
         assertThat(page.get(0).getGenericDocument().getId()).isEqualTo("id2");
@@ -5160,7 +4867,7 @@ public class AppSearchImplTest {
                 new SearchSpec.Builder()
                         .setTermMatch(SearchSpec.TERM_MATCH_EXACT_ONLY)
                         .setRankingStrategy(SearchSpec.RANKING_STRATEGY_SYSTEM_USAGE_COUNT)
-                        .build(), /*logger=*/ null,
+                        .build(), /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null).getResults();
         assertThat(page).hasSize(2);
         assertThat(page.get(0).getGenericDocument().getId()).isEqualTo("id2");
@@ -5172,7 +4879,7 @@ public class AppSearchImplTest {
                         .setTermMatch(SearchSpec.TERM_MATCH_EXACT_ONLY)
                         .setRankingStrategy(
                                 SearchSpec.RANKING_STRATEGY_SYSTEM_USAGE_LAST_USED_TIMESTAMP)
-                        .build(), /*logger=*/ null,
+                        .build(), /*callerAccess=*/ null, /*logger=*/ null,
                 /*callStatsBuilder=*/ null).getResults();
         assertThat(page).hasSize(2);
         assertThat(page.get(0).getGenericDocument().getId()).isEqualTo("id1");
@@ -5204,6 +4911,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5232,6 +4940,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5256,6 +4965,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5325,6 +5035,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5351,6 +5062,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5376,6 +5088,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5387,6 +5100,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5440,7 +5154,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGetStorageInfoForPackages_withBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -5456,6 +5169,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle1 = AppSearchBlobHandle.createWithSha256(
                 digest1, "package1", "db1", "ns");
         ParcelFileDescriptor writePfd1 = mAppSearchImpl.openWriteBlob("package1", "db1", handle1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd1)) {
@@ -5468,6 +5182,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle2 = AppSearchBlobHandle.createWithSha256(
                 digest2, "package1", "db1", "ns");
         ParcelFileDescriptor writePfd2 = mAppSearchImpl.openWriteBlob("package1", "db1", handle2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd2)) {
@@ -5480,6 +5195,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle3 = AppSearchBlobHandle.createWithSha256(
                 digest3, "package2", "db1", "ns");
         ParcelFileDescriptor writePfd3 = mAppSearchImpl.openWriteBlob("package2", "db1", handle3,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd3)) {
@@ -5501,9 +5217,7 @@ public class AppSearchImplTest {
         assertThat(storageInfo2.getBlobsCount()).isEqualTo(1);
     }
 
-
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGetStorageInfoForDatabase_withBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -5518,6 +5232,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle1 = AppSearchBlobHandle.createWithSha256(
                 digest1, "package", "db1", "ns");
         ParcelFileDescriptor writePfd1 = mAppSearchImpl.openWriteBlob("package", "db1", handle1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd1)) {
@@ -5530,6 +5245,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle2 = AppSearchBlobHandle.createWithSha256(
                 digest2, "package", "db1", "ns");
         ParcelFileDescriptor writePfd2 = mAppSearchImpl.openWriteBlob("package", "db1", handle2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd2)) {
@@ -5542,6 +5258,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle3 = AppSearchBlobHandle.createWithSha256(
                 digest3, "package", "db2", "ns");
         ParcelFileDescriptor writePfd3 = mAppSearchImpl.openWriteBlob("package", "db2", handle3,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
         try (OutputStream outputStream = new ParcelFileDescriptor
                 .AutoCloseOutputStream(writePfd3)) {
@@ -5572,6 +5289,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5587,6 +5305,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null));
 
@@ -5613,6 +5332,7 @@ public class AppSearchImplTest {
                 "database",
                 "query",
                 new SearchSpec.Builder().build(),
+                /*callerAccess=*/ null,
                 /*logger=*/ null,
                 /*callStatsBuilder=*/ null));
 
@@ -5678,6 +5398,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5742,6 +5463,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5844,6 +5566,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -5952,6 +5675,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6016,6 +5740,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6119,6 +5844,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6216,58 +5942,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGetIcingSearchEngineStorageInfo() throws Exception {
-        List<AppSearchSchema> schemas =
-                Collections.singletonList(new AppSearchSchema.Builder("type").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Add two documents
-        GenericDocument document1 =
-                new GenericDocument.Builder<>("namespace1", "id1", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document1,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        GenericDocument document2 =
-                new GenericDocument.Builder<>("namespace1", "id2", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document2,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        StorageInfoProto storageInfo = mAppSearchImpl.getRawStorageInfoProto(
-                /*callStatsBuilder=*/ null);
-
-        // Simple checks to verify if we can get correct StorageInfoProto from IcingSearchEngine
-        // No need to cover all the fields
-        assertThat(storageInfo.getTotalStorageSize()).isGreaterThan(0);
-        assertThat(
-                storageInfo.getDocumentStorageInfo().getNumAliveDocuments())
-                .isEqualTo(2);
-        assertThat(
-                storageInfo.getSchemaStoreStorageInfo().getNumSchemaTypes())
-                .isEqualTo(4); // +2 for VisibilitySchema, +1 for VisibilityOverlay
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGetIcingSearchEngineStorageInfo_enableBlobStore() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -6287,6 +5961,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6327,57 +6002,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGetIcingSearchEngineDebugInfo() throws Exception {
-        List<AppSearchSchema> schemas =
-                Collections.singletonList(new AppSearchSchema.Builder("type").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Add two documents
-        GenericDocument document1 =
-                new GenericDocument.Builder<>("namespace1", "id1", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document1,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        GenericDocument document2 =
-                new GenericDocument.Builder<>("namespace1", "id2", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document2,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        DebugInfoProto debugInfo =
-                mAppSearchImpl.getRawDebugInfoProto(DebugInfoVerbosity.Code.DETAILED);
-
-        // Simple checks to verify if we can get correct DebugInfoProto from IcingSearchEngine
-        // No need to cover all the fields
-        assertThat(debugInfo.getDocumentInfo().getCorpusInfoList()).hasSize(1);
-        assertThat(
-                debugInfo.getDocumentInfo().getDocumentStorageInfo().getNumAliveDocuments())
-                .isEqualTo(2);
-        assertThat(debugInfo.getSchemaInfo().getSchema().getTypesList())
-                .hasSize(4); // +2 for VisibilitySchema, +1 for VisibilityOverlay
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testGetIcingSearchEngineDebugInfo_enableBlobStore() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -6397,6 +6021,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6471,6 +6096,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6481,11 +6107,6 @@ public class AppSearchImplTest {
         AppSearchLogger fakeLogger = new AppSearchLogger() {
             @Override
             public void logStats(@NonNull PutDocumentStats stats) {
-                assertThat(stats.getEnabledFeatures()).isEqualTo(onlyLaunchVmFeature);
-            }
-
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
                 assertThat(stats.getEnabledFeatures()).isEqualTo(onlyLaunchVmFeature);
             }
         };
@@ -6507,16 +6128,21 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 fakeLogger,
                 PersistType.Code.LITE,
                 /*callStatsBuilder=*/ null);
 
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                        .setDatabase("database");
         mAppSearchImpl.query(
                 "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
+                new SearchSpec.Builder().build(), /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
+        assertThat(queryStatsBuilder.build().getEnabledFeatures()).isEqualTo(onlyLaunchVmFeature);
 
         // Delete the document and check remove stats
         RemoveStats.Builder removeStatsBuilder = new RemoveStats.Builder(
@@ -6571,6 +6197,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6581,11 +6208,6 @@ public class AppSearchImplTest {
         AppSearchLogger fakeLogger = new AppSearchLogger() {
             @Override
             public void logStats(@NonNull PutDocumentStats stats) {
-                assertThat(stats.getEnabledFeatures()).isEqualTo(noLaunchFeature);
-            }
-
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
                 assertThat(stats.getEnabledFeatures()).isEqualTo(noLaunchFeature);
             }
         };
@@ -6608,16 +6230,21 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 fakeLogger,
                 PersistType.Code.LITE,
                 /*callStatsBuilder=*/ null);
 
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                        .setDatabase("database");
         mAppSearchImpl.query(
                 "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
+                new SearchSpec.Builder().build(), /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
+        assertThat(queryStatsBuilder.build().getEnabledFeatures()).isEqualTo(noLaunchFeature);
 
         // Delete the document and check remove stats
         RemoveStats.Builder removeStatsBuilder = new RemoveStats.Builder(
@@ -6673,6 +6300,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6683,11 +6311,6 @@ public class AppSearchImplTest {
         AppSearchLogger fakeLogger = new AppSearchLogger() {
             @Override
             public void logStats(@NonNull PutDocumentStats stats) {
-                assertThat(stats.getEnabledFeatures()).isEqualTo(launchVmAndAiSealFeature);
-            }
-
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
                 assertThat(stats.getEnabledFeatures()).isEqualTo(launchVmAndAiSealFeature);
             }
         };
@@ -6709,16 +6332,22 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 fakeLogger,
                 PersistType.Code.LITE,
                 /*callStatsBuilder=*/ null);
 
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                        .setDatabase("database");
         mAppSearchImpl.query(
                 "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
+                new SearchSpec.Builder().build(), /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
+        assertThat(queryStatsBuilder.build().getEnabledFeatures())
+                .isEqualTo(launchVmAndAiSealFeature);
 
         // Delete the document and check remove stats
         RemoveStats.Builder removeStatsBuilder = new RemoveStats.Builder(
@@ -6769,6 +6398,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6779,11 +6409,6 @@ public class AppSearchImplTest {
         AppSearchLogger fakeLogger = new AppSearchLogger() {
             @Override
             public void logStats(@NonNull PutDocumentStats stats) {
-                assertThat(stats.getEnabledFeatures()).isEqualTo(noLaunchFeature);
-            }
-
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
                 assertThat(stats.getEnabledFeatures()).isEqualTo(noLaunchFeature);
             }
         };
@@ -6805,16 +6430,21 @@ public class AppSearchImplTest {
                 "package1",
                 "database1",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 fakeLogger,
                 PersistType.Code.LITE,
                 /*callStatsBuilder=*/ null);
 
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                        .setDatabase("database");
         mAppSearchImpl.query(
                 "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
+                new SearchSpec.Builder().build(), /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
+        assertThat(queryStatsBuilder.build().getEnabledFeatures()).isEqualTo(noLaunchFeature);
 
         // Delete the document and check remove stats
         RemoveStats.Builder removeStatsBuilder = new RemoveStats.Builder(
@@ -6853,6 +6483,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 setSchemaStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -6874,468 +6505,50 @@ public class AppSearchImplTest {
                 "package",
                 "database",
                 documents,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 /*logger=*/ null,
                 PersistType.Code.LITE,
                 /*callStatsBuilder=*/ null);
 
-        AppSearchLogger fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
-                assertThat(stats.getResultSchemas()).containsExactly("type1", "type2", "type3");
-            }
-        };
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                        .setDatabase("database");
         mAppSearchImpl.query(
-                "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
-                /*callStatsBuilder=*/null);
-
-        fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
-                assertThat(stats.getResultSchemas()).containsExactly("type1", "type2");
-            }
-        };
-        mAppSearchImpl.query(
-                "package", "database", "",
-                new SearchSpec.Builder().addFilterSchemas("type1", "type2").build(), fakeLogger,
-                /*callStatsBuilder=*/null);
-
-        fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
-                assertThat(stats.getResultSchemas()).containsExactly("type1");
-            }
-        };
-        mAppSearchImpl.query(
-                "package", "database", "",
-                new SearchSpec.Builder().addFilterSchemas("type1", "type4").build(), fakeLogger,
-                /*callStatsBuilder=*/null);
-    }
-
-    @Test
-    public void testLastBlockingOperationStats() throws Exception {
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                mUnlimitedConfig,
-                new AppSearchUserPlugins.Builder()
-                        .setRevocableFileDescriptorStore(
-                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig)).build(),
-                ALWAYS_OPTIMIZE);
-
-        // Set a schema and check last write operation is Initialize
-        CallStats.Builder callStatsBuilder = new CallStats.Builder();
-        List<AppSearchSchema> schemas =
-                Collections.singletonList(new AppSearchSchema.Builder("type").build());
-        SetSchemaStats.Builder setSchemaStatsBuilder = new SetSchemaStats.Builder(
-                "package", "database");
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
                 "package",
                 "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                setSchemaStatsBuilder,
-                callStatsBuilder);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        SetSchemaStats setSchemaStats = setSchemaStatsBuilder.build();
-        assertThat(setSchemaStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_INITIALIZE);
-        CallStats callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_INITIALIZE);
-
-        // Put a document and check last write operation is SetSchema
-        AppSearchLogger fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull SetSchemaStats stats) {
-                assertThat(stats.getLastBlockingOperation())
-                        .isEqualTo(BaseStats.CALL_TYPE_SET_SCHEMA);
-            }
-        };
-        GenericDocument document =
-                new GenericDocument.Builder<>("namespace", "id", "type").build();
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document,
-                /*sendChangeNotifications=*/ false,
-                fakeLogger,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_SET_SCHEMA);
-
-        // Batch put a document and check last write operation is PUT_DOCUMENT
-        fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull PutDocumentStats stats) {
-                assertThat(stats.getLastBlockingOperation()).isEqualTo(
-                        BaseStats.CALL_TYPE_PUT_DOCUMENT);
-            }
-        };
-        List<GenericDocument> documents = new ArrayList<>();
-        documents.add(document);
-        AppSearchBatchResult.Builder<String, InternalPutDocumentResponse> resultBuilder =
-                new AppSearchBatchResult.Builder<>();
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.batchPutDocuments(
-                "package",
-                "database",
-                documents,
-                resultBuilder,
-                /*sendChangeNotifications=*/ false,
-                fakeLogger,
-                PersistType.Code.LITE,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_PUT_DOCUMENT);
-
-        // Search document and check last write operation is PUT_DOCUMENTS
-        fakeLogger = new AppSearchLogger() {
-            @Override
-            public void logStats(@NonNull QueryStats stats) {
-                assertThat(stats.getLastBlockingOperation()).isEqualTo(
-                        BaseStats.CALL_TYPE_PUT_DOCUMENTS);
-            }
-        };
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.query(
-                "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_PUT_DOCUMENTS);
-
-        // Global query will only blocked by write operation
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.globalQuery(
                 "",
                 new SearchSpec.Builder().build(),
-                mSelfCallerAccess,
-                fakeLogger,
-                callStatsBuilder);
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_PUT_DOCUMENTS);
+                /*callerAccess=*/ null,
+                queryStatsBuilder,
+                /* callStatsBuilder= */ null);
+        assertThat(queryStatsBuilder.build().getResultSchemas())
+                .containsExactly("type1", "type2", "type3");
 
-        // Report usage write operation will be blocked by read and write operation
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.reportUsage("package", "database", "namespace",
-                "id", /*usageTimestampMillis=*/ 10, /*systemUsage=*/ false,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_GLOBAL_SEARCH);
-
-        // Get document and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.getDocument("package", "database", "namespace",
-                "id",
-                Collections.emptyMap(),
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REPORT_USAGE);
-
-        // Batch get document and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.batchGetDocuments(
-                "package",
-                "database",
-                new GetByDocumentIdRequest.Builder("namespace").addIds("id").build(),
-                mSelfCallerAccess,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REPORT_USAGE);
-
-        // Remove document and check last write operation is REPORT_USAGE
-        RemoveStats.Builder removeStatsBuilder = new RemoveStats.Builder(
-                "package", "database");
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.remove("package", "database", "namespace",
-                "id", removeStatsBuilder,
-                callStatsBuilder);
-        RemoveStats removeStats = removeStatsBuilder.build();
-        assertThat(removeStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_GET_DOCUMENTS);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_GET_DOCUMENTS);
-
-        // RemoveByQuery and check last write operation is REMOVE_DOCUMENT_BY_ID
-        removeStatsBuilder = new RemoveStats.Builder(
-                "package", "database");
-        callStatsBuilder = new CallStats.Builder();
-        Map<String, Set<String>> deletedIds = new ArrayMap<>();
-        mAppSearchImpl.removeByQuery("package", "database", "",
-                new SearchSpec.Builder().build(), deletedIds, removeStatsBuilder,
-                callStatsBuilder);
-        assertThat(deletedIds).isEmpty();
-        removeStats = removeStatsBuilder.build();
-        assertThat(removeStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REMOVE_DOCUMENT_BY_ID);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REMOVE_DOCUMENT_BY_ID);
-
-        // Optimize to check the last blocking operation is REMOVE_DOCUMENTS_BY_SEARCH
-        OptimizeStats.Builder optimizeStatsBuilder = new OptimizeStats.Builder();
-        mAppSearchImpl.optimize(optimizeStatsBuilder, /*callStatsBuilder=*/ null);
-        OptimizeStats optimizeStats = optimizeStatsBuilder.build();
-        assertThat(optimizeStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REMOVE_DOCUMENTS_BY_SEARCH);
-
-        // Flush and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_PUT_DOCUMENT,
-                PersistType.Code.FULL, /*logger=*/ null,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_OPTIMIZE);
-        // Second call to check last blocking operation is flush
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_PUT_DOCUMENT,
-                PersistType.Code.FULL, /*logger=*/ null,
-                callStatsBuilder);
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_FLUSH);
-
-        // Clear package data
-        mAppSearchImpl.clearPackageData("nonExistPackage");
-
-        // Write blob and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
-                /*digest=*/ new byte[32], "package", "db1", "ns");
-        try {
-            mAppSearchImpl.openWriteBlob("package", "database", handle,
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.INTERNAL_CALL_TYPE_PRUNE_PACKAGE_DATA);
-
-        // Commit blob and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        try {
-            mAppSearchImpl.commitBlob("package", "database", handle,
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_OPEN_WRITE_BLOB);
-
-        // Remove blob and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        try {
-            mAppSearchImpl.removeBlob("package", "database", handle,
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_COMMIT_BLOB);
-
-        // Set blob visibility and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        try {
-            mAppSearchImpl.setBlobNamespaceVisibility("package", "database", ImmutableList.of(),
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_REMOVE_BLOB);
-
-        // Read blob visibility and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        try {
-            mAppSearchImpl.openReadBlob("package", "database", handle,
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_SET_BLOB_VISIBILITY);
-
-        // Global read blob visibility and check the last blocking operation
-        callStatsBuilder = new CallStats.Builder();
-        try {
-            mAppSearchImpl.globalOpenReadBlob(handle, mSelfCallerAccess,
-                    callStatsBuilder);
-        } catch (Exception e) {
-            // We don't care whether the write blob is success or not, just want to verify the last
-            // write operation.
-        }
-        callStats = callStatsBuilder.build();
-        assertThat(callStats.getLastBlockingOperation())
-                .isEqualTo(BaseStats.CALL_TYPE_SET_BLOB_VISIBILITY);
-    }
-
-    @Test
-    public void testGetVmLatency() throws Exception {
-        CallStats.Builder callStatsBuilder = new CallStats.Builder();
-
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                new AppSearchConfigImpl(new LimitConfig() {
-                    @Override
-                    public int getMaxByteLimitForBatchPut() {
-                        return 80;
-                    }
-
-                    @Override
-                    public int getMaxDocumentSizeBytes() {
-                        return Integer.MAX_VALUE;
-                    }
-
-                    @Override
-                    public int getPerPackageDocumentCountLimit() {
-                        return Integer.MAX_VALUE;
-                    }
-
-                    @Override
-                    public int getDocumentCountLimitStartThreshold() {
-                        return Integer.MAX_VALUE;
-                    }
-
-                    @Override
-                    public int getMaxSuggestionCount() {
-                        return Integer.MAX_VALUE;
-                    }
-
-                    @Override
-                    public int getMaxOpenBlobCount() {
-                        return 2;
-                    }
-                }, new LocalStorageIcingOptionsConfig()),
-                new AppSearchUserPlugins.Builder()
-                        .setCallStatsBuilder(callStatsBuilder)
-                        .setRevocableFileDescriptorStore(
-                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig)).build(),
-                ALWAYS_OPTIMIZE);
-
-        // initialize + GetSchema + GetStorage + SetVisibilitySchema + SetBlobVisibilitySchema
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(5);
-
-        // Set a schema
-        callStatsBuilder = new CallStats.Builder();
-        List<AppSearchSchema> schemas =
-                Collections.singletonList(new AppSearchSchema.Builder("type").build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /*setSchemaStatsBuilder=*/ null,
-                callStatsBuilder);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // Put a document and check last write operation is SetSchema
-        AppSearchLogger fakeLogger = new AppSearchLogger() {};
-        callStatsBuilder = new CallStats.Builder();
-        GenericDocument document1 =
-                new GenericDocument.Builder<>("namespace", "id", "type").build();
-        GenericDocument document2 =
-                new GenericDocument.Builder<>("namespace", "id2", "type").build();
-        GenericDocument document3 =
-                new GenericDocument.Builder<>("namespace", "id3", "type").build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                document1,
-                /*sendChangeNotifications=*/ false,
-                fakeLogger,
-                callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // Batch put 3 documents, the batch size is set to 80 Byte, and each doc will have ~66 Byte
-        // This will have 3 batches
-        callStatsBuilder = new CallStats.Builder();
-        List<GenericDocument> documents = new ArrayList<>();
-        documents.add(document1);
-        documents.add(document2);
-        documents.add(document3);
-        AppSearchBatchResult.Builder<String, InternalPutDocumentResponse> resultBuilder =
-                new AppSearchBatchResult.Builder<>();
-        mAppSearchImpl.batchPutDocuments(
-                "package",
-                "database",
-                documents,
-                resultBuilder,
-                /*sendChangeNotifications=*/ false,
-                fakeLogger,
-                PersistType.Code.LITE,
-                callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(3);
-
-        // Search document
-        callStatsBuilder = new CallStats.Builder();
+        queryStatsBuilder = new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                .setDatabase("database");
         mAppSearchImpl.query(
-                "package", "database", "",
-                new SearchSpec.Builder().build(), fakeLogger,
-                callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
+                "package",
+                "database",
+                "",
+                new SearchSpec.Builder().addFilterSchemas("type1", "type2").build(),
+                /*callerAccess=*/ null,
+                queryStatsBuilder,
+                /* callStatsBuilder= */ null);
+        assertThat(queryStatsBuilder.build().getResultSchemas()).containsExactly("type1", "type2");
 
-        // Report usage
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.reportUsage("package", "database", "namespace",
-                "id", /*usageTimestampMillis=*/ 10, /*systemUsage=*/ false,
-                callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // Remove document
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.remove("package", "database", "namespace",
-                "id", /*removeStatsBuilder=*/ null, callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // RemoveByQuery
-        Map<String, Set<String>> deletedIds = new ArrayMap<>();
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.removeByQuery("package", "database", "",
-                new SearchSpec.Builder().build(), deletedIds, /*removeStatsBuilder=*/ null,
-                callStatsBuilder);
-        assertThat(deletedIds).containsKey("namespace");
-        assertThat(deletedIds.get("namespace")).containsExactly("id2", "id3");
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // Optimize
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
-
-        // Flush
-        callStatsBuilder = new CallStats.Builder();
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_PUT_DOCUMENT,
-                PersistType.Code.FULL, /*logger=*/ null,
-                callStatsBuilder);
-        assertThat(callStatsBuilder.build().getNumIcingCalls()).isEqualTo(1);
+        queryStatsBuilder = new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, "package")
+                .setDatabase("database");
+        mAppSearchImpl.query(
+                "package",
+                "database",
+                "",
+                new SearchSpec.Builder().addFilterSchemas("type1", "type4").build(),
+                /*callerAccess=*/ null,
+                queryStatsBuilder,
+                /* callStatsBuilder= */ null);
+        assertThat(queryStatsBuilder.build().getResultSchemas()).containsExactly("type1");
     }
 
     @Test
@@ -7392,6 +6605,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7410,6 +6628,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7459,6 +6678,78 @@ public class AppSearchImplTest {
     }
 
     @Test
+    public void testLimitConfig_maxAccumulatedResultBytes() throws Exception {
+        // Create an AppSearchImpl instance with a small maxAccumulatedResultBytes threshold (e.g.
+        // 500 bytes)
+        AppSearchConfig configWithByteLimit =
+                new AppSearchConfigImpl(
+                        new UnlimitedLimitConfig() {
+                            @Override
+                            public int getMaxAccumulatedResultBytes() {
+                                return 500;
+                            }
+                        },
+                        new LocalStorageIcingOptionsConfig());
+        AppSearchImpl appSearchImplWithByteLimit =
+                AppSearchImpl.create(
+                        mTemporaryFolder.newFolder(),
+                        configWithByteLimit,
+                        AppSearchUserPlugins.EMPTY,
+                        ALWAYS_OPTIMIZE);
+
+        try {
+            // Set up schema and insert multiple documents
+            List<AppSearchSchema> schemas =
+                    ImmutableList.of(new AppSearchSchema.Builder("type").build());
+            appSearchImplWithByteLimit.setSchema(
+                    "package",
+                    "database",
+                    schemas,
+                    /*visibilityConfigs=*/ Collections.emptyList(),
+                    /*accountPropertyPaths=*/ ImmutableMap.of(),
+                    /*forceOverride=*/ false,
+                    /*version=*/ 1,
+                    /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                    /*setSchemaStatsBuilder=*/ null,
+                    /*callStatsBuilder=*/ null);
+
+            for (int i = 0; i < 20; i++) {
+                GenericDocument doc =
+                        new GenericDocument.Builder<>("namespace", "id" + i, "type").build();
+                appSearchImplWithByteLimit.putDocument(
+                        "package",
+                        "database",
+                        doc,
+                        /*sendChangeNotifications=*/ false,
+                        /*logger=*/ null,
+                        /*callStatsBuilder=*/ null);
+            }
+
+            // Query requesting numPerPage = 20
+            SearchSpec searchSpec =
+                    new SearchSpec.Builder().setTermMatch(SearchSpec.TERM_MATCH_EXACT_ONLY).build();
+            SearchResultPage searchResultPage =
+                    appSearchImplWithByteLimit.query(
+                            "package",
+                            "database",
+                            "",
+                            searchSpec,
+                            /*callerAccess=*/ null,
+                            /*logger=*/ null,
+                            /*callStatsBuilder=*/ null);
+
+            // Because getMaxAccumulatedResultBytes is 500, AppSearchImpl should stop accumulating
+            // pages early, returning fewer than 20 results with a valid nextPageToken.
+            assertThat(searchResultPage.getResults().size()).isGreaterThan(0);
+            assertThat(searchResultPage.getResults().size()).isLessThan(20);
+            assertThat(searchResultPage.getNextPageToken())
+                    .isNotEqualTo(SearchResultPage.EMPTY_PAGE_TOKEN);
+        } finally {
+            appSearchImplWithByteLimit.close();
+        }
+    }
+
+    @Test
     public void testLimitConfig_Init() throws Exception {
         // Create a new mAppSearchImpl with a lower limit
         mAppSearchImpl.close();
@@ -7491,6 +6782,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7509,6 +6805,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7567,6 +6864,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7620,6 +6922,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7638,6 +6945,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7759,6 +7067,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7777,6 +7090,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7788,6 +7102,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7799,6 +7114,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7810,6 +7126,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -7878,6 +7195,11 @@ public class AppSearchImplTest {
 
                     @Override
                     public int getMaxOpenBlobCount() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
+                    public int getMaxAccumulatedResultBytes() {
                         return Integer.MAX_VALUE;
                     }
 
@@ -7957,6 +7279,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -7982,6 +7309,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8145,6 +7473,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8166,6 +7499,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8249,6 +7583,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8270,6 +7609,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8321,6 +7661,11 @@ public class AppSearchImplTest {
 
                     @Override
                     public int getMaxOpenBlobCount() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
+                    public int getMaxAccumulatedResultBytes() {
                         return Integer.MAX_VALUE;
                     }
 
@@ -8389,6 +7734,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8402,7 +7752,8 @@ public class AppSearchImplTest {
                         "database",
                         /*suggestionQueryExpression=*/"t",
                         new SearchSuggestionSpec.Builder(/*totalResultCount=*/10).build(),
-                /*callStatsBuilder=*/ null));
+                        new CallerAccess("package"),
+                        /*callStatsBuilder=*/ null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_INVALID_ARGUMENT);
         assertThat(e).hasMessageThat().contains(
                 "Trying to get 10 suggestion results, which exceeds limit of 2");
@@ -8441,6 +7792,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8459,6 +7815,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8515,6 +7872,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8533,6 +7895,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8544,6 +7907,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8555,6 +7919,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8653,6 +8018,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8671,6 +8041,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8740,6 +8111,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8758,6 +8134,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8769,6 +8146,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8880,6 +8258,11 @@ public class AppSearchImplTest {
                     }
 
                     @Override
+                    public int getMaxAccumulatedResultBytes() {
+                        return Integer.MAX_VALUE;
+                    }
+
+                    @Override
                     public int getMaxByteLimitForBatchPut() {
                         return getMaxDocumentSizeBytes();
                     }
@@ -8919,6 +8302,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -8930,6 +8314,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9004,7 +8389,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testLimitConfig_activeWriteFds() throws Exception {
         mAppSearchImpl.close();
         File tempFolder = mTemporaryFolder.newFolder();
@@ -9035,6 +8419,11 @@ public class AppSearchImplTest {
             }
 
             @Override
+            public int getMaxAccumulatedResultBytes() {
+                return Integer.MAX_VALUE;
+            }
+
+            @Override
             public int getMaxByteLimitForBatchPut() {
                 return getMaxDocumentSizeBytes();
             }
@@ -9051,6 +8440,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle1 = AppSearchBlobHandle.createWithSha256(
                 digest1, "package", "db1", "ns");
         ParcelFileDescriptor writer1 = mAppSearchImpl.openWriteBlob("package", "db1", handle1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         byte[] data2 = generateRandomBytes(20 * 1024); // 20 KiB
@@ -9058,6 +8448,7 @@ public class AppSearchImplTest {
         AppSearchBlobHandle handle2 = AppSearchBlobHandle.createWithSha256(
                 digest2, "package", "db1", "ns");
         ParcelFileDescriptor writer2 = mAppSearchImpl.openWriteBlob("package", "db1", handle2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
 
         // Open 3rd fd will fail.
@@ -9067,7 +8458,8 @@ public class AppSearchImplTest {
                 digest3, "package", "db1", "ns");
         AppSearchException e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openWriteBlob("package", "db1", handle3,
-                /*callStatsBuilder=*/null));
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                        /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_OUT_OF_SPACE);
         assertThat(e).hasMessageThat().contains(
                 "Package \"package\" exceeded limit of 2 opened file descriptors. "
@@ -9075,7 +8467,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testLimitConfig_activeReadFds() throws Exception {
         mAppSearchImpl.close();
         File tempFolder = mTemporaryFolder.newFolder();
@@ -9106,6 +8497,11 @@ public class AppSearchImplTest {
             }
 
             @Override
+            public int getMaxAccumulatedResultBytes() {
+                return Integer.MAX_VALUE;
+            }
+
+            @Override
             public int getMaxByteLimitForBatchPut() {
                 return getMaxDocumentSizeBytes();
             }
@@ -9124,6 +8520,7 @@ public class AppSearchImplTest {
                 digest, mContext.getPackageName(), "db1", "ns");
         try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
                 mContext.getPackageName(), "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null);
                 OutputStream outputStream = new ParcelFileDescriptor
                         .AutoCloseOutputStream(writePfd)) {
@@ -9131,17 +8528,23 @@ public class AppSearchImplTest {
             outputStream.flush();
         }
         mAppSearchImpl.commitBlob(mContext.getPackageName(), "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
                 /*callStatsBuilder=*/null);
 
         ParcelFileDescriptor reader1 =
                 mAppSearchImpl.openReadBlob(mContext.getPackageName(), "db1", handle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null);
         ParcelFileDescriptor reader2 =
                 mAppSearchImpl.openReadBlob(mContext.getPackageName(), "db1", handle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null);
         // Open 3rd fd will fail.
         AppSearchException e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openReadBlob(mContext.getPackageName(), "db1", handle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_OUT_OF_SPACE);
         assertThat(e).hasMessageThat().contains(
@@ -9156,6 +8559,7 @@ public class AppSearchImplTest {
                 digest2, mContext.getPackageName(), "db1", "ns");
         e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openWriteBlob(mContext.getPackageName(), "db1", handle2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_OUT_OF_SPACE);
         assertThat(e).hasMessageThat().contains(
@@ -9167,6 +8571,7 @@ public class AppSearchImplTest {
         reader1.close();
         ParcelFileDescriptor reader3 =
                 mAppSearchImpl.openReadBlob(mContext.getPackageName(), "db1", handle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null);
 
         // GlobalOpenRead will share same limit.
@@ -9186,6 +8591,7 @@ public class AppSearchImplTest {
         // Keep opening will fail
         e = assertThrows(AppSearchException.class,
                 () -> mAppSearchImpl.openReadBlob(mContext.getPackageName(), "db1", handle,
+                mSelfCallerAccess,
                 /*callStatsBuilder=*/null));
         assertThat(e.getResultCode()).isEqualTo(RESULT_OUT_OF_SPACE);
         assertThat(e).hasMessageThat().contains(
@@ -9221,6 +8627,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/false,
                 /*version=*/0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9310,6 +8717,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9368,6 +8776,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9424,6 +8833,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9471,7 +8881,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -9499,6 +8910,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9563,6 +8975,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9610,6 +9023,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9655,6 +9069,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9719,6 +9134,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9752,6 +9168,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9791,6 +9208,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         String prefix = PrefixUtil.createPrefix("package", "database1");
@@ -9824,6 +9242,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
 
@@ -9836,6 +9255,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         // All-default visibility document won't be saved in AppSearch.
@@ -9871,6 +9291,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9918,6 +9339,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -9978,6 +9400,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/false,
                 /*version=*/0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10003,6 +9426,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/false,
                 /*version=*/0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10030,6 +9454,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/false,
                 /*version=*/1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10071,7 +9496,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -10106,6 +9532,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/false,
                 /*version=*/1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10154,7 +9581,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -10191,6 +9619,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/true,
                 /*version=*/1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10259,7 +9688,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -10296,6 +9726,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/true,
                 /*version=*/1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10366,6 +9797,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/true,
                 /*version=*/1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponseRemoved.isSuccess()).isTrue();
@@ -10402,6 +9834,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10464,6 +9897,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10513,6 +9947,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10560,7 +9995,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -10589,6 +10025,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10653,6 +10090,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10707,6 +10145,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10735,6 +10174,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10762,6 +10202,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10784,6 +10225,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10819,6 +10261,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10849,6 +10292,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10878,6 +10322,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10917,6 +10362,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10953,6 +10399,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -10992,7 +10439,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -11041,6 +10489,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11070,6 +10519,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11106,6 +10556,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11141,6 +10592,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11170,7 +10622,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -11213,6 +10666,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11249,6 +10703,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11278,7 +10733,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -11309,6 +10765,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11331,6 +10788,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11351,6 +10809,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11390,7 +10849,8 @@ public class AppSearchImplTest {
             }
 
             @Override
-            public boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName) {
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
                 return false;
             }
 
@@ -11424,6 +10884,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11462,6 +10923,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11519,6 +10981,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 1,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11558,6 +11021,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 2,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isFalse();
@@ -11582,6 +11046,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ true,
                 /*version=*/ 3,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /*setSchemaStatsBuilder=*/ null,
                 /*calLStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11631,37 +11096,20 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
 
         // Create expected schemaType proto.
-        SchemaProto expectedProto;
-        if (mAppSearchImpl.useDatabaseScopedSchemaOperations()) {
-            expectedProto = SchemaProto.newBuilder()
-                    .addTypes(
-                            SchemaTypeConfigProto.newBuilder()
-                                    .setSchemaType("package$database1/Email")
-                                    .setDatabase("package$database1/")
-                                    .setDescription("")
-                                    .setVersion(0))
-                    .build();
-        } else {
-            expectedProto = SchemaProto.newBuilder()
-                    .addTypes(
-                            SchemaTypeConfigProto.newBuilder()
-                                    .setSchemaType("package$database1/Email")
-                                    .setDescription("")
-                                    .setVersion(0))
-                    // This type shows up twice in the expectedProto when it actually should only
-                    // be there once. This is because we call getSchema in the setSchema
-                    // operation, and then build on top of the retrieved schema. When the new
-                    // database-scoped schema operation we'll only retrieve the types from the
-                    // requested database, and so this shouldn't be built into the existing schema
-                    // again.
-                    .addTypes(additionalConfigProto)
-                    .build();
-        }
+        SchemaProto expectedProto = SchemaProto.newBuilder()
+                .addTypes(
+                        SchemaTypeConfigProto.newBuilder()
+                                .setSchemaType("package$database1/Email")
+                                .setDatabase("package$database1/")
+                                .setDescription("")
+                                .setVersion(0))
+                .build();
 
         List<SchemaTypeConfigProto> expectedTypes = new ArrayList<>();
         expectedTypes.addAll(existingSchemas);
@@ -11681,104 +11129,6 @@ public class AppSearchImplTest {
                         /*callStatsBuilder=*/null);
 
         assertThat(batchGetResult.getAll()).isEmpty();
-    }
-
-    @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_COMPRESSION_THRESHOLD)
-    public void testCompressionThreshold() throws Exception {
-        mAppSearchImpl.close();
-        // Initialize AppSearch with a small compression threshold, which should force
-        // compression for large documents.
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                new AppSearchConfigImpl(
-                        new UnlimitedLimitConfig(),
-                        new LocalStorageIcingOptionsConfig() {
-                            @Override
-                            public int getCompressionThresholdBytes() {
-                                return 10;
-                            }
-                        }),
-                AppSearchUserPlugins.EMPTY,
-                ALWAYS_OPTIMIZE);
-
-        // Set schema
-        List<AppSearchSchema> schemas = Collections.singletonList(
-                new AppSearchSchema.Builder("Type")
-                        .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("largeString")
-                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
-                                .setIndexingType(
-                                        AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE)
-                                .setTokenizerType(
-                                        AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE)
-                                .build())
-                        .build());
-        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
-                "package",
-                "database",
-                schemas,
-                /*visibilityConfigs=*/ Collections.emptyList(),
-                /*accountPropertyPaths=*/ ImmutableMap.of(),
-                /*forceOverride=*/ false,
-                /*version=*/ 0,
-                /* setSchemaStatsBuilder= */ null,
-                /*callStatsBuilder=*/ null);
-        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-
-        // Add a large document
-        GenericDocument largeDoc = new GenericDocument.Builder<>("namespace", "id1", "Type")
-                .setPropertyString(
-                        "largeString",
-                        // A string of 10000 'A' characters.
-                        new String(new char[10000]).replace('\0', 'A')
-                )
-                .build();
-        mAppSearchImpl.putDocument(
-                "package",
-                "database",
-                largeDoc,
-                /*sendChangeNotifications=*/ false,
-                /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_PUT_DOCUMENT,
-                PersistType.Code.LITE, /*logger=*/ null,
-                /*callStatsBuilder=*/ null);
-
-        // Record storage size (the document should be compressed)
-        StorageInfoProto storageInfo = mAppSearchImpl.getRawStorageInfoProto(
-                /*callStatsBuilder=*/ null);
-        long compressedSize = storageInfo.getDocumentStorageInfo().getDocumentLogSize();
-        assertThat(compressedSize).isGreaterThan(0);
-
-        // Close and re-open AppSearchImpl with a larger threshold, which should disable
-        // compression for the document.
-        mAppSearchImpl.close();
-        AppSearchConfig configLargeThreshold = new AppSearchConfigImpl(
-                new UnlimitedLimitConfig(),
-                new LocalStorageIcingOptionsConfig() {
-                    @Override
-                    public int getCompressionThresholdBytes() {
-                        return 100000;
-                    }
-                });
-        mAppSearchImpl = AppSearchImpl.create(
-                mAppSearchDir,
-                configLargeThreshold,
-                AppSearchUserPlugins.EMPTY,
-                ALWAYS_OPTIMIZE);
-
-        // Run optimize, and test that the document is decompressed based on the new threshold.
-        mAppSearchImpl.optimize(/*optimizeStatsBuilder=*/ null, /*callStatsBuilder=*/ null);
-
-        // Record storage size again (should be uncompressed)
-        storageInfo = mAppSearchImpl.getRawStorageInfoProto(
-                /*callStatsBuilder=*/ null);
-        long uncompressedSize = storageInfo.getDocumentStorageInfo().getDocumentLogSize();
-        assertThat(uncompressedSize).isGreaterThan(0);
-
-        // Check that previous size (compressed) is smaller than the latter (uncompressed)
-        assertThat(compressedSize).isLessThan(uncompressedSize);
     }
 
     @Test
@@ -11802,6 +11152,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /*callStatsBuilder=*/ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11845,7 +11196,6 @@ public class AppSearchImplTest {
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
     public void testClearAndDestroy_shouldRevokeFileDescriptor() throws Exception {
         mAppSearchImpl.close();
         // Initialize AppSearch with revocable file descriptor store.
@@ -11864,6 +11214,7 @@ public class AppSearchImplTest {
 
         try (ParcelFileDescriptor writePfd =
                      mAppSearchImpl.openWriteBlob("package", "db1", handle,
+                             /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                              /*callStatsBuilder=*/null)) {
             // Can write data.
             try (FileOutputStream outputStream =
@@ -11903,6 +11254,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11955,6 +11307,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -11989,6 +11342,7 @@ public class AppSearchImplTest {
                 "package",
                 "database",
                 ImmutableList.of(document1, document2),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 /* logger= */ null,
@@ -12028,6 +11382,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12080,6 +11435,82 @@ public class AppSearchImplTest {
 
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_ENABLE_SCHEMAS_WIPEOUT_ACCOUNT_PROPERTY_PATHS)
+    public void testWipeoutAccount_removeByAccountName_whenAccountIdIsMissing() throws Exception {
+        // Setup: set a schema with account property and create an account.
+        AppSearchSchema email = new AppSearchSchema.Builder("Email")
+                .addProperty(new AppSearchSchema.DocumentPropertyConfig.Builder("account",
+                        AppSearchAccount.SCHEMA_TYPE)
+                        .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                        .setShouldIndexNestedProperties(true)
+                        .build())
+                .build();
+
+        InternalSetSchemaResponse internalSetSchemaResponse =
+                mAppSearchImpl.setSchema(
+                        "package",
+                        "database",
+                        ImmutableList.of(email, AppSearchAccount.SCHEMA),
+                        /*visibilityConfigs=*/ Collections.emptyList(),
+                        /*accountPropertyPaths=*/ ImmutableMap.of("Email",
+                                ImmutableSet.of("account")),
+                        /* forceOverride= */ false,
+                        /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                        /* setSchemaStatsBuilder= */ null,
+                        /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
+
+        Account account = new Account("accountName", "accountType");
+        mAppSearchImpl.updateAccountStore(ImmutableSet.of(account),
+                /*renamedAccounts=*/ImmutableMap.of());
+
+        // Put a document with account property that only has AccountName and AccountType,
+        // but NO AccountId.
+        GenericDocument document =
+                new GenericDocument.Builder<>("namespace", "id", "Email")
+                        .setPropertyDocument("account",
+                                new AppSearchAccount.Builder("namespace", "account1")
+                                        .setAccountType("accountType")
+                                        .setAccountName("accountName")
+                                        .build())
+                        .build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+
+        // Verify the document exists
+        GenericDocument outDocument = mAppSearchImpl.getDocument(
+                "package",
+                "database",
+                "namespace",
+                "id",
+                /*typePropertyPaths=*/ Collections.emptyMap(),
+                /*callStatsBuilder=*/ null);
+        assertThat(outDocument).isEqualTo(document);
+
+        // Remove account. Because accountId was missing in the document, removal must fall back
+        // to matching by accountName. In the old buggy code, this would query by accountId
+        // and fail to remove the document.
+        mAppSearchImpl.updateAccountStore(/*allExistingAccounts=*/ImmutableSet.of(),
+                /*renamedAccounts=*/ImmutableMap.of());
+        AppSearchException e = assertThrows(AppSearchException.class,
+                () -> mAppSearchImpl.getDocument(
+                        "package",
+                        "database",
+                        "namespace",
+                        "id",
+                        /*typePropertyPaths=*/ Collections.emptyMap(),
+                        /*callStatsBuilder=*/ null));
+        assertThat(e.getMessage()).endsWith("not found.");
+        assertThat(e.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_SCHEMAS_WIPEOUT_ACCOUNT_PROPERTY_PATHS)
     public void testWipeoutAccount_removeSpecialAccountName() throws Exception {
         // Setup: set a schema with account property and create an account.
         AppSearchSchema email = new AppSearchSchema.Builder("Email")
@@ -12107,6 +11538,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12209,6 +11641,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12294,6 +11727,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12328,6 +11762,7 @@ public class AppSearchImplTest {
                 "package",
                 "database",
                 ImmutableList.of(document1, document2),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 resultBuilder,
                 /*sendChangeNotifications=*/ false,
                 /* logger= */ null,
@@ -12401,6 +11836,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12482,6 +11918,7 @@ public class AppSearchImplTest {
                                 ImmutableSet.of("account")),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12548,7 +11985,7 @@ public class AppSearchImplTest {
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsFalseForInitializationWithoutRecovery()
+    public void testNeedsPersistType_unknownTypeForInitializationWithoutRecovery()
             throws Exception {
         // Set schema
         List<AppSearchSchema> schemas =
@@ -12576,6 +12013,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12609,7 +12047,7 @@ public class AppSearchImplTest {
                         mUnlimitedConfig,
                         new AppSearchUserPlugins.Builder()
                                 .setInitStatsBuilder(initStatsBuilder).build(),
-                ALWAYS_OPTIMIZE);
+                        ALWAYS_OPTIMIZE);
         // Sanity check for initStats.
         InitializeStats initStats = initStatsBuilder.build();
         assertThat(initStats.getNativeSchemaStoreRecoveryCause())
@@ -12627,12 +12065,12 @@ public class AppSearchImplTest {
         assertThat(initStats.getNativeEmbeddingIndexRestorationCause())
                 .isEqualTo(InitializeStats.RECOVERY_CAUSE_NONE);
 
-        assertThat(anotherAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        assertThat(anotherAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForInitializationWithRecovery()
-            throws Exception {
+    public void testNeedsPersistType_desiredTypeForInitializationWithRecovery() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas =
                 Collections.singletonList(
@@ -12659,6 +12097,7 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -12706,7 +12145,7 @@ public class AppSearchImplTest {
                         mUnlimitedConfig,
                         new AppSearchUserPlugins.Builder()
                                 .setInitStatsBuilder(initStatsBuilder).build(),
-                ALWAYS_OPTIMIZE);
+                        ALWAYS_OPTIMIZE);
         // Sanity check for initStats.
         InitializeStats initStats = initStatsBuilder.build();
         assertThat(initStats.getNativeSchemaStoreRecoveryCause())
@@ -12720,11 +12159,13 @@ public class AppSearchImplTest {
         assertThat(initStats.getNativeEmbeddingIndexRestorationCause())
                 .isEqualTo(InitializeStats.RECOVERY_CAUSE_IO_ERROR);
 
-        assertThat(anotherAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(anotherAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForNewSetSchema() throws Exception {
+    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING)
+    public void testNeedsPersistType_defaultTypeForNewSetSchema_flagDisabled() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -12744,15 +12185,51 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
 
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForDeletedSetSchema() throws Exception {
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING)
+    public void testNeedsPersistType_unknownTypeForNewSetSchema_flagEnabled() throws Exception {
+        // Set schema
+        List<AppSearchSchema> schemas = Collections.singletonList(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setIndexingType(
+                                        AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE)
+                                .setTokenizerType(
+                                        AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE)
+                                .build())
+                        .build());
+        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ false,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
+
+        // New schema does not require flush.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testNeedsPersistType_desiredTypeForDeletedSetSchemaWithDocsDeleted()
+            throws Exception {
+        // This test should pass regardless of FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING.
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -12772,15 +12249,29 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        // Put a document.
+        GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
+                .setPropertyString("body", "foo bar baz")
+                .build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
-
-        // Delete the schema by calling SetSchema with empty list. Need persistToDisk.
+        // Delete the schema by calling SetSchema with empty list. Since an incompatible document
+        // was deleted, persistToDisk is required after deleting the schema.
         InternalSetSchemaResponse internalSetSchemaResponse2 = mAppSearchImpl.setSchema(
                 "package",
                 "database",
@@ -12789,16 +12280,69 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ true,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
         assertThat(internalSetSchemaResponse2.getSetSchemaResponse().getDeletedTypes()).hasSize(1);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForIncompatibleSetSchema()
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING)
+    public void testNeedsPersistType_unknownTypeForDeletedSetSchemaWithNoDocsDeleted()
             throws Exception {
+        // Set schema
+        List<AppSearchSchema> schemas = Collections.singletonList(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setIndexingType(
+                                        AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE)
+                                .setTokenizerType(
+                                        AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE)
+                                .build())
+                        .build());
+        InternalSetSchemaResponse internalSetSchemaResponse1 = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ false,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
+        // New schema does not require flush.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+
+        // Delete the schema by calling SetSchema with empty list. Since there was no incompatible
+        // document, persistToDisk is not required after deleting the schema.
+        InternalSetSchemaResponse internalSetSchemaResponse2 = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                /* schemas= */ Collections.emptyList(),
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ true,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
+        assertThat(internalSetSchemaResponse2.getSetSchemaResponse().getDeletedTypes()).hasSize(1);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testNeedsPersistType_desiredTypeForIncompatibleSetSchemaWithDocsDeleted()
+            throws Exception {
+        // This test should pass regardless of FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING.
         // Set schema
         List<AppSearchSchema> schemas1 = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -12818,16 +12362,28 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
-
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // Put a document without the "body" property.
+        GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type").build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Set schema again with incompatible changes (property cardinality OPTIONAL -> REQUIRED).
-        // Need persistToDisk.
+        // Since an incompatible document was deleted, persistToDisk is required after the
+        // incompatible schema change.
         List<AppSearchSchema> schemas2 = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
                         .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
@@ -12846,16 +12402,19 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ true,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
         assertThat(internalSetSchemaResponse2.getSetSchemaResponse().getIncompatibleTypes())
                 .hasSize(1);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForIndexIncompatibleSetSchema()
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING)
+    public void testNeedsPersistType_unknownTypeForIncompatibleSetSchemaWithNoDocsDeleted()
             throws Exception {
         // Set schema
         List<AppSearchSchema> schemas1 = Collections.singletonList(
@@ -12876,6 +12435,80 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
+        // Put a document with the "body" property.
+        GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
+                .setPropertyString("body", "foo bar baz")
+                .build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+
+        // Set schema again with incompatible changes (property cardinality OPTIONAL -> REQUIRED).
+        // Since the document was not deleted, persistToDisk is NOT required after the incompatible
+        // schema change.
+        List<AppSearchSchema> schemas2 = Collections.singletonList(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_REQUIRED)
+                                .setIndexingType(
+                                        AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE)
+                                .setTokenizerType(
+                                        AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE)
+                                .build())
+                        .build());
+        InternalSetSchemaResponse internalSetSchemaResponse2 = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                schemas2,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ true,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
+        assertThat(internalSetSchemaResponse2.getSetSchemaResponse().getIncompatibleTypes())
+                .hasSize(1);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testNeedsPersistType_desiredTypeForIndexIncompatibleSetSchema() throws Exception {
+        // Set schema
+        List<AppSearchSchema> schemas1 = Collections.singletonList(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setIndexingType(
+                                        AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE)
+                                .setTokenizerType(
+                                        AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE)
+                                .build())
+                        .build());
+        InternalSetSchemaResponse internalSetSchemaResponse1 = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                schemas1,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ false,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
@@ -12891,10 +12524,12 @@ public class AppSearchImplTest {
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
                 /* callStatsBuilder= */ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Set schema again with index incompatible changes. Need persistToDisk.
         List<AppSearchSchema> schemas2 = Collections.singletonList(
@@ -12915,15 +12550,16 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsFalseForSameSetSchema()
-            throws Exception {
+    public void testNeedsPersistType_unknownTypeForSameSetSchema() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -12943,13 +12579,22 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            // New schema does not require flush.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        } else {
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+            // Sanity check that the type is reset.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        }
 
         // Set the same schema again. No need persistToDisk.
         InternalSetSchemaResponse internalSetSchemaResponse2 = mAppSearchImpl.setSchema(
@@ -12960,14 +12605,16 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueForSameSetSchemaWithVisibilityChange()
+    public void testNeedsPersistType_desiredTypeForSameSetSchemaWithVisibilityChange()
             throws Exception {
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -12995,13 +12642,22 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* schemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse1.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            // New schema does not require flush.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        } else {
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+            // Sanity check that the type is reset.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        }
 
         // Set the same schema again with different visibility settings. Need persistToDisk.
         InternalSetSchemaResponse internalSetSchemaResponse2 =
@@ -13013,15 +12669,16 @@ public class AppSearchImplTest {
                         /*accountPropertyPaths=*/ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* schemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse2.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueAfterPut()
-            throws Exception {
+    public void testNeedsPersistType_defaultTypeAfterPut() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -13041,13 +12698,22 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            // New schema does not require flush.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        } else {
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+            // Sanity check that the type is reset.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        }
 
         // Put a document. Need persistToDisk.
         GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
@@ -13060,12 +12726,12 @@ public class AppSearchImplTest {
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
                 /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueAfterRemove()
-            throws Exception {
+    public void testNeedsPersistType_defaultTypeAfterRemove() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -13085,13 +12751,22 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            // New schema does not require flush.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        } else {
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+            // Sanity check that the type is reset.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        }
 
         // Put a document. Need persistToDisk.
         GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
@@ -13104,10 +12779,12 @@ public class AppSearchImplTest {
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
                 /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Remove a document. Need persistToDisk.
         mAppSearchImpl.remove(
@@ -13117,12 +12794,12 @@ public class AppSearchImplTest {
                 "id",
                 /* removeStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
-    public void testGetAndResetNeedPersistToDisk_returnsTrueAfterRemoveByQuery()
-            throws Exception {
+    public void testNeedsPersistType_defaultTypeAfterRemoveByQuery() throws Exception {
         // Set schema
         List<AppSearchSchema> schemas = Collections.singletonList(
                 new AppSearchSchema.Builder("Type")
@@ -13142,13 +12819,22 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            // New schema does not require flush.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        } else {
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+            // Sanity check that the type is reset.
+            assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                    .isEqualTo(PersistType.Code.UNKNOWN);
+        }
 
         // Put a document. Need persistToDisk.
         GenericDocument document = new GenericDocument.Builder<>("namespace", "id", "Type")
@@ -13161,10 +12847,12 @@ public class AppSearchImplTest {
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
                 /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Remove by query. Need persistToDisk.
         Map<String, Set<String>> deletedIds = new ArrayMap<>();
@@ -13174,13 +12862,12 @@ public class AppSearchImplTest {
                 /* statsBuilder= */ null, /* callStatsBuilder= */null);
         assertThat(deletedIds).containsKey("namespace");
         assertThat(deletedIds.get("namespace")).containsExactly("id");
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGetAndResetNeedPersistToDisk_returnsTrueAfterOpenWriteAndCommitBlob()
-            throws Exception {
+    public void testNeedsPersistType_defaultTypeAfterOpenWriteAndCommitBlob() throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
                 new AppSearchConfigImpl(new UnlimitedLimitConfig(),
@@ -13193,27 +12880,34 @@ public class AppSearchImplTest {
         byte[] digest = calculateDigest(data);
         AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
                 digest, "package", "db1", "ns");
-        try (ParcelFileDescriptor writePfd =
-                     mAppSearchImpl.openWriteBlob(
-                             "package", "db1", handle, /* callStatsBuilder= */ null);
-                OutputStream outputStream =
-                        new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+        try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
+                "package", "db1", handle,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* callStatsBuilder= */ null);
+                OutputStream outputStream = new ParcelFileDescriptor
+                        .AutoCloseOutputStream(writePfd)) {
             outputStream.write(data);
             outputStream.flush();
         }
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
-        // Sanity check that the flag is reset.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // Sanity check that the type is reset.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Commit blob. Need persistToDisk.
-        mAppSearchImpl.commitBlob("package", "db1", handle, /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        mAppSearchImpl.commitBlob("package", "db1", handle,
+                /* symmetricKey= */ null,
+                /* aeadParams= */ null,
+                /* ownerTag= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
-    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_BLOB_STORE)
-    public void testGetAndResetNeedPersistToDisk_returnsTrueAfterSetBlobVisibility()
+    public void testNeedsPersistType_defaultValueAfterSetBlobVisibility()
             throws Exception {
         mAppSearchImpl = AppSearchImpl.create(
                 mAppSearchDir,
@@ -13235,8 +12929,10 @@ public class AppSearchImplTest {
                 .build();
 
         mAppSearchImpl.setBlobNamespaceVisibility("package", "db1", ImmutableList.of(config),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* callStatsBuilder= */ null);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
     }
 
     @Test
@@ -13269,6 +12965,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -13343,6 +13040,7 @@ public class AppSearchImplTest {
                 /*accountPropertyPaths=*/ ImmutableMap.of(),
                 /* forceOverride= */ false,
                 /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */ null,
                 /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -13433,6 +13131,7 @@ public class AppSearchImplTest {
                         /* accountPropertyPaths= */ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -13473,6 +13172,7 @@ public class AppSearchImplTest {
                 "package",
                 "database",
                 ImmutableList.of(person1, person2, person3, email1, email2, email3),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 batchResultBuilder,
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
@@ -13493,7 +13193,8 @@ public class AppSearchImplTest {
         // Sleep until document "Bob" expires and call handleExpiredDocuments to purge it and
         // propagate deletion to its child document "email3".
         SystemClock.sleep(Long.max(docCreationTimeMillis + 20 - System.currentTimeMillis(), 0));
-        HandleExpiredDocumentsResultProto resultProto = mAppSearchImpl.handleExpiredDocuments();
+        HandleExpiredDocumentsResultProto resultProto =
+                mAppSearchImpl.handleExpiredDocuments(/* callStatsBuilder= */ null);
 
         // Both "Bob" and "email3" should be purged. Although email3 was not expired, the parent
         // document "Bob" was expired, so delete propagation should be applied to email3.
@@ -13502,15 +13203,27 @@ public class AppSearchImplTest {
         assertThat(resultProto.getNextExpirationTimestampMs())
                 .isEqualTo(docCreationTimeMillis + 10000_000);
         String prefix = PrefixUtil.createPrefix("package", "database");
-        assertThat(resultProto.getDeletedDocumentsCount()).isEqualTo(2);
-        assertThat(resultProto.getDeletedDocuments(0).getSchema()).isEqualTo(prefix + "Person");
-        assertThat(resultProto.getDeletedDocuments(0).getNameSpace())
-                .isEqualTo(prefix + "namespace");
-        assertThat(resultProto.getDeletedDocuments(0).getUrisList()).containsExactly("Bob");
-        assertThat(resultProto.getDeletedDocuments(1).getSchema()).isEqualTo(prefix + "Email");
-        assertThat(resultProto.getDeletedDocuments(1).getNameSpace())
-                .isEqualTo(prefix + "namespace");
-        assertThat(resultProto.getDeletedDocuments(1).getUrisList()).containsExactly("email3");
+        assertThat(resultProto.getDeletedDocumentGroupInfo().getGroupsCount()).isEqualTo(2);
+
+        DocumentGroupInfoProto.GroupEntryProto personGroupEntry =
+                getDocumentGroupEntry(
+                        resultProto.getDeletedDocumentGroupInfo(),
+                        prefix + "Person",
+                        prefix + "namespace");
+        assertThat(personGroupEntry).isNotNull();
+        assertThat(personGroupEntry.getSchema()).isEqualTo(prefix + "Person");
+        assertThat(personGroupEntry.getNameSpace()).isEqualTo(prefix + "namespace");
+        assertThat(personGroupEntry.getUrisList()).containsExactly("Bob");
+
+        DocumentGroupInfoProto.GroupEntryProto emailGroupEntry =
+                getDocumentGroupEntry(
+                        resultProto.getDeletedDocumentGroupInfo(),
+                        prefix + "Email",
+                        prefix + "namespace");
+        assertThat(emailGroupEntry).isNotNull();
+        assertThat(emailGroupEntry.getSchema()).isEqualTo(prefix + "Email");
+        assertThat(emailGroupEntry.getNameSpace()).isEqualTo(prefix + "namespace");
+        assertThat(emailGroupEntry.getUrisList()).containsExactly("email3");
 
         // Verify email3 document is not retrievable.
         AppSearchException e =
@@ -13550,7 +13263,7 @@ public class AppSearchImplTest {
 
     @Test
     @RequiresFlagsEnabled(Flags.FLAG_ENABLE_DELETE_PROPAGATION_RW)
-    public void testHandleExpiredDocuments_shouldSetNeedsPersistToDiskCorrectly()
+    public void testHandleExpiredDocuments_shouldSetNeedsPersistTypeCorrectly()
             throws AppSearchException, InterruptedException {
         AppSearchConfig customConfig =
                 new AppSearchConfigImpl(
@@ -13585,6 +13298,7 @@ public class AppSearchImplTest {
                         /* accountPropertyPaths= */ ImmutableMap.of(),
                         /* forceOverride= */ false,
                         /* version= */ 0,
+                        /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                         /* setSchemaStatsBuilder= */ null,
                         /* callStatsBuilder= */ null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -13602,6 +13316,7 @@ public class AppSearchImplTest {
                 "package",
                 "database",
                 ImmutableList.of(person),
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 batchResultBuilder,
                 /* sendChangeNotifications= */ false,
                 /* logger= */ null,
@@ -13610,16 +13325,19 @@ public class AppSearchImplTest {
         AppSearchBatchResult<String, InternalPutDocumentResponse> batchResult =
                 batchResultBuilder.build();
         assertThat(batchResult.getSuccesses().keySet()).containsExactly("Bob");
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
 
         // Call handleExpiredDocuments immediately. Nothing was purged.
-        HandleExpiredDocumentsResultProto resultProto1 = mAppSearchImpl.handleExpiredDocuments();
+        HandleExpiredDocumentsResultProto resultProto1 =
+                mAppSearchImpl.handleExpiredDocuments(/* callStatsBuilder= */ null);
         assertThat(resultProto1.getNumExpiredDocuments()).isEqualTo(0);
         assertThat(resultProto1.getNumPropagatedDeletedDocuments()).isEqualTo(0);
         assertThat(resultProto1.getNextExpirationTimestampMs())
                 .isEqualTo(docCreationTimeMillis + 100);
-        // NeedsPersistToDisk should be false.
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isFalse();
+        // NeedsPersistType should be UNKNOWN.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
 
         // Document expires at t = docCreationTimeMillis + 100. We chose 100ms as the TTL because:
         // - In the unit test, the waiting time (via sleep) should be as short as possible.
@@ -13635,11 +13353,138 @@ public class AppSearchImplTest {
         // Sleep until the document expires and call handleExpiredDocuments for the 2nd time to
         // purge it.
         SystemClock.sleep(docCreationTimeMillis + 100 - System.currentTimeMillis());
-        HandleExpiredDocumentsResultProto resultProto2 = mAppSearchImpl.handleExpiredDocuments();
+        HandleExpiredDocumentsResultProto resultProto2 =
+                mAppSearchImpl.handleExpiredDocuments(/* callStatsBuilder= */ null);
 
         // One document was expired and purged. NeedsPersistToDisk should be set to true.
         assertThat(resultProto2.getNumExpiredDocuments()).isEqualTo(1);
-        assertThat(mAppSearchImpl.getAndResetNeedPersistToDisk()).isTrue();
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(AppSearchImpl.DEFAULT_PERSIST_TYPE);
+    }
+
+    @Test
+    public void testMaintainAnnIndex() throws Exception {
+        // Reset the type just in case a previous test left the value.
+        mAppSearchImpl.getAndResetNeedsPersistType();
+
+        // Call maintainAnnIndex with default options.
+        MaintainAnnIndexOptions options = MaintainAnnIndexOptions.getDefaultInstance();
+        MaintainAnnIndexResultProto resultProto =
+                mAppSearchImpl.maintainAnnIndex(options, /* callStatsBuilder= */ null);
+
+        // Verify that it completes successfully.
+        assertThat(resultProto.getStatus().getCode()).isEqualTo(StatusProto.Code.OK);
+
+        // Since we didn't add any embeddings, actual_iterations should be 0.
+        assertThat(resultProto.getActualIterations()).isEqualTo(0);
+
+        // NeedsPersistToDisk should be false because actual_iterations is 0.
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testAnnEmbeddingSearch() throws Exception {
+        // 1. Set schema with ANN embedding property
+        List<AppSearchSchema> schemas = Collections.singletonList(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.EmbeddingPropertyConfig.Builder(
+                                "annEmbedding")
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setIndexingType(
+                                        AppSearchSchema.EmbeddingPropertyConfig
+                                                .INDEXING_TYPE_APPROXIMATE_NEAREST_NEIGHBOR)
+                                .build())
+                        .build());
+        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /* forceOverride= */ false,
+                /* version= */ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /* setSchemaStatsBuilder= */ null,
+                /* callStatsBuilder= */ null);
+        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
+
+        // 2. Put documents with embeddings
+        EmbeddingVector embedding1 =
+                new EmbeddingVector(
+                        new float[]{1.0f, 2.0f, 3.0f}, "model_v1");
+        GenericDocument document1 = new GenericDocument.Builder<>("namespace", "id1", "Type")
+                .setPropertyEmbedding("annEmbedding", embedding1)
+                .build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document1,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+
+        EmbeddingVector embedding2 =
+                new EmbeddingVector(
+                        new float[]{-1.0f, -2.0f, -3.0f}, "model_v1");
+        GenericDocument document2 = new GenericDocument.Builder<>("namespace", "id2", "Type")
+                .setPropertyEmbedding("annEmbedding", embedding2)
+                .build();
+        mAppSearchImpl.putDocument(
+                "package",
+                "database",
+                document2,
+                /* sendChangeNotifications= */ false,
+                /* logger= */ null,
+                /* callStatsBuilder= */ null);
+
+        // 3. Query before maintainAnnIndex
+        SearchSpec searchSpec = new SearchSpec.Builder()
+                .setDefaultEmbeddingSearchMetricType(
+                        SearchSpec.EMBEDDING_SEARCH_METRIC_TYPE_DOT_PRODUCT)
+                .addEmbeddingParameters(embedding1)
+                .setListFilterQueryLanguageEnabled(true)
+                .build();
+
+        SearchResultPage searchResultPage = mAppSearchImpl.query(
+                "package",
+                "database",
+                "semanticSearch(getEmbeddingParameter(0))",
+                searchSpec,
+                /*callerAccess=*/ null,
+                /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        assertThat(searchResultPage.getResults()).hasSize(2);
+        assertThat(searchResultPage.getResults().get(0).getGenericDocument().getId()).isEqualTo(
+                "id2");
+        assertThat(searchResultPage.getResults().get(1).getGenericDocument().getId()).isEqualTo(
+                "id1");
+
+        // 4. Call maintainAnnIndex
+        MaintainAnnIndexOptions options = MaintainAnnIndexOptions.newBuilder()
+                .setMinSizeForIvf(1)
+                .build();
+        MaintainAnnIndexResultProto resultProto =
+                mAppSearchImpl.maintainAnnIndex(options, /* callStatsBuilder= */ null);
+        assertThat(resultProto.getStatus().getCode()).isEqualTo(StatusProto.Code.OK);
+        assertThat(resultProto.getActualIterations()).isGreaterThan(0);
+
+        // 5. Query after maintainAnnIndex
+        searchResultPage = mAppSearchImpl.query(
+                "package",
+                "database",
+                "semanticSearch(getEmbeddingParameter(0))",
+                searchSpec,
+                /*callerAccess=*/ null,
+                /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        assertThat(searchResultPage.getResults()).hasSize(2);
+        assertThat(searchResultPage.getResults().get(0).getGenericDocument().getId()).isEqualTo(
+                "id2");
+        assertThat(searchResultPage.getResults().get(1).getGenericDocument().getId()).isEqualTo(
+                "id1");
     }
 
     private SchemaProto getSchemaProtoWithDatabase(SchemaProto schema) throws AppSearchException {
@@ -13680,5 +13525,595 @@ public class AppSearchImplTest {
         PersistToDiskResultProto successPersist =
                 PersistToDiskResultProto.newBuilder().setStatus(OK).build();
         when(mMockIcingSearchEngine.persistToDisk(any())).thenReturn(successPersist);
+    }
+
+    private static DocumentGroupInfoProto.GroupEntryProto getDocumentGroupEntry(
+            DocumentGroupInfoProto documentGroupInfo, String schema, String namespace) {
+        for (DocumentGroupInfoProto.GroupEntryProto documentGroupEntry :
+                documentGroupInfo.getGroupsList()) {
+            if (documentGroupEntry.getSchema().equals(schema)
+                    && documentGroupEntry.getNameSpace().equals(namespace)) {
+                return documentGroupEntry;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    @RequiresFlagsDisabled(Flags.FLAG_ENABLE_ACCOUNT_PROPERTY_INCOMPATIBILITY_CHECK)
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_SCHEMAS_WIPEOUT_ACCOUNT_PROPERTY_PATHS)
+    public void testSetSchema_promoteToAccountProperty_compatible() throws Exception {
+        List<AppSearchSchema> schemas = ImmutableList.of(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.DocumentPropertyConfig.Builder("account",
+                                AppSearchAccount.SCHEMA_TYPE)
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setShouldIndexNestedProperties(true)
+                                .build())
+                        .build(),
+                AppSearchAccount.SCHEMA);
+
+        mAppSearchImpl.setSchema(
+                "package",
+                "database1",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /*forceOverride=*/ false,
+                /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /*setSchemaStatsBuilder=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
+                "package",
+                "database1",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of("Type", Collections.singleton("account")),
+                /*forceOverride=*/ false,
+                /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /*setSchemaStatsBuilder=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
+        assertThat(internalSetSchemaResponse.getSetSchemaResponse().getIncompatibleTypes())
+                .isEmpty();
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_ACCOUNT_PROPERTY_INCOMPATIBILITY_CHECK)
+    public void testSetSchema_promoteToAccountProperty_incompatible() throws Exception {
+        List<AppSearchSchema> schemas = ImmutableList.of(
+                new AppSearchSchema.Builder("Type")
+                        .addProperty(new AppSearchSchema.DocumentPropertyConfig.Builder("account",
+                                AppSearchAccount.SCHEMA_TYPE)
+                                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                                .setShouldIndexNestedProperties(true)
+                                .build())
+                        .build(),
+                AppSearchAccount.SCHEMA);
+
+        mAppSearchImpl.setSchema(
+                "package",
+                "database1",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of(),
+                /*forceOverride=*/ false,
+                /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /*setSchemaStatsBuilder=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        InternalSetSchemaResponse internalSetSchemaResponse = mAppSearchImpl.setSchema(
+                "package",
+                "database1",
+                schemas,
+                /*visibilityConfigs=*/ Collections.emptyList(),
+                /*accountPropertyPaths=*/ ImmutableMap.of("Type", Collections.singleton("account")),
+                /*forceOverride=*/ false,
+                /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                /*setSchemaStatsBuilder=*/ null,
+                /*callStatsBuilder=*/ null);
+
+        assertThat(internalSetSchemaResponse.isSuccess()).isFalse();
+        assertThat(internalSetSchemaResponse.getSetSchemaResponse().getIncompatibleTypes())
+                .containsExactly("Type");
+    }
+
+    @Test
+    public void testRetrieveFileDescriptor_pathTraversalBlocked()
+        throws Exception {
+        // This test only applies if managing blob files is enabled.
+        org.junit.Assume.assumeTrue(Flags.enableAppSearchManageBlobFiles());
+
+        setUpSuccessfulMocksForCreation();
+
+        // Mock openWriteBlob to return a BlobProto with a path traversal
+        // file name
+        BlobProto pathTraversalBlob = BlobProto.newBuilder()
+                .setStatus(StatusProto.newBuilder()
+                               .setCode(StatusProto.Code.OK).build())
+                .setFileName("../../../etc/passwd")
+                .build();
+        when(mMockIcingSearchEngine.openWriteBlob(any()))
+            .thenReturn(pathTraversalBlob);
+
+        mAppSearchImpl =
+                AppSearchImpl.create(
+                        mAppSearchDir,
+                        new AppSearchConfigImpl(
+                                new UnlimitedLimitConfig(),
+                            new LocalStorageIcingOptionsConfig()),
+                        new AppSearchUserPlugins.Builder()
+                                .setIcingSearchEngine(mMockIcingSearchEngine)
+                                .setRevocableFileDescriptorStore(
+                                        new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                                .build(),
+                        ALWAYS_OPTIMIZE);
+
+        AppSearchBlobHandle handle = AppSearchBlobHandle.createWithSha256(
+                new byte[32], "package", "db1", "ns");
+
+        AppSearchException exception = assertThrows(AppSearchException.class,
+            () ->
+                mAppSearchImpl.openWriteBlob("package", "db1",
+                    handle,
+                    /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
+                    /* callStatsBuilder= */ null)
+        );
+        assertThat(exception.getResultCode())
+            .isEqualTo(AppSearchResult.RESULT_SECURITY_ERROR);
+        assertThat(exception.getMessage()).contains("Path traversal detected");
+    }
+
+    @Test
+    public void testUpdateNeedsPersistType() throws Exception {
+        mAppSearchImpl.getAndResetNeedsPersistType();
+
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.LITE);
+
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
+
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.FULL);
+
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.SHUTDOWN);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.SHUTDOWN);
+
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.DESTRUCTOR);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.DESTRUCTOR);
+    }
+
+    @Test
+    public void testUpdateNeedsPersistType_shouldOverwriteTypeWithStrongerLevel() throws Exception {
+        mAppSearchImpl.getAndResetNeedsPersistType();
+
+        // Write LITE and RECOVERY_PROOF. The final value should be RECOVERY_PROOF.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
+
+        // Write LITE and FULL. The final value should be FULL.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.FULL);
+
+        // Write RECOVERY_PROOF and FULL. The final value should be FULL.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.FULL);
+    }
+
+    @Test
+    public void testUpdateNeedsPersistType_shouldNotOverwriteTypeWithWeakerLevel()
+            throws Exception {
+        mAppSearchImpl.getAndResetNeedsPersistType();
+
+        // Write RECOVERY_PROOF and LITE. The final value should be RECOVERY_PROOF.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.RECOVERY_PROOF);
+
+        // Write FULL and LITE. The final value should be FULL.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.FULL);
+
+        // Write FULL and RECOVERY_PROOF. The final value should be FULL.
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType()).isEqualTo(PersistType.Code.FULL);
+    }
+
+    @Test
+    public void testPersistToDisk_shouldResetNeedsPersistTypeWithStrongerLevelCall()
+            throws Exception {
+        // Call persistToDisk with a stronger persistType. Should reset to UNKNOWN.
+        mAppSearchImpl.getAndResetNeedsPersistType();
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.LITE);
+        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_SET_SCHEMA,
+                PersistType.Code.RECOVERY_PROOF, /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testPersistToDisk_shouldResetNeedsPersistTypeWithEquivalentLevelCall()
+            throws Exception {
+        // Call persistToDisk with the same persistType. Should reset to UNKNOWN.
+        mAppSearchImpl.getAndResetNeedsPersistType();
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.RECOVERY_PROOF);
+        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_SET_SCHEMA,
+                PersistType.Code.RECOVERY_PROOF, /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.UNKNOWN);
+    }
+
+    @Test
+    public void testPersistToDisk_shouldNotResetNeedsPersistTypeWithWeakerLevelCall()
+            throws Exception {
+        // Call persistToDisk with a weaker persistType. Should not reset.
+        mAppSearchImpl.getAndResetNeedsPersistType();
+        mAppSearchImpl.updateNeedsPersistType(PersistType.Code.FULL);
+        mAppSearchImpl.persistToDisk("package", BaseStats.CALL_TYPE_SET_SCHEMA,
+                PersistType.Code.RECOVERY_PROOF, /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+        assertThat(mAppSearchImpl.getAndResetNeedsPersistType())
+                .isEqualTo(PersistType.Code.FULL);
+    }
+
+    @Test
+    @RequiresFlagsEnabled(Flags.FLAG_ENABLE_SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS)
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public void testSamePackageTagRestriction_localReadsDelegateToVisibilityChecker()
+            throws Exception {
+        mAppSearchImpl.close();
+        File tempFolder = mTemporaryFolder.newFolder();
+        VisibilityChecker tagDenyingChecker = new VisibilityChecker() {
+            @Override
+            public boolean isSchemaSearchableByCaller(
+                    @NonNull CallerAccess callerAccess,
+                    @NonNull String packageName,
+                    @NonNull String prefixedSchema,
+                    @NonNull VisibilityStore visibilityStore) {
+                return !VisibilityUtil.hasTagRestrictionForPackage(
+                        visibilityStore.getVisibility(prefixedSchema), packageName);
+            }
+
+            @Override
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
+                return false;
+            }
+
+            @Override
+            public boolean isPrivateComputeCoreUid(int uid) {
+                return false;
+            }
+        };
+        mAppSearchImpl = AppSearchImpl.create(
+                tempFolder,
+                mUnlimitedConfig,
+                new AppSearchUserPlugins.Builder()
+                        .setVisibilityChecker(tagDenyingChecker)
+                        .setRevocableFileDescriptorStore(
+                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                        .build(),
+                ALWAYS_OPTIMIZE);
+
+        AppSearchSchema restrictedSchema = new AppSearchSchema.Builder("RestrictedType")
+                .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                        .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                        .setTokenizerType(
+                                AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_PLAIN)
+                        .setIndexingType(
+                                AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES)
+                        .build())
+                .build();
+        AppSearchSchema unrestrictedSchema = new AppSearchSchema.Builder("UnrestrictedType")
+                .addProperty(new AppSearchSchema.StringPropertyConfig.Builder("body")
+                        .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
+                        .setTokenizerType(
+                                AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_PLAIN)
+                        .setIndexingType(
+                                AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES)
+                        .build())
+                .build();
+
+        SchemaVisibilityConfig ownPackageTagConfig = new SchemaVisibilityConfig.Builder()
+                .setAllowedPackageWithTags(
+                        new PackageIdentifier("package", new byte[32]),
+                        ImmutableSet.of("tagA"))
+                .build();
+        InternalSetSchemaResponse setSchemaResponse = mAppSearchImpl.setSchema(
+                "package",
+                "database",
+                ImmutableList.of(restrictedSchema, unrestrictedSchema),
+                ImmutableList.of(
+                        new InternalVisibilityConfig.Builder("RestrictedType")
+                                .setNotDisplayedBySystem(true)
+                                .addVisibleToConfig(ownPackageTagConfig)
+                                .build()),
+                /*accountPropertyPaths=*/ Collections.emptyMap(),
+                /*forceOverride=*/ false,
+                /*version=*/ 0,
+                /*callingUid=*/ InternalVisibilityConfig.INVALID_UID,
+                /*setSchemaStatsBuilder=*/ null,
+                /*callStatsBuilder=*/ null);
+        assertThat(setSchemaResponse.isSuccess()).isTrue();
+
+        GenericDocument restrictedDoc = new GenericDocument.Builder<>("ns", "id1", "RestrictedType")
+                .setPropertyString("body", "secretword")
+                .build();
+        GenericDocument unrestrictedDoc =
+                new GenericDocument.Builder<>("ns", "id2", "UnrestrictedType")
+                        .setPropertyString("body", "publicword")
+                        .build();
+        mAppSearchImpl.putDocument("package", "database", restrictedDoc,
+                /*sendChangeNotifications=*/ false, /*logger=*/ null, /*callStatsBuilder=*/ null);
+        mAppSearchImpl.putDocument("package", "database", unrestrictedDoc,
+                /*sendChangeNotifications=*/ false, /*logger=*/ null, /*callStatsBuilder=*/ null);
+
+        CallerAccess selfAccess = new CallerAccess("package");
+
+        GetSchemaResponse schemaResponse = mAppSearchImpl.getSchema(
+                "package", "database", selfAccess, /*callStatsBuilder=*/ null);
+        assertThat(schemaResponse.getSchemas()).containsExactly(unrestrictedSchema);
+
+        AppSearchBatchResult<String, GenericDocument> batchResult =
+                mAppSearchImpl.batchGetDocuments(
+                        "package",
+                        "database",
+                        new GetByDocumentIdRequest.Builder("ns").addIds("id1", "id2").build(),
+                        selfAccess,
+                        /*callStatsBuilder=*/ null);
+        assertThat(batchResult.getSuccesses()).containsExactly("id2", unrestrictedDoc);
+        assertThat(batchResult.getFailures().get("id1").getResultCode())
+                .isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+
+        SearchResultPage page = mAppSearchImpl.query(
+                "package",
+                "database",
+                /*queryExpression=*/ "",
+                new SearchSpec.Builder().build(),
+                selfAccess,
+                /*logger=*/ null,
+                /*callStatsBuilder=*/ null);
+        assertThat(page.getResults()).hasSize(1);
+        assertThat(page.getResults().get(0).getGenericDocument()).isEqualTo(unrestrictedDoc);
+
+        List<SearchSuggestionResult> suggestions = mAppSearchImpl.searchSuggestion(
+                "package",
+                "database",
+                /*suggestionQueryExpression=*/ "s",
+                new SearchSuggestionSpec.Builder(/*totalResultCount=*/ 10).build(),
+                selfAccess,
+                /*callStatsBuilder=*/ null);
+        assertThat(suggestions).isEmpty();
+
+        List<SearchSuggestionResult> publicSuggestions = mAppSearchImpl.searchSuggestion(
+                "package",
+                "database",
+                /*suggestionQueryExpression=*/ "p",
+                new SearchSuggestionSpec.Builder(/*totalResultCount=*/ 10).build(),
+                selfAccess,
+                /*callStatsBuilder=*/ null);
+        assertThat(publicSuggestions).hasSize(1);
+        assertThat(publicSuggestions.get(0).getSuggestedResult()).isEqualTo("publicword");
+
+        // Blob openReadBlob also delegates to VisibilityChecker for own-package tag restrictions.
+        byte[] data = generateRandomBytes(1024);
+        byte[] digest = calculateDigest(data);
+        AppSearchBlobHandle restrictedHandle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "database", "restrictedNs");
+        AppSearchBlobHandle unrestrictedHandle =
+                AppSearchBlobHandle.createWithSha256(
+                        digest, "package", "database", "unrestrictedNs");
+        for (AppSearchBlobHandle handle : ImmutableList.of(restrictedHandle, unrestrictedHandle)) {
+            try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
+                    "package",
+                    "database",
+                    handle,
+                    /*callingUid=*/ InternalVisibilityConfig.INVALID_UID,
+                    /*callStatsBuilder=*/ null);
+                    OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+                out.write(data);
+            }
+            mAppSearchImpl.commitBlob(
+                    "package",
+                    "database",
+                    handle,
+                    /*symmetricKey=*/ null,
+                    /*aeadParams=*/ null,
+                    /*ownerTag=*/ null,
+                    /*callStatsBuilder=*/ null);
+        }
+        mAppSearchImpl.setBlobNamespaceVisibility(
+                "package",
+                "database",
+                ImmutableList.of(
+                        new InternalVisibilityConfig.Builder("restrictedNs")
+                                .setNotDisplayedBySystem(true)
+                                .addVisibleToConfig(ownPackageTagConfig)
+                                .build()),
+                /*callingUid=*/ InternalVisibilityConfig.INVALID_UID,
+                /*callStatsBuilder=*/ null);
+        AppSearchException exception = assertThrows(
+                AppSearchException.class,
+                () -> mAppSearchImpl.openReadBlob(
+                        "package",
+                        "database",
+                        restrictedHandle,
+                        selfAccess,
+                        /*callStatsBuilder=*/ null));
+        assertThat(exception.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+
+        byte[] readBytes = new byte[data.length];
+        try (ParcelFileDescriptor readPfd = mAppSearchImpl.openReadBlob(
+                "package",
+                "database",
+                unrestrictedHandle,
+                selfAccess,
+                /*callStatsBuilder=*/ null);
+                InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(readPfd)) {
+            assertThat(in.read(readBytes)).isEqualTo(data.length);
+        }
+        assertThat(readBytes).isEqualTo(data);
+    }
+
+    @Test
+    @RequiresFlagsEnabled({
+        Flags.FLAG_ENABLE_SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS,
+        Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB
+    })
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public void testSamePackageTagRestriction_rewrapBlobKeyDelegatesToVisibilityChecker()
+            throws Exception {
+        mAppSearchImpl.close();
+        File tempFolder = mTemporaryFolder.newFolder();
+        LaunchVmFeatures launchVmFeatures = new LaunchVmFeatures();
+        launchVmFeatures.setVmEnabled(true);
+        VisibilityChecker tagDenyingChecker = new VisibilityChecker() {
+            @Override
+            public boolean isSchemaSearchableByCaller(
+                    @NonNull CallerAccess callerAccess,
+                    @NonNull String packageName,
+                    @NonNull String prefixedSchema,
+                    @NonNull VisibilityStore visibilityStore) {
+                return !VisibilityUtil.hasTagRestrictionForPackage(
+                        visibilityStore.getVisibility(prefixedSchema), packageName);
+            }
+
+            @Override
+            public boolean doesCallerHaveSystemAccess(
+                    @NonNull String callerPackageName, int callerUid) {
+                return false;
+            }
+
+            @Override
+            public boolean isPrivateComputeCoreUid(int uid) {
+                return false;
+            }
+        };
+        mAppSearchImpl = AppSearchImpl.create(
+                tempFolder,
+                mUnlimitedConfig,
+                new AppSearchUserPlugins.Builder()
+                        .setVisibilityChecker(tagDenyingChecker)
+                        .setRevocableFileDescriptorStore(
+                                new JetpackRevocableFileDescriptorStore(mUnlimitedConfig))
+                        .setIcingSearchEngine(
+                                new FakeVmIcingSearchEngine(
+                                        mUnlimitedConfig.toIcingSearchEngineOptions(
+                                                tempFolder.getAbsolutePath(),
+                                                /*isVmEnabled=*/ true)))
+                        .setLaunchVmFeatures(launchVmFeatures)
+                        .build(),
+                ALWAYS_OPTIMIZE);
+
+        SchemaVisibilityConfig ownPackageTagConfig = new SchemaVisibilityConfig.Builder()
+                .setAllowedPackageWithTags(
+                        new PackageIdentifier("package", new byte[] {1}),
+                        ImmutableSet.of("tagA"))
+                .build();
+        byte[] data = generateRandomBytes(1024);
+        byte[] digest = calculateDigest(data);
+        byte[] symmetricKey = generateRandomBytes(32);
+        byte[] aeadParams = new byte[] {5, 6, 7, 8};
+        byte[] ownerTag = new byte[] {9, 10};
+        AppSearchBlobHandle restrictedHandle =
+                AppSearchBlobHandle.createWithSha256(digest, "package", "database", "restrictedNs");
+        AppSearchBlobHandle unrestrictedHandle =
+                AppSearchBlobHandle.createWithSha256(
+                        digest, "package", "database", "unrestrictedNs");
+        for (AppSearchBlobHandle handle : ImmutableList.of(restrictedHandle, unrestrictedHandle)) {
+            try (ParcelFileDescriptor writePfd = mAppSearchImpl.openWriteBlob(
+                    "package",
+                    "database",
+                    handle,
+                    /*callingUid=*/ InternalVisibilityConfig.INVALID_UID,
+                    /*callStatsBuilder=*/ null);
+                    OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(writePfd)) {
+                out.write(data);
+            }
+            mAppSearchImpl.commitBlob(
+                    "package",
+                    "database",
+                    handle,
+                    symmetricKey,
+                    aeadParams,
+                    ownerTag,
+                    /*callStatsBuilder=*/ null);
+        }
+        mAppSearchImpl.setBlobNamespaceVisibility(
+                "package",
+                "database",
+                ImmutableList.of(
+                        new InternalVisibilityConfig.Builder("restrictedNs")
+                                .setNotDisplayedBySystem(true)
+                                .addVisibleToConfig(ownPackageTagConfig)
+                                .build()),
+                /*callingUid=*/ InternalVisibilityConfig.INVALID_UID,
+                /*callStatsBuilder=*/ null);
+
+        CallerAccess selfAccess = new CallerAccess("package");
+        byte[] serverPublicKey = generateRandomBytes(32);
+        byte[] serverAttestation = generateRandomBytes(16);
+
+        AppSearchException exception = assertThrows(
+                AppSearchException.class,
+                () -> mAppSearchImpl.rewrapBlobKey(
+                        "package",
+                        "database",
+                        restrictedHandle,
+                        selfAccess,
+                        serverPublicKey,
+                        serverAttestation,
+                        /*callStatsBuilder=*/ null));
+        assertThat(exception.getResultCode()).isEqualTo(AppSearchResult.RESULT_NOT_FOUND);
+
+        WrappedBlobEncryptionKey key = mAppSearchImpl.rewrapBlobKey(
+                "package",
+                "database",
+                unrestrictedHandle,
+                selfAccess,
+                serverPublicKey,
+                serverAttestation,
+                /*callStatsBuilder=*/ null);
+        assertThat(key.getWrappedDek()).isEqualTo(symmetricKey);
+        assertThat(key.getAeadParams()).isEqualTo(aeadParams);
+    }
+
+    /**
+     * A host {@link IcingSearchEngine} that stands in for the isolated storage pVM engine in tests.
+     *
+     * <p>Only the pVM engine can re-wrap blob keys, so {@link #rewrapBlobKey} returns the stored
+     * blob key as is.
+     */
+    private static final class FakeVmIcingSearchEngine extends IcingSearchEngine {
+        FakeVmIcingSearchEngine(IcingSearchEngineOptions options) {
+            super(options);
+        }
+
+        @Override
+        public BlobProto rewrapBlobKey(
+                PropertyProto.BlobHandleProto blobHandle,
+                byte[] serverPublicKey,
+                byte[] serverAttestation) {
+            return getBlobKey(blobHandle);
+        }
     }
 }

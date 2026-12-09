@@ -140,7 +140,7 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
                 check(entity == surfaceEntity) {
                     "Listener should only be attached to surfaceEntity."
                 }
-                var curParentPose = movieParent!!.getPose()
+                val curParentPose = movieParent!!.getPose()
                 // Apply the currentPose to the movieParent to move the surfaceEntity.
                 movieParent?.setPose(curParentPose.compose(currentPose))
             }
@@ -167,6 +167,17 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
                     position(0)
                 }
             }
+
+        SurfaceEntity.Shape.TriangleMesh(positions = posBuffer, texCoords = texCoordsBuffer)
+    }
+
+    private val triangleMeshNonDirect by lazy {
+        // A single triangle pointing upwards, centered on the origin.
+        val positions = floatArrayOf(-0.5f, -0.5f, 0.0f, 0.5f, -0.5f, 0.0f, 0.0f, 0.5f, 0.0f)
+        val texCoords = floatArrayOf(0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f)
+
+        val posBuffer = java.nio.FloatBuffer.wrap(positions)
+        val texCoordsBuffer = java.nio.FloatBuffer.wrap(texCoords)
 
         SurfaceEntity.Shape.TriangleMesh(positions = posBuffer, texCoords = texCoordsBuffer)
     }
@@ -391,26 +402,49 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val session = (Session.create(this) as SessionCreateSuccess).session
-        session.configure(Config(deviceTracking = DeviceTrackingMode.SPATIAL))
-        session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
-
-        checkExternalStoragePermission()
-
-        // Set up the MoveableComponent so the user can move the Main Panel out of the way of
-        // video canvases which appear behind it.
-        if (movableComponentMP == null) {
-            movableComponentMP = MovableComponent.createSystemMovable(session)
-            val unused = session.scene.mainPanelEntity.addComponent(movableComponentMP!!)
-        }
-
-        // This will be re-used throughout the life of the Activity.
-        movieParent = Entity.create(session, "movieParent")
+        // The content must be installed before the Session is created. Creating a Session
+        // registers this Activity's window as an XR "window leash", and the platform reads
+        // Window.peekDecorView() without a null check when a compositor transform update
+        // arrives, which crashes the process if no content view has been set yet. The content
+        // renders nothing until the Session is ready.
+        // See b/562983987.
+        val sessionState = mutableStateOf<Session?>(null)
+        setContent { sessionState.value?.let { HelloWorld(it, activity) } }
 
         lifecycleScope.launch {
-            alphaMaskTexture = Texture.create(session, Paths.get("textures", "alpha_mask.png"))
+            val sessionResult = Session.create(context = this@SurfaceEntityCustomMeshActivity)
+            if (sessionResult is SessionCreateSuccess) {
+                val session = sessionResult.session
+                session.configure(
+                    Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()
+                )
+                session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
+
+                checkExternalStoragePermission()
+
+                // Set up the MoveableComponent so the user can move the Main Panel out of the way
+                // of
+                // video canvases which appear behind it.
+                if (movableComponentMP == null) {
+                    movableComponentMP = MovableComponent.createSystemMovable(session)
+                    @Suppress("UNUSED_VARIABLE")
+                    val unused = session.scene.mainPanelEntity.addComponent(movableComponentMP!!)
+                }
+
+                // This will be re-used throughout the life of the Activity.
+                movieParent =
+                    Entity.create(
+                        session,
+                        name = "movieParent",
+                        parent = session.scene.activitySpace,
+                    )
+
+                alphaMaskTexture = Texture.create(session, Paths.get("textures", "alpha_mask.png"))
+                sessionState.value = session
+            } else {
+                finish()
+            }
         }
-        setContent { HelloWorld(session, activity) }
     }
 
     override fun onDestroy() {
@@ -484,8 +518,8 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
                 // panel edges
                 IntSize2d(640, 480),
                 "playerControls",
-                Pose.Identity,
-                parent = session.scene.activitySpace,
+                Pose(Vector3(0f, -0.65f, 0.15f), Quaternion.Identity),
+                parent = movieParent ?: session.scene.activitySpace,
             )
 
         // TODO: b/413478924 - Use controlPanelEntity.view when the api is available.
@@ -554,6 +588,7 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
         return view
     }
 
+    @Suppress("DEPRECATION")
     @Composable
     fun VideoPlayerControls(session: Session, arDevice: ArDevice) {
         var featherRadiusX by remember { mutableFloatStateOf(0.0f) }
@@ -704,6 +739,7 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
                     movableComponent!!.size = FloatSize3d(1.0f, 1.0f, 1.0f)
 
                     if (shape is SurfaceEntity.Shape.Quad) {
+                        @Suppress("UNUSED_VARIABLE")
                         val unused = surfaceEntity!!.addComponent(movableComponent!!)
                     }
                 }
@@ -823,6 +859,31 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
     }
 
     @Composable
+    fun TriangleMeshNonDirectButton(
+        session: Session,
+        arDevice: ArDevice,
+        activity: Activity,
+        enabled: Boolean = true,
+    ) {
+        PlayVideoButton(
+            session = session,
+            arDevice = arDevice,
+            activity = activity,
+            // For Testers: Note that this translates to "/sdcard/Download/vid_bigbuckbunny.mp4".
+            videoUri =
+                Environment.getExternalStorageDirectory().getPath() +
+                    "/Download/vid_bigbuckbunny.mp4",
+            stereoMode = SurfaceEntity.StereoMode.TOP_BOTTOM,
+            pose = Pose(Vector3(0.0f, 0.0f, -1.5f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f)),
+            shape = SurfaceEntity.Shape.CustomMesh(leftEye = triangleMeshNonDirect),
+            buttonText = "Play Big Buck Bunny, Triangle Mesh (Non-Direct)",
+            buttonColor = VideoButtonColors.StandardPlayback,
+            enabled = enabled,
+            protected = false,
+        )
+    }
+
+    @Composable
     fun TriangleStripButton(
         session: Session,
         arDevice: ArDevice,
@@ -856,13 +917,12 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
 
     // We don't expect this to render correctly; The triangle fan will fall back to a triangle
     // list because it is not yet natively supported.
-    // TODO: b/474464351 - Crash in C++ after fallbacks from Triangle Fan to Triangles
     @Composable
     fun TriangleFanButton(
         session: Session,
         arDevice: ArDevice,
         activity: Activity,
-        enabled: Boolean = false,
+        enabled: Boolean = true,
         loop: Boolean = false,
     ) {
         PlayVideoButton(
@@ -874,7 +934,7 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
             videoUri =
                 Environment.getExternalStorageDirectory().getPath() +
                     "/Download/vid_bigbuckbunny.mp4",
-            stereoMode = SurfaceEntity.StereoMode.MONO,
+            stereoMode = SurfaceEntity.StereoMode.TOP_BOTTOM,
             pose = Pose(Vector3(0.0f, 0.0f, -1.5f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f)),
             shape =
                 SurfaceEntity.Shape.CustomMesh(
@@ -920,6 +980,7 @@ class SurfaceEntityCustomMeshActivity : ComponentActivity() {
 
                     // High level testcases
                     TriangleMeshButton(session, arDevice, activity)
+                    TriangleMeshNonDirectButton(session, arDevice, activity)
                     TriangleStripButton(session, arDevice, activity)
                     TriangleFanButton(session, arDevice, activity)
                 } else {

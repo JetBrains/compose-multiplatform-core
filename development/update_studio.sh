@@ -1,5 +1,10 @@
 #!/bin/bash
 
+OS=$(uname -a | awk '{print $1}')
+if [ "$OS" != "Linux" ]; then
+  echo "This script must be run on cloudtop"
+fi
+
 function echoAndDo() {
   echo "$@"
   eval "$@"
@@ -13,10 +18,20 @@ function sedInPlace() {
   rm $TEMP_FILE
 }
 
+echo "checking whether gcert was run"
+source gbash.sh || exit 1
+
+# if the user doesn't have permission to upload to GCS, we don't want to proceed with downloading
+# artifacts. This is for the updating ASwB part
+source development/check_gcloud_permissions.sh
+checkGcloudPermissions || exit 1
+
 # Versions that the user should update when running this script
 echo Getting Studio version and link
-AGP_VERSION=${1:-9.3.0-alpha01}
-STUDIO_VERSION_STRING=${2:-"Android Studio Quail 1 | 2026.1.1 Canary 1"}
+AGP_VERSION=${1:-9.6.0-alpha01}
+STUDIO_VERSION_STRING=${2:-"Android Studio Rabbit 3 | 2026.2.3 Canary 1"}
+# Instructions for how to update the build id can be found here: go/androidx/playbook#update-aswb
+NEW_ASWB_BUILD_ID=${5:-"16689957"}
 
 # Get studio version number from version name
 STUDIO_IFRAME_LINK=`curl "https://developer.android.com/studio/archive.html" | grep "<iframe " | sed "s/.* src=\"\([^\"]*\)\".*/\1/g"`
@@ -79,3 +94,6 @@ ARTIFACTS_TO_DOWNLOAD+="com.google.testing.platform:core:$ATP_VERSION"
 
 # Download all the artifacts
 echoAndDo ./development/importMaven/importMaven.sh "$ARTIFACTS_TO_DOWNLOAD"
+
+# update aswb
+./development/update_aswb.sh $NEW_ASWB_BUILD_ID

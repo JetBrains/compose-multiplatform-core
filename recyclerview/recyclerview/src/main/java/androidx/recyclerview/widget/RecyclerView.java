@@ -219,6 +219,13 @@ import java.util.Set;
  * information about the Paging library, see the
  * <a href="https://developer.android.com/topic/libraries/architecture/paging/">library
  * documentation</a>.
+ * <p>
+ * <h3>Focus Handling</h3>
+ * By default, RecyclerView is focusable. When focusable, focus search into the
+ * RecyclerView triggers focus enter handling (delegating to
+ * {@link LayoutManager#onFocusEnter} to select an appropriate item to receive focus).
+ * If RecyclerView is configured as non-focusable (e.g. via {@link #setFocusable(boolean)} set to
+ * {@code false}), focus enter navigation is bypassed and focus search skips the RecyclerView.
  */
 public class RecyclerView extends ViewGroup implements ScrollingView,
         NestedScrollingChild2, NestedScrollingChild3 {
@@ -240,6 +247,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
     private static final float INFLEXION = 0.35f; // Tension lines cross at (INFLEXION, 1)
     private static final float DECELERATION_RATE = (float) (Math.log(0.78) / Math.log(0.9));
     private final float mPhysicalCoef;
+    private boolean mIsTracingDrag = false;
 
     /**
      * On Kitkat and JB MR2, there is a bug which prevents DisplayList from being invalidated if
@@ -284,6 +292,11 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
     static final String LOW_RES_ROTARY_ENCODER_FEATURE = "android.hardware.rotaryencoder.lowres";
 
     static final boolean DISPATCH_TEMP_DETACH = false;
+
+    /**
+     * Whether the focus looping fix for b/406190006 is supported on this API level.
+     */
+    static final boolean FOCUS_LOOPING_FIX_SUPPORTED = Build.VERSION.SDK_INT >= 26;
 
     @RestrictTo(LIBRARY_GROUP_PREFIX)
     @IntDef({HORIZONTAL, VERTICAL})
@@ -458,6 +471,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
     final Rect mTempRect = new Rect();
     private final Rect mTempRect2 = new Rect();
+    private Rect mTempRectFocusScroll;
     final RectF mTempRectF = new RectF();
     Adapter mAdapter;
     @VisibleForTesting
@@ -475,6 +489,37 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
     boolean mEnableFastScroller;
     @VisibleForTesting
     boolean mFirstLayoutComplete;
+
+    /**
+     * A marker flag for communicating between {@link #addFocusables(ArrayList, int, int)} and
+     * {@link #requestFocus(int, Rect)}. When {@link #addFocusables(ArrayList, int, int)} decides
+     * that focus will be entering this RecyclerView, it will return this and flip this flag to
+     * true. On the next {@link #requestFocus(int, Rect)} call, this will be treated as a focus
+     * enter into the RecyclerView.
+     * <p>
+     * This flag will be cleared with {@link #mClearIsExpectingEnterFocusRequest}.
+     */
+    private boolean mIsExpectingEnterFocusRequest;
+
+    /**
+     * A postable {@link Runnable} to clear the {@link #mIsExpectingEnterFocusRequest} flag back to
+     * false.
+     */
+    private final Runnable
+            mClearIsExpectingEnterFocusRequest = () -> mIsExpectingEnterFocusRequest = false;
+
+    /**
+     * A re-entrant flag for {@link #focusSearch(View, int)} that tracks when we are inside the
+     * {@link super#focusSearch(View, int)} call, which means that we currently have focus and
+     * the focus is leaving.
+     */
+    private boolean mIsFocusLeaving;
+
+    /**
+     * A re-entrant flag for the situation when entering focus has failed, and we want to skip over
+     * the special RecyclerView behavior. This is set and reset in {@link #requestFocus(int, Rect)}.
+     */
+    private boolean mHasFocusEnterFailed;
 
     /**
      * The current depth of nested calls to {@link #startInterceptRequestLayout()} (number of
@@ -594,6 +639,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
     float mScaledVerticalScrollFactor = Float.MIN_VALUE;
 
     private boolean mPreserveFocusAfterLayout = true;
+    private boolean mScrollToTopEnabled = true;
 
     final ViewFlinger mViewFlinger = new ViewFlinger();
 
@@ -826,6 +872,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
             setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         }
         mClipToPadding = a.getBoolean(R.styleable.RecyclerView_android_clipToPadding, true);
+        mScrollToTopEnabled = a.getBoolean(R.styleable.RecyclerView_isScrollToTopEnabled, true);
         mEnableFastScroller = a.getBoolean(R.styleable.RecyclerView_fastScrollEnabled, false);
         if (mEnableFastScroller) {
             StateListDrawable verticalThumbDrawable = (StateListDrawable) a
@@ -1208,7 +1255,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
     }
 
     /**
-     * @return true if the app has specified that changes in adapter content cannot change
+     * Returns true if the app has specified that changes in adapter content cannot change
      * the size of the RecyclerView itself.
      */
     public boolean hasFixedSize() {
@@ -1758,9 +1805,28 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         return mScrollState;
     }
 
+    private void beginDragTrace() {
+        if (!mIsTracingDrag) {
+            TraceCompat.beginAsyncSection("RecyclerView#drag", System.identityHashCode(this));
+            mIsTracingDrag = true;
+        }
+    }
+
+    private void endDragTrace() {
+        if (mIsTracingDrag) {
+            TraceCompat.endAsyncSection("RecyclerView#drag", System.identityHashCode(this));
+            mIsTracingDrag = false;
+        }
+    }
+
     void setScrollState(int state) {
         if (state == mScrollState) {
             return;
+        }
+        if (state == SCROLL_STATE_DRAGGING) {
+            beginDragTrace();
+        } else {
+            endDragTrace();
         }
         if (sVerboseLoggingEnabled) {
             Log.d(TAG, "setting scroll state to " + state + " from " + mScrollState,
@@ -2010,6 +2076,44 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
             return;
         }
         mLayout.smoothScrollToPosition(this, mState, position);
+    }
+
+    /**
+     * Sets whether this RecyclerView should consume system-level scroll-to-top events.
+     * <p>
+     * When set to true (default), this view will scroll to the top when a system trigger
+     * occurs, provided the view is currently scrolled down.
+     *
+     * @param enabled true to enable scroll-to-top behavior, false to disable.
+     */
+    public void setScrollToTopEnabled(boolean enabled) {
+        mScrollToTopEnabled = enabled;
+    }
+
+    /**
+     * Indicates whether this RecyclerView allows system-level scroll-to-top event consumption.
+     *
+     * @return True if scroll-to-top consumption is enabled, false otherwise.
+     */
+    public boolean isScrollToTopEnabled() {
+        return mScrollToTopEnabled;
+    }
+
+    /**
+     * Called when a scroll-to-top command is received.
+     *
+     * @param x The x-coordinate of the scroll-to-top command, in the coordinate
+     *          space of this view.
+     * @return true if the event was consumed and should not be propagated to other
+     *   potential handlers.
+     */
+    public boolean onScrollToTop(int x) {
+        if (mScrollToTopEnabled && getLayoutManager() != null
+                && getLayoutManager().canScrollVertically() && canScrollVertically(-1)) {
+            smoothScrollToPosition(0);
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -3452,8 +3556,19 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
             requestChildOnScreen(result, null);
             return focused;
         }
-        return isPreferredNextFocus(focused, result, direction)
-                ? result : super.focusSearch(focused, direction);
+        if (isPreferredNextFocus(focused, result, direction)) {
+            return result;
+        }
+
+        // We've failed to move within ourselves, and we're bubbling up the view tree.
+        // At this point, we're treating the focus search as focus leaving, so flip the flag
+        // before the super call when we get called back by our parents.
+        mIsFocusLeaving = true;
+        try {
+            return super.focusSearch(focused, direction);
+        } finally {
+            mIsFocusLeaving = false;
+        }
     }
 
     /**
@@ -3568,20 +3683,164 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
                 (focused == null));
     }
 
+    void adjustRectForDecorationInsets(View child, Rect rect) {
+        final ViewGroup.LayoutParams lp = child.getLayoutParams();
+        if (lp instanceof LayoutParams) {
+            final LayoutParams rvLp = (LayoutParams) lp;
+            // Mirror requestChildOnScreen: avoid unsafe/outdated calculations if insets are dirty.
+            if (!rvLp.mInsetsDirty) {
+                final Rect insets = rvLp.mDecorInsets;
+                // Temporarily convert to layout-relative coordinates for boundary checking.
+                rect.offset(-child.getScrollX(), -child.getScrollY());
+                // Only expand edges that touch/match the child view bounds (to avoid expanding
+                // small sub-elements like text cursors).
+                if (rect.left <= 0) {
+                    rect.left -= insets.left;
+                }
+                if (rect.right >= child.getWidth()) {
+                    rect.right += insets.right;
+                }
+                if (rect.top <= 0) {
+                    rect.top -= insets.top;
+                }
+                if (rect.bottom >= child.getHeight()) {
+                    rect.bottom += insets.bottom;
+                }
+                // Convert back to scroll-relative coordinates expected by LayoutManager contract.
+                rect.offset(child.getScrollX(), child.getScrollY());
+            }
+        }
+    }
+
+    // Intercepts focus scroll requests on API >= 37.1 (where the platform triggers a
+    // second scroll request with un-decorated child bounds) to include item decorations.
+    // Otherwise, falls back to the legacy behavior of not including item decorations.
+    // See recyclerview/recyclerview/docs/recyclerview_focus_scroll_decor_offsets_design.md
     @Override
     public boolean requestChildRectangleOnScreen(View child, Rect rect, boolean immediate) {
+        if (SdkFullVersionCompat.isAtLeastCinnamonBunMinor1()) {
+            Rect tempRect = mTempRectFocusScroll;
+            if (tempRect == null) {
+                tempRect = new Rect();
+                mTempRectFocusScroll = tempRect;
+            }
+            tempRect.set(rect);
+            adjustRectForDecorationInsets(child, tempRect);
+            return mLayout.requestChildRectangleOnScreen(
+                    this, child, tempRect, immediate);
+        }
         return mLayout.requestChildRectangleOnScreen(this, child, rect, immediate);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * When set to {@code false} (or {@link #NOT_FOCUSABLE}), the RecyclerView will not attempt
+     * to perform focus enter navigation (via {@link LayoutManager#onFocusEnter}) when focus
+     * enters the view during focus search.
+     */
+    @Override
+    public void setFocusable(boolean focusable) {
+        super.setFocusable(focusable);
     }
 
     @Override
     public void addFocusables(ArrayList<View> views, int direction, int focusableMode) {
         if (mLayout == null || !mLayout.onAddFocusables(this, views, direction, focusableMode)) {
-            super.addFocusables(views, direction, focusableMode);
+            // Decide if we are going to treat this request for adding focusables as a focus enter
+            boolean treatAsFocusEnter =
+                    FOCUS_LOOPING_FIX_SUPPORTED
+                            // If the RecyclerView isn't focusable, don't try to add it to the
+                            // focusable views and expect it to have focus requested on it
+                            && isFocusable()
+                            // If we are in a re-entrant call because focus enter failed, don't
+                            // kick it off again
+                            && !mHasFocusEnterFailed
+                            // If we have focus, we should only treat it as a focus enter if we
+                            // know that focus is leaving
+                            && (!hasFocus() || mIsFocusLeaving)
+                            // Only treat forward and backward as a potential focus enter
+                            && (direction == View.FOCUS_FORWARD
+                                    || direction == View.FOCUS_BACKWARD);
+
+            if (treatAsFocusEnter) {
+                // The RecyclerView does not have focus or contain focus right now, or the focus
+                // has left and this call is the result of the super.focusSearch chain trying
+                // to find focus again. This means that this addFocusables request is coming from
+                // outside the RecyclerView, which means that we want to treat this request as a
+                // focus enter rather than simply what focusable children are currently available,
+                // so we add this RecyclerView to be found before the children regardless of the
+                // super.addFocusables descendant behavior.
+                if (direction == View.FOCUS_FORWARD) {
+                    views.add(this);
+                }
+                super.addFocusables(views, direction, focusableMode);
+                if (direction == View.FOCUS_BACKWARD) {
+                    views.add(this);
+                }
+                // Flip the flag that we have returned ourselves for an addFocusables request,
+                // which means we should treat a requestFocus on ourselves as an enter. This
+                // will be picked back up in requestFocus below.
+                // In the case where this request doesn't result in a focus request, post a
+                // cleanup callback to clear this flag to avoid an unrelated focus request being
+                // treated as a focus enter. This is sort of a hack, but there's not another
+                // way to pass information from this callback to the requestFocus callback :/
+                removeCallbacks(mClearIsExpectingEnterFocusRequest);
+                mIsExpectingEnterFocusRequest = true;
+                post(mClearIsExpectingEnterFocusRequest);
+            } else {
+                super.addFocusables(views, direction, focusableMode);
+            }
         }
     }
 
     @Override
+    public boolean requestFocus(int direction, @Nullable Rect previouslyFocusedRect) {
+        // The request on us came from the addFocusables call, so treat this as a focus enter
+        if (mIsExpectingEnterFocusRequest) {
+            removeCallbacks(mClearIsExpectingEnterFocusRequest);
+            mIsExpectingEnterFocusRequest = false;
+            final boolean canRunFocusEnter = mAdapter != null && mLayout != null
+                    && !isComputingLayout() && !mLayoutSuppressed;
+            View result = null;
+            if (canRunFocusEnter) {
+                consumePendingUpdateOperations();
+                result = mLayout.onFocusEnter(direction, mRecycler, mState);
+            }
+            if (result != null && result.requestFocus(direction, previouslyFocusedRect)) {
+                return true;
+            }
+            // We've tried to redirect focus, but we failed. First let's try the super call, in
+            // case we are focusable ourselves.
+            if (super.requestFocus(direction, previouslyFocusedRect)) {
+                return true;
+            }
+
+            // No luck. At this point, our enter focus failed, and we need to try to ensure that
+            // the focus gets moved somehow.
+            mHasFocusEnterFailed = true;
+            try {
+                View superFocusSearch = super.focusSearch(getRootView().findFocus(), direction);
+                if (superFocusSearch != null) {
+                    superFocusSearch.requestFocus(direction, previouslyFocusedRect);
+                }
+            } finally {
+                mHasFocusEnterFailed = false;
+            }
+
+            // Either the super focusSearch succeeded, or focus search completely failed.
+            // At this point the best we can do is return true anyway since we did claim to be a
+            // focusable view, but focus may not have actually moved.
+            return true;
+        }
+
+        return super.requestFocus(direction, previouslyFocusedRect);
+    }
+
+    @Override
     protected boolean onRequestFocusInDescendants(int direction, Rect previouslyFocusedRect) {
+        removeCallbacks(mClearIsExpectingEnterFocusRequest);
+        mIsExpectingEnterFocusRequest = false;
         if (isComputingLayout()) {
             // if we are in the middle of a layout calculation, don't let any child take focus.
             // RV will handle it after layout calculation is finished.
@@ -3650,6 +3909,9 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
             mGapWorker.remove(this);
             mGapWorker = null;
         }
+
+        removeCallbacks(mClearIsExpectingEnterFocusRequest);
+        mIsExpectingEnterFocusRequest = false;
     }
 
     /**
@@ -9505,7 +9767,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return true if RecyclerView is currently in the state of smooth scrolling.
+         * Returns true if RecyclerView is currently in the state of smooth scrolling.
          */
         public boolean isSmoothScrolling() {
             return mSmoothScroller != null && mSmoothScroller.isRunning();
@@ -10836,6 +11098,29 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
+         * Called when focus is entering the RecyclerView, either because focus was previously
+         * outside the RecyclerView, or focus has looped around after leaving the RecyclerView.
+         *
+         * <p>This is the LayoutManager's opportunity to scroll and populate views to ensure
+         * focus is sent to the first focusable view in the appropriate direction. For example,
+         * if the focus direction is {@link View#FOCUS_FORWARD}, then the first focusable
+         * view in the list should be attached and returned. The default implementation
+         * returns null.</p>
+         *
+         * @param direction One of {@link View#FOCUS_UP}, {@link View#FOCUS_DOWN},
+         *                  {@link View#FOCUS_LEFT}, {@link View#FOCUS_RIGHT},
+         *                  {@link View#FOCUS_BACKWARD}, {@link View#FOCUS_FORWARD}
+         *                  or 0 for not applicable
+         * @param recycler  The recycler to use for obtaining views for currently offscreen items
+         * @param state     Transient state of RecyclerView
+         * @return The chosen view to be focused if a focusable view is found, else null.
+         */
+        public @Nullable View onFocusEnter(int direction, @NonNull Recycler recycler,
+                @NonNull State state) {
+            return null;
+        }
+
+        /**
          * This method gives a LayoutManager an opportunity to intercept the initial focus search
          * before the default behavior of {@link FocusFinder} is used. If this method returns
          * null FocusFinder will attempt to find a focusable child view. If it fails
@@ -11285,7 +11570,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return The host RecyclerView's {@link View#getMinimumWidth()}
+         * Returns the host RecyclerView's {@link View#getMinimumWidth()}.
          */
         @Px
         public int getMinimumWidth() {
@@ -11293,7 +11578,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return The host RecyclerView's {@link View#getMinimumHeight()}
+         * Returns the host RecyclerView's {@link View#getMinimumHeight()}.
          */
         @Px
         public int getMinimumHeight() {
@@ -11380,7 +11665,27 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
          * be populated.
          * <p>
          * Default implementation adds a {@link
-         * androidx.core.view.accessibility.AccessibilityNodeInfoCompat.CollectionInfoCompat}.
+         * androidx.core.view.accessibility.AccessibilityNodeInfoCompat.CollectionInfoCompat} as
+         * well as generic ({@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_FORWARD
+         * ACTION_SCROLL_FORWARD}, {@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_BACKWARD
+         * ACTION_SCROLL_BACKWARD}) and directional ({@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_UP
+         * ACTION_SCROLL_UP}, {@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_DOWN
+         * ACTION_SCROLL_DOWN}, {@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_LEFT
+         * ACTION_SCROLL_LEFT}, {@link
+         * AccessibilityNodeInfoCompat.AccessibilityActionCompat#ACTION_SCROLL_RIGHT
+         * ACTION_SCROLL_RIGHT}) scroll actions when the RecyclerView can scroll vertically or
+         * horizontally.
+         * <p>
+         * Note: Custom {@code RecyclerView}, {@code LayoutManager}, or {@link
+         * RecyclerViewAccessibilityDelegate} implementations (or callers using {@link
+         * ViewCompat#replaceAccessibilityAction}) that restrict or customize {@code
+         * ACTION_SCROLL_FORWARD} or {@code ACTION_SCROLL_BACKWARD} should also remove or handle
+         * the corresponding directional scroll actions.
          * <p>
          * You should override
          * {@link #getRowCountForAccessibility(RecyclerView.Recycler, RecyclerView.State)},
@@ -11402,15 +11707,38 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
          */
         public void onInitializeAccessibilityNodeInfo(@NonNull Recycler recycler,
                 @NonNull State state, @NonNull AccessibilityNodeInfoCompat info) {
-            if (mRecyclerView.canScrollVertically(-1) || mRecyclerView.canScrollHorizontally(-1)) {
+            boolean canScrollUp = mRecyclerView.canScrollVertically(-1);
+            boolean canScrollLeft = mRecyclerView.canScrollHorizontally(-1);
+            if (canScrollUp || canScrollLeft) {
                 info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD);
                 info.setScrollable(true);
                 info.setGranularScrollingSupported(true);
+                if (canScrollUp) {
+                    info.addAction(
+                            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SCROLL_UP);
+                }
+                if (canScrollLeft) {
+                    info.addAction(
+                            AccessibilityNodeInfoCompat.AccessibilityActionCompat
+                                    .ACTION_SCROLL_LEFT);
+                }
             }
-            if (mRecyclerView.canScrollVertically(1) || mRecyclerView.canScrollHorizontally(1)) {
+            boolean canScrollDown = mRecyclerView.canScrollVertically(1);
+            boolean canScrollRight = mRecyclerView.canScrollHorizontally(1);
+            if (canScrollDown || canScrollRight) {
                 info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD);
                 info.setScrollable(true);
                 info.setGranularScrollingSupported(true);
+                if (canScrollDown) {
+                    info.addAction(
+                            AccessibilityNodeInfoCompat.AccessibilityActionCompat
+                                    .ACTION_SCROLL_DOWN);
+                }
+                if (canScrollRight) {
+                    info.addAction(
+                            AccessibilityNodeInfoCompat.AccessibilityActionCompat
+                                    .ACTION_SCROLL_RIGHT);
+                }
             }
             final AccessibilityNodeInfoCompat.CollectionInfoCompat collectionInfo =
                     AccessibilityNodeInfoCompat.CollectionInfoCompat
@@ -11581,6 +11909,16 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
         /**
          * Called by AccessibilityDelegate when an action is requested from the RecyclerView.
+         * <p>
+         * Default implementation handles {@link AccessibilityNodeInfoCompat#ACTION_SCROLL_FORWARD},
+         * {@link AccessibilityNodeInfoCompat#ACTION_SCROLL_BACKWARD}, and directional scroll
+         * actions ({@code android.R.id.accessibilityActionScrollUp}, {@code
+         * android.R.id.accessibilityActionScrollDown}, {@code
+         * android.R.id.accessibilityActionScrollLeft}, {@code
+         * android.R.id.accessibilityActionScrollRight}). Subclasses that block or customize
+         * {@code ACTION_SCROLL_FORWARD} or {@code ACTION_SCROLL_BACKWARD} should also handle or
+         * remove the corresponding directional actions; see {@link
+         * #onInitializeAccessibilityNodeInfo(Recycler, State, AccessibilityNodeInfoCompat)}.
          *
          * @param recycler The Recycler that can be used to convert view positions into adapter
          *                 positions
@@ -11623,6 +11961,26 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
                         hScroll = width - getPaddingLeft() - getPaddingRight();
                     }
                     break;
+                case android.R.id.accessibilityActionScrollUp:
+                    if (mRecyclerView.canScrollVertically(-1)) {
+                        vScroll = -(height - getPaddingTop() - getPaddingBottom());
+                    }
+                    break;
+                case android.R.id.accessibilityActionScrollDown:
+                    if (mRecyclerView.canScrollVertically(1)) {
+                        vScroll = height - getPaddingTop() - getPaddingBottom();
+                    }
+                    break;
+                case android.R.id.accessibilityActionScrollLeft:
+                    if (mRecyclerView.canScrollHorizontally(-1)) {
+                        hScroll = -(width - getPaddingLeft() - getPaddingRight());
+                    }
+                    break;
+                case android.R.id.accessibilityActionScrollRight:
+                    if (mRecyclerView.canScrollHorizontally(1)) {
+                        hScroll = width - getPaddingLeft() - getPaddingRight();
+                    }
+                    break;
             }
 
             if (vScroll == 0 && hScroll == 0) {
@@ -11646,17 +12004,23 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
             if (Float.compare(granularScrollAmount, Float.POSITIVE_INFINITY) == 0) {
                 // Assume that the client wants to scroll as far as possible. For
-                // ACTION_SCROLL_BACKWARD, this means scrolling to the beginning of the collection.
-                // For ACTION_SCROLL_FORWARD, this means scrolling to the end of the collection.
+                // ACTION_SCROLL_BACKWARD, ACTION_SCROLL_UP, and ACTION_SCROLL_LEFT, this means
+                // scrolling to the beginning of the collection. For ACTION_SCROLL_FORWARD,
+                // ACTION_SCROLL_DOWN, and ACTION_SCROLL_RIGHT, this means scrolling to the end of
+                // the collection.
 
                 if (mRecyclerView.mAdapter == null) {
                     return false;
                 }
                 switch (action) {
                     case AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD:
+                    case android.R.id.accessibilityActionScrollUp:
+                    case android.R.id.accessibilityActionScrollLeft:
                         mRecyclerView.smoothScrollToPosition(0);
                         break;
                     case AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD:
+                    case android.R.id.accessibilityActionScrollDown:
+                    case android.R.id.accessibilityActionScrollRight:
                         mRecyclerView.smoothScrollToPosition(
                                 mRecyclerView.mAdapter.getItemCount() - 1);
                         break;
@@ -12414,7 +12778,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return The view type of this ViewHolder.
+         * Returns the view type of this ViewHolder.
          */
         public final int getItemViewType() {
             return mItemViewType;
@@ -12628,7 +12992,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return true if this item is available to be recycled, false otherwise.
+         * Returns {@code true} if this item is available to be recycled, {@code false} otherwise.
          * @see #setIsRecyclable(boolean)
          */
         public final boolean isRecyclable() {
@@ -12645,7 +13009,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return True if ViewHolder is not referenced by RecyclerView animations but has
+         * Returns {@code true} if ViewHolder is not referenced by RecyclerView animations but has
          * transient state which will prevent it from being recycled.
          */
         boolean doesTransientStatePreventRecycling() {
@@ -13075,7 +13439,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return The LayoutManager to which this SmoothScroller is attached. Will return
+         * Returns the LayoutManager to which this SmoothScroller is attached. Will return
          * <code>null</code> after the SmoothScroller is stopped.
          */
         public @Nullable LayoutManager getLayoutManager() {
@@ -13118,7 +13482,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
 
         /**
-         * @return True if SmoothScroller is currently active
+         * Returns true if SmoothScroller is currently active.
          */
         public boolean isRunning() {
             return mRunning;
@@ -13618,9 +13982,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
         private SparseArray<Object> mData;
 
-        ////////////////////////////////////////////////////////////////////////////////////////////
         // Fields below are carried from one layout pass to the next
-        ////////////////////////////////////////////////////////////////////////////////////////////
 
         /**
          * Number of items adapter had in the previous layout.
@@ -13633,9 +13995,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
          */
         int mDeletedInvisibleItemCountSincePreviousLayout = 0;
 
-        ////////////////////////////////////////////////////////////////////////////////////////////
         // Fields below must be updated or cleared before they are used (generally before a pass)
-        ////////////////////////////////////////////////////////////////////////////////////////////
 
         @IntDef(flag = true, value = {
                 STEP_START, STEP_LAYOUT, STEP_ANIMATIONS
@@ -13665,9 +14025,7 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
         boolean mIsMeasuring = false;
 
-        ////////////////////////////////////////////////////////////////////////////////////////////
         // Fields below are always reset outside of the pass (or passes) that use them
-        ////////////////////////////////////////////////////////////////////////////////////////////
 
         boolean mRunSimpleAnimations = false;
 
@@ -13686,8 +14044,6 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
 
         int mRemainingScrollHorizontal;
         int mRemainingScrollVertical;
-
-        ////////////////////////////////////////////////////////////////////////////////////////////
 
         /**
          * Prepare for a prefetch occurring on the RecyclerView in between traversals, potentially
@@ -13820,8 +14176,8 @@ public class RecyclerView extends ViewGroup implements ScrollingView,
         }
 
         /**
-         * @return true if the structure of the data set has changed since the last call to
-         * onLayoutChildren, false otherwise
+         * Returns true if the structure of the data set has changed since the last call to
+         * onLayoutChildren, false otherwise.
          */
         public boolean didStructureChange() {
             return mStructureChanged;

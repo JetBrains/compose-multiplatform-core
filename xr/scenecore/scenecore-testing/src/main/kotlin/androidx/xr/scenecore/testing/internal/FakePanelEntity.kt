@@ -30,7 +30,7 @@ import androidx.xr.scenecore.runtime.ScenePose
 import kotlin.math.roundToInt
 
 /** Test-only implementation of [androidx.xr.scenecore.runtime.PanelEntity] */
-internal open class FakePanelEntity(public val view: View? = null, name: String = "") :
+internal open class FakePanelEntity(val view: View? = null, name: String = "") :
     FakeEntity(name), PanelEntity {
 
     private val context = view?.context
@@ -88,6 +88,9 @@ internal open class FakePanelEntity(public val view: View? = null, name: String 
             }
         }
 
+    /** The blending mode of the PanelEntity. */
+    @PanelEntity.BlendingMode override var blendingMode: Int = PanelEntity.BlendingMode.TRANSPARENT
+
     /**
      * Returns the spatial size of this Panel in meters, without considering any scaling applied to
      * this panel by itself or its parents.
@@ -103,7 +106,7 @@ internal open class FakePanelEntity(public val view: View? = null, name: String 
             }
         }
 
-    private var perceivedResolutionResult: PerceivedResolutionResult =
+    internal var perceivedResolutionResult: PerceivedResolutionResult =
         PerceivedResolutionResult.InvalidRenderViewpoint()
 
     /**

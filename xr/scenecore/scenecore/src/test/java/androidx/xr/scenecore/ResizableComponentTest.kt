@@ -31,6 +31,7 @@ import androidx.xr.scenecore.testing.FakeResizableComponent
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.MoreExecutors.directExecutor
 import java.util.function.Consumer
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Test
@@ -65,7 +66,7 @@ class ResizableComponentTest {
     }
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         val testDispatcher = StandardTestDispatcher()
         val result = Session.create(activity, testDispatcher)
 
@@ -130,7 +131,7 @@ class ResizableComponentTest {
 
         entity.removeComponent(resizableComponent)
 
-        assertThat((entity as BaseEntity<*>).rtEntity.getComponents()).hasSize(0)
+        assertThat(entity.rtEntity.getComponents()).hasSize(0)
         // The listeners map will be reset after removing the component.
         assertThat(rtResizableComponent.resizeEventListenersMap).hasSize(0)
     }
@@ -555,7 +556,7 @@ class ResizableComponentTest {
         // Detach and reattach the resizable component.
         entity.removeComponent(resizableComponent)
 
-        assertThat((entity as BaseEntity<*>).rtEntity.getComponents()).hasSize(0)
+        assertThat(entity.rtEntity.getComponents()).hasSize(0)
         // Runtime listeners should be cleared.
         assertThat(rtResizableComponent.resizeEventListenersMap).hasSize(0)
 
@@ -610,7 +611,7 @@ class ResizableComponentTest {
         assertThat(entity.addComponent(resizableComponent)).isTrue()
 
         // 2. Get the underlying runtime components.
-        val rtComponents = (entity as BaseEntity<*>).rtEntity.getComponents()
+        val rtComponents = entity.rtEntity.getComponents()
         assertThat(rtComponents).isNotNull()
         assertThat(rtComponents).hasSize(1)
 

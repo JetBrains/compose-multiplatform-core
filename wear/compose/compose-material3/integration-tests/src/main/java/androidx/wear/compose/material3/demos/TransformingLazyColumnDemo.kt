@@ -18,34 +18,48 @@ package androidx.wear.compose.material3.demos
 
 import android.annotation.SuppressLint
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumnAnchorType
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnVisibleItemInfo
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.material3.AppCard
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -53,10 +67,10 @@ import androidx.wear.compose.material3.Card
 import androidx.wear.compose.material3.CardDefaults
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.EdgeButton
-import androidx.wear.compose.material3.FadingExpandingLabel
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedCard
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -64,7 +78,9 @@ import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlinx.coroutines.launch
 
 @Composable
 fun TransformingLazyColumnNotificationsDemo(
@@ -199,22 +215,24 @@ internal fun NotificationCardTitle(text: String) =
 internal fun TransformingLazyColumnItemScope.NotificationCard(
     notification: NotificationItem,
     transformationSpec: TransformationSpec,
+    modifier: Modifier = Modifier,
 ) =
     TitleCard(
         onClick = {},
         title = { NotificationCardTitle(notification.title) },
         subtitle = { Text(notification.body) },
         transformation = SurfaceTransformation(transformationSpec),
-        modifier = Modifier.transformedHeight(this, transformationSpec).animateItem(),
+        modifier = modifier.transformedHeight(this, transformationSpec).animateItem(),
     )
 
 @Composable
 internal fun TransformingLazyColumnItemScope.NotificationsHeader(
-    transformationSpec: TransformationSpec
+    transformationSpec: TransformationSpec,
+    modifier: Modifier = Modifier,
 ) =
     ListHeader(
         transformation = SurfaceTransformation(transformationSpec),
-        modifier = Modifier.transformedHeight(this, transformationSpec).animateItem(),
+        modifier = modifier.transformedHeight(this, transformationSpec).animateItem(),
     ) {
         Text("Notifications")
     }
@@ -372,6 +390,20 @@ fun TransformingLazyColumnAnimationSample() {
         elements = elements.subList(0, index) + elements.subList(index + 1, elements.count())
     }
 
+    fun moveCardToStart(index: Int) {
+        elements =
+            elements.subList(index, index + 1) +
+                elements.subList(0, index) +
+                elements.subList(index + 1, elements.count())
+    }
+
+    fun moveCardToEnd(index: Int) {
+        elements =
+            elements.subList(0, index) +
+                elements.subList(index + 1, elements.count()) +
+                elements.subList(index, index + 1)
+    }
+
     AppScaffold {
         ScreenScaffold(
             state,
@@ -381,8 +413,22 @@ fun TransformingLazyColumnAnimationSample() {
         ) { contentPadding ->
             TransformingLazyColumn(state = state, contentPadding = contentPadding) {
                 itemsIndexed(elements, key = { _, key -> key }) { index, cardKey ->
+                    var isPinned by remember { mutableStateOf(false) }
+                    var pinHandle by remember {
+                        mutableStateOf<PinnableContainer.PinnedHandle?>(null)
+                    }
+                    val pinnableContainer = LocalPinnableContainer.current
                     Card(
-                        onClick = {},
+                        onClick = {
+                            if (isPinned) {
+                                pinHandle?.release()
+                                pinHandle = null
+                                isPinned = false
+                            } else {
+                                pinHandle = pinnableContainer?.pin()
+                                isPinned = true
+                            }
+                        },
                         modifier =
                             Modifier.minimumVerticalContentPadding(
                                     CardDefaults.minimumVerticalListContentPadding
@@ -391,8 +437,10 @@ fun TransformingLazyColumnAnimationSample() {
                                 .animateItem(),
                         transformation = SurfaceTransformation(transformationSpec),
                     ) {
-                        Text("Card $cardKey")
+                        Text("Card $cardKey" + if (isPinned) " - Pinned" else "")
                         Row {
+                            CompactButton(onClick = { moveCardToEnd(index) }) { Text(ArrowDown) }
+                            CompactButton(onClick = { moveCardToStart(index) }) { Text(ArrowUp) }
                             Spacer(modifier = Modifier.weight(1f))
                             CompactButton(
                                 onClick = { removeCardAt(index) },
@@ -402,153 +450,6 @@ fun TransformingLazyColumnAnimationSample() {
                             }
                             CompactButton(onClick = { addCardAfter(index) }) { Text("+") }
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@SuppressLint("PrimitiveInCollection")
-@Composable
-fun TransformingLazyColumnRequestAnchorItemDemo() {
-    val transformationSpec = rememberTransformationSpec()
-    val state = rememberTransformingLazyColumnState()
-
-    // State for our simulated Voice Input
-    var voiceText by remember { mutableStateOf("") }
-    var wordIndex by remember { mutableIntStateOf(0) }
-    var isSpeaking by remember { mutableStateOf(false) }
-
-    val simulatedWords =
-        listOf(
-            "This",
-            "is",
-            "a",
-            "live",
-            "simulation",
-            "of",
-            "voice",
-            "typing.",
-            "Notice",
-            "how",
-            "the",
-            "action",
-            "buttons",
-            "stay",
-            "pinned",
-            "and",
-            "the",
-            "text",
-            "box",
-            "expands",
-            "smoothly",
-            "upwards!",
-        )
-
-    // The timed loop that simulates continuous voice typing
-    LaunchedEffect(isSpeaking) {
-        if (isSpeaking) {
-            while (wordIndex < simulatedWords.size) {
-                delay(300) // Delay to simulate natural typing/speaking cadence
-
-                state.requestAnchorItem(
-                    key = "voice_input_text",
-                    anchorType = TransformingLazyColumnAnchorType.ItemBottom,
-                )
-
-                voiceText =
-                    if (voiceText.isEmpty()) {
-                        simulatedWords[wordIndex]
-                    } else {
-                        "$voiceText ${simulatedWords[wordIndex]}"
-                    }
-                wordIndex++
-            }
-            // Auto-stop when we run out of words
-            isSpeaking = false
-        }
-    }
-
-    AppScaffold {
-        ScreenScaffold(state) { contentPadding ->
-            TransformingLazyColumn(state = state, contentPadding = contentPadding) {
-                items(3, key = { "top_item_$it" }) { index ->
-                    Card(
-                        onClick = {},
-                        modifier =
-                            Modifier.transformedHeight(this, transformationSpec)
-                                .animateItem(placementSpec = null),
-                        transformation = SurfaceTransformation(transformationSpec),
-                    ) {
-                        Text("Previous Message $index")
-                    }
-                }
-
-                // The Voice Input Text Card (Grows upwards)
-                item(key = "voice_input_text") {
-                    OutlinedCard(
-                        onClick = {}, // Inert now, driven by the loop
-                        modifier =
-                            Modifier.defaultMinSize(minHeight = 48.dp)
-                                .transformedHeight(this, transformationSpec)
-                                .animateItem(placementSpec = null),
-                        transformation = SurfaceTransformation(transformationSpec),
-                    ) {
-                        FadingExpandingLabel(
-                            text = voiceText.ifEmpty { "Waiting for voice..." },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-
-                // Action Buttons Group
-                item(key = "action_buttons") {
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth().graphicsLayer {
-                                with(transformationSpec) {
-                                    applyContainerTransformation(scrollProgress)
-                                }
-                            },
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                    ) {
-                        CompactButton(
-                            onClick = {
-                                isSpeaking = false
-                                voiceText = ""
-                                wordIndex = 0
-                            }
-                        ) {
-                            Text("Clear")
-                        }
-
-                        // The Start/Stop Toggle Button
-                        CompactButton(
-                            onClick = {
-                                if (wordIndex < simulatedWords.size) {
-                                    isSpeaking = !isSpeaking
-                                } else {
-                                    // Reset and restart if finished
-                                    voiceText = ""
-                                    wordIndex = 0
-                                    isSpeaking = true
-                                }
-                            }
-                        ) {
-                            Text(if (isSpeaking) "Stop" else "Start")
-                        }
-                    }
-                }
-
-                items(5, key = { "bottom_item_$it" }) { index ->
-                    Card(
-                        onClick = {},
-                        modifier =
-                            Modifier.transformedHeight(this, transformationSpec).animateItem(),
-                        transformation = SurfaceTransformation(transformationSpec),
-                    ) {
-                        Text("Older Context $index")
                     }
                 }
             }
@@ -576,6 +477,20 @@ fun TransformingLazyColumnReverseLayoutSample() {
         elements = elements.subList(0, index) + elements.subList(index + 1, elements.count())
     }
 
+    fun moveCardToStart(index: Int) {
+        elements =
+            elements.subList(index, index + 1) +
+                elements.subList(0, index) +
+                elements.subList(index + 1, elements.count())
+    }
+
+    fun moveCardToEnd(index: Int) {
+        elements =
+            elements.subList(0, index) +
+                elements.subList(index + 1, elements.count()) +
+                elements.subList(index, index + 1)
+    }
+
     AppScaffold {
         ScreenScaffold(
             state,
@@ -601,6 +516,12 @@ fun TransformingLazyColumnReverseLayoutSample() {
                     ) {
                         Text("Card $cardKey")
                         Row {
+                            CompactButton(onClick = { moveCardToEnd(index) }) {
+                                Text(if (reverseLayout) ArrowUp else ArrowDown)
+                            }
+                            CompactButton(onClick = { moveCardToStart(index) }) {
+                                Text(if (reverseLayout) ArrowDown else ArrowUp)
+                            }
                             Spacer(modifier = Modifier.weight(1f))
                             CompactButton(
                                 onClick = { removeCardAt(index) },
@@ -650,3 +571,354 @@ fun TransformingLazyColumnExpandableCardSample() {
         }
     }
 }
+
+/**
+ * Demo comparing [TransformingLazyColumnState.animateScrollToItem] and
+ * [TransformingLazyColumnState.scrollToItem] on a [TransformingLazyColumn] with transformed items.
+ */
+@Composable
+fun TransformingLazyColumnAnimateScrollToItemDemo() {
+    val state = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val coroutineScope = rememberCoroutineScope()
+    val notifications = NotificationItem.all.take(12)
+    val targetIndex = notifications.size // target item index (header is at index 0)
+
+    AppScaffold {
+        ScreenScaffold(state) { contentPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                TransformingLazyColumn(
+                    state = state,
+                    contentPadding = contentPadding,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    item {
+                        ListHeader(
+                            transformation = SurfaceTransformation(transformationSpec),
+                            modifier = Modifier.transformedHeight(this, transformationSpec),
+                        ) {
+                            Text("Animate vs Snap Scroll")
+                        }
+                    }
+
+                    items(notifications.size) { index ->
+                        val notification = notifications[index]
+                        val isTarget = index == notifications.size - 1
+                        AppCard(
+                            onClick = {},
+                            appName = { Text("Messages") },
+                            appImage = {
+                                Icon(
+                                    painter = painterResource(id = android.R.drawable.star_big_off),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(CardDefaults.AppImageSize),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            time = { Text("${index + 1}m ago") },
+                            title = {
+                                Text(
+                                    if (isTarget) "Target (Last #$index)"
+                                    else "Message #$index: ${notification.title}",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            },
+                            transformation = SurfaceTransformation(transformationSpec),
+                            modifier = Modifier.transformedHeight(this, transformationSpec),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    notification.body,
+                                    maxLines = 3,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CompactButton(onClick = {}) { Text("Reply") }
+                                    CompactButton(onClick = {}) { Text("Dismiss") }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Control buttons overlay comparing animated scroll vs instant snap scroll
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CompactButton(onClick = { coroutineScope.launch { state.scrollToItem(0) } }) {
+                        Text("Top")
+                    }
+
+                    CompactButton(
+                        onClick = {
+                            coroutineScope.launch { state.animateScrollToItem(targetIndex) }
+                        }
+                    ) {
+                        Text("Animate")
+                    }
+
+                    CompactButton(
+                        onClick = { coroutineScope.launch { state.scrollToItem(targetIndex) } }
+                    ) {
+                        Text("Snap")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Demo showing a custom [FlingBehavior] that honors each item's
+ * [TransformingLazyColumnVisibleItemInfo.snapSegmentThreshold] and snaps directly to the target
+ * segment center rather than scrolling smoothly.
+ */
+@Composable
+fun TransformingLazyColumnCustomSnapFlingBehaviorDemo() {
+    val state = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val density = LocalDensity.current
+    val isScreenRound = LocalConfiguration.current.isScreenRound
+    val halfScreenHeightPx = LocalWindowInfo.current.containerSize.height / 2
+    val minFlingVelocityPx = with(density) { 400.dp.toPx() }
+    val customSnapFlingBehavior =
+        remember(state, minFlingVelocityPx, isScreenRound) {
+            DirectSegmentSnapFlingBehavior(state, minFlingVelocityPx, isScreenRound)
+        }
+
+    AppScaffold {
+        ScreenScaffold(state) { contentPadding ->
+            TransformingLazyColumn(
+                state = state,
+                contentPadding = contentPadding,
+                flingBehavior = customSnapFlingBehavior,
+                // Note: Rotary uses the default smooth behavior here because the demo focuses on
+                // illustrating a custom touch FlingBehavior; a production list using custom segment
+                // thresholds should pair matching touch and rotary snap behaviors.
+                rotaryScrollableBehavior = RotaryScrollableDefaults.behavior(state),
+            ) {
+                item {
+                    ListHeader(
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                    ListHeaderDefaults.minimumTopListContentPadding,
+                                    ListHeaderDefaults.minimumBottomListContentPadding,
+                                )
+                                .transformedHeight(this, transformationSpec),
+                    ) {
+                        Text("Direct Segment Snap")
+                    }
+                }
+                item {
+                    NotificationCard(
+                        notification =
+                            NotificationItem(
+                                "Half screen",
+                                "This tall card sets Modifier.snapSegmentThreshold to half of the " +
+                                    "screen height, so the custom FlingBehavior steps through it " +
+                                    "directly in smaller segments rather than scrolling smoothly. " +
+                                    "Flick up or down to jump immediately between segments. " +
+                                    "Each segment center aligns with the center of the viewport.",
+                            ),
+                        transformationSpec = transformationSpec,
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                    CardDefaults.minimumVerticalListContentPadding
+                                )
+                                .snapSegmentThreshold { _, _ -> halfScreenHeightPx },
+                    )
+                }
+                item {
+                    NotificationCard(
+                        notification =
+                            NotificationItem(
+                                "Kept whole",
+                                "This card returns measuredHeight from " +
+                                    "Modifier.snapSegmentThreshold, so the custom FlingBehavior " +
+                                    "treats it as a single snap point centered on the card.",
+                            ),
+                        transformationSpec = transformationSpec,
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                    CardDefaults.minimumVerticalListContentPadding
+                                )
+                                .snapSegmentThreshold { _, measuredHeight -> measuredHeight },
+                    )
+                }
+                item {
+                    NotificationCard(
+                        notification =
+                            NotificationItem(
+                                "Default threshold",
+                                "This tall card does not apply Modifier.snapSegmentThreshold, so " +
+                                    "TransformingLazyColumnVisibleItemInfo.snapSegmentThreshold " +
+                                    "is 0 and the custom FlingBehavior uses its own default " +
+                                    "threshold to divide the card into segments. Flick up or down " +
+                                    "to jump directly from one segment center to the next.",
+                            ),
+                        transformationSpec = transformationSpec,
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                CardDefaults.minimumVerticalListContentPadding
+                            ),
+                    )
+                }
+                items(NotificationItem.all.take(6)) { notification ->
+                    NotificationCard(
+                        notification = notification,
+                        transformationSpec = transformationSpec,
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                CardDefaults.minimumVerticalListContentPadding
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Custom [FlingBehavior] that snaps directly to the target segment center without smooth scrolling,
+ * reading each item's [TransformingLazyColumnVisibleItemInfo.snapSegmentThreshold].
+ */
+private class DirectSegmentSnapFlingBehavior(
+    private val state: TransformingLazyColumnState,
+    private val minFlingVelocityPx: Float,
+    private val isScreenRound: Boolean,
+) : FlingBehavior {
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+        if (initialVelocity.isNaN()) return Float.NaN
+        val layoutInfo = state.layoutInfo
+        val visibleItems = layoutInfo.visibleItems
+        val viewportHeight = layoutInfo.viewportSize.height
+        if (visibleItems.isEmpty() || viewportHeight <= 0) return initialVelocity
+        if (!state.canScrollForward && !state.canScrollBackward) return initialVelocity
+
+        val viewportCenter = viewportHeight / 2f
+        val snapPoints = buildSnapPoints(visibleItems, viewportHeight)
+        if (snapPoints.isEmpty()) return initialVelocity
+
+        val direction =
+            if (abs(initialVelocity) >= minFlingVelocityPx) initialVelocity.sign.toInt() else 0
+        var target =
+            if (direction != 0) {
+                snapPoints
+                    .filter { (it.position - viewportCenter) * direction > 1f }
+                    .minByOrNull { abs(it.position - viewportCenter) }
+            } else {
+                snapPoints.minByOrNull { abs(it.position - viewportCenter) }
+            }
+
+        // If an item kept whole fills the viewport, no snap point is laid out ahead in the fling
+        // direction yet. Scroll past its edge to reveal the adjacent item, then snap to it.
+        if (target == null && direction != 0) {
+            val edgeItem = if (direction > 0) visibleItems.last() else visibleItems.first()
+            val hasMoreItems =
+                if (direction > 0) {
+                    edgeItem.index < layoutInfo.totalItemsCount - 1
+                } else {
+                    edgeItem.index > 0
+                }
+            if (hasMoreItems) {
+                val revealDelta =
+                    if (direction > 0) {
+                        edgeItem.offset + edgeItem.transformedHeight - viewportCenter + 1f
+                    } else {
+                        edgeItem.offset - viewportCenter - 1f
+                    }
+                scrollBy(revealDelta)
+                val updatedPoints = buildSnapPoints(state.layoutInfo.visibleItems, viewportHeight)
+                target =
+                    if (direction > 0) {
+                        updatedPoints.firstOrNull { it.itemIndex > edgeItem.index }
+                    } else {
+                        updatedPoints.lastOrNull { it.itemIndex < edgeItem.index }
+                    } ?: updatedPoints.minByOrNull { abs(it.position - viewportCenter) }
+            } else {
+                // Already past all snap points at this end of the list. If resting on the edge
+                // snap point, leave velocity unconsumed for overscroll and nested scrolling.
+                val edgePoint = snapPoints.minByOrNull { abs(it.position - viewportCenter) }
+                if (edgePoint == null || abs(edgePoint.position - viewportCenter) <= 1f) {
+                    return initialVelocity
+                }
+                target = edgePoint
+            }
+        }
+
+        val snapTarget = target ?: return initialVelocity
+
+        // Jump directly to the target segment center without smooth scrolling. Because
+        // TransformingLazyColumn transforms item heights as items move toward the center, apply
+        // a few synchronous corrections so the target segment settles on the viewport center.
+        repeat(4) {
+            val currentLayout = state.layoutInfo
+            val currentItem =
+                currentLayout.visibleItems.firstOrNull { it.index == snapTarget.itemIndex }
+                    ?: return 0f
+            val count = segmentCountFor(currentItem, currentLayout.viewportSize.height)
+            val segmentIndex = snapTarget.segmentIndex.coerceIn(0, count - 1)
+            val segmentCenter =
+                currentItem.offset + (segmentIndex + 0.5f) * currentItem.transformedHeight / count
+            val delta = segmentCenter - currentLayout.viewportSize.height / 2f
+            if (abs(delta) <= 1f) return 0f
+            val consumed = scrollBy(delta)
+            if (abs(consumed) < 0.5f) {
+                return if (initialVelocity * delta > 0f) initialVelocity else 0f
+            }
+        }
+        return 0f
+    }
+
+    private fun buildSnapPoints(
+        visibleItems: List<TransformingLazyColumnVisibleItemInfo>,
+        viewportHeight: Int,
+    ): List<SegmentSnapPoint> = buildList {
+        visibleItems.forEach { item ->
+            if (item.measuredHeight <= 0 || item.transformedHeight <= 0) return@forEach
+            val count = segmentCountFor(item, viewportHeight)
+            val segmentHeight = item.transformedHeight.toFloat() / count
+            for (segmentIndex in 0 until count) {
+                add(
+                    SegmentSnapPoint(
+                        itemIndex = item.index,
+                        segmentIndex = segmentIndex,
+                        position = item.offset + (segmentIndex + 0.5f) * segmentHeight,
+                    )
+                )
+            }
+        }
+    }
+
+    private fun segmentCountFor(
+        item: TransformingLazyColumnVisibleItemInfo,
+        viewportHeight: Int,
+    ): Int {
+        val requested = item.snapSegmentThreshold
+        if (requested > 0 && requested >= item.measuredHeight) return 1
+        val minThreshold = (viewportHeight * 0.2f).toInt().coerceAtLeast(1)
+        val defaultThreshold =
+            if (isScreenRound) (viewportHeight * 0.65f).toInt().coerceAtLeast(1) else viewportHeight
+        val effectiveThreshold =
+            (if (requested > 0) requested else defaultThreshold).coerceIn(
+                minThreshold,
+                viewportHeight.coerceAtLeast(minThreshold),
+            )
+        return maxOf(1, (item.measuredHeight + effectiveThreshold - 1) / effectiveThreshold)
+    }
+
+    private class SegmentSnapPoint(
+        val itemIndex: Int,
+        val segmentIndex: Int,
+        val position: Float,
+    )
+}
+
+private const val ArrowUp = "\u2191"
+private const val ArrowDown = "\u2193"

@@ -17,7 +17,7 @@ dependencies {
     implementation(project(":recyclerview:recyclerview"))
     implementation(project(":concurrent:concurrent-futures"))
     implementation(project(":swiperefreshlayout:swiperefreshlayout"))
-    implementation(project(":compose:material3:material3"))
+    implementation("androidx.compose.material3:material3:1.5.0")
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.material)
@@ -27,13 +27,13 @@ dependencies {
 android {
     buildTypes {
         release {
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            optimization {
+                enable = true
+            }
         }
     }
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 2 }
     }
     defaultConfig {
         vectorDrawables.useSupportLibrary = true

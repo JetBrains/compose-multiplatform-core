@@ -1,11 +1,16 @@
 // Klib ABI Dump
-// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, mingwX64, tvosArm64, tvosSimulatorArm64, watchosArm32, watchosArm64, watchosDeviceArm64, watchosSimulatorArm64]
+// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, mingwX64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosDeviceArm64, watchosSimulatorArm64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
 // - Show declarations: true
 
 // Library unique name: <androidx.savedstate:savedstate>
+abstract interface <#A: kotlin/Any?> androidx.savedstate/SavedStateValue : androidx.savedstate/SavedStateRegistry.SavedStateProvider, androidx.savedstate/SavedStateRegistry.SavedStateRestorer { // androidx.savedstate/SavedStateValue|null[0]
+    abstract val value // androidx.savedstate/SavedStateValue.value|{}value[0]
+        abstract fun <get-value>(): #A // androidx.savedstate/SavedStateValue.value.<get-value>|<get-value>(){}[0]
+}
+
 abstract interface androidx.savedstate/SavedStateRegistryOwner : androidx.lifecycle/LifecycleOwner { // androidx.savedstate/SavedStateRegistryOwner|null[0]
     abstract val savedStateRegistry // androidx.savedstate/SavedStateRegistryOwner.savedStateRegistry|{}savedStateRegistry[0]
         abstract fun <get-savedStateRegistry>(): androidx.savedstate/SavedStateRegistry // androidx.savedstate/SavedStateRegistryOwner.savedStateRegistry.<get-savedStateRegistry>|<get-savedStateRegistry>(){}[0]
@@ -54,17 +59,41 @@ final class androidx.savedstate/SavedState { // androidx.savedstate/SavedState|n
         final fun <get-map>(): kotlin.collections/MutableMap<kotlin/String, kotlin/Any?> // androidx.savedstate/SavedState.map.<get-map>|<get-map>(){}[0]
 }
 
+final class androidx.savedstate/SavedStateContainer { // androidx.savedstate/SavedStateContainer|null[0]
+    constructor <init>() // androidx.savedstate/SavedStateContainer.<init>|<init>(){}[0]
+
+    final fun <#A1: kotlin/Any?, #B1: androidx.savedstate/SavedStateValue<#A1>> getOrPut(kotlin/String, kotlin/Function0<#B1>): #B1 // androidx.savedstate/SavedStateContainer.getOrPut|getOrPut(kotlin.String;kotlin.Function0<0:1>){0§<kotlin.Any?>;1§<androidx.savedstate.SavedStateValue<0:0>>}[0]
+    final fun <#A1: kotlin/Any?> get(kotlin/String): androidx.savedstate/SavedStateValue<#A1>? // androidx.savedstate/SavedStateContainer.get|get(kotlin.String){0§<kotlin.Any?>}[0]
+    final fun <#A1: kotlin/Any?> put(kotlin/String, androidx.savedstate/SavedStateValue<#A1>): androidx.savedstate/SavedStateValue<#A1>? // androidx.savedstate/SavedStateContainer.put|put(kotlin.String;androidx.savedstate.SavedStateValue<0:0>){0§<kotlin.Any?>}[0]
+    final fun <#A1: kotlin/Any?> remove(kotlin/String): androidx.savedstate/SavedStateValue<#A1>? // androidx.savedstate/SavedStateContainer.remove|remove(kotlin.String){0§<kotlin.Any?>}[0]
+    final fun <#A1: kotlin/Any?> set(kotlin/String, androidx.savedstate/SavedStateValue<#A1>) // androidx.savedstate/SavedStateContainer.set|set(kotlin.String;androidx.savedstate.SavedStateValue<0:0>){0§<kotlin.Any?>}[0]
+    final fun contains(kotlin/String): kotlin/Boolean // androidx.savedstate/SavedStateContainer.contains|contains(kotlin.String){}[0]
+    final fun getOrCreateContainer(kotlin/String): androidx.savedstate/SavedStateContainer // androidx.savedstate/SavedStateContainer.getOrCreateContainer|getOrCreateContainer(kotlin.String){}[0]
+    final fun keys(): kotlin.collections/Set<kotlin/String> // androidx.savedstate/SavedStateContainer.keys|keys(){}[0]
+    final fun restoreState(androidx.savedstate/SavedState?) // androidx.savedstate/SavedStateContainer.restoreState|restoreState(androidx.savedstate.SavedState?){}[0]
+    final fun saveState(): androidx.savedstate/SavedState // androidx.savedstate/SavedStateContainer.saveState|saveState(){}[0]
+}
+
 final class androidx.savedstate/SavedStateRegistry { // androidx.savedstate/SavedStateRegistry|null[0]
+    constructor <init>() // androidx.savedstate/SavedStateRegistry.<init>|<init>(){}[0]
+    constructor <init>(androidx.savedstate/SavedState?) // androidx.savedstate/SavedStateRegistry.<init>|<init>(androidx.savedstate.SavedState?){}[0]
+
     final val isRestored // androidx.savedstate/SavedStateRegistry.isRestored|{}isRestored[0]
         final fun <get-isRestored>(): kotlin/Boolean // androidx.savedstate/SavedStateRegistry.isRestored.<get-isRestored>|<get-isRestored>(){}[0]
 
+    final fun asContainer(): androidx.savedstate/SavedStateContainer // androidx.savedstate/SavedStateRegistry.asContainer|asContainer(){}[0]
     final fun consumeRestoredStateForKey(kotlin/String): androidx.savedstate/SavedState? // androidx.savedstate/SavedStateRegistry.consumeRestoredStateForKey|consumeRestoredStateForKey(kotlin.String){}[0]
+    final fun getOrCreateContainer(kotlin/String): androidx.savedstate/SavedStateContainer // androidx.savedstate/SavedStateRegistry.getOrCreateContainer|getOrCreateContainer(kotlin.String){}[0]
     final fun getSavedStateProvider(kotlin/String): androidx.savedstate/SavedStateRegistry.SavedStateProvider? // androidx.savedstate/SavedStateRegistry.getSavedStateProvider|getSavedStateProvider(kotlin.String){}[0]
     final fun registerSavedStateProvider(kotlin/String, androidx.savedstate/SavedStateRegistry.SavedStateProvider) // androidx.savedstate/SavedStateRegistry.registerSavedStateProvider|registerSavedStateProvider(kotlin.String;androidx.savedstate.SavedStateRegistry.SavedStateProvider){}[0]
     final fun unregisterSavedStateProvider(kotlin/String) // androidx.savedstate/SavedStateRegistry.unregisterSavedStateProvider|unregisterSavedStateProvider(kotlin.String){}[0]
 
     abstract fun interface SavedStateProvider { // androidx.savedstate/SavedStateRegistry.SavedStateProvider|null[0]
         abstract fun saveState(): androidx.savedstate/SavedState // androidx.savedstate/SavedStateRegistry.SavedStateProvider.saveState|saveState(){}[0]
+    }
+
+    abstract fun interface SavedStateRestorer { // androidx.savedstate/SavedStateRegistry.SavedStateRestorer|null[0]
+        abstract fun restoreState(androidx.savedstate/SavedState?) // androidx.savedstate/SavedStateRegistry.SavedStateRestorer.restoreState|restoreState(androidx.savedstate.SavedState?){}[0]
     }
 }
 
@@ -195,6 +224,7 @@ final fun <#A: kotlin/Any> androidx.savedstate.serialization/decodeFromSavedStat
 final fun <#A: kotlin/Any> androidx.savedstate.serialization/encodeToSavedState(kotlinx.serialization/SerializationStrategy<#A>, #A, androidx.savedstate.serialization/SavedStateConfiguration = ...): androidx.savedstate/SavedState // androidx.savedstate.serialization/encodeToSavedState|encodeToSavedState(kotlinx.serialization.SerializationStrategy<0:0>;0:0;androidx.savedstate.serialization.SavedStateConfiguration){0§<kotlin.Any>}[0]
 final fun <#A: kotlin/Any?> (androidx.savedstate/SavedStateReader).androidx.savedstate/getKotlinSerializable(kotlinx.serialization/KSerializer<#A>, kotlin/String, androidx.savedstate.serialization/SavedStateConfiguration = ...): #A // androidx.savedstate/getKotlinSerializable|getKotlinSerializable@androidx.savedstate.SavedStateReader(kotlinx.serialization.KSerializer<0:0>;kotlin.String;androidx.savedstate.serialization.SavedStateConfiguration){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> (androidx.savedstate/SavedStateRegistryOwner).androidx.savedstate.serialization/saved(kotlinx.serialization/KSerializer<#A>, kotlin/String? = ..., androidx.savedstate.serialization/SavedStateConfiguration = ..., kotlin/Function0<#A>): kotlin.properties/ReadWriteProperty<kotlin/Any?, #A> // androidx.savedstate.serialization/saved|saved@androidx.savedstate.SavedStateRegistryOwner(kotlinx.serialization.KSerializer<0:0>;kotlin.String?;androidx.savedstate.serialization.SavedStateConfiguration;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+final fun <#A: kotlin/Any?> (androidx.savedstate/SavedStateValue<#A>?).androidx.savedstate/getValue(kotlin/Any?, kotlin.reflect/KProperty<*>): #A? // androidx.savedstate/getValue|getValue@androidx.savedstate.SavedStateValue<0:0>?(kotlin.Any?;kotlin.reflect.KProperty<*>){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> (androidx.savedstate/SavedStateWriter).androidx.savedstate/putKotlinSerializable(kotlinx.serialization/KSerializer<#A>, kotlin/String, #A, androidx.savedstate.serialization/SavedStateConfiguration = ...) // androidx.savedstate/putKotlinSerializable|putKotlinSerializable@androidx.savedstate.SavedStateWriter(kotlinx.serialization.KSerializer<0:0>;kotlin.String;0:0;androidx.savedstate.serialization.SavedStateConfiguration){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> androidx.savedstate.serialization/decodeFromSavedState(kotlinx.serialization/DeserializationStrategy<#A>, androidx.savedstate/SavedState, androidx.savedstate.serialization/SavedStateConfiguration = ...): #A // androidx.savedstate.serialization/decodeFromSavedState|decodeFromSavedState(kotlinx.serialization.DeserializationStrategy<0:0>;androidx.savedstate.SavedState;androidx.savedstate.serialization.SavedStateConfiguration){0§<kotlin.Any?>}[0]
 final fun <#A: kotlin/Any?> androidx.savedstate.serialization/encodeToSavedState(kotlinx.serialization/SerializationStrategy<#A>, #A, androidx.savedstate.serialization/SavedStateConfiguration = ...): androidx.savedstate/SavedState // androidx.savedstate.serialization/encodeToSavedState|encodeToSavedState(kotlinx.serialization.SerializationStrategy<0:0>;0:0;androidx.savedstate.serialization.SavedStateConfiguration){0§<kotlin.Any?>}[0]

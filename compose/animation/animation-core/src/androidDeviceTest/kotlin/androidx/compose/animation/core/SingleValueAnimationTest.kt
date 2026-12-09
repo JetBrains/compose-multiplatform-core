@@ -1,5 +1,5 @@
 /*
- * Copyright 2020 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,25 +18,30 @@ package androidx.compose.animation.core
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,7 +52,7 @@ import org.junit.runner.RunWith
 @MediumTest
 class SingleValueAnimationTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun animate1DTest() {
@@ -613,5 +618,224 @@ class SingleValueAnimationTest {
         rule.waitForIdle()
         // Animation is finished at this point
         assertEquals(250f, expected)
+    }
+
+    @Test
+    fun updateVisibilityThresholdTest() {
+        var duration by mutableStateOf(100)
+        var firstRun by mutableStateOf(true)
+        var visibilityThreshold by mutableStateOf(0.dp)
+        var enabled by mutableStateOf(false)
+        var expected by mutableStateOf(250.dp)
+
+        var finished = false
+        var midpoint = false
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            Box {
+                val animationValue by
+                    animateValueAsState(
+                        if (enabled) 50.dp else 250.dp,
+                        Dp.VectorConverter,
+                        visibilityThreshold = visibilityThreshold,
+                        animationSpec = TweenSpec(duration, easing = FastOutSlowInEasing),
+                        finishedListener = { finished = true },
+                    )
+                assertEquals(expected, animationValue)
+                if (!firstRun) {
+                    LaunchedEffect(enabled) {
+                        if (enabled) {
+                            assertEquals(100, duration)
+                        } else {
+                            assertEquals(200, duration)
+                        }
+                        val startTime = withFrameNanos { it }
+                        var frameTime = startTime
+                        do {
+                            withFrameNanos {
+                                frameTime = it
+                                val playTime =
+                                    ((frameTime - startTime) / 1_000_000L).coerceIn(
+                                        0,
+                                        duration.toLong(),
+                                    )
+                                val fraction =
+                                    FastOutSlowInEasing.transform(playTime / duration.toFloat())
+                                expected =
+                                    if (enabled) {
+                                            lerp(250f, 50f, fraction)
+                                        } else {
+                                            lerp(50f, 250f, fraction)
+                                        }
+                                        .dp
+                                if (fraction > .5f) {
+                                    midpoint = true
+                                }
+                            }
+                        } while (frameTime - startTime <= duration * 1_000_000L)
+                        expected = if (enabled) 50.dp else 250.dp
+                    }
+                }
+            }
+        }
+        rule.runOnUiThread {
+            finished = false
+            enabled = true
+            firstRun = false
+        }
+        rule.mainClock.advanceTimeUntil { midpoint }
+        rule.runOnUiThread { visibilityThreshold = 10.dp }
+        rule.mainClock.advanceTimeUntil { finished }
+        // Animation is finished at this point
+        assertEquals(50.dp, expected)
+    }
+
+    @Test
+    fun interruptionAwareAnimationSpec_usesInterruptionSpecOnInterruption() {
+        var targetState by mutableStateOf(false)
+        var currentValue = 0f
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            currentValue =
+                animateFloatAsState(
+                        targetValue = if (targetState) 100f else 0f,
+                        animationSpec =
+                            InterruptionAwareAnimationSpec(
+                                animationSpec = tween(durationMillis = 200, easing = LinearEasing),
+                                interruptionSpec =
+                                    tween(durationMillis = 100, easing = LinearEasing),
+                            ),
+                        label = "InterruptibleAsState",
+                    )
+                    .value
+        }
+
+        // 1. Start initial animation from rest (false -> true): uses 200ms animationSpec
+        targetState = true
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        // 64ms into 200ms tween -> 32f (100ms tween would be 64f)
+        rule.mainClock.advanceTimeBy(64L)
+        assertEquals(32f, currentValue, 0.1f)
+
+        // 2. Interrupt mid-flight (true -> false): switches to 100ms interruptionSpec
+        targetState = false
+        rule.mainClock.advanceTimeByFrame()
+        val valueAtInterruption = currentValue
+        assertEquals(40f, valueAtInterruption, 0.1f)
+
+        // 64ms into 100ms tween -> 36% of valueAtInterruption
+        rule.mainClock.advanceTimeBy(64L)
+        assertEquals(valueAtInterruption * 0.36f, currentValue, 0.1f)
+
+        // >100ms total -> finished at 0f (200ms tween would still be running)
+        rule.mainClock.advanceTimeBy(48L)
+        assertEquals(0f, currentValue, 0.1f)
+
+        // 3. Start again from rest (false -> true): switches back to 200ms animationSpec
+        targetState = true
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        // 64ms into 200ms tween -> 32f (100ms tween would be 64f)
+        rule.mainClock.advanceTimeBy(64L)
+        assertEquals(32f, currentValue, 0.1f)
+    }
+
+    @Test
+    fun animateIntAsStateUpdatesRenderedValueWhenLabelAndTargetChange() {
+        var request by mutableStateOf(0 to "first")
+        var finishedValue: Int? = null
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            val (target, label) = request
+            RenderAnimatedValue(
+                animateIntAsState(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+                    label = label,
+                    finishedListener = { finishedValue = it },
+                )
+            )
+        }
+        rule.onNodeWithTag("value-0").assertExists()
+
+        rule.runOnIdle { request = 100 to "second" }
+        rule.mainClock.advanceTimeBy(160L)
+
+        rule.runOnIdle { assertEquals(100, finishedValue) }
+        rule.onNodeWithTag("value-100").assertExists()
+    }
+
+    @Test
+    fun animateIntAsStateUpdatesRenderedValueWhenLabelChangesBeforeTargetChange() {
+        var request by mutableStateOf(0 to "first")
+        var finishedValue: Int? = null
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            val (target, label) = request
+            RenderAnimatedValue(
+                animateIntAsState(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+                    label = label,
+                    finishedListener = { finishedValue = it },
+                )
+            )
+        }
+        rule.onNodeWithTag("value-0").assertExists()
+
+        rule.runOnIdle { request = 0 to "second" }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle { request = 100 to "second" }
+        rule.mainClock.advanceTimeBy(160L)
+
+        rule.runOnIdle { assertEquals(100, finishedValue) }
+        rule.onNodeWithTag("value-100").assertExists()
+    }
+
+    @Test
+    fun animateValueAsStateUpdatesRenderedValueWhenTypeConverterAndTargetChange() {
+        fun intConverter() =
+            TwoWayConverter<Int, AnimationVector1D>(
+                convertToVector = { AnimationVector1D(it.toFloat()) },
+                convertFromVector = { it.value.toInt() },
+            )
+
+        var request by mutableStateOf(0 to intConverter())
+        var finishedValue: Int? = null
+        rule.mainClock.autoAdvance = false
+
+        rule.setContent {
+            val (target, converter) = request
+            RenderAnimatedValue(
+                animateValueAsState(
+                    targetValue = target,
+                    typeConverter = converter,
+                    animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+                    finishedListener = { finishedValue = it },
+                )
+            )
+        }
+        rule.onNodeWithTag("value-0").assertExists()
+
+        rule.runOnIdle { request = 100 to intConverter() }
+        rule.mainClock.advanceTimeBy(160L)
+
+        rule.runOnIdle { assertEquals(100, finishedValue) }
+        rule.onNodeWithTag("value-100").assertExists()
+    }
+}
+
+@Composable
+private fun RenderAnimatedValue(value: State<Int>) {
+    Layout(content = {}, modifier = Modifier.testTag("value-${value.value}")) { _, _ ->
+        layout(16, 16) {}
     }
 }

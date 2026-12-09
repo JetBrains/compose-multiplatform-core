@@ -35,12 +35,12 @@ import androidx.core.telecom.extensions.Participant
 import androidx.core.telecom.extensions.ParticipantParcelable
 import androidx.core.telecom.extensions.toParticipant
 import androidx.core.telecom.test.ITestAppControlCallback
-import androidx.core.telecom.util.ExperimentalAppActions
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.FileInputStream
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -85,6 +86,7 @@ object TestUtils {
     val CUSTOM_TEST_APP_SCHEME = "CoreTelecomUnitTestScheme:"
     val TEST_PHONE_NUMBER = "6506959001"
     val TEST_ADDRESS: Uri = Uri.parse(CUSTOM_TEST_APP_SCHEME + TEST_PHONE_NUMBER)
+    val TEST_CONTACT_URI: Uri = Uri.parse("content://com.android.contacts/contacts/lookup/2")
 
     // Define the minimal set of properties to start an outgoing call
     val OUTGOING_CALL_ATTRIBUTES =
@@ -94,6 +96,26 @@ object TestUtils {
             CallAttributesCompat.DIRECTION_OUTGOING,
             CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
             ALL_CALL_CAPABILITIES,
+        )
+
+    val OUTGOING_WITH_CONTACT_URI_CALL_ATTRIBUTES =
+        CallAttributesCompat(
+            OUTGOING_NAME,
+            TEST_ADDRESS,
+            CallAttributesCompat.DIRECTION_OUTGOING,
+            CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
+            ALL_CALL_CAPABILITIES,
+            contactUri = TEST_CONTACT_URI,
+        )
+
+    val OUTGOING_GROUP_CALL_ATTRIBUTES =
+        CallAttributesCompat(
+            OUTGOING_NAME,
+            TEST_ADDRESS,
+            CallAttributesCompat.DIRECTION_OUTGOING,
+            CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
+            ALL_CALL_CAPABILITIES,
+            isGroupCall = true,
         )
 
     val OUTGOING_NO_HOLD_CAP_CALL_ATTRIBUTES =
@@ -331,7 +353,6 @@ object TestUtils {
     }
 
     /** Generate a List of [Participant]s, where each ID corresponds to a range of 1 to [num] */
-    @ExperimentalAppActions
     fun generateParticipants(num: Int): List<Participant> {
         val participants = ArrayList<Participant>()
         for (i in 1..num) {
@@ -340,17 +361,14 @@ object TestUtils {
         return participants
     }
 
-    @ExperimentalAppActions
     fun getDefaultParticipant(): Participant {
         return Participant("123", "Gemini")
     }
 
-    @ExperimentalAppActions
     fun getDefaultParticipantParcelable(): ParticipantParcelable {
         return getDefaultParticipant().toParticipantParcelable()
     }
 
-    @ExperimentalAppActions
     fun printParticipants(participants: Collection<Participant>, tag: String) {
         Log.i(LOG_TAG, tag + ": printParticipants: set size=${participants.size}")
         for (v in participants) {
@@ -359,7 +377,6 @@ object TestUtils {
     }
 }
 
-@ExperimentalAppActions
 class TestCallCallbackListener(private val scope: CoroutineScope) : ITestAppControlCallback.Stub() {
     private val raisedHandFlow: MutableSharedFlow<Pair<String, Boolean>> =
         MutableSharedFlow(replay = 1)
@@ -368,7 +385,7 @@ class TestCallCallbackListener(private val scope: CoroutineScope) : ITestAppCont
     private val isLocallySilencedFlow: MutableSharedFlow<Pair<String, Boolean>> =
         MutableStateFlow(Pair("", false))
     private val callAddedFlow: MutableSharedFlow<Pair<Int, String>> = MutableSharedFlow(replay = 1)
-    private val isMutedFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private val isMutedChannel: Channel<Boolean> = Channel(Channel.UNLIMITED)
 
     companion object {
         private val TAG: String = TestCallCallbackListener::class.java.simpleName.toString()
@@ -376,7 +393,7 @@ class TestCallCallbackListener(private val scope: CoroutineScope) : ITestAppCont
 
     override fun onGlobalMuteStateChanged(isMuted: Boolean) {
         Log.i(TAG, "onGlobalMuteStateChanged: isMuted: $isMuted")
-        scope.launch { isMutedFlow.emit(isMuted) }
+        isMutedChannel.trySend(isMuted)
     }
 
     override fun onCallAdded(requestId: Int, callId: String?) {
@@ -427,10 +444,11 @@ class TestCallCallbackListener(private val scope: CoroutineScope) : ITestAppCont
         Log.i(TAG, "waitForGlobalMuteState: v=[$isMuted], id=[$id]")
         val result =
             withTimeoutOrNull(5000) {
-                isMutedFlow
-                    .filter {
-                        Log.i(TAG, "it=[$isMuted], isMuted=[$isMuted]")
-                        it == isMuted
+                isMutedChannel
+                    .receiveAsFlow()
+                    .filter { state ->
+                        Log.i(TAG, "it=[$state], isMuted=[$isMuted]")
+                        state == isMuted
                     }
                     .firstOrNull()
             }

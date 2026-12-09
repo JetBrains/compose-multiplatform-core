@@ -178,6 +178,7 @@ public class WebSettingsNoOpAdapter extends WebSettingsAdapter {
      * {@link androidx.webkit.WebSettingsCompat#getAttributionRegistrationBehavior(WebSettings)}
      */
     @Override
+    @SuppressWarnings("deprecation")
     public int getAttributionRegistrationBehavior() {
         return WebSettingsCompat.ATTRIBUTION_BEHAVIOR_APP_SOURCE_AND_WEB_TRIGGER;
     }
@@ -343,6 +344,23 @@ public class WebSettingsNoOpAdapter extends WebSettingsAdapter {
     @WebSettingsCompat.ExperimentalBackForwardCacheSettings
     @Override
     public boolean getBackForwardCacheKeepForwardEntries() {
+        return true;
+    }
+
+    /**
+     * Adapter method for
+     * {@link androidx.webkit.WebSettingsCompat#setDownloadFaviconsEnabled(WebSettings, boolean)}
+     */
+    @Override
+    public void setDownloadFaviconsEnabled(boolean shouldDownload) {
+    }
+
+    /**
+     * Adapter method for
+     * {@link androidx.webkit.WebSettingsCompat#getDownloadFaviconsEnabled(WebSettings)}
+     */
+    @Override
+    public boolean getDownloadFaviconsEnabled() {
         return true;
     }
 }

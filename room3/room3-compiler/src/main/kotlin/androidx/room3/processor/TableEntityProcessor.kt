@@ -16,8 +16,10 @@
 
 package androidx.room3.processor
 
+import androidx.room3.PrimaryKey.Algorithm as PrimaryKeyAlgorithm
 import androidx.room3.compiler.processing.XType
 import androidx.room3.compiler.processing.XTypeElement
+import androidx.room3.ext.getAnnotationOnPropertyOrField
 import androidx.room3.ext.isNotError
 import androidx.room3.ext.isNotNone
 import androidx.room3.parser.SQLTypeAffinity
@@ -55,8 +57,7 @@ internal constructor(
     }
 
     private fun doProcess(): Entity {
-        if (!element.validate()) {
-            context.reportMissingTypeReference(element.qualifiedName)
+        if (!context.validateTypeElement(element)) {
             return Entity(
                 element = element,
                 tableName = element.name,
@@ -68,6 +69,7 @@ internal constructor(
                 foreignKeys = emptyList(),
                 constructor = null,
                 shadowTableName = null,
+                withoutRowId = false,
             )
         }
         context.checker.hasAnnotation(
@@ -80,16 +82,19 @@ internal constructor(
         val entityIndices: List<IndexInput>
         val foreignKeyInputs: List<ForeignKeyInput>
         val inheritSuperIndices: Boolean
+        val withoutRowId: Boolean
         if (annotation != null) {
             tableName = extractTableName(element, annotation)
             entityIndices = extractIndices(annotation, tableName)
             inheritSuperIndices = annotation["inheritSuperIndices"]?.asBoolean() ?: false
             foreignKeyInputs = extractForeignKeys(annotation)
+            withoutRowId = annotation["withoutRowId"]?.asBoolean() ?: false
         } else {
             tableName = element.name
             foreignKeyInputs = emptyList()
             entityIndices = emptyList()
             inheritSuperIndices = false
+            withoutRowId = false
         }
         context.checker.notBlank(
             tableName,
@@ -162,6 +167,13 @@ internal constructor(
             primaryKey.properties.firstOrNull()?.element ?: element,
             ProcessorErrors.AUTO_INCREMENTED_PRIMARY_KEY_IS_NOT_INT,
         )
+        if (withoutRowId) {
+            context.checker.check(
+                !primaryKey.autoGenerateId,
+                element,
+                ProcessorErrors.WITHOUT_ROWID_CANNOT_USE_AUTOINCREMENT,
+            )
+        }
 
         val entityForeignKeys = validateAndCreateForeignKeyReferences(foreignKeyInputs, dataClass)
         checkIndicesForForeignKeys(entityForeignKeys, primaryKey, indices)
@@ -191,6 +203,7 @@ internal constructor(
                 foreignKeys = entityForeignKeys,
                 constructor = dataClass.constructor,
                 shadowTableName = null,
+                withoutRowId = withoutRowId,
             )
 
         return entity
@@ -371,7 +384,7 @@ internal constructor(
     ): List<PrimaryKey> {
         return properties.mapNotNull { property ->
             val primaryKeyAnnotation =
-                property.element.getAnnotation(androidx.room3.PrimaryKey::class)
+                property.element.getAnnotationOnPropertyOrField(androidx.room3.PrimaryKey::class)
                     ?: return@mapNotNull null
             if (property.parent != null) {
                 // the property in the entity that contains this error.
@@ -394,6 +407,10 @@ internal constructor(
                     declaredIn = property.element.enclosingElement,
                     properties = Properties(property),
                     autoGenerateId = primaryKeyAnnotation["autoGenerate"]?.asBoolean() ?: false,
+                    algorithm =
+                        primaryKeyAnnotation["algorithm"]?.asEnum()?.let {
+                            PrimaryKeyAlgorithm.valueOf(it.name)
+                        } ?: PrimaryKeyAlgorithm.AUTOINCREMENT,
                 )
             }
         }
@@ -410,25 +427,26 @@ internal constructor(
                 if (primaryKeyColumns.isEmpty()) {
                     emptyList()
                 } else {
-                    val properties =
-                        primaryKeyColumns.mapNotNull { pKeyColumnName ->
-                            val property =
-                                availableProperties.firstOrNull { it.columnName == pKeyColumnName }
-                            context.checker.check(
-                                property != null,
-                                typeElement,
-                                ProcessorErrors.primaryKeyColumnDoesNotExist(
-                                    pKeyColumnName,
-                                    availableProperties.map { it.columnName },
-                                ),
-                            )
-                            property
+                    val properties = primaryKeyColumns.mapNotNull { pKeyColumnName ->
+                        val property = availableProperties.firstOrNull {
+                            it.columnName == pKeyColumnName
                         }
+                        context.checker.check(
+                            property != null,
+                            typeElement,
+                            ProcessorErrors.primaryKeyColumnDoesNotExist(
+                                pKeyColumnName,
+                                availableProperties.map { it.columnName },
+                            ),
+                        )
+                        property
+                    }
                     listOf(
                         PrimaryKey(
                             declaredIn = typeElement,
                             properties = Properties(properties),
                             autoGenerateId = false,
+                            algorithm = PrimaryKeyAlgorithm.AUTOINCREMENT,
                         )
                     )
                 }
@@ -438,8 +456,9 @@ internal constructor(
         val superPKeys =
             if (mySuper != null && mySuper.isNotNone() && mySuper.isNotError()) {
                 // my super cannot see my properties so remove them.
-                val remainingProperties =
-                    availableProperties.filterNot { it.element.enclosingElement == typeElement }
+                val remainingProperties = availableProperties.filterNot {
+                    it.element.enclosingElement == typeElement
+                }
                 collectPrimaryKeysFromEntityAnnotations(mySuper.typeElement!!, remainingProperties)
             } else {
                 emptyList()
@@ -451,19 +470,26 @@ internal constructor(
         embeddedProperties: List<EmbeddedProperty>
     ): List<PrimaryKey> {
         return embeddedProperties.mapNotNull { embeddedProperty ->
-            embeddedProperty.property.element.getAnnotation(androidx.room3.PrimaryKey::class)?.let {
-                val autoGenerate = it["autoGenerate"]?.asBoolean() ?: false
-                context.checker.check(
-                    !autoGenerate || embeddedProperty.dataClass.properties.size == 1,
-                    embeddedProperty.property.element,
-                    ProcessorErrors.AUTO_INCREMENT_EMBEDDED_HAS_MULTIPLE_PROPERTIES,
-                )
-                PrimaryKey(
-                    declaredIn = embeddedProperty.property.element.enclosingElement,
-                    properties = embeddedProperty.dataClass.properties,
-                    autoGenerateId = autoGenerate,
-                )
-            }
+            val primaryKeyAnnotation =
+                embeddedProperty.property.element.getAnnotationOnPropertyOrField(
+                    androidx.room3.PrimaryKey::class
+                ) ?: return@mapNotNull null
+            val autoGenerate = primaryKeyAnnotation["autoGenerate"]?.asBoolean() ?: false
+            val algorithm =
+                primaryKeyAnnotation["algorithm"]?.asEnum()?.let { enumEntry ->
+                    PrimaryKeyAlgorithm.valueOf(enumEntry.name)
+                } ?: PrimaryKeyAlgorithm.AUTOINCREMENT
+            context.checker.check(
+                !autoGenerate || embeddedProperty.dataClass.properties.size == 1,
+                embeddedProperty.property.element,
+                ProcessorErrors.AUTO_INCREMENT_EMBEDDED_HAS_MULTIPLE_PROPERTIES,
+            )
+            PrimaryKey(
+                declaredIn = embeddedProperty.property.element.enclosingElement,
+                properties = embeddedProperty.dataClass.properties,
+                autoGenerateId = autoGenerate,
+                algorithm = algorithm,
+            )
         }
     }
 
@@ -511,44 +537,43 @@ internal constructor(
         dataClass: DataClass,
     ): List<Index> {
         // check for columns
-        val indices =
-            inputs.mapNotNull { input ->
-                context.checker.check(
-                    input.columnNames.isNotEmpty(),
-                    element,
-                    INDEX_COLUMNS_CANNOT_BE_EMPTY,
-                )
-                val properties =
-                    input.columnNames.mapNotNull { columnName ->
-                        val property = dataClass.findPropertyByColumnName(columnName)
-                        context.checker.check(
-                            property != null,
-                            element,
-                            ProcessorErrors.indexColumnDoesNotExist(
-                                columnName,
-                                dataClass.columnNames,
-                            ),
-                        )
-                        property
-                    }
-                if (input.orders.isNotEmpty()) {
+        val indices = inputs.mapNotNull { input ->
+            context.checker.check(
+                input.columnNames.isNotEmpty(),
+                element,
+                INDEX_COLUMNS_CANNOT_BE_EMPTY,
+            )
+            val properties =
+                input.columnNames.mapNotNull { columnName ->
+                    val property = dataClass.findPropertyByColumnName(columnName)
                     context.checker.check(
-                        input.columnNames.size == input.orders.size,
+                        property != null,
                         element,
-                        INVALID_INDEX_ORDERS_SIZE,
+                        ProcessorErrors.indexColumnDoesNotExist(
+                            columnName,
+                            dataClass.columnNames,
+                        ),
                     )
+                    property
                 }
-                if (properties.isEmpty()) {
-                    null
-                } else {
-                    Index(
-                        name = input.name,
-                        unique = input.unique,
-                        properties = Properties(properties),
-                        orders = input.orders,
-                    )
-                }
+            if (input.orders.isNotEmpty()) {
+                context.checker.check(
+                    input.columnNames.size == input.orders.size,
+                    element,
+                    INVALID_INDEX_ORDERS_SIZE,
+                )
             }
+            if (properties.isEmpty()) {
+                null
+            } else {
+                Index(
+                    name = input.name,
+                    unique = input.unique,
+                    properties = Properties(properties),
+                    orders = input.orders,
+                )
+            }
+        }
 
         // check for duplicate indices
         indices

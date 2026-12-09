@@ -17,6 +17,7 @@
 package androidx.compose.material3
 
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.layout.Box
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.MonotonicFrameClock
@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -59,8 +60,10 @@ import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -70,7 +73,12 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SheetStateTest {
 
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @After
+    fun resetFlag() {
+        ComposeMaterial3Flags.isBottomSheetPartiallyExpandedDeterministicEnabled = true
+    }
 
     private fun createSheetState(
         skipPartiallyExpanded: Boolean,
@@ -78,11 +86,15 @@ class SheetStateTest {
         initialValue: SheetValue,
     ): SheetState {
         return SheetState(
-            skipPartiallyExpanded = skipPartiallyExpanded,
+            enabledValues =
+                buildSet {
+                    add(SheetValue.Expanded)
+                    if (!skipPartiallyExpanded) add(SheetValue.PartiallyExpanded)
+                    if (!skipHiddenState) add(SheetValue.Hidden)
+                },
             positionalThreshold = { 56f },
             velocityThreshold = { 125f },
             initialValue = initialValue,
-            skipHiddenState = skipHiddenState,
         )
     }
 
@@ -166,11 +178,10 @@ class SheetStateTest {
             )
 
         // Setup initial anchors that include PartiallyExpanded
-        val initialAnchors =
-            DraggableAnchors<SheetValue> {
-                SheetValue.PartiallyExpanded at 500f
-                SheetValue.Expanded at 0f
-            }
+        val initialAnchors = DraggableAnchors {
+            SheetValue.PartiallyExpanded at 500f
+            SheetValue.Expanded at 0f
+        }
         state.anchoredDraggableState.updateAnchors(initialAnchors, SheetValue.PartiallyExpanded)
         assertThat(state.currentValue).isEqualTo(SheetValue.PartiallyExpanded)
         assertThat(state.targetValue).isEqualTo(SheetValue.PartiallyExpanded)
@@ -259,12 +270,11 @@ class SheetStateTest {
                 )
             val screenHeight = 1000f
 
-            val anchors =
-                DraggableAnchors<SheetValue> {
-                    SheetValue.Hidden at screenHeight
-                    SheetValue.PartiallyExpanded at screenHeight // Same offset as Hidden
-                    SheetValue.Expanded at 0f
-                }
+            val anchors = DraggableAnchors {
+                SheetValue.Hidden at screenHeight
+                SheetValue.PartiallyExpanded at screenHeight // Same offset as Hidden
+                SheetValue.Expanded at 0f
+            }
             state.anchoredDraggableState.updateAnchors(anchors, SheetValue.Expanded)
             assertThat(state.currentValue).isEqualTo(SheetValue.Expanded)
             state.partialExpand()
@@ -286,12 +296,11 @@ class SheetStateTest {
                     skipHiddenState = false,
                     initialValue = SheetValue.Hidden,
                 )
-            val anchors =
-                DraggableAnchors<SheetValue> {
-                    SheetValue.Hidden at 1000f
-                    SheetValue.PartiallyExpanded at 500f
-                    SheetValue.Expanded at 0f
-                }
+            val anchors = DraggableAnchors {
+                SheetValue.Hidden at 1000f
+                SheetValue.PartiallyExpanded at 500f
+                SheetValue.Expanded at 0f
+            }
             state.anchoredDraggableState.updateAnchors(anchors, SheetValue.Hidden)
 
             // Test Show (defaults to PartiallyExpanded if available)
@@ -318,8 +327,9 @@ class SheetStateTest {
         rule.setContent {
             scope = rememberCoroutineScope()
             state =
-                rememberModalBottomSheetState(
-                    confirmValueChange = { newState -> newState != SheetValue.Hidden }
+                rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    confirmValueChange = { newState -> newState != SheetValue.Hidden },
                 )
 
             ModalBottomSheet(
@@ -355,12 +365,13 @@ class SheetStateTest {
 
     @Test
     fun state_anchorsChange_retainsCurrentValue() {
+        ComposeMaterial3Flags.isBottomSheetPartiallyExpandedDeterministicEnabled = false
         lateinit var state: SheetState
         var amountOfItems by mutableStateOf(0)
         lateinit var scope: CoroutineScope
         val sheetTag = "sheetTag"
         rule.setContent {
-            state = rememberModalBottomSheetState()
+            state = rememberBottomSheetState(initialValue = SheetValue.Hidden)
             ModalBottomSheet(
                 onDismissRequest = {},
                 sheetState = state,
@@ -369,7 +380,7 @@ class SheetStateTest {
             ) {
                 scope = rememberCoroutineScope()
                 LazyColumn(Modifier.testTag(sheetTag)) {
-                    items(amountOfItems) { ListItem(headlineContent = { Text("$it") }) }
+                    items(amountOfItems) { ListItem { Text("$it") } }
                 }
             }
         }
@@ -421,6 +432,7 @@ class SheetStateTest {
 
     @Test
     fun state_missingAnchors_findsClosest() {
+        ComposeMaterial3Flags.isBottomSheetPartiallyExpandedDeterministicEnabled = false
         val topTag = "BottomSheetLayout"
         var showShortContent by mutableStateOf(false)
         lateinit var state: SheetState
@@ -431,7 +443,8 @@ class SheetStateTest {
             val density = LocalDensity.current
             state =
                 SheetState(
-                    skipPartiallyExpanded = false,
+                    enabledValues =
+                        setOf(SheetValue.Expanded, SheetValue.PartiallyExpanded, SheetValue.Hidden),
                     positionalThreshold = {
                         with(density) { BottomSheetDefaults.PositionalThreshold.toPx() }
                     },
@@ -464,6 +477,7 @@ class SheetStateTest {
 
     @Test
     fun state_shortSheet_anchorChangeHandler_previousTargetNotInAnchors_reconciles() {
+        ComposeMaterial3Flags.isBottomSheetPartiallyExpandedDeterministicEnabled = false
         var hasSheetContent by mutableStateOf(false) // Start out with empty sheet content
         lateinit var scope: CoroutineScope
         lateinit var state: SheetState
@@ -473,7 +487,8 @@ class SheetStateTest {
             val density = LocalDensity.current
             state =
                 SheetState(
-                    skipPartiallyExpanded = false,
+                    enabledValues =
+                        setOf(SheetValue.Expanded, SheetValue.PartiallyExpanded, SheetValue.Hidden),
                     positionalThreshold = {
                         with(density) { BottomSheetDefaults.PositionalThreshold.toPx() }
                     },
@@ -524,6 +539,7 @@ class SheetStateTest {
 
     @Test
     fun state_tallSheet_anchorChangeHandler_previousTargetNotInAnchors_reconciles() {
+        ComposeMaterial3Flags.isBottomSheetPartiallyExpandedDeterministicEnabled = false
         var hasSheetContent by mutableStateOf(false) // Start out with empty sheet content
         lateinit var scope: CoroutineScope
         lateinit var state: SheetState
@@ -533,7 +549,8 @@ class SheetStateTest {
             val density = LocalDensity.current
             state =
                 SheetState(
-                    skipPartiallyExpanded = false,
+                    enabledValues =
+                        setOf(SheetValue.Expanded, SheetValue.PartiallyExpanded, SheetValue.Hidden),
                     positionalThreshold = {
                         with(density) { BottomSheetDefaults.PositionalThreshold.toPx() }
                     },
@@ -571,8 +588,8 @@ class SheetStateTest {
 
         hasSheetContent = true // Recompose with sheet content
         rule.waitForIdle()
-        assertThat(state.currentValue).isEqualTo(SheetValue.PartiallyExpanded)
-        assertThat(state.requireOffset()).isWithin(1f).of(rule.rootHeightPx() * 0.5f)
+        assertThat(state.currentValue).isEqualTo(SheetValue.Expanded)
+        assertThat(state.requireOffset()).isWithin(1f).of(rule.rootHeightPx() * 0.4f)
     }
 
     @Test
@@ -581,7 +598,7 @@ class SheetStateTest {
         lateinit var scrollState: ScrollState
         val sheetTag = "sheetTag"
         rule.setContent {
-            state = rememberModalBottomSheetState()
+            state = rememberBottomSheetState(initialValue = SheetValue.Hidden)
             ModalBottomSheet(onDismissRequest = {}, sheetState = state) {
                 scrollState = rememberScrollState()
                 Column(Modifier.verticalScroll(scrollState).testTag(sheetTag)) {
@@ -625,6 +642,57 @@ class SheetStateTest {
         rule.waitForIdle()
         assertThat(scrollState.value).isEqualTo(0)
         assertThat(state.currentValue).isEqualTo(SheetValue.Hidden)
+    }
+
+    @Test
+    fun state_animateTo_targetRemovedDuringAnimation_settlesAtNewTarget() = runTest {
+        val state =
+            createSheetState(
+                skipPartiallyExpanded = false,
+                skipHiddenState = false,
+                initialValue = SheetValue.Hidden,
+            )
+        state.showMotionSpec = tween(300)
+        state.anchoredDraggableState.updateAnchors(
+            DraggableAnchors {
+                SheetValue.Hidden at 1000f
+                SheetValue.PartiallyExpanded at 500f
+                SheetValue.Expanded at 0f
+            },
+            SheetValue.Hidden,
+        )
+
+        var currentTimeNanos = 0L
+        val clock =
+            object : MonotonicFrameClock {
+                var frameCount = 0
+
+                override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R {
+                    frameCount++
+                    currentTimeNanos += 16_000_000L
+                    if (frameCount == 3) {
+                        val newAnchors = DraggableAnchors {
+                            SheetValue.Hidden at 1000f
+                            SheetValue.Expanded at 0f
+                        }
+                        Snapshot.withMutableSnapshot {
+                            state.anchoredDraggableState.updateAnchors(
+                                newAnchors,
+                                SheetValue.Expanded,
+                            )
+                        }
+                        yield()
+                    }
+                    return onFrame(currentTimeNanos)
+                }
+            }
+
+        withContext(clock) { state.show() }
+
+        assertThat(state.offset.isNaN()).isFalse()
+        assertThat(state.requireOffset()).isEqualTo(0f)
+        assertThat(state.currentValue).isEqualTo(SheetValue.Expanded)
+        assertThat(state.targetValue).isEqualTo(SheetValue.Expanded)
     }
 
     private fun ComposeTestRule.rootHeightPx(): Float {

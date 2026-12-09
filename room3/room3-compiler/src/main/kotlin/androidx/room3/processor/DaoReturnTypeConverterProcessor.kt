@@ -21,6 +21,7 @@ import androidx.room3.DaoReturnTypeConverter
 import androidx.room3.DaoReturnTypeConverters
 import androidx.room3.Database
 import androidx.room3.OperationType
+import androidx.room3.ProvidedDaoReturnTypeConverter
 import androidx.room3.compiler.codegen.asClassName
 import androidx.room3.compiler.processing.XElement
 import androidx.room3.compiler.processing.XExecutableElement
@@ -35,6 +36,7 @@ import androidx.room3.compiler.processing.isBoolean
 import androidx.room3.compiler.processing.isKotlinUnit
 import androidx.room3.compiler.processing.isSuspendFunction
 import androidx.room3.ext.CommonTypeNames
+import androidx.room3.ext.KotlinTypeNames
 import androidx.room3.ext.KotlinTypeNames.NO_ARG_LAMBDA
 import androidx.room3.ext.KotlinTypeNames.NO_ARG_SUSPEND_LAMBDA
 import androidx.room3.ext.KotlinTypeNames.SINGLE_ARG_LAMBDA
@@ -46,6 +48,7 @@ import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_EMPTY_
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_MUST_HAVE_AT_MOST_ONE_TYPE_PARAMETER
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_WITHOUT_TYPE_PARAM_SHOULD_RETURN_UNIT
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_LAMBDA_MUST_BE_LAST_PARAM
+import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_LAMBDA_WITH_RAW_QUERY_MISSING_FUNCTION_PARAM
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_MUST_CONTAIN_AN_ANNOTATED_FUNCTION
 import androidx.room3.processor.ProcessorErrors.DAO_RETURN_TYPE_CONVERTER_MUST_HAVE_ONE_LAMBDA_PARAM_THAT_IS_SUSPEND
 import androidx.room3.processor.ProcessorErrors.FOUND_DAO_TYPE_CONVERTER_WITH_NON_SUSPEND_LAMBDA
@@ -68,7 +71,8 @@ class DaoReturnTypeConverterProcessor(
             singleArgSuspendLambda =
                 context.processingEnv.requireType(SINGLE_ARG_SUSPEND_LAMBDA).rawType,
             noArgNonSuspendLambda = context.processingEnv.requireType(NO_ARG_LAMBDA).rawType,
-            singleArgNonSuspendLambda = context.processingEnv.requireType(SINGLE_ARG_LAMBDA).rawType,
+            singleArgNonSuspendLambda =
+                context.processingEnv.requireType(SINGLE_ARG_LAMBDA).rawType,
         )
 
     private val paramTypesConstants =
@@ -80,6 +84,12 @@ class DaoReturnTypeConverterProcessor(
                 context.processingEnv.getDeclaredType(
                     context.processingEnv.requireTypeElement(CommonTypeNames.LIST),
                     context.processingEnv.requireType(CommonTypeNames.STRING),
+                ),
+            mapOfStringToNullableAny =
+                context.processingEnv.getDeclaredType(
+                    context.processingEnv.requireTypeElement(CommonTypeNames.MAP),
+                    context.processingEnv.requireType(CommonTypeNames.STRING),
+                    context.processingEnv.requireType(KotlinTypeNames.ANY).makeNullable(),
                 ),
         )
 
@@ -101,8 +111,9 @@ class DaoReturnTypeConverterProcessor(
                 .filter { it.hasAnnotation(DaoReturnTypeConverter::class) }
                 .mapNotNull { processFunction(it, isKotlinObjectDeclaration) }
 
-        val classContainsAtLeastOneConverterFunction =
-            memberFunctions.any { it.hasAnnotation(DaoReturnTypeConverter::class) }
+        val classContainsAtLeastOneConverterFunction = memberFunctions.any {
+            it.hasAnnotation(DaoReturnTypeConverter::class)
+        }
         context.checker.check(
             predicate = classContainsAtLeastOneConverterFunction,
             element = containerTypeElement,
@@ -166,6 +177,14 @@ class DaoReturnTypeConverterProcessor(
                 suspendLambdaParam = suspendLambdaParam,
             ) ?: return null
 
+        context.checker.check(
+            predicate =
+                !executeAndReturnLambda.hasRawQueryParam ||
+                    requiredParameters.contains(OptionalParam.RAW_QUERY),
+            element = function,
+            errorMsg = DAO_RETURN_TYPE_CONVERTER_LAMBDA_WITH_RAW_QUERY_MISSING_FUNCTION_PARAM,
+        )
+
         return DaoReturnTypeConverterWrapper(
             converter =
                 CustomDaoReturnTypeConverter(
@@ -173,7 +192,8 @@ class DaoReturnTypeConverterProcessor(
                     enclosingClass = containerTypeElement,
                     isEnclosingClassKotlinObject = isContainerKotlinObject,
                     function = function,
-                    isProvidedConverter = false,
+                    isProvidedConverter =
+                        containerTypeElement.hasAnnotation(ProvidedDaoReturnTypeConverter::class),
                     requiredParameters = requiredParameters,
                     operationTypes = operationTypes,
                     executeAndReturnLambda = executeAndReturnLambda,
@@ -236,7 +256,8 @@ class DaoReturnTypeConverterProcessor(
             context.checker.check(
                 predicate = suspendLambdaReturnType.isKotlinUnit(),
                 element = convertFunction,
-                errorMsg = DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_WITHOUT_TYPE_PARAM_SHOULD_RETURN_UNIT,
+                errorMsg =
+                    DAO_RETURN_TYPE_CONVERTER_FUNCTIONS_WITHOUT_TYPE_PARAM_SHOULD_RETURN_UNIT,
             )
             return -1
         }
@@ -327,9 +348,11 @@ class DaoReturnTypeConverterProcessor(
     /**
      * A functional / lambda parameter in DAO return type converters is required. All other params
      * are optional, but are limited to:
+     * * `RoomDatabase` representing `database`
      * * `Boolean` representing `inTransaction`
      * * `List<String>` or `Array<String>` representing `tableNames`
      * * `RoomRawQuery` representing `rawQuery`
+     * * `Map<String, Any?>` representing `args`
      *
      * We need to have a way to check if [1] any / which of these parameters have been defined in
      * the convert function we have, [2] the order in which they have been supplied.
@@ -338,66 +361,82 @@ class DaoReturnTypeConverterProcessor(
         operationTypes: List<OperationType>,
         convertFunction: XMethodElement,
         paramTypes: List<XType>,
-    ): List<OptionalParam>? =
-        paramTypes.map {
-            if (it.isSameType(paramTypesConstants.roomDb)) {
-                OptionalParam.ROOM_DB
-            } else if (it.isSameType(paramTypesConstants.rawQuery)) {
-                if (OperationType.WRITE in operationTypes) {
-                    context.logger.e(
-                        element = convertFunction,
-                        msg =
-                            daoReturnTypeFunctionForOpWithBadParam(
-                                op = OperationType.WRITE.name,
-                                paramTypeName = it.asTypeName().toString(context.codeLanguage),
-                            ),
-                    )
-                    return null
-                }
-                OptionalParam.RAW_QUERY
-            } else if (it.isSameType(paramTypesConstants.listOfString)) {
-                if (OperationType.WRITE in operationTypes) {
-                    context.logger.e(
-                        element = convertFunction,
-                        msg =
-                            daoReturnTypeFunctionForOpWithBadParam(
-                                op = OperationType.WRITE.name,
-                                paramTypeName = it.asTypeName().toString(context.codeLanguage),
-                            ),
-                    )
-                    return null
-                }
-                OptionalParam.TABLE_NAMES_LIST
-            } else if (it.isArray() && it.componentType.isSameType(paramTypesConstants.string)) {
-                if (OperationType.WRITE in operationTypes) {
-                    context.logger.e(
-                        element = convertFunction,
-                        msg =
-                            daoReturnTypeFunctionForOpWithBadParam(
-                                op = OperationType.WRITE.name,
-                                paramTypeName = it.asTypeName().toString(context.codeLanguage),
-                            ),
-                    )
-                    return null
-                }
-                OptionalParam.TABLE_NAMES_ARRAY
-            } else if (it.isBoolean()) {
-                OptionalParam.IN_TRANSACTION
-            } else {
+    ): List<OptionalParam>? = paramTypes.map {
+        if (it.isSameType(paramTypesConstants.roomDb)) {
+            OptionalParam.ROOM_DB
+        } else if (it.isSameType(paramTypesConstants.rawQuery)) {
+            if (OperationType.WRITE in operationTypes) {
                 context.logger.e(
                     element = convertFunction,
                     msg =
-                        daoReturnTypeFunctionWithBadParam(
-                            paramTypeName = it.asTypeName().toString(context.codeLanguage)
+                        daoReturnTypeFunctionForOpWithBadParam(
+                            op = OperationType.WRITE.name,
+                            paramTypeName = it.asTypeName().toString(context.codeLanguage),
                         ),
                 )
                 return null
             }
+            OptionalParam.RAW_QUERY
+        } else if (it.isSameType(paramTypesConstants.listOfString)) {
+            if (OperationType.WRITE in operationTypes) {
+                context.logger.e(
+                    element = convertFunction,
+                    msg =
+                        daoReturnTypeFunctionForOpWithBadParam(
+                            op = OperationType.WRITE.name,
+                            paramTypeName = it.asTypeName().toString(context.codeLanguage),
+                        ),
+                )
+                return null
+            }
+            OptionalParam.TABLE_NAMES_LIST
+        } else if (it.isArray() && it.componentType.isSameType(paramTypesConstants.string)) {
+            if (OperationType.WRITE in operationTypes) {
+                context.logger.e(
+                    element = convertFunction,
+                    msg =
+                        daoReturnTypeFunctionForOpWithBadParam(
+                            op = OperationType.WRITE.name,
+                            paramTypeName = it.asTypeName().toString(context.codeLanguage),
+                        ),
+                )
+                return null
+            }
+            OptionalParam.TABLE_NAMES_ARRAY
+        } else if (it.isBoolean()) {
+            OptionalParam.IN_TRANSACTION
+        } else if (it.isSameType(paramTypesConstants.mapOfStringToNullableAny)) {
+            if (OperationType.WRITE in operationTypes) {
+                context.logger.e(
+                    element = convertFunction,
+                    msg =
+                        daoReturnTypeFunctionForOpWithBadParam(
+                            op = OperationType.WRITE.name,
+                            paramTypeName = it.asTypeName().toString(context.codeLanguage),
+                        ),
+                )
+                return null
+            }
+            OptionalParam.ARGS
+        } else {
+            context.logger.e(
+                element = convertFunction,
+                msg =
+                    daoReturnTypeFunctionWithBadParam(
+                        paramTypeName = it.asTypeName().toString(context.codeLanguage)
+                    ),
+            )
+            return null
         }
+    }
 
     companion object {
         fun findConverters(context: Context, element: XElement): ProcessResult {
-            if (!element.hasAnnotation(Database::class) && !element.hasAnnotation(Dao::class)) {
+            if (
+                !element.hasAnnotation(Database::class) &&
+                    !element.hasAnnotation(Dao::class) &&
+                    DaoProcessor.PROCESSED_ANNOTATIONS.none { element.hasAnnotation(it) }
+            ) {
                 return ProcessResult.EMPTY
             }
             if (!element.hasAnnotation(DaoReturnTypeConverters::class)) {
@@ -475,6 +514,7 @@ class DaoReturnTypeConverterProcessor(
         val rawQuery: XType,
         val string: XType,
         val listOfString: XType,
+        val mapOfStringToNullableAny: XType,
     )
 }
 

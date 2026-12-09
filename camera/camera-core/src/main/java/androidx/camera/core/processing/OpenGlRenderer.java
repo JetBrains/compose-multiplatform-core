@@ -72,8 +72,10 @@ import org.jspecify.annotations.Nullable;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.microedition.khronos.egl.EGL10;
@@ -92,6 +94,12 @@ public class OpenGlRenderer {
 
     protected final AtomicBoolean mInitialized = new AtomicBoolean(false);
     protected final Map<Surface, OutputSurface> mOutputSurfaceMap = new HashMap<>();
+    /**
+     * Output surfaces that are encoder input surfaces. The colorspace attributes in
+     * {@link #mSurfaceAttrib} aren't applied to them, because the attributes would override the
+     * color range configured on the encoder. See androidx.media3.common.util.GlUtil.
+     */
+    protected final Set<Surface> mEncoderInputSurfaces = new HashSet<>();
     protected @Nullable Thread mGlThread;
     protected @NonNull EGLDisplay mEglDisplay = EGL14.EGL_NO_DISPLAY;
     protected @NonNull EGLContext mEglContext = EGL14.EGL_NO_CONTEXT;
@@ -102,6 +110,12 @@ public class OpenGlRenderer {
     protected @NonNull Map<InputFormat, Program2D> mProgramHandles = Collections.emptyMap();
     protected @Nullable Program2D mCurrentProgram = null;
     protected @NonNull InputFormat mCurrentInputformat = InputFormat.UNKNOWN;
+    // Whether the input texture is full range. Only used by the default HDR YUV shader. Defaults
+    // to limited range because it's the common range of 10-bit HDR video (BT.2100), and it's the
+    // range the HDR YUV shader always assumed before the range was read from the input data
+    // space. It's also kept when the data space is unavailable (below API 33) or doesn't specify
+    // the range.
+    protected boolean mIsInputFullRange = false;
 
     private int mExternalTextureId = -1;
 
@@ -209,11 +223,31 @@ public class OpenGlRenderer {
      *                               on the GL thread.
      */
     public void registerOutputSurface(@NonNull Surface surface) {
+        registerOutputSurface(surface, /*isEncoderInputSurface=*/false);
+    }
+
+    /**
+     * Register the output surface.
+     *
+     * <p>Registering a surface that is already registered is a no-op and doesn't change
+     * {@code isEncoderInputSurface}.
+     *
+     * @param surface the output surface.
+     * @param isEncoderInputSurface whether the surface is the input surface of a video encoder.
+     *                              If true, no EGL colorspace attribute is set on the surface, so
+     *                              the color aspects configured on the encoder take effect.
+     * @throws IllegalStateException if the renderer is not initialized or the caller doesn't run
+     *                               on the GL thread.
+     */
+    public void registerOutputSurface(@NonNull Surface surface, boolean isEncoderInputSurface) {
         checkInitializedOrThrow(mInitialized, true);
         checkGlThreadOrThrow(mGlThread);
 
         if (!mOutputSurfaceMap.containsKey(surface)) {
             mOutputSurfaceMap.put(surface, NO_OUTPUT_SURFACE);
+            if (isEncoderInputSurface) {
+                mEncoderInputSurfaces.add(surface);
+            }
         }
     }
 
@@ -260,6 +294,34 @@ public class OpenGlRenderer {
         if (mCurrentInputformat != inputFormat) {
             mCurrentInputformat = inputFormat;
             useAndConfigureProgramWithTexture(mExternalTextureId);
+        }
+    }
+
+    /**
+     * Sets whether the input texture is full range or limited range.
+     *
+     * <p>This is used by the default HDR YUV shader to select the YUV to RGB conversion. It has
+     * no effect on other shaders. The default is limited range.
+     *
+     * @param isFullRange {@code true} if the input is full range, {@code false} if it is limited
+     *                    range or unknown.
+     * @throws IllegalStateException if the renderer is not initialized or the caller doesn't run
+     *                               on the GL thread.
+     */
+    public void setInputFullRange(boolean isFullRange) {
+        checkInitializedOrThrow(mInitialized, true);
+        checkGlThreadOrThrow(mGlThread);
+
+        if (mIsInputFullRange != isFullRange) {
+            Logger.d(TAG, "Input color range changed to " + (isFullRange ? "full" : "limited"));
+            mIsInputFullRange = isFullRange;
+            updateInputFullRangeOfCurrentProgram();
+        }
+    }
+
+    private void updateInputFullRangeOfCurrentProgram() {
+        if (mCurrentProgram instanceof SamplerShaderProgram) {
+            ((SamplerShaderProgram) mCurrentProgram).updateInputFullRange(mIsInputFullRange);
         }
     }
 
@@ -526,6 +588,8 @@ public class OpenGlRenderer {
         if (mCurrentProgram != program) {
             mCurrentProgram = program;
             mCurrentProgram.use();
+            // Uniforms are per program, so re-apply the input range to the new program.
+            updateInputFullRangeOfCurrentProgram();
             Log.d(TAG, "Using program for input format " + mCurrentInputformat + ": "
                     + mCurrentProgram);
         }
@@ -573,9 +637,11 @@ public class OpenGlRenderer {
         }
 
         // Reset other members
+        mEncoderInputSurfaces.clear();
         mEglConfig = null;
         mExternalTextureId = -1;
         mCurrentInputformat = InputFormat.UNKNOWN;
+        mIsInputFullRange = false;
         mCurrentSurface = null;
         mGlThread = null;
     }
@@ -591,7 +657,7 @@ public class OpenGlRenderer {
         EGLSurface eglSurface;
         try {
             eglSurface = createWindowSurface(mEglDisplay, requireNonNull(mEglConfig), surface,
-                    mSurfaceAttrib);
+                    mEncoderInputSurfaces.contains(surface) ? EMPTY_ATTRIBS : mSurfaceAttrib);
         } catch (IllegalStateException | IllegalArgumentException e) {
             Logger.w(TAG, "Failed to create EGL surface: " + e.getMessage(), e);
             return null;
@@ -612,6 +678,7 @@ public class OpenGlRenderer {
         OutputSurface removedOutputSurface;
         if (unregister) {
             removedOutputSurface = mOutputSurfaceMap.remove(surface);
+            mEncoderInputSurfaces.remove(surface);
         } else {
             removedOutputSurface = mOutputSurfaceMap.put(surface, NO_OUTPUT_SURFACE);
         }

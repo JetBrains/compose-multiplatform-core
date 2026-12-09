@@ -188,18 +188,6 @@ internal class ThrottledCallbacks {
         }
     }
 
-    inline fun forEachNewCallbackNeverInvoked(callback: (Entry) -> Unit) {
-        rectChangedMap.forEachValue { entry ->
-            var next: Entry? = entry
-            while (next != null) {
-                if (entry.lastInvokeMillis == Long.MIN_VALUE) {
-                    callback(entry)
-                }
-                next = next.next
-            }
-        }
-    }
-
     /** Fires all [rectChangedMap] entries with latest window/screen info. */
     fun fireOnRectChangedEntries(currentMillis: Long) {
         val windowOffset = windowOffset
@@ -314,11 +302,7 @@ internal class ThrottledCallbacks {
             entry.fire(topLeft, bottomRight, windowOffset, screenOffset, viewToWindowMatrix)
         } else if (!zeroDebounce) {
             entry.lastUninvokedFireMillis = currentMillis
-            val currentMinDeadline = minDebounceDeadline
-            val thisDeadline = currentMillis + debounceMillis
-            if (currentMinDeadline > 0 && thisDeadline < currentMinDeadline) {
-                minDebounceDeadline = currentMinDeadline
-            }
+            updateMinDebounceDeadline(currentMillis + debounceMillis)
         }
     }
 
@@ -332,12 +316,17 @@ internal class ThrottledCallbacks {
         val lastInvokeMillis = entry.lastInvokeMillis
         // We need to check separately for lastInvokeMillis being Long.MIN_VALUE because when it is,
         // we will end up with Long overflow.
+        // Use >= so unthrottled callbacks (throttleMillis == 0) still fire when a screen/window
+        // update occurs in the same millisecond as a layout rect update.
         val throttleOkay =
-            currentMillis - lastInvokeMillis > entry.throttleMillis ||
+            currentMillis - lastInvokeMillis >= entry.throttleMillis ||
                 lastInvokeMillis == Long.MIN_VALUE
-        val debounceOkay = entry.debounceMillis == 0L
-        entry.lastUninvokedFireMillis = currentMillis
+        // Match fireWithUpdatedRect: invoke immediately if un-debounced (debounce == 0) or if
+        // throttled (throttle > 0, where debounceMillis is also non-zero) and past the throttle
+        // deadline; only pure debounce (throttle == 0, debounce > 0) waits for the deadline.
+        val debounceOkay = entry.debounceMillis == 0L || entry.throttleMillis != 0L
         if (throttleOkay && debounceOkay) {
+            entry.lastUninvokedFireMillis = -1
             entry.lastInvokeMillis = currentMillis
             entry.fire(
                 entry.topLeft,
@@ -346,13 +335,21 @@ internal class ThrottledCallbacks {
                 screenOffset,
                 viewToWindowMatrix,
             )
+        } else if (entry.debounceMillis != 0L) {
+            entry.lastUninvokedFireMillis = currentMillis
+            updateMinDebounceDeadline(currentMillis + entry.debounceMillis)
         }
-        if (!debounceOkay) {
-            val currentMinDeadline = minDebounceDeadline
-            val thisDeadline = currentMillis + entry.debounceMillis
-            if (currentMinDeadline > 0 && thisDeadline < currentMinDeadline) {
-                minDebounceDeadline = currentMinDeadline
-            }
+    }
+
+    /**
+     * Lowers [minDebounceDeadline] to [deadline] if it is unset or later than [deadline], so that
+     * [triggerDebounced] and the scheduled dispatch run no later than the earliest pending debounce
+     * deadline.
+     */
+    private fun updateMinDebounceDeadline(deadline: Long) {
+        val currentMinDeadline = minDebounceDeadline
+        if (currentMinDeadline < 0 || deadline < currentMinDeadline) {
+            minDebounceDeadline = deadline
         }
     }
 

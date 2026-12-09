@@ -17,6 +17,7 @@
 package androidx.compose.foundation.text.input.internal
 
 import androidx.annotation.VisibleForTesting
+import androidx.collection.mutableObjectListOf
 import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.PlacedAnnotation
@@ -24,7 +25,6 @@ import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.adjustTextRange
 import androidx.compose.foundation.text.input.delete
-import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.util.fastCoerceIn
@@ -129,7 +129,7 @@ internal class DefaultImeEditCommandScope(
     override val transformedLength: Int
         get() = batchEditTextFieldBuffer?.length ?: transformedTextFieldState.visualText.length
 
-    private val editCommands = mutableVectorOf<TextFieldBuffer.() -> Unit>()
+    private val editCommands = mutableObjectListOf<TextFieldBuffer.() -> Unit>()
 
     override fun beginBatchEdit(): Boolean {
         batchDepth++
@@ -145,31 +145,42 @@ internal class DefaultImeEditCommandScope(
     override fun endBatchEdit(): Boolean {
         batchDepth--
         if (batchDepth == 0 && editCommands.isNotEmpty()) {
-            // apply the changes to active input session in order.
-            transformedTextFieldState.editUntransformedTextAsUser(
-                restartImeIfContentChanges = false
-            ) {
-                if (!transformedTextFieldState.isTransformed) {
-                    batchEditTextFieldBuffer = this
+            try {
+                // apply the changes to active input session in order.
+                transformedTextFieldState.editUntransformedTextAsUser(
+                    restartImeIfContentChanges = false
+                ) {
+                    if (!transformedTextFieldState.isTransformed) {
+                        batchEditTextFieldBuffer = this
+                    }
+                    editCommands.forEach { it.invoke(this) }
                 }
-                editCommands.forEach { it.invoke(this) }
+            } finally {
+                // Clear even if applying the commands throws, so that the next batch does not
+                // apply them again.
+                editCommands.clear()
             }
-            editCommands.clear()
         }
         return batchDepth > 0
     }
 }
 
 /**
- * Commit final [text] to the text box and set the new cursor position.
+ * Commit final [text] to the text box and set the new cursor position. Also sets a new field
+ * 'suggestionSelected' in TextFieldState.
  *
  * See
  * [`commitText`](https://developer.android.com/reference/android/view/inputmethod/InputConnection.html#commitText(java.lang.CharSequence,%20int)).
  *
  * @param text The text to commit.
  * @param newCursorPosition The cursor position after inserted text.
+ * @param isTextSuggestionSelected Whether a transliteration suggestion text is selected.
  */
-internal fun ImeEditCommandScope.commitText(text: String, newCursorPosition: Int) = edit {
+internal fun ImeEditCommandScope.commitText(
+    text: String,
+    newCursorPosition: Int,
+    isTextSuggestionSelected: Boolean = false,
+) = edit {
     // API description says to replace the ongoing composition text if there is any. Then, if
     // there is no composition text, insert text into cursor position or replace selection.
     val compositionRange = composition
@@ -192,6 +203,7 @@ internal fun ImeEditCommandScope.commitText(text: String, newCursorPosition: Int
             newCursor + newCursorPosition - text.length
         }
 
+    suggestionSelected = isTextSuggestionSelected
     selection = TextRange(newCursorInBuffer.coerceIn(0, length))
 }
 
@@ -231,7 +243,8 @@ internal fun ImeEditCommandScope.setComposingRegion(start: Int, end: Int) = edit
 
 /**
  * Replace the currently composing text with the given text, and set the new cursor position. Any
- * composing text set previously will be removed automatically.
+ * composing text set previously will be removed automatically. Also sets a new field
+ * 'suggestionSelected' in TextFieldState.
  *
  * See
  * [`setComposingText`](https://developer.android.com/reference/android/view/inputmethod/InputConnection.html#setComposingText(java.lang.CharSequence,%2520int)).
@@ -240,11 +253,13 @@ internal fun ImeEditCommandScope.setComposingRegion(start: Int, end: Int) = edit
  * @param newCursorPosition The cursor position after setting composing text.
  * @param annotations Text annotations that IME attaches to the composing region. e.g. background
  *   color or underline styling.
+ * @param isTextSuggestionSelected Whether a transliteration suggestion text is selected.
  */
 internal fun ImeEditCommandScope.setComposingText(
     text: String,
     newCursorPosition: Int,
     annotations: List<PlacedAnnotation>? = null,
+    isTextSuggestionSelected: Boolean = false,
 ) = edit {
     val compositionRange = composition
     if (compositionRange != null) {
@@ -279,6 +294,7 @@ internal fun ImeEditCommandScope.setComposingText(
             newCursor + newCursorPosition - text.length
         }
 
+    suggestionSelected = isTextSuggestionSelected
     selection = TextRange(newCursorInBuffer.coerceIn(0, length))
 }
 
@@ -475,7 +491,8 @@ internal fun TextFieldBuffer.imeReplace(start: Int, end: Int, text: CharSequence
     }
 
     if (cMin != cMax || i != j) {
-        replace(start = cMin, end = cMax, text = text.subSequence(i, j))
+        val replacementText = if (i == 0 && j == text.length) text else text.subSequence(i, j)
+        replace(start = cMin, end = cMax, text = replacementText, isFromHardwareSource = false)
     } else {
         // We still need to clear the current state since this is essentially a replace call.
         commitComposition()
@@ -494,6 +511,10 @@ internal fun TextFieldBuffer.imeReplace(start: Int, end: Int, text: CharSequence
  */
 @VisibleForTesting
 internal fun TextFieldBuffer.imeDelete(start: Int, end: Int) {
+    // Reset the [suggestionSelected] state as text deletions will remove the selected state of
+    // the selected transliteration suggestion.
+    suggestionSelected = false
+
     val initialComposition = composition
 
     val min = minOf(start, end)

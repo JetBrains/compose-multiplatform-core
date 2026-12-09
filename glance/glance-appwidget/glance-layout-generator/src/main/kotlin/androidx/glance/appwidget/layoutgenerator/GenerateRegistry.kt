@@ -494,10 +494,10 @@ private val LayoutInfo = ClassName("androidx.glance.appwidget", "LayoutInfo")
 private val ContainerInfo = ClassName("androidx.glance.appwidget", "ContainerInfo")
 private val ContainerMap = Map::class.asTypeName().parameterizedBy(ContainerSelector, ContainerInfo)
 private const val LayoutSpecSize = "androidx.glance.appwidget.LayoutSize"
-private val WrapValue = MemberName("$LayoutSpecSize", "Wrap")
-private val FixedValue = MemberName("$LayoutSpecSize", "Fixed")
-private val MatchValue = MemberName("$LayoutSpecSize", "MatchParent")
-private val ExpandValue = MemberName("$LayoutSpecSize", "Expand")
+private val WrapValue = MemberName(LayoutSpecSize, "Wrap")
+private val FixedValue = MemberName(LayoutSpecSize, "Fixed")
+private val MatchValue = MemberName(LayoutSpecSize, "MatchParent")
+private val ExpandValue = MemberName(LayoutSpecSize, "Expand")
 private val LayoutsMap = Map::class.asTypeName().parameterizedBy(SizeSelector, LayoutInfo)
 private val SizeSelectorToIntMap = Map::class.asTypeName().parameterizedBy(SizeSelector, INT)
 private val AndroidBuildVersion = ClassName("android.os", "Build", "VERSION")
@@ -644,10 +644,10 @@ internal inline fun <A, B, T> mapInCrossProduct(
     consumer: (A, B) -> T,
 ): List<T> = first.flatMap { a -> second.map { b -> consumer(a, b) } }
 
-internal inline fun <A, B, T> forEachInCrossProduct(
+internal inline fun <A, B> forEachInCrossProduct(
     first: Iterable<A>,
     second: Iterable<B>,
-    consumer: (A, B) -> T,
+    consumer: (A, B) -> Unit,
 ) {
     first.forEach { a -> second.forEach { b -> consumer(a, b) } }
 }

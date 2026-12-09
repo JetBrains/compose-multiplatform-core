@@ -15,6 +15,7 @@
  */
 
 @file:Suppress("DEPRECATION")
+@file:kotlin.OptIn(androidx.xr.scenecore.ExperimentalGltfAnimationApi::class)
 
 package androidx.xr.scenecore
 
@@ -31,6 +32,7 @@ import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionCreateSuccess
+import androidx.xr.runtime.math.BoundingBox
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.FloatSize3d
 import androidx.xr.runtime.math.IntSize2d
@@ -38,6 +40,8 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector2
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Entity as RtEntity
+import androidx.xr.scenecore.runtime.NodeHolder
+import androidx.xr.scenecore.runtime.PanelEntity as RtPanelEntity
 import androidx.xr.scenecore.runtime.PerceivedResolutionResult as RtPerceivedResolutionResult
 import androidx.xr.scenecore.runtime.PixelDimensions as RtPixelDimensions
 import androidx.xr.scenecore.runtime.RenderingRuntime
@@ -45,12 +49,14 @@ import androidx.xr.scenecore.runtime.SceneRuntime
 import androidx.xr.scenecore.runtime.SurfaceEntity as RtSurfaceEntity
 import androidx.xr.scenecore.testing.FakeActivityPanelEntity
 import androidx.xr.scenecore.testing.FakeAnchorEntity
-import androidx.xr.scenecore.testing.FakeGltfAnimationFeature
-import androidx.xr.scenecore.testing.FakeGltfEntity
 import androidx.xr.scenecore.testing.FakeGltfModelResource
 import androidx.xr.scenecore.testing.FakePanelEntity
-import androidx.xr.scenecore.testing.FakeSurfaceEntity
+import androidx.xr.scenecore.testing.GltfModelEntityTester
 import androidx.xr.scenecore.testing.MemoryUtils
+import androidx.xr.scenecore.testing.SceneCoreTestRule
+import androidx.xr.scenecore.testing.SurfaceEntityTester
+import androidx.xr.scenecore.testing.TestGltfAnimation
+import com.android.extensions.xr.XrExtensions
 import com.google.common.truth.Truth.assertThat
 import java.lang.ref.WeakReference
 import java.nio.file.Paths
@@ -61,6 +67,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertThrows
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
@@ -75,8 +82,11 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [org.robolectric.annotation.Config.TARGET_SDK])
 class EntityTest {
+    @Rule @JvmField val testRule = SceneCoreTestRule()
+
     private val activity =
         Robolectric.buildActivity(ComponentActivity::class.java).create().start().get()
+    private lateinit var extensions: XrExtensions
     private lateinit var sceneRuntime: SceneRuntime
     private lateinit var renderingRuntime: RenderingRuntime
     private lateinit var entityRegistry: EntityRegistry
@@ -86,10 +96,13 @@ class EntityTest {
     private lateinit var gltfModel: GltfModel
     private lateinit var gltfModelEntity: GltfModelEntity
     private lateinit var panelEntity: PanelEntity
-    private lateinit var anchorEntity: AnchorEntity
+    private lateinit var anchorSpace: AnchorSpace
     private lateinit var activityPanelEntity: ActivityPanelEntity
     private lateinit var entity: Entity
     private lateinit var surfaceEntity: SurfaceEntity
+    private lateinit var surfaceEntityTester: SurfaceEntityTester
+
+    private lateinit var gltfModelEntityTester: GltfModelEntityTester
 
     private class TestComponent(val canBeAttached: Boolean) : Component() {
         var onAttached: Int = 0
@@ -128,24 +141,57 @@ class EntityTest {
     private class SubtypeFakeComponent(override val canBeAttached: Boolean) :
         FakeComponent(canBeAttached)
 
+    /** Records the surface options passed to [RenderingRuntime.createSurfaceEntity]. */
+    private class SurfaceOptionsRecordingRuntime(private val delegate: RenderingRuntime) :
+        RenderingRuntime by delegate {
+        var surfaceProtection: Int? = null
+            private set
+
+        var superSampling: Int? = null
+            private set
+
+        override fun createSurfaceEntity(
+            stereoMode: Int,
+            mediaBlendingMode: Int,
+            pose: Pose,
+            shape: RtSurfaceEntity.Shape,
+            surfaceProtection: Int,
+            superSampling: Int,
+            parentEntity: RtEntity?,
+        ): RtSurfaceEntity {
+            this.surfaceProtection = surfaceProtection
+            this.superSampling = superSampling
+            return delegate.createSurfaceEntity(
+                stereoMode,
+                mediaBlendingMode,
+                pose,
+                shape,
+                surfaceProtection,
+                superSampling,
+                parentEntity,
+            )
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.O)
     @Before
-    fun setUp() = runBlocking {
+    fun setUp(): Unit = runBlocking {
         val testDispatcher = StandardTestDispatcher()
         val result = Session.create(activity, testDispatcher)
 
         assertThat(result).isInstanceOf(SessionCreateSuccess::class.java)
 
         session = (result as SessionCreateSuccess).session
+        extensions = XrExtensions()
         sceneRuntime = session.sceneRuntime
         renderingRuntime = session.renderingRuntime
         session.configure(
-            Config(
-                planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-                deviceTracking = DeviceTrackingMode.SPATIAL,
-            )
+            Config.Builder()
+                .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                .setDeviceTracking(DeviceTrackingMode.SPATIAL)
+                .build()
         )
-        renderViewpoint = RenderViewpoint.left(session)!!
+        renderViewpoint = RenderViewpoint.left(session)
         entityRegistry = session.scene.entityRegistry
         activitySpace = session.scene.activitySpace
         gltfModel = GltfModel.create(session, Paths.get("test.glb"))
@@ -157,6 +203,7 @@ class EntityTest {
                 gltfModel,
                 parent = session.scene.activitySpace,
             )
+        gltfModelEntityTester = testRule.createTester<GltfModelEntityTester>(gltfModelEntity)
         panelEntity =
             PanelEntity.create(
                 session,
@@ -165,8 +212,8 @@ class EntityTest {
                 name = "test",
                 parent = session.scene.activitySpace,
             )
-        anchorEntity =
-            AnchorEntity.create(
+        anchorSpace =
+            AnchorSpace.create(
                 session,
                 FloatSize2d(),
                 PlaneOrientation.ALL,
@@ -189,19 +236,20 @@ class EntityTest {
                 SurfaceEntity.StereoMode.SIDE_BY_SIDE,
                 parent = session.scene.activitySpace,
             )
+        surfaceEntityTester = testRule.createTester<SurfaceEntityTester>(surfaceEntity)
     }
 
     @Test
     fun allEntity_disposeAndCreateWithNullParent_callsRuntimeEntityImplSetParent() {
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
         activityPanelEntity =
             ActivityPanelEntity.create(session, IntSize2d(640, 480), "test", parent = null)
@@ -233,11 +281,11 @@ class EntityTest {
 
         assertThat(activityPanelEntity.rtEntity.parent).isNull()
         assertThat(gltfModelEntity.rtEntity.parent).isNull()
-        assertThat((entity as? BaseEntity<*>)?.rtEntity?.parent).isNull()
+        assertThat(entity.rtEntity.parent).isNull()
         assertThat(panelEntity.rtEntity.parent).isNull()
         assertThat(surfaceEntity.rtEntity.parent).isNull()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
         panelEntity =
             PanelEntity.create(
@@ -252,15 +300,15 @@ class EntityTest {
 
     @Test
     fun allEntity_disposeAndCreateWithNullParent_getPoseInParentSpace() {
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
         activityPanelEntity =
             ActivityPanelEntity.create(session, IntSize2d(640, 480), "test", parent = null)
@@ -299,15 +347,15 @@ class EntityTest {
 
     @Test
     fun allEntity_disposeAndCreateWithNullParent_getPoseInActivitySpace() {
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
         activityPanelEntity =
             ActivityPanelEntity.create(session, IntSize2d(640, 480), "test", parent = null)
@@ -345,19 +393,19 @@ class EntityTest {
     }
 
     @Test
-    fun anchorEntityCreateWithNullTimeout_passesNullToImpl() {
-        anchorEntity =
-            AnchorEntity.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
+    fun anchorSpaceCreateWithNullTimeout_passesNullToImpl() {
+        anchorSpace =
+            AnchorSpace.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
 
-        assertThat(anchorEntity).isNotNull()
+        assertThat(anchorSpace).isNotNull()
     }
 
     @Test
-    fun anchorEntity_planeTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(planeTracking = PlaneTrackingMode.DISABLED))
+    fun anchorSpace_planeTrackingDisabled_throwsIllegalStateException() {
+        session.configure(Config.Builder().setPlaneTracking(PlaneTrackingMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> {
-            AnchorEntity.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
+            AnchorSpace.create(session, FloatSize2d(), PlaneOrientation.ALL, PlaneSemanticType.ALL)
         }
     }
 
@@ -365,15 +413,12 @@ class EntityTest {
     fun allEntitySetParent_callsRuntimeEntityImplSetParent() {
         panelEntity.parent = activitySpace
         gltfModelEntity.parent = activitySpace
-        anchorEntity.parent = activitySpace
         activityPanelEntity.parent = activitySpace
 
         assertThat(panelEntity.parent).isEqualTo(activitySpace)
         assertThat(panelEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
         assertThat(gltfModelEntity.parent).isEqualTo(activitySpace)
         assertThat(gltfModelEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
-        assertThat(anchorEntity.parent).isEqualTo(activitySpace)
-        assertThat(anchorEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
         assertThat(activityPanelEntity.parent).isEqualTo(activitySpace)
         assertThat(activityPanelEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
     }
@@ -383,9 +428,6 @@ class EntityTest {
         panelEntity.parent = activityPanelEntity
         gltfModelEntity.parent = panelEntity
         entity.parent = gltfModelEntity
-        anchorEntity.parent = entity
-
-        val rtEntity = (entity as BaseEntity<*>).rtEntity
 
         assertThat(activityPanelEntity.parent).isEqualTo(activitySpace)
         assertThat(activityPanelEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
@@ -394,9 +436,7 @@ class EntityTest {
         assertThat(gltfModelEntity.parent).isEqualTo(panelEntity)
         assertThat(gltfModelEntity.rtEntity.parent).isEqualTo(panelEntity.rtEntity)
         assertThat(entity.parent).isEqualTo(gltfModelEntity)
-        assertThat(rtEntity.parent).isEqualTo(gltfModelEntity.rtEntity)
-        assertThat(anchorEntity.parent).isEqualTo(entity)
-        assertThat(anchorEntity.rtEntity.parent).isEqualTo(rtEntity)
+        assertThat(entity.rtEntity.parent).isEqualTo(gltfModelEntity.rtEntity)
     }
 
     @Test
@@ -405,9 +445,6 @@ class EntityTest {
         panelEntity.parent = null
         gltfModelEntity.parent = null
         entity.parent = null
-        anchorEntity.parent = null
-
-        val rtEntity = (entity as BaseEntity<*>).rtEntity
 
         assertThat(activityPanelEntity.parent).isNull()
         assertThat(activityPanelEntity.rtEntity.parent).isNull()
@@ -416,19 +453,17 @@ class EntityTest {
         assertThat(gltfModelEntity.parent).isNull()
         assertThat(gltfModelEntity.rtEntity.parent).isNull()
         assertThat(entity.parent).isNull()
-        assertThat(rtEntity.parent).isNull()
-        assertThat(anchorEntity.parent).isNull()
-        assertThat(anchorEntity.rtEntity.parent).isNull()
+        assertThat(entity.rtEntity.parent).isNull()
     }
 
     @Test
     fun allEntityAddChild_callsRuntimeEntityImplAddChild() {
-        anchorEntity.addChild(panelEntity)
+        anchorSpace.addChild(panelEntity)
         panelEntity.addChild(gltfModelEntity)
         gltfModelEntity.addChild(activityPanelEntity)
 
-        assertThat(panelEntity.parent).isEqualTo(anchorEntity)
-        assertThat(panelEntity.rtEntity.parent).isEqualTo(anchorEntity.rtEntity)
+        assertThat(panelEntity.parent).isEqualTo(anchorSpace)
+        assertThat(panelEntity.rtEntity.parent).isEqualTo(anchorSpace.rtEntity)
         assertThat(gltfModelEntity.parent).isEqualTo(panelEntity)
         assertThat(gltfModelEntity.rtEntity.parent).isEqualTo(panelEntity.rtEntity)
         assertThat(activityPanelEntity.parent).isEqualTo(gltfModelEntity)
@@ -443,13 +478,13 @@ class EntityTest {
         panelEntity.setPose(pose)
         gltfModelEntity.setPose(pose, Space.PARENT)
         assertThrows(UnsupportedOperationException::class.java) {
-            anchorEntity.setPose(pose, Space.ACTIVITY)
+            anchorSpace.setPose(pose, Space.ACTIVITY)
         }
         activityPanelEntity.setPose(pose, Space.REAL_WORLD)
 
         assertThat(panelEntity.getPose()).isEqualTo(pose)
         assertThat(gltfModelEntity.getPose(Space.PARENT)).isEqualTo(pose)
-        assertThat(anchorEntity.getPose(Space.ACTIVITY)).isEqualTo(pose)
+        assertThat(anchorSpace.getPose(Space.ACTIVITY)).isEqualTo(pose)
         assertThat(activityPanelEntity.getPose(Space.REAL_WORLD)).isEqualTo(pose)
     }
 
@@ -457,7 +492,7 @@ class EntityTest {
     fun allEntityGetActivitySpacePose_callsRuntimeEntityImplGetActivitySpacePose() {
         check(panelEntity.rtEntity.activitySpacePose == Pose.Identity)
         check(gltfModelEntity.rtEntity.activitySpacePose == Pose.Identity)
-        check(anchorEntity.rtEntity.activitySpacePose == Pose.Identity)
+        check(anchorSpace.rtEntity.activitySpacePose == Pose.Identity)
         check(activityPanelEntity.rtEntity.activitySpacePose == Pose.Identity)
     }
 
@@ -467,14 +502,14 @@ class EntityTest {
 
         panelEntity.setAlpha(alpha)
         gltfModelEntity.setAlpha(alpha)
-        anchorEntity.setAlpha(alpha)
+        anchorSpace.setAlpha(alpha)
         activityPanelEntity.setAlpha(alpha)
         entity.setAlpha(alpha)
         activitySpace.setAlpha(alpha)
 
         assertThat(panelEntity.getAlpha()).isEqualTo(alpha)
         assertThat(gltfModelEntity.getAlpha()).isEqualTo(alpha)
-        assertThat(anchorEntity.getAlpha()).isEqualTo(alpha)
+        assertThat(anchorSpace.getAlpha()).isEqualTo(alpha)
         assertThat(activityPanelEntity.getAlpha()).isEqualTo(alpha)
         assertThat(entity.getAlpha()).isEqualTo(alpha)
         assertThat(activitySpace.getAlpha()).isEqualTo(alpha)
@@ -522,14 +557,14 @@ class EntityTest {
     fun allEntitySetEnabled_callsRuntimeEntityImplSetHidden() {
         panelEntity.setEnabled(false)
         gltfModelEntity.setEnabled(false)
-        anchorEntity.setEnabled(false)
+        anchorSpace.setEnabled(false)
         activityPanelEntity.setEnabled(true)
         entity.setEnabled(true)
         activitySpace.setEnabled(true)
 
         assertThat(panelEntity.rtEntity.isHidden(false)).isTrue()
         assertThat(gltfModelEntity.rtEntity.isHidden(false)).isTrue()
-        assertThat(anchorEntity.rtEntity.isHidden(false)).isTrue()
+        assertThat(anchorSpace.rtEntity.isHidden(false)).isTrue()
         assertThat(activityPanelEntity.rtEntity.isHidden(false)).isFalse()
         assertThat(entity.isEnabled()).isTrue()
         assertThat(activitySpace.rtEntity.isHidden(false)).isFalse()
@@ -545,7 +580,7 @@ class EntityTest {
 
         // We expect this to raise an exception
         assertThrows(UnsupportedOperationException::class.java) {
-            anchorEntity.setScale(scale, Space.ACTIVITY)
+            anchorSpace.setScale(scale, Space.ACTIVITY)
         }
         activityPanelEntity.setScale(scale, Space.REAL_WORLD)
         entity.setScale(scale)
@@ -553,7 +588,7 @@ class EntityTest {
 
         assertThat(panelEntity.getScale()).isEqualTo(scale)
         assertThat(gltfModelEntity.getScale(Space.PARENT)).isEqualTo(scale)
-        assertThat(anchorEntity.getScale(Space.ACTIVITY)).isEqualTo(1f)
+        assertThat(anchorSpace.getScale(Space.ACTIVITY)).isEqualTo(1f)
         assertThat(activityPanelEntity.getScale(Space.REAL_WORLD)).isEqualTo(scale)
         assertThat(entity.getScale()).isEqualTo(scale)
         assertThrows(IllegalArgumentException::class.java) { activitySpace.getScale() }
@@ -570,7 +605,7 @@ class EntityTest {
 
         // We expect this to raise an exception
         assertThrows(UnsupportedOperationException::class.java) {
-            anchorEntity.setScale(scale, Space.ACTIVITY)
+            anchorSpace.setScale(scale, Space.ACTIVITY)
         }
         activityPanelEntity.setScale(scale, Space.REAL_WORLD)
         entity.setScale(scale)
@@ -578,7 +613,7 @@ class EntityTest {
 
         assertThat(panelEntity.getScale()).isEqualTo(sdkScale)
         assertThat(gltfModelEntity.getScale(Space.PARENT)).isEqualTo(sdkScale)
-        assertThat(anchorEntity.getScale(Space.ACTIVITY)).isEqualTo(1.0f)
+        assertThat(anchorSpace.getScale(Space.ACTIVITY)).isEqualTo(1.0f)
         assertThat(activityPanelEntity.getScale(Space.REAL_WORLD)).isEqualTo(sdkScale)
         assertThat(entity.getScale()).isEqualTo(sdkScale)
         assertThrows(IllegalArgumentException::class.java) { activitySpace.getScale() }
@@ -594,7 +629,7 @@ class EntityTest {
 
         // We expect this to raise an exception
         assertThrows(UnsupportedOperationException::class.java) {
-            anchorEntity.setScale(scale, Space.ACTIVITY)
+            anchorSpace.setScale(scale, Space.ACTIVITY)
         }
         activityPanelEntity.setScale(scale, Space.REAL_WORLD)
         entity.setScale(scale)
@@ -602,7 +637,7 @@ class EntityTest {
 
         assertThat(panelEntity.getNonUniformScale()).isEqualTo(scale)
         assertThat(gltfModelEntity.getNonUniformScale(Space.PARENT)).isEqualTo(scale)
-        assertThat(anchorEntity.getNonUniformScale(Space.ACTIVITY)).isEqualTo(Vector3.One)
+        assertThat(anchorSpace.getNonUniformScale(Space.ACTIVITY)).isEqualTo(Vector3.One)
         assertThat(activityPanelEntity.getNonUniformScale(Space.REAL_WORLD)).isEqualTo(scale)
         assertThat(entity.getNonUniformScale()).isEqualTo(scale)
 
@@ -619,7 +654,7 @@ class EntityTest {
 
         // We expect this to raise an exception
         assertThrows(UnsupportedOperationException::class.java) {
-            anchorEntity.setScale(scale, Space.ACTIVITY)
+            anchorSpace.setScale(scale, Space.ACTIVITY)
         }
         activityPanelEntity.setScale(scale, Space.REAL_WORLD)
         entity.setScale(scale)
@@ -627,7 +662,7 @@ class EntityTest {
 
         assertThat(panelEntity.getNonUniformScale()).isEqualTo(scale)
         assertThat(gltfModelEntity.getNonUniformScale(Space.PARENT)).isEqualTo(scale)
-        assertThat(anchorEntity.getNonUniformScale(Space.ACTIVITY)).isEqualTo(Vector3.One)
+        assertThat(anchorSpace.getNonUniformScale(Space.ACTIVITY)).isEqualTo(Vector3.One)
         assertThat(activityPanelEntity.getNonUniformScale(Space.REAL_WORLD)).isEqualTo(scale)
         assertThat(entity.getNonUniformScale()).isEqualTo(scale)
         assertThrows(IllegalArgumentException::class.java) { activitySpace.getNonUniformScale() }
@@ -641,7 +676,7 @@ class EntityTest {
             .isEqualTo(pose)
         assertThat(gltfModelEntity.rtEntity.transformPoseTo(pose, panelEntity.rtScenePose))
             .isEqualTo(pose)
-        assertThat(anchorEntity.rtEntity.transformPoseTo(pose, panelEntity.rtScenePose))
+        assertThat(anchorSpace.rtEntity.transformPoseTo(pose, panelEntity.rtScenePose))
             .isEqualTo(pose)
         assertThat(activityPanelEntity.rtEntity.transformPoseTo(pose, panelEntity.rtScenePose))
             .isEqualTo(pose)
@@ -702,17 +737,17 @@ class EntityTest {
 
     @Test
     fun allEntityDispose_callsRuntimeEntityImplDispose() {
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
         assertThat(gltfModelEntity.isDisposed).isTrue()
         assertThat(panelEntity.isDisposed).isTrue()
-        assertThat(anchorEntity.isDisposed).isTrue()
+        assertThat(anchorSpace.isDisposed).isTrue()
         assertThat(activityPanelEntity.isDisposed).isTrue()
     }
 
@@ -779,7 +814,7 @@ class EntityTest {
 
         assertThat(panelEntity.addComponent(component)).isTrue()
         assertThat(gltfModelEntity.addComponent(component)).isTrue()
-        assertThat(anchorEntity.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
         assertThat(activityPanelEntity.addComponent(component)).isTrue()
     }
 
@@ -789,7 +824,7 @@ class EntityTest {
 
         assertThat(panelEntity.addComponent(component)).isFalse()
         assertThat(gltfModelEntity.addComponent(component)).isFalse()
-        assertThat(anchorEntity.addComponent(component)).isFalse()
+        assertThat(anchorSpace.addComponent(component)).isFalse()
         assertThat(activityPanelEntity.addComponent(component)).isFalse()
     }
 
@@ -809,9 +844,9 @@ class EntityTest {
 
         assertThat(component.onDetached).isEqualTo(2)
 
-        assertThat(anchorEntity.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
 
-        anchorEntity.removeComponent(component)
+        anchorSpace.removeComponent(component)
 
         assertThat(component.onDetached).isEqualTo(3)
 
@@ -833,8 +868,8 @@ class EntityTest {
         assertThat(gltfModelEntity.addComponent(component1)).isTrue()
         assertThat(gltfModelEntity.addComponent(component2)).isTrue()
 
-        assertThat(anchorEntity.addComponent(component1)).isTrue()
-        assertThat(anchorEntity.addComponent(component2)).isTrue()
+        assertThat(anchorSpace.addComponent(component1)).isTrue()
+        assertThat(anchorSpace.addComponent(component2)).isTrue()
 
         assertThat(activityPanelEntity.addComponent(component1)).isTrue()
         assertThat(activityPanelEntity.addComponent(component2)).isTrue()
@@ -851,8 +886,8 @@ class EntityTest {
         assertThat(gltfModelEntity.addComponent(component1)).isTrue()
         assertThat(gltfModelEntity.addComponent(component2)).isTrue()
 
-        assertThat(anchorEntity.addComponent(component1)).isTrue()
-        assertThat(anchorEntity.addComponent(component2)).isTrue()
+        assertThat(anchorSpace.addComponent(component1)).isTrue()
+        assertThat(anchorSpace.addComponent(component2)).isTrue()
 
         assertThat(activityPanelEntity.addComponent(component1)).isTrue()
         assertThat(activityPanelEntity.addComponent(component2)).isTrue()
@@ -879,10 +914,10 @@ class EntityTest {
         assertThat(component1.onDetached).isEqualTo(2)
         assertThat(component2.onDetached).isEqualTo(2)
 
-        assertThat(anchorEntity.addComponent(component1)).isTrue()
-        assertThat(anchorEntity.addComponent(component2)).isTrue()
+        assertThat(anchorSpace.addComponent(component1)).isTrue()
+        assertThat(anchorSpace.addComponent(component2)).isTrue()
 
-        anchorEntity.removeAllComponents()
+        anchorSpace.removeAllComponents()
 
         assertThat(component1.onDetached).isEqualTo(3)
         assertThat(component2.onDetached).isEqualTo(3)
@@ -908,8 +943,8 @@ class EntityTest {
         assertThat(gltfModelEntity.addComponent(component)).isTrue()
         assertThat(component.onAttached).isEqualTo(4)
 
-        assertThat(anchorEntity.addComponent(component)).isTrue()
-        assertThat(anchorEntity.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
         assertThat(component.onAttached).isEqualTo(6)
 
         assertThat(activityPanelEntity.addComponent(component)).isTrue()
@@ -934,10 +969,10 @@ class EntityTest {
 
         assertThat(component.onDetached).isEqualTo(2)
 
-        assertThat(anchorEntity.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
 
-        anchorEntity.removeComponent(component)
-        anchorEntity.removeComponent(component)
+        anchorSpace.removeComponent(component)
+        anchorSpace.removeComponent(component)
 
         assertThat(component.onDetached).isEqualTo(3)
 
@@ -955,25 +990,25 @@ class EntityTest {
 
         assertThat(panelEntity.addComponent(component)).isTrue()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
         assertThat(component.onDetached).isEqualTo(1)
 
         assertThat(gltfModelEntity.addComponent(component)).isTrue()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
         assertThat(component.onDetached).isEqualTo(2)
 
-        assertThat(anchorEntity.addComponent(component)).isTrue()
+        assertThat(anchorSpace.addComponent(component)).isTrue()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
         assertThat(component.onDetached).isEqualTo(3)
 
         assertThat(activityPanelEntity.addComponent(component)).isTrue()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
         assertThat(component.onDetached).isEqualTo(4)
     }
@@ -991,9 +1026,9 @@ class EntityTest {
         assertThat(gltfModelEntity.addComponent(component2)).isTrue()
         assertThat(gltfModelEntity.getComponents()).containsExactly(component1, component2)
 
-        assertThat(anchorEntity.addComponent(component1)).isTrue()
-        assertThat(anchorEntity.addComponent(component2)).isTrue()
-        assertThat(anchorEntity.getComponents()).containsExactly(component1, component2)
+        assertThat(anchorSpace.addComponent(component1)).isTrue()
+        assertThat(anchorSpace.addComponent(component2)).isTrue()
+        assertThat(anchorSpace.getComponents()).containsExactly(component1, component2)
 
         assertThat(activityPanelEntity.addComponent(component1)).isTrue()
         assertThat(activityPanelEntity.addComponent(component2)).isTrue()
@@ -1014,26 +1049,24 @@ class EntityTest {
     }
 
     @Test
-    fun surfaceEntity_redirectsCallsToRtEntity() {
+    fun surfaceEntity_setShapeWithSphereRadius() {
         surfaceEntity.stereoMode = SurfaceEntity.StereoMode.TOP_BOTTOM
 
-        assertThat((surfaceEntity.rtEntity as FakeSurfaceEntity).stereoMode).isEqualTo(1)
+        assertThat(surfaceEntity.stereoMode).isEqualTo(SurfaceEntity.StereoMode.TOP_BOTTOM)
 
         surfaceEntity.shape = SurfaceEntity.Shape.Sphere(1.0f)
 
-        val rtSurfaceEntity = surfaceEntity.rtEntity as FakeSurfaceEntity
-        assertThat(rtSurfaceEntity.shape).isInstanceOf(RtSurfaceEntity.Shape.Sphere::class.java)
+        assertThat(surfaceEntity.shape).isInstanceOf(SurfaceEntity.Shape.Sphere::class.java)
 
-        val shape = rtSurfaceEntity.shape as RtSurfaceEntity.Shape.Sphere
+        val shape = surfaceEntity.shape as SurfaceEntity.Shape.Sphere
         assertThat(shape.radius).isEqualTo(1.0f)
     }
 
     @Test
     fun surfaceEntity_getPerceivedResolution_callsRuntimeAndConverts() {
         // Arrange
-        val runtimePixelDimensions = RtPixelDimensions(100, 200)
-        val runtimeResult = RtPerceivedResolutionResult.Success(runtimePixelDimensions)
-        (surfaceEntity.rtEntity as FakeSurfaceEntity).setPerceivedResolution(runtimeResult)
+        surfaceEntityTester.perceivedResolutionResult =
+            PerceivedResolutionResult.Success(IntSize2d(100, 200))
 
         val scenecoreResult = surfaceEntity.getPerceivedResolution(renderViewpoint)
         assertThat(scenecoreResult).isInstanceOf(PerceivedResolutionResult.Success::class.java)
@@ -1047,11 +1080,115 @@ class EntityTest {
         val quad = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f), 0.5f)
         surfaceEntity.shape = quad
 
-        val rtSurfaceEntity = surfaceEntity.rtEntity as FakeSurfaceEntity
-        assertThat(rtSurfaceEntity.shape).isInstanceOf(RtSurfaceEntity.Shape.Quad::class.java)
+        assertThat(surfaceEntity.shape).isInstanceOf(SurfaceEntity.Shape.Quad::class.java)
 
-        val rtShape = rtSurfaceEntity.shape as RtSurfaceEntity.Shape.Quad
-        assertThat(rtShape.cornerRadius).isEqualTo(0.5f)
+        val shape = surfaceEntity.shape as SurfaceEntity.Shape.Quad
+        assertThat(shape.cornerRadius).isEqualTo(0.5f)
+    }
+
+    @Test
+    fun surfaceEntity_setBlendingMode_roundTrips() {
+        assertThat(surfaceEntity.blendingMode).isEqualTo(SurfaceEntity.BlendingMode.TRANSPARENT)
+
+        surfaceEntity.blendingMode = SurfaceEntity.BlendingMode.OPAQUE
+
+        assertThat(surfaceEntity.blendingMode).isEqualTo(SurfaceEntity.BlendingMode.OPAQUE)
+        assertThat((surfaceEntity.rtEntity as RtSurfaceEntity).mediaBlendingMode)
+            .isEqualTo(RtSurfaceEntity.MediaBlendingMode.OPAQUE)
+    }
+
+    @Test
+    fun surfaceEntityBuilder_build_usesDefaultValues() {
+        val defaultEntity = SurfaceEntity.Builder(session).build()
+
+        assertThat(defaultEntity.getPose()).isEqualTo(Pose.Identity)
+        assertThat(defaultEntity.shape).isInstanceOf(SurfaceEntity.Shape.Quad::class.java)
+        assertThat(defaultEntity.dimensions).isEqualTo(FloatSize3d(1.0f, 1.0f, 0.0f))
+        assertThat(defaultEntity.stereoMode).isEqualTo(SurfaceEntity.StereoMode.MONO)
+        assertThat(defaultEntity.blendingMode).isEqualTo(SurfaceEntity.BlendingMode.TRANSPARENT)
+        assertThat(defaultEntity.parent).isNull()
+    }
+
+    @Test
+    fun surfaceEntityBuilder_build_appliesSetValues() {
+        val pose = Pose(Vector3(1.0f, 2.0f, 3.0f))
+        val shape = SurfaceEntity.Shape.Quad(FloatSize2d(2.0f, 3.0f))
+
+        val builtEntity =
+            SurfaceEntity.Builder(session)
+                .setPose(pose)
+                .setShape(shape)
+                .setStereoMode(SurfaceEntity.StereoMode.TOP_BOTTOM)
+                .setSuperSampling(SurfaceEntity.SuperSampling.NONE)
+                .setSurfaceProtection(SurfaceEntity.SurfaceProtection.PROTECTED)
+                .setBlendingMode(SurfaceEntity.BlendingMode.OPAQUE)
+                .setParent(activitySpace)
+                .build()
+
+        assertThat(builtEntity.getPose()).isEqualTo(pose)
+        assertThat(builtEntity.shape).isSameInstanceAs(shape)
+        assertThat(builtEntity.dimensions).isEqualTo(FloatSize3d(2.0f, 3.0f, 0.0f))
+        assertThat(builtEntity.stereoMode).isEqualTo(SurfaceEntity.StereoMode.TOP_BOTTOM)
+        assertThat(builtEntity.blendingMode).isEqualTo(SurfaceEntity.BlendingMode.OPAQUE)
+        assertThat((builtEntity.rtEntity as RtSurfaceEntity).mediaBlendingMode)
+            .isEqualTo(RtSurfaceEntity.MediaBlendingMode.OPAQUE)
+        assertThat(builtEntity.parent).isEqualTo(activitySpace)
+        assertThat(builtEntity.rtEntity.parent).isEqualTo(activitySpace.rtEntity)
+    }
+
+    @Test
+    fun surfaceEntityBuilder_build_passesSurfaceOptionsToRuntime() {
+        val recordingRuntime = SurfaceOptionsRecordingRuntime(renderingRuntime)
+
+        SurfaceEntity.Builder(session).build(recordingRuntime)
+
+        assertThat(recordingRuntime.surfaceProtection)
+            .isEqualTo(RtSurfaceEntity.SurfaceProtection.NONE)
+        assertThat(recordingRuntime.superSampling).isEqualTo(RtSurfaceEntity.SuperSampling.DEFAULT)
+
+        SurfaceEntity.Builder(session)
+            .setSurfaceProtection(SurfaceEntity.SurfaceProtection.PROTECTED)
+            .setSuperSampling(SurfaceEntity.SuperSampling.NONE)
+            .build(recordingRuntime)
+
+        assertThat(recordingRuntime.surfaceProtection)
+            .isEqualTo(RtSurfaceEntity.SurfaceProtection.PROTECTED)
+        assertThat(recordingRuntime.superSampling).isEqualTo(RtSurfaceEntity.SuperSampling.NONE)
+    }
+
+    @Test
+    fun surfaceEntityBuilder_changesAfterBuild_doNotAffectBuiltEntity() {
+        val builder =
+            SurfaceEntity.Builder(session).setStereoMode(SurfaceEntity.StereoMode.TOP_BOTTOM)
+        val firstEntity = builder.build()
+
+        val secondEntity = builder.setStereoMode(SurfaceEntity.StereoMode.SIDE_BY_SIDE).build()
+
+        assertThat(secondEntity).isNotSameInstanceAs(firstEntity)
+        assertThat(firstEntity.stereoMode).isEqualTo(SurfaceEntity.StereoMode.TOP_BOTTOM)
+        assertThat(secondEntity.stereoMode).isEqualTo(SurfaceEntity.StereoMode.SIDE_BY_SIDE)
+    }
+
+    @Test
+    fun surfaceEntityBuilder_buildWithUnsupportedShape_throwsException() {
+        val unsupportedShape = object : SurfaceEntity.Shape {}
+
+        assertFailsWith<IllegalArgumentException> {
+            SurfaceEntity.Builder(session).setShape(unsupportedShape).build()
+        }
+    }
+
+    @Test
+    fun quadShape_cornerRadiusTooLarge_throwsException() {
+        val exception =
+            assertThrows(IllegalArgumentException::class.java) {
+                SurfaceEntity.Shape.Quad(FloatSize2d(2.0f, 4.0f), 1.5f)
+            }
+        assertThat(exception)
+            .hasMessageThat()
+            .contains(
+                "cornerRadius (1.5) must not be greater than half of the smaller dimension (width or height): 1.0"
+            )
     }
 
     @Test
@@ -1087,6 +1224,26 @@ class EntityTest {
         panelEntity.cornerRadius = radius
 
         assertThat((panelEntity.rtEntity as FakePanelEntity).cornerRadius).isEqualTo(radius)
+    }
+
+    @Test
+    fun getBlendingMode_returnsDefaultTransparent() {
+        assertThat(panelEntity.blendingMode).isEqualTo(PanelEntity.BlendingMode.TRANSPARENT)
+    }
+
+    @Test
+    fun setBlendingMode_updatesRuntime() {
+        panelEntity.blendingMode = PanelEntity.BlendingMode.OPAQUE
+
+        assertThat(panelEntity.blendingMode).isEqualTo(PanelEntity.BlendingMode.OPAQUE)
+        assertThat((panelEntity.rtEntity as FakePanelEntity).blendingMode)
+            .isEqualTo(RtPanelEntity.BlendingMode.OPAQUE)
+    }
+
+    @Test
+    fun panelBlendingMode_toString() {
+        assertThat(PanelEntity.BlendingMode.TRANSPARENT.toString()).isEqualTo("TRANSPARENT")
+        assertThat(PanelEntity.BlendingMode.OPAQUE.toString()).isEqualTo("OPAQUE")
     }
 
     @Test
@@ -1158,9 +1315,10 @@ class EntityTest {
             @Suppress("NewApi") val gltfModel = GltfModel.create(session, Paths.get("intest.glb"))
             val gltfEntity =
                 GltfModelEntity.create(session, gltfModel, parent = session.scene.activitySpace)
+            val testData = testRule.createTester<GltfModelEntityTester>(gltfEntity)
 
-            assertThat((gltfModel.model as FakeGltfModelResource).assetName).isEqualTo("intest.glb")
-            assertThat(gltfEntity.rtEntity).isInstanceOf(FakeGltfEntity::class.java)
+            assertThat(testData.gltfModelBoundingBox)
+                .isEqualTo(BoundingBox.fromMinMax(Vector3.Zero, Vector3.One))
         }
     }
 
@@ -1205,19 +1363,19 @@ class EntityTest {
 
     @Test
     fun anyEntity_useAfterDisposeRaisesDisposedException() {
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (activitySpace as BaseEntity<*>).disposeInternal()
+        activitySpace.dispose()
 
         assertFailsWith<Entity.DisposedException> { surfaceEntity.stereoMode }
         assertFailsWith<Entity.DisposedException> { panelEntity.sizeInPixels }
@@ -1228,6 +1386,9 @@ class EntityTest {
 
         assertFailsWith<Entity.DisposedException> { gltfModelEntity.getScale() }
         assertFailsWith<Entity.DisposedException> { gltfModelEntity.setPose(Pose.Identity) }
+        assertFailsWith<Entity.DisposedException> { gltfModelEntity.nodes }
+        assertFailsWith<Entity.DisposedException> { gltfModelEntity.getAnimations() }
+        assertFailsWith<Entity.DisposedException> { gltfModelEntity.stopAllAnimations() }
         assertFailsWith<Entity.DisposedException> { activitySpace.getAlpha() }
 
         val component = TestComponent(true)
@@ -1238,33 +1399,48 @@ class EntityTest {
 
     @Test
     fun allEntity_disposeTwiceDoesNotCrash() {
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (activitySpace as BaseEntity<*>).disposeInternal()
+        activitySpace.dispose()
 
-        (activitySpace as BaseEntity<*>).disposeInternal()
+        activitySpace.dispose()
+    }
+
+    @Test
+    fun allEntity_dispose_disposesChildrenRecursively() {
+        val parent = Entity.create(session)
+        val child1 = Entity.create(session, parent = parent)
+        val child2 = Entity.create(session, parent = parent)
+        val grandchild = Entity.create(session, parent = child1)
+
+        parent.dispose()
+
+        assertThat(parent.isDisposed).isTrue()
+        assertThat(child1.isDisposed).isTrue()
+        assertThat(child2.isDisposed).isTrue()
+        assertThat(grandchild.isDisposed).isTrue()
     }
 
     @Test
@@ -1294,7 +1470,7 @@ class EntityTest {
     fun isDisposed_falseForNewEntity() {
         assertThat(panelEntity.isDisposed).isFalse()
         assertThat(surfaceEntity.isDisposed).isFalse()
-        assertThat(anchorEntity.isDisposed).isFalse()
+        assertThat(anchorSpace.isDisposed).isFalse()
         assertThat(entity.isDisposed).isFalse()
         assertThat(activityPanelEntity.isDisposed).isFalse()
         assertThat(gltfModelEntity.isDisposed).isFalse()
@@ -1303,52 +1479,48 @@ class EntityTest {
 
     @Test
     fun isDisposed_trueAfterDispose() {
-        (panelEntity as BaseEntity<*>).disposeInternal()
+        panelEntity.dispose()
 
-        (surfaceEntity as BaseEntity<*>).disposeInternal()
+        surfaceEntity.dispose()
 
-        (anchorEntity as BaseEntity<*>).disposeInternal()
+        anchorSpace.dispose()
 
-        (entity as BaseEntity<*>).disposeInternal()
+        entity.dispose()
 
-        (activityPanelEntity as BaseEntity<*>).disposeInternal()
+        activityPanelEntity.dispose()
 
-        (gltfModelEntity as BaseEntity<*>).disposeInternal()
+        gltfModelEntity.dispose()
 
-        (activitySpace as BaseEntity<*>).disposeInternal()
+        activitySpace.dispose()
 
         assertThat(panelEntity.isDisposed).isTrue()
         assertThat(surfaceEntity.isDisposed).isTrue()
-        assertThat(anchorEntity.isDisposed).isTrue()
+        assertThat(anchorSpace.isDisposed).isTrue()
         assertThat(entity.isDisposed).isTrue()
         assertThat(activityPanelEntity.isDisposed).isTrue()
         assertThat(gltfModelEntity.isDisposed).isTrue()
         assertThat(activitySpace.isDisposed).isTrue()
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfModelEntity_getAnimations_returnsAnimations() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation1 = FakeGltfAnimationFeature(animationName = "anim1")
-        val animation2 = FakeGltfAnimationFeature(animationName = "anim2")
-        fakeGltfEntity.addAnimation(animation1)
-        fakeGltfEntity.addAnimation(animation2)
+        val animation1 = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        val animation2 = TestGltfAnimation.Builder().setAnimationName("anim2").build()
+        gltfModelEntityTester.addAnimation(animation1)
+        gltfModelEntityTester.addAnimation(animation2)
 
-        val animations = gltfModelEntity.animations
+        val animations = gltfModelEntity.getAnimations()
 
         assertThat(animations).hasSize(2)
         assertThat(animations[0].name).isEqualTo("anim1")
         assertThat(animations[1].name).isEqualTo("anim2")
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfModelEntity_startAnimation_startsAnimation() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
@@ -1356,50 +1528,73 @@ class EntityTest {
         assertThat(gltfAnimation.animationState).isEqualTo(GltfAnimation.AnimationState.PLAYING)
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
-    fun gltfModelEntity_startAnimation_withOptions_startsAnimationWithOptions() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+    fun gltfModelEntity_loopAndSpeed_startsAnimationWithLoopAndSpeed() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
-        gltfAnimation.start(
-            GltfAnimationStartOptions(
-                shouldLoop = true,
-                speed = 2.0f,
-                seekStartTime = 0.5.seconds.toJavaDuration(),
-            )
-        )
+        gltfAnimation.loop = true
+        gltfAnimation.speed = 2.0f
+        assertThat(gltfAnimation.loop).isTrue()
+        assertThat(gltfAnimation.speed).isEqualTo(2.0f)
+        gltfAnimation.start()
 
-        assertThat(animation.isLooping).isTrue()
+        assertThat(animation.shouldLoop).isTrue()
         assertThat(animation.speed).isEqualTo(2.0f)
-        assertThat(animation.seekStartTimeSeconds).isEqualTo(0.5f)
     }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Suppress("DEPRECATION")
     @Test
-    fun gltfAnimation_startAnimation_negativeSeekTime_throwsException() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val gltfAnimation = gltfModelEntity.animations[0]
+    fun gltfAnimation_startWithOptions_startsAnimationWithLoopAndSpeed() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val gltfAnimation = gltfModelEntity.getAnimations()[0]
 
+        gltfAnimation.start(GltfAnimationStartOptions(shouldLoop = true, speed = 2.0f))
+
+        assertThat(gltfAnimation.loop).isTrue()
+        assertThat(gltfAnimation.speed).isEqualTo(2.0f)
+        assertThat(animation.shouldLoop).isTrue()
+        assertThat(animation.speed).isEqualTo(2.0f)
+        assertThat(gltfAnimation.animationState).isEqualTo(GltfAnimation.AnimationState.PLAYING)
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Suppress("DEPRECATION")
+    @Test
+    fun gltfAnimation_seekTo_seeksAnimation() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val gltfAnimation = gltfModelEntity.getAnimations()[0]
+
+        gltfAnimation.start()
+        gltfAnimation.seekTo(0.5.seconds.toJavaDuration())
+
+        assertThat(animation.seekStartTime).isEqualTo(0.5f)
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Suppress("DEPRECATION")
+    @Test
+    fun gltfAnimation_seekTo_negativeTime_throwsException() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val gltfAnimation = gltfModelEntity.getAnimations()[0]
+
+        gltfAnimation.start()
         assertThrows(IllegalArgumentException::class.java) {
-            gltfAnimation.start(
-                GltfAnimationStartOptions(seekStartTime = (-1).seconds.toJavaDuration())
-            )
+            gltfAnimation.seekTo((-0.5).seconds.toJavaDuration())
         }
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfModelEntity_stopAnimation_stopsAnimation() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
@@ -1408,13 +1603,31 @@ class EntityTest {
         assertThat(gltfAnimation.animationState).isEqualTo(GltfAnimation.AnimationState.STOPPED)
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Test
+    fun gltfModelEntity_stopAllAnimations_stopsAllAnimations() {
+        val animation1 = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        val animation2 = TestGltfAnimation.Builder().setAnimationName("anim2").build()
+        gltfModelEntityTester.addAnimation(animation1)
+        gltfModelEntityTester.addAnimation(animation2)
+        val animations = gltfModelEntity.getAnimations()
+
+        animations[0].start()
+        animations[1].start()
+
+        assertThat(animations[0].animationState).isEqualTo(GltfAnimation.AnimationState.PLAYING)
+        assertThat(animations[1].animationState).isEqualTo(GltfAnimation.AnimationState.PLAYING)
+
+        gltfModelEntity.stopAllAnimations()
+
+        assertThat(animations[0].animationState).isEqualTo(GltfAnimation.AnimationState.STOPPED)
+        assertThat(animations[1].animationState).isEqualTo(GltfAnimation.AnimationState.STOPPED)
+    }
+
     @Test
     fun gltfModelEntity_pauseAnimation_pausesAnimation() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
@@ -1423,13 +1636,11 @@ class EntityTest {
         assertThat(gltfAnimation.animationState).isEqualTo(GltfAnimation.AnimationState.PAUSED)
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfModelEntity_resumeAnimation_resumesAnimation() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
@@ -1439,57 +1650,54 @@ class EntityTest {
         assertThat(gltfAnimation.animationState).isEqualTo(GltfAnimation.AnimationState.PLAYING)
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
-    fun gltfModelEntity_setSpeed_setsAnimationSpeed() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+    fun gltfModelEntity_speed_setsAnimationSpeed() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
-        gltfAnimation.setSpeed(2.0f)
+        gltfAnimation.speed = 2.0f
 
+        assertThat(gltfAnimation.speed).isEqualTo(2.0f)
         assertThat(animation.speed).isEqualTo(2.0f)
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
-    fun gltfModelEntity_seekTo_seeksAnimation() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val animations = gltfModelEntity.animations
+    fun gltfAnimation_loop_setsAnimationLoopWhilePlaying() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
         val gltfAnimation = animations[0]
 
         gltfAnimation.start()
-        gltfAnimation.seekTo(0.5.seconds.toJavaDuration())
+        gltfAnimation.loop = true
 
-        assertThat(animation.seekStartTimeSeconds).isEqualTo(0.5f)
+        assertThat(gltfAnimation.loop).isTrue()
+        assertThat(animation.shouldLoop).isTrue()
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
-    fun gltfAnimation_seekTo_negativeTime_throwsException() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val gltfAnimation = gltfModelEntity.animations[0]
+    fun gltfAnimation_loop_setsAnimationLoopWhilePaused() {
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val animations = gltfModelEntity.getAnimations()
+        val gltfAnimation = animations[0]
 
         gltfAnimation.start()
-        assertThrows(IllegalArgumentException::class.java) {
-            gltfAnimation.seekTo((-0.5).seconds.toJavaDuration())
-        }
+        gltfAnimation.pause()
+        gltfAnimation.loop = true
+
+        assertThat(gltfAnimation.loop).isTrue()
+        assertThat(animation.shouldLoop).isTrue()
     }
 
-    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfAnimation_animationStateListener_receivesUpdates() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val gltfAnimation = gltfModelEntity.animations[0]
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val gltfAnimation = gltfModelEntity.getAnimations()[0]
 
         var state: GltfAnimation.AnimationState? = null
         gltfAnimation.addAnimationStateListener { state = it }
@@ -1510,10 +1718,9 @@ class EntityTest {
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun gltfAnimation_removeAnimationStateListener_stopsUpdates() {
-        val fakeGltfEntity = gltfModelEntity.rtEntity as FakeGltfEntity
-        val animation = FakeGltfAnimationFeature(animationName = "anim1")
-        fakeGltfEntity.addAnimation(animation)
-        val gltfAnimation = gltfModelEntity.animations[0]
+        val animation = TestGltfAnimation.Builder().setAnimationName("anim1").build()
+        gltfModelEntityTester.addAnimation(animation)
+        val gltfAnimation = gltfModelEntity.getAnimations()[0]
 
         var state: GltfAnimation.AnimationState? = null
         val listener = java.util.function.Consumer<GltfAnimation.AnimationState> { state = it }
@@ -1621,28 +1828,10 @@ class EntityTest {
     }
 
     @Test
-    fun groupEntity_garbageCollection_disposesEntity() {
-        fun createGroupEntity(): WeakReference<GroupEntity> {
-            @Suppress("DEPRECATION") val entity = GroupEntity.create(session, "test", parent = null)
-            return WeakReference(entity)
-        }
-
-        val entityRef = createGroupEntity()
-        assertThat(entityRef.get()).isNotNull()
-
-        MemoryUtils.assertGarbageCollected(entityRef)
-    }
-
-    @Test
     fun subspaceNodeEntity_garbageCollection_disposesEntity() {
         fun createSubspaceNodeEntity(): WeakReference<SubspaceNodeEntity> {
-            val xrExtensions =
-                androidx.xr.scenecore.runtime.extensions.XrExtensionsProvider.getXrExtensions()!!
             val nodeHolder =
-                androidx.xr.runtime.NodeHolder(
-                    xrExtensions.createNode(),
-                    com.android.extensions.xr.node.Node::class.java,
-                )
+                NodeHolder(extensions.createNode(), com.android.extensions.xr.node.Node::class.java)
             val entity = SubspaceNodeEntity.create(session, nodeHolder, FloatSize3d(1f, 1f, 1f))
             return WeakReference(entity)
         }
@@ -1673,6 +1862,7 @@ class EntityTest {
         val weakRef = WeakReference(child)
 
         // Nullify the local strong reference
+        @Suppress("ASSIGNED_VALUE_IS_NEVER_READ")
         child = null
 
         // Force GC. The parent should still hold a strong reference to the child via its internal
@@ -1688,10 +1878,11 @@ class EntityTest {
         // We need a way to know if the RT entity was disposed.
         // Since we are using Robolectric and FakeRuntime, we can check the registry.
         var entity: Entity? = Entity.create(session, "test", parent = null)
-        val rtEntity = (entity as BaseEntity<*>).rtEntity
+        val rtEntity = entity!!.rtEntity
         val weakRef = WeakReference(entity)
 
         // Nullify the strong reference and ensure it's not in the scenegraph
+        @Suppress("ASSIGNED_VALUE_IS_NEVER_READ")
         entity = null
 
         MemoryUtils.assertGarbageCollected(
@@ -1705,7 +1896,7 @@ class EntityTest {
     fun entityIsRemovedFromRegistryWhenGc() {
         fun createEntity(): Pair<WeakReference<Entity>, RtEntity> {
             val entity = Entity.create(session, "test", parent = null)
-            return Pair(WeakReference(entity), (entity as BaseEntity<*>).rtEntity)
+            return Pair(WeakReference(entity), entity.rtEntity)
         }
 
         val (weakRef, rtEntity) = createEntity()
@@ -1742,8 +1933,8 @@ class EntityTest {
         val entity1 = Entity.create(session, "entity1")
         val entity2 = Entity.create(session, "entity2")
 
-        val rtEntity1 = (entity1 as BaseEntity<*>).rtEntity
-        val rtEntity2 = (entity2 as BaseEntity<*>).rtEntity
+        val rtEntity1 = entity1.rtEntity
+        val rtEntity2 = entity2.rtEntity
 
         assertThat(entityRegistry.getEntityForRtEntity(rtEntity1)).isNotNull()
         assertThat(entityRegistry.getEntityForRtEntity(rtEntity2)).isNotNull()
@@ -1758,15 +1949,15 @@ class EntityTest {
 
     @Test
     fun disposeInternalIsIdempotent() {
-        val entity = Entity.create(session, "test") as BaseEntity<*>
+        val entity = Entity.create(session, "test")
 
         assertThat(entity.isDisposed).isFalse()
 
-        entity.disposeInternal()
+        entity.dispose()
         assertThat(entity.isDisposed).isTrue()
 
         // Calling again should not throw
-        entity.disposeInternal()
+        entity.dispose()
         assertThat(entity.isDisposed).isTrue()
     }
 
@@ -1774,17 +1965,13 @@ class EntityTest {
     fun sdkEntityIsGarbageCollectedAndDisposesRtEntity() {
         val mockRtEntity = mock<RtEntity>()
 
-        // Create a subclass to access the internal constructor of BaseEntity
-        class TestEntity(rtEntity: RtEntity, registry: EntityRegistry) :
-            BaseEntity<RtEntity>(rtEntity, registry)
-
-        var sdkEntity: TestEntity? = TestEntity(mockRtEntity, entityRegistry)
+        var sdkEntity: Entity? = Entity(mockRtEntity, entityRegistry)
         val weakRef = WeakReference(sdkEntity)
 
         assertThat(entityRegistry.getEntityForRtEntity(mockRtEntity)).isEqualTo(sdkEntity)
 
         // Nullify and GC
-        @Suppress("UNUSED_VALUE")
+        @Suppress("UNUSED_VALUE", "ASSIGNED_VALUE_IS_NEVER_READ")
         sdkEntity = null
         MemoryUtils.assertGarbageCollected(
             weakRef,
@@ -1794,5 +1981,19 @@ class EntityTest {
 
         // Verify cleanup: rtEntity.dispose() should have been called
         verify(mockRtEntity).dispose()
+    }
+
+    @Test
+    fun dispose_removesFromParentAndDisposes() {
+        val parentEntity = Entity.create(session, "parent")
+        val childEntity = Entity.create(session, "child", parent = parentEntity)
+
+        assertThat(childEntity.parent).isEqualTo(parentEntity)
+        assertThat(parentEntity.children).contains(childEntity)
+
+        childEntity.dispose()
+
+        assertThat(childEntity.isDisposed).isTrue()
+        assertThat(parentEntity.children).doesNotContain(childEntity)
     }
 }

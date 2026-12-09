@@ -35,6 +35,9 @@ public class SpatialPointerComponent private constructor(private val sceneRuntim
      * The [SpatialPointerIcon] that will be rendered on the component's [Entity] when the pointer
      * is located on the entity. A [SpatialPointerIcon.DEFAULT] value indicates the default pointer
      * icon should be used.
+     *
+     * Setting this property before attaching the component to an [Entity] caches the icon and
+     * applies it when the component is attached.
      */
     public var spatialPointerIcon: SpatialPointerIcon
         get() = rtComponent.spatialPointerIcon.toSpatialPointerIcon()
@@ -46,9 +49,8 @@ public class SpatialPointerComponent private constructor(private val sceneRuntim
         if (this.entity != null) {
             return false
         }
-        if ((entity as BaseEntity<*>).rtEntity.addComponent(rtComponent)) {
+        if (entity.rtEntity.addComponent(rtComponent)) {
             this.entity = entity
-            spatialPointerIcon = SpatialPointerIcon.DEFAULT
             return true
         } else {
             return false
@@ -56,8 +58,11 @@ public class SpatialPointerComponent private constructor(private val sceneRuntim
     }
 
     override fun onDetach(entity: Entity) {
+        if (entity != this.entity) {
+            return
+        }
+        entity.rtEntity.removeComponent(rtComponent)
         spatialPointerIcon = SpatialPointerIcon.DEFAULT
-        (entity as BaseEntity<*>).rtEntity.removeComponent(rtComponent)
         this.entity = null
     }
 

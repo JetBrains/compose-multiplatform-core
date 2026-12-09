@@ -20,10 +20,10 @@ import android.os.Build
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraph.RepeatingRequestRequirementsBeforeCapture.CompletionBehavior.AT_LEAST
 import androidx.camera.camera2.pipe.CameraGraph.RepeatingRequestRequirementsBeforeCapture.CompletionBehavior.EXACT
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.isHardwareLevelLegacy
 import androidx.camera.camera2.pipe.StrictMode
 import androidx.camera.camera2.pipe.compat.Camera2Quirks.Companion.SHOULD_WAIT_FOR_REPEATING_DEVICE_MAP
+import androidx.camera.common.CameraId
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
@@ -178,15 +178,13 @@ constructor(
         internal fun shouldCloseCaptureSessionOnDisconnect() =
             when {
                 Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1 ->
-                    // TODO: b/277675483 - Older devices (Android version <= 8.1.0) seem to have a
-                    //  higher chance of encountering an issue where not closing the capture session
-                    //  would lead to CameraDevice.close() stalling indefinitely. This version check
-                    //  might need to be further fine-turned down the line.
+                    // Older devices (Android version <= 8.1.0) seem to have a higher chance of
+                    // encountering an issue where not closing the capture session would lead to
+                    // CameraDevice.close() stalling indefinitely. (b/277675483)
                     true
                 Build.HARDWARE == "samsungexynos7870" ->
-                    // TODO: b/282871038 - On some platforms, not closing the capture session before
-                    //  switching to a new capture session may trigger camera HAL crashes. Add more
-                    //  hardware platforms here when they're identified.
+                    // On some platforms, not closing the capture session before switching to a new
+                    // capture session may trigger camera HAL crashes. (b/282871038)
                     true
                 (Build.HARDWARE.equals("qcom", ignoreCase = true) &&
                     Build.VERSION.SDK_INT <= Build.VERSION_CODES.S) ||

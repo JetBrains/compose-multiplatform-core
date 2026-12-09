@@ -29,7 +29,9 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Represents runtime state for a RemoteCompose document State includes things like the value of
@@ -42,9 +44,15 @@ public class RemoteComposeState implements CollectionsAccess {
     /** Offset added to bitmap to cache bitmap textures */
     public static final int BITMAP_TEXTURE_ID_OFFSET = 2000;
 
+    private static final class DataScope {
+        final HashMap<Object, Integer> mDataToId = new HashMap<>();
+        final HashMap<Integer, Object> mPreviousIntData = new HashMap<>();
+    }
+
     private final IntMap<Object> mIntDataMap = new IntMap<>();
     private final IntMap<Boolean> mIntWrittenMap = new IntMap<>();
     private final HashMap<Object, Integer> mDataIntMap = new HashMap<>();
+    private final ArrayList<DataScope> mDataScopeStack = new ArrayList<>();
     private final IntFloatMap mFloatMap = new IntFloatMap(); // efficient cache
     private final IntIntMap mIntegerMap = new IntIntMap(); // efficient cache
     private final IntIntMap mColorMap = new IntIntMap(); // efficient cache
@@ -91,8 +99,54 @@ public class RemoteComposeState implements CollectionsAccess {
         return mIntDataMap.get(id) != null;
     }
 
+    /**
+     * Push a new scoped layer for cached data lookups. Entries cached while a scope is active are
+     * visible within that scope and any nested scopes, and forgotten on {@link #popDataScope()}.
+     */
+    public void pushDataScope() {
+        mDataScopeStack.add(new DataScope());
+    }
+
+    /**
+     * Pop the innermost scoped data cache pushed by {@link #pushDataScope()}, forgetting any
+     * entries cached within that scope.
+     */
+    public void popDataScope() {
+        if (mDataScopeStack.isEmpty()) {
+            return;
+        }
+        DataScope scope = mDataScopeStack.remove(mDataScopeStack.size() - 1);
+        for (Map.Entry<Integer, Object> entry : scope.mPreviousIntData.entrySet()) {
+            if (entry.getValue() == null) {
+                mIntDataMap.remove(entry.getKey());
+            } else {
+                mIntDataMap.put(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    private void putData(int id, @NonNull Object item) {
+        if (mDataScopeStack.isEmpty()) {
+            mDataIntMap.put(item, id);
+            mIntDataMap.put(id, item);
+            return;
+        }
+        DataScope scope = mDataScopeStack.get(mDataScopeStack.size() - 1);
+        scope.mDataToId.put(item, id);
+        Object previous = mIntDataMap.put(id, item);
+        if (!scope.mPreviousIntData.containsKey(id)) {
+            scope.mPreviousIntData.put(id, previous);
+        }
+    }
+
     /** Return the id of an item from the cache. */
     public int dataGetId(@NonNull Object data) {
+        for (int i = mDataScopeStack.size() - 1; i >= 0; i--) {
+            Integer res = mDataScopeStack.get(i).mDataToId.get(data);
+            if (res != null) {
+                return res;
+            }
+        }
         Integer res = mDataIntMap.get(data);
         if (res == null) {
             return -1;
@@ -106,8 +160,7 @@ public class RemoteComposeState implements CollectionsAccess {
      */
     public int cacheData(@NonNull Object item) {
         int id = createNextAvailableId();
-        mDataIntMap.put(item, id);
-        mIntDataMap.put(id, item);
+        putData(id, item);
         return id;
     }
 
@@ -117,19 +170,20 @@ public class RemoteComposeState implements CollectionsAccess {
      */
     public int cacheData(@NonNull Object item, int type) {
         int id = createNextAvailableId(type);
-        mDataIntMap.put(item, id);
-        mIntDataMap.put(id, item);
+        putData(id, item);
         return id;
     }
 
     /** Insert an item in the cache */
     public void cacheData(int id, @NonNull Object item) {
-        mDataIntMap.put(item, id);
-        mIntDataMap.put(id, item);
+        putData(id, item);
     }
 
     /** Insert an item in the cache */
     public void updateData(int id, @NonNull Object item) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         if (!mDataOverride[id]) {
             Object previous = mIntDataMap.get(id);
             if (previous != item) {
@@ -210,6 +264,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param item the new value
      */
     public void overrideData(int id, @NonNull Object item) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         Object previous = mIntDataMap.get(id);
         if (previous != item) {
             mDataIntMap.remove(previous);
@@ -235,6 +292,9 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /** Insert an float item in the cache */
     public void updateFloat(int id, float value) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         if (!mFloatOverride[id]) {
             float previous = mFloatMap.get(id);
             if (previous != value) {
@@ -252,6 +312,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the override value
      */
     public void overrideFloat(int id, float value) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         float previous = mFloatMap.get(id);
         if (previous != value) {
             mFloatMap.put(id, value);
@@ -281,6 +344,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the value of the integer
      */
     public void updateInteger(int id, int value) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         if (!mIntegerOverride[id]) {
             int previous = mIntegerMap.get(id);
             if (previous != value) {
@@ -298,6 +364,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the new value
      */
     public void overrideInteger(int id, int value) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         int previous = mIntegerMap.get(id);
         if (previous != value) {
             mIntegerMap.put(id, value);
@@ -384,6 +453,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the data id to clear
      */
     public void clearDataOverride(int id) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         mDataOverride[id] = false;
         updateListeners(id);
     }
@@ -394,8 +466,22 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the integer id to clear
      */
     public void clearIntegerOverride(int id) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         mIntegerOverride[id] = false;
         updateListeners(id);
+    }
+
+    /**
+     * Returns true if the float with this id is currently overridden, i.e. {@link #overrideFloat}
+     * was called and {@link #clearFloatOverride} hasn't been called since.
+     *
+     * @param id the float id
+     * @return true if overridden
+     */
+    public boolean isFloatOverridden(int id) {
+        return id >= 0 && id < mFloatOverride.length && mFloatOverride[id];
     }
 
     /**
@@ -404,6 +490,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the float id to clear
      */
     public void clearFloatOverride(int id) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         mFloatOverride[id] = false;
         updateListeners(id);
     }
@@ -428,6 +517,31 @@ public class RemoteComposeState implements CollectionsAccess {
     public void reset() {
         mIntWrittenMap.clear();
         mDataIntMap.clear();
+        mDataScopeStack.clear();
+        mIntDataMap.clear();
+        mFloatMap.clear();
+        mIntegerMap.clear();
+        mColorMap.clear();
+        mDataMapMap.clear();
+        mObjectMap.clear();
+        mPathMap.clear();
+        mPathData.clear();
+        mPathWinding.clear();
+        mColorOverride.clear();
+        mCollectionMap.clear();
+        Arrays.fill(mDataOverride, false);
+        Arrays.fill(mIntegerOverride, false);
+        Arrays.fill(mFloatOverride, false);
+        mVarListeners.clear();
+        mAllVarListeners.clear();
+        mNextId = START_ID;
+        mNextLocalId = 0x4000;
+        mIdMaps[0] = START_ID;
+        mIdMaps[1] = NanMap.START_VAR;
+        mIdMaps[2] = NanMap.START_ARRAY;
+        mRepaintSeconds = Float.NaN;
+        mLastRepaint = Float.NaN;
+        mRemoteContext = null;
     }
 
     /**
@@ -695,5 +809,11 @@ public class RemoteComposeState implements CollectionsAccess {
      */
     public void markVariableDirty(int id) {
         updateListeners(id);
+    }
+
+    /** Returns {@code mRemoteContext}. */
+    @SuppressWarnings("KotlinPropertyAccess")
+    public @Nullable RemoteContext getRemoteContext() {
+        return mRemoteContext;
     }
 }

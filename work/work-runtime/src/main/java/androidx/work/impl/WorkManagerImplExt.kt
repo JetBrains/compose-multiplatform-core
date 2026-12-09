@@ -35,10 +35,11 @@ public fun WorkManagerImpl(
     workTaskExecutor: TaskExecutor = WorkManagerTaskExecutor(configuration.taskExecutor),
     workDatabase: WorkDatabase =
         WorkDatabase.create(
-            context.applicationContext,
-            workTaskExecutor.serialTaskExecutor,
-            configuration.clock,
-            context.resources.getBoolean(R.bool.workmanager_test_configuration),
+            context = context.applicationContext,
+            queryExecutor = workTaskExecutor.serialTaskExecutor,
+            clock = configuration.clock,
+            useTestDatabase = context.resources.getBoolean(R.bool.workmanager_test_configuration),
+            isProcessIsolationEnabled = configuration.isProcessIsolationEnabled,
         ),
     trackers: Trackers = Trackers(context.applicationContext, workTaskExecutor),
     processor: Processor =
@@ -75,7 +76,12 @@ public fun TestWorkManagerImpl(
         context,
         configuration,
         workTaskExecutor,
-        WorkDatabase.create(context, workTaskExecutor.serialTaskExecutor, configuration.clock, true),
+        WorkDatabase.create(
+            context,
+            workTaskExecutor.serialTaskExecutor,
+            configuration.clock,
+            true,
+        ),
     )
 
 public typealias SchedulersCreator =
@@ -99,18 +105,28 @@ private fun createSchedulers(
     workDatabase: WorkDatabase,
     trackers: Trackers,
     processor: Processor,
-): List<Scheduler> =
-    listOf(
-        Schedulers.createBestAvailableBackgroundScheduler(context, workDatabase, configuration),
-        GreedyScheduler(
+): List<Scheduler> = buildList {
+    add(
+        Schedulers.createBestAvailableBackgroundScheduler(
             context,
+            workDatabase,
             configuration,
-            trackers,
-            processor,
-            WorkLauncherImpl(processor, workTaskExecutor),
             workTaskExecutor,
-        ),
+        )
     )
+    if (configuration.isGreedySchedulerEnabled()) {
+        add(
+            GreedyScheduler(
+                context,
+                configuration,
+                trackers,
+                processor,
+                WorkLauncherImpl(processor, workTaskExecutor),
+                workTaskExecutor,
+            )
+        )
+    }
+}
 
 public fun WorkManagerImpl.close() {
     runBlocking { workManagerScope.coroutineContext[Job]!!.cancelAndJoin() }

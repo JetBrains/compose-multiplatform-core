@@ -16,13 +16,26 @@
 
 package androidx.xr.runtime
 
+import android.app.Application
+import android.content.ComponentName
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.view.Display
 import androidx.activity.ComponentActivity
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.xr.runtime.PackageManagerUtils.XR_PROJECTED_SYSTEM_FEATURE
+import androidx.xr.runtime.interfaces.Feature
+import androidx.xr.runtime.manifest.FEATURE_XR_API_SPATIAL
 import androidx.xr.runtime.testing.XrDeviceTestRule
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +43,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBuild
 
 @RunWith(AndroidJUnit4::class)
 @Suppress("deprecation")
@@ -38,6 +53,7 @@ class XrDeviceTest {
 
     private lateinit var activityController: ActivityController<ComponentActivity>
     private lateinit var activity: ComponentActivity
+    private lateinit var context: Application
     private lateinit var testDispatcher: TestDispatcher
 
     @Before
@@ -45,6 +61,7 @@ class XrDeviceTest {
         testDispatcher = StandardTestDispatcher()
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
         activity = activityController.get()
+        context = ApplicationProvider.getApplicationContext()
 
         val shadowApplication = shadowOf(activity.application)
 
@@ -53,16 +70,6 @@ class XrDeviceTest {
         }
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
-    @Test
-    fun lifecycle_returnsLifecycleFromSession() {
-        val session = createSession()
-        val xrDevice = XrDevice.getCurrentDevice(session)
-
-        assertThat(xrDevice.getLifecycle()).isEqualTo((session.lifecycleOwner.lifecycle))
-    }
-
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun getCurrentDevice_returnsCachedDevice() {
         val device1 = XrDevice.getCurrentDevice(activity)
@@ -71,7 +78,6 @@ class XrDeviceTest {
         assertThat(device1).isSameInstanceAs(device2)
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun getCurrentDevice_returnsDifferentDeviceForDifferentContext() {
         val device1 = XrDevice.getCurrentDevice(activity)
@@ -82,7 +88,174 @@ class XrDeviceTest {
         assertThat(device1).isNotSameInstanceAs(device2)
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
+    @Test
+    fun getCurrentDevice_whenActivityRecreated_returnsNewDevice() {
+        activityController.create()
+        val device1 = XrDevice.getCurrentDevice(activity)
+        activityController.recreate()
+        val activity2 = activityController.get()
+
+        val device2 = XrDevice.getCurrentDevice(activity2)
+
+        assertThat(device1).isNotSameInstanceAs(device2)
+    }
+
+    @Test
+    fun getCurrentDevice_whenContextDestroyed_throwsException() {
+        activityController.create()
+        XrDevice.getCurrentDevice(activity)
+
+        activityController.destroy()
+
+        assertThrows(IllegalStateException::class.java) { XrDevice.getCurrentDevice(activity) }
+    }
+
+    @Test
+    fun getCurrentDevice_withExtensions_addsExtensionsAndReturnsDevice() {
+        androidx.xr.runtime.internal.XrInstanceManager.resetInitForTesting()
+
+        val device = XrDevice.getCurrentDevice(activity, listOf("XR_ANDROID_trackables_marker"))
+        val extraExtensions =
+            androidx.xr.runtime.internal.XrInstanceManager.getExtraExtensionsForTesting()
+
+        assertThat(device).isNotNull()
+        assertThat(extraExtensions).containsExactly("XR_ANDROID_trackables_marker")
+    }
+
+    @Test
+    fun context_returnsContextPassedToGetCurrentDevice() {
+        val device = XrDevice.getCurrentDevice(activity)
+
+        assertThat(device.context).isSameInstanceAs(activity)
+    }
+
+    @Test
+    fun primaryDisplayId_hostDevice_returnsDefaultDisplay() {
+        val device = XrDevice.getCurrentDevice(activity)
+
+        assertThat(device.primaryDisplayId).isEqualTo(Display.DEFAULT_DISPLAY)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.BAKLAVA)
+    fun primaryDisplayId_projectedDevice_returnsProjectedDisplay() {
+        val virtualDevice = TestVirtualDevice(context, PROJECTED_DEVICE_NAME)
+        virtualDevice.addDisplay("OtherDisplay")
+        val projectedDisplayId = virtualDevice.addDisplay(XrDevice.PROJECTED_DISPLAY_NAME)
+
+        val device = XrDevice.getCurrentDevice(context.createDeviceContext(virtualDevice.deviceId))
+
+        assertThat(device.primaryDisplayId).isEqualTo(projectedDisplayId)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.BAKLAVA)
+    fun primaryDisplayId_projectedDeviceWithoutProjectedDisplay_returnsInvalidDisplay() {
+        val virtualDevice = TestVirtualDevice(context, PROJECTED_DEVICE_NAME)
+        virtualDevice.addDisplay("ProjectionDisplaySysui")
+        virtualDevice.addDisplay("ProjectionDisplayLockscreen")
+
+        val device = XrDevice.getCurrentDevice(context.createDeviceContext(virtualDevice.deviceId))
+
+        assertThat(device.primaryDisplayId).isEqualTo(Display.INVALID_DISPLAY)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.BAKLAVA)
+    fun primaryDisplayId_afterProjectedDeviceDisconnects_returnsInvalidDisplay() {
+        val virtualDevice = TestVirtualDevice(context, PROJECTED_DEVICE_NAME)
+        val projectedDisplayId = virtualDevice.addDisplay(XrDevice.PROJECTED_DISPLAY_NAME)
+        val device = XrDevice.getCurrentDevice(context.createDeviceContext(virtualDevice.deviceId))
+        check(device.primaryDisplayId == projectedDisplayId)
+
+        virtualDevice.close()
+
+        assertThat(device.primaryDisplayId).isEqualTo(Display.INVALID_DISPLAY)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE, Build.VERSION_CODES.VANILLA_ICE_CREAM])
+    @SdkSuppress(
+        minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+        maxSdkVersion = Build.VERSION_CODES.VANILLA_ICE_CREAM,
+    )
+    fun primaryDisplayId_projectedDeviceBeforeSdk36_throws() {
+        val virtualDevice = TestVirtualDevice(context, PROJECTED_DEVICE_NAME)
+        virtualDevice.addDisplay(XrDevice.PROJECTED_DISPLAY_NAME)
+        val device = XrDevice.getCurrentDevice(context.createDeviceContext(virtualDevice.deviceId))
+
+        assertThrows(UnsupportedOperationException::class.java) { device.primaryDisplayId }
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.BAKLAVA)
+    fun primaryDisplayId_nonProjectedDeviceWithProjectedDisplay_returnsInvalidDisplay() {
+        val virtualDevice = TestVirtualDevice(context, "OtherDevice")
+        virtualDevice.addDisplay(XrDevice.PROJECTED_DISPLAY_NAME)
+
+        val device = XrDevice.getCurrentDevice(context.createDeviceContext(virtualDevice.deviceId))
+
+        assertThat(device.primaryDisplayId).isEqualTo(Display.INVALID_DISPLAY)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.BAKLAVA])
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.BAKLAVA)
+    fun primaryDisplayId_testXrDevice_returnsItsPrimaryDisplay() {
+        val testDevice = xrDeviceTestRule.createTestXrDevice()
+
+        val device = XrDevice.getCurrentDevice(testDevice.context)
+
+        assertThat(device.primaryDisplayId).isEqualTo(testDevice.primaryDisplayId)
+    }
+
+    @Test
+    fun formFactor_deviceWithoutXrFeatures_returnsHandheld() {
+        // Robolectric devices report no features.
+        val device = XrDevice.getCurrentDevice(activity)
+
+        assertThat(device.formFactor).isEqualTo(FormFactor.HANDHELD)
+    }
+
+    @Test
+    fun formFactor_spatialDevice_returnsHeadMounted() {
+        ShadowBuild.setFingerprint("a_real_device")
+        shadowOf(context.packageManager)
+            .setSystemFeature(FEATURE_XR_API_SPATIAL, /* supported= */ true)
+
+        val device = XrDevice.getCurrentDevice(activity)
+
+        assertThat(device.formFactor).isEqualTo(FormFactor.HEAD_MOUNTED)
+    }
+
+    @Test
+    fun toFormFactor_projectedOrSpatial_returnsHeadMounted() {
+        assertThat(setOf(Feature.FULLSTACK, Feature.PROJECTED).toFormFactor())
+            .isEqualTo(FormFactor.HEAD_MOUNTED)
+        assertThat(setOf(Feature.FULLSTACK, Feature.SPATIAL).toFormFactor())
+            .isEqualTo(FormFactor.HEAD_MOUNTED)
+        assertThat(setOf(Feature.FULLSTACK, Feature.PROJECTED, Feature.OPEN_XR).toFormFactor())
+            .isEqualTo(FormFactor.HEAD_MOUNTED)
+        assertThat(setOf(Feature.FULLSTACK, Feature.SPATIAL, Feature.OPEN_XR).toFormFactor())
+            .isEqualTo(FormFactor.HEAD_MOUNTED)
+    }
+
+    @Test
+    fun toFormFactor_openXrWithoutProjectedOrSpatial_returnsHandheld() {
+        assertThat(setOf(Feature.FULLSTACK, Feature.OPEN_XR).toFormFactor())
+            .isEqualTo(FormFactor.HANDHELD)
+    }
+
+    @Test
+    fun toFormFactor_withoutXrFeatures_returnsHandheld() {
+        assertThat(setOf(Feature.FULLSTACK).toFormFactor()).isEqualTo(FormFactor.HANDHELD)
+        assertThat(emptySet<Feature>().toFormFactor()).isEqualTo(FormFactor.HANDHELD)
+    }
+
     @Test
     fun isHandTrackingModeSupported_returnsFalseWhenInternalModeNotSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -92,7 +265,6 @@ class XrDeviceTest {
         assertThat(device.isHandTrackingModeSupported(HandTrackingMode.BOTH)).isFalse()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isHandTrackingModeSupported_returnsTrueWhenInternalModeSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -103,7 +275,6 @@ class XrDeviceTest {
         assertThat(device.isHandTrackingModeSupported(HandTrackingMode.BOTH)).isTrue()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isEyeTrackingModeSupported_returnsFalseWhenInternalModeNotSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -114,7 +285,6 @@ class XrDeviceTest {
         assertThat(device.isEyeTrackingModeSupported(EyeTrackingMode.COARSE_TRACKING)).isFalse()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isEyeTrackingModeSupported_returnsTrueWhenInternalModeSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -130,7 +300,6 @@ class XrDeviceTest {
         assertThat(device.isEyeTrackingModeSupported(EyeTrackingMode.COARSE_TRACKING)).isTrue()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isDepthEstimationModeSupported_returnsFalseWhenInternalModeNotSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -143,7 +312,6 @@ class XrDeviceTest {
             .isFalse()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isDepthEstimationModeSupported_returnsTrueWhenInternalModeSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -162,7 +330,6 @@ class XrDeviceTest {
             .isTrue()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isGeospatialModeSupported_returnsFalseWhenInternalModeNotSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -172,7 +339,6 @@ class XrDeviceTest {
         assertThat(device.isGeospatialModeSupported(GeospatialMode.SPATIAL)).isFalse()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isGeospatialModeSupported_returnsTrueWhenInternalModeSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -183,7 +349,6 @@ class XrDeviceTest {
         assertThat(device.isGeospatialModeSupported(GeospatialMode.SPATIAL)).isTrue()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isRenderingModeSupported_returnsFalseWhenInternalModeNotSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -193,7 +358,6 @@ class XrDeviceTest {
         assertThat(device.isRenderingModeSupported(RenderingMode.STEREO)).isFalse()
     }
 
-    @OptIn(ExperimentalXrDeviceLifecycleApi::class)
     @Test
     fun isRenderingModeSupported_returnsTrueWhenInternalModeSupported() {
         val device = XrDevice.getCurrentDevice(activity)
@@ -203,9 +367,68 @@ class XrDeviceTest {
         assertThat(device.isRenderingModeSupported(RenderingMode.STEREO)).isTrue()
     }
 
-    private fun createSession(coroutineDispatcher: CoroutineDispatcher = testDispatcher): Session {
-        val result = Session.create(activity, coroutineDispatcher)
-        assertThat(result).isInstanceOf(SessionCreateSuccess::class.java)
-        return (result as SessionCreateSuccess).session
+    @Test
+    fun isProjectedServiceAvailable_serviceSupported_returnsTrue() {
+        val shadowPackageManager = shadowOf(context.packageManager)
+        shadowPackageManager.setSystemFeature(XR_PROJECTED_SYSTEM_FEATURE, true)
+
+        shadowOf(context.packageManager).apply {
+            addServiceIfNotPresent(PROJECTED_SERVICE_COMPONENT_NAME)
+            addIntentFilterForService(
+                PROJECTED_SERVICE_COMPONENT_NAME,
+                IntentFilter(PackageManagerUtils.ACTION_BIND),
+            )
+            installPackage(PROJECTED_PACKAGE_INFO)
+        }
+
+        assertThat(XrDevice.isProjectedServiceAvailable(context)).isTrue()
+    }
+
+    @Test
+    fun isProjectedServiceAvailable_systemFeatureMissing_returnsFalse() {
+        val shadowPackageManager = shadowOf(context.packageManager)
+        shadowPackageManager.setSystemFeature(XR_PROJECTED_SYSTEM_FEATURE, false)
+
+        shadowOf(context.packageManager).apply {
+            addServiceIfNotPresent(PROJECTED_SERVICE_COMPONENT_NAME)
+            addIntentFilterForService(
+                PROJECTED_SERVICE_COMPONENT_NAME,
+                IntentFilter(PackageManagerUtils.ACTION_BIND),
+            )
+            installPackage(PROJECTED_PACKAGE_INFO)
+        }
+
+        assertThat(XrDevice.isProjectedServiceAvailable(context)).isFalse()
+    }
+
+    @Test
+    fun isProjectedServiceAvailable_systemServiceMissing_returnsFalse() {
+        val shadowPackageManager = shadowOf(context.packageManager)
+        shadowPackageManager.setSystemFeature(XR_PROJECTED_SYSTEM_FEATURE, true)
+
+        shadowOf(context.packageManager).apply {
+            clearIntentFilterForService(PROJECTED_SERVICE_COMPONENT_NAME)
+        }
+
+        assertThat(XrDevice.isProjectedServiceAvailable(context)).isFalse()
+    }
+
+    companion object {
+        private const val PROJECTED_SERVICE_PACKAGE_NAME = "com.system.service"
+        private const val PROJECTED_SERVICE_CLASS_NAME = "com.system.service.ProjectedService"
+
+        private val PROJECTED_SERVICE_COMPONENT_NAME: ComponentName =
+            ComponentName(PROJECTED_SERVICE_PACKAGE_NAME, PROJECTED_SERVICE_CLASS_NAME)
+        private val PROJECTED_SERVICE_INFO =
+            ServiceInfo().apply {
+                packageName = PROJECTED_SERVICE_PACKAGE_NAME
+                name = PROJECTED_SERVICE_CLASS_NAME
+            }
+        private val PROJECTED_PACKAGE_INFO =
+            PackageInfo().apply {
+                packageName = PROJECTED_SERVICE_PACKAGE_NAME
+                services = arrayOf(PROJECTED_SERVICE_INFO)
+                applicationInfo = ApplicationInfo().apply { flags = ApplicationInfo.FLAG_SYSTEM }
+            }
     }
 }

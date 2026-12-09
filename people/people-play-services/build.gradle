@@ -1,0 +1,91 @@
+
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+
+/**
+ * This file was created using the `createProject` gradle task (./gradlew createProject)
+ *
+ * Please use the task when creating a new project, rather than copying an existing project and
+ * modifying its settings.
+ */
+import androidx.build.SoftwareType
+import com.android.build.api.variant.HasAndroidTest
+import com.android.build.api.variant.HasUnitTest
+
+plugins {
+    id("AndroidXPlugin")
+    id("com.android.library")
+}
+
+dependencies {
+    // PlayServicesPeopleBackendFactory implements the backend SPI of androidx.people:people, so the
+    // type is part of its signature even though the class itself is @RestrictTo.
+    api(project(":people:people"))
+
+    implementation(libs.kotlinCoroutinesCore)
+    implementation(libs.kotlinCoroutinesPlayServices)
+    implementation("androidx.annotation:annotation:1.8.1")
+
+    // Closed source dependencies
+    implementation(libs.playServicesPeople)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
+    testImplementation(libs.kotlinCoroutinesTest)
+
+    androidTestImplementation(project(":people:people-client"))
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.truth)
+    androidTestImplementation(libs.kotlinCoroutinesTest)
+    androidTestImplementation(libs.testCore)
+    androidTestImplementation(libs.testExtJunit)
+    androidTestImplementation(libs.testRunner)
+}
+
+android {
+    namespace = "androidx.people.playservices"
+    // Matches :people:people, whose AAR metadata requires compileSdk 37.
+    compileSdk { version = release(37) }
+    defaultConfig {
+        minSdk { version = release(29) }
+    }
+}
+
+// The Google Play services fakes are shared by the host and device tests.
+androidComponents {
+    def sharedTestDir = "src/test-common/java"
+    onVariants(selector().all()) { variant ->
+        (variant as HasUnitTest).unitTest.sources.java.addStaticSourceDirectory(sharedTestDir)
+        (variant as HasAndroidTest).androidTest.sources.java.addStaticSourceDirectory(sharedTestDir)
+    }
+}
+
+// Google Play services' DataHolder, which backs the People Provider result buffers, ships stack maps
+// that the desktop JVM verifier rejects (it is fine on Android). Unit tests build real result
+// buffers, so skip verification of non-JDK classes in this module's host tests. Added at execution
+// time because the AndroidX plugin replaces the test JVM arguments during configuration.
+tasks.withType(Test).configureEach {
+    doFirst { jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote") }
+}
+
+androidx {
+    name = "androidx.people:people-play-services"
+    type = SoftwareType.PUBLISHED_LIBRARY
+    inceptionYear = "2026"
+    description = "Optional Google Play services backport of the People Provider."
+    enableRobolectric()
+}

@@ -73,7 +73,6 @@ import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadows.ShadowPackageManager
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowVirtualDeviceManager
-import org.robolectric.versioning.AndroidVersions
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
@@ -88,11 +87,6 @@ class CameraXInitRetryTest {
 
     @Before
     fun setUp() {
-        // This test asserts both the type of the exception thrown, and the type of the cause of the
-        // exception thrown in many cases. The Kotlin stacktrace recovery feature is useful for
-        // debugging, but it inserts exceptions into the `cause` chain and interferes with this
-        // test.
-        System.setProperty("kotlinx.coroutines.stacktrace.recovery", false.toString())
         shadowPackageManager = shadowOf(context.packageManager)
         shadowPackageManager.setSystemFeature(PackageManager.FEATURE_CAMERA, true)
         shadowPackageManager.setSystemFeature(PackageManager.FEATURE_CAMERA_FRONT, true)
@@ -180,11 +174,10 @@ class CameraXInitRetryTest {
 
         // Act.
         val cameraX = CameraX(context) { configBuilder.build() }
-        val throwableSubject =
-            assertThrows<InitializationException> { cameraX.initializeFuture.await() }
+        val cause = assertInitializationFailsAndGetCause(cameraX)
 
         // Assert.
-        throwableSubject.hasCauseThat().isInstanceOf(CameraUnavailableException::class.java)
+        assertThat(cause).isInstanceOf(CameraUnavailableException::class.java)
         assertThat(cameraX.isInitialized).isFalse()
         cameraX.shutdown().get()
     }
@@ -268,11 +261,10 @@ class CameraXInitRetryTest {
 
         // Act.
         val cameraX = CameraX(context) { configBuilder.build() }
-        val throwableSubject =
-            assertThrows<InitializationException> { cameraX.initializeFuture.await() }
+        val cause = assertInitializationFailsAndGetCause(cameraX)
 
         // Assert.
-        throwableSubject.hasCauseThat().isInstanceOf(CameraUnavailableException::class.java)
+        assertThat(cause).isInstanceOf(CameraUnavailableException::class.java)
         assertThat(cameraX.isInitialized).isFalse()
     }
 
@@ -296,11 +288,10 @@ class CameraXInitRetryTest {
 
         // Act.
         val cameraX = CameraX(context) { configBuilder.build() }
-        val throwableSubject =
-            assertThrows<InitializationException> { cameraX.initializeFuture.await() }
+        val cause = assertInitializationFailsAndGetCause(cameraX)
 
         // Assert.
-        throwableSubject.hasCauseThat().isInstanceOf(CameraUnavailableException::class.java)
+        assertThat(cause).isInstanceOf(CameraUnavailableException::class.java)
         assertThat(cameraX.isInitialized).isFalse()
         assertThat(abs(DEFAULT_RETRY_TIMEOUT_IN_MILLIS - executedTime))
             .isLessThan(
@@ -412,8 +403,9 @@ class CameraXInitRetryTest {
             assertThat(cameraX.isInitialized).isFalse()
 
             // Assert. Verify that retry attempts occurred in sequential order.
-            val numAttemptList =
-                executionStateMutableList.map { executionState -> executionState.numOfAttempts }
+            val numAttemptList = executionStateMutableList.map { executionState ->
+                executionState.numOfAttempts
+            }
             assertThat(numAttemptList).isInOrder()
 
             // Assert. Ensure all errors encountered were specifically due to camera unavailability.
@@ -458,8 +450,9 @@ class CameraXInitRetryTest {
         assertThat(cameraX.isInitialized).isFalse()
 
         // Assert. Verify that retry attempts occurred in sequential order.
-        val numAttemptList =
-            executionStateMutableList.map { executionState -> executionState.numOfAttempts }
+        val numAttemptList = executionStateMutableList.map { executionState ->
+            executionState.numOfAttempts
+        }
         assertThat(numAttemptList).isInOrder()
 
         // Assert. Ensure all errors encountered were specifically due to camera unavailability.
@@ -690,9 +683,17 @@ class CameraXInitRetryTest {
             .setCameraFactoryProvider(cameraFactoryProvider)
             .apply {
                 surfaceManager?.let {
-                    setDeviceSurfaceManagerProvider { _: Context?, _: Any?, _: Set<String?>? -> it }
+                    setDeviceSurfaceManagerProvider {
+                        _: Context?,
+                        _: Any?,
+                        _: Set<String?>?,
+                        _: String? ->
+                        it
+                    }
                 }
-                useCaseConfigFactory?.let { setUseCaseConfigFactoryProvider { _: Context? -> it } }
+                useCaseConfigFactory?.let {
+                    setUseCaseConfigFactoryProvider { _: Context?, _: Boolean -> it }
+                }
             }
             .build()
     }
@@ -737,9 +738,29 @@ class CameraXInitRetryTest {
         }
     }
 
+    /**
+     * Awaits [CameraX.getInitializeFuture], asserts that [InitializationException] is thrown, and
+     * returns its underlying cause after unwrapping any duplicate [InitializationException] frames
+     * inserted by Kotlin coroutine stacktrace recovery.
+     */
+    private suspend fun assertInitializationFailsAndGetCause(cameraX: CameraX): Throwable? {
+        val exception =
+            try {
+                cameraX.initializeFuture.await()
+                throw AssertionError("Expected InitializationException to be thrown")
+            } catch (e: InitializationException) {
+                e
+            }
+        var cause: Throwable? = exception.cause
+        while (cause is InitializationException) {
+            cause = cause.cause
+        }
+        return cause
+    }
+
     @Implements(
         value = VirtualDeviceManager::class,
-        minSdk = AndroidVersions.U.SDK_INT,
+        minSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
         isInAndroidSdk = false,
     )
     class TestShadowVDM : ShadowVirtualDeviceManager() {

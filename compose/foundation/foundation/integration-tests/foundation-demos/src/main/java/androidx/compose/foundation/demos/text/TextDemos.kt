@@ -64,6 +64,7 @@ val TextDemos =
                 listOf(
                     ComposableDemo("color = { animatedColor.value }") { TextColorAnimation() },
                     ComposableDemo("GraphicsLayer (skew, scale, etc)") { TextAnimationDemo() },
+                    ComposableDemo("Lookahead") { TextLookaheadDemo() },
                 ),
             ),
             DemoCategory(
@@ -103,6 +104,7 @@ val TextDemos =
                     ),
                     ComposableDemo("IncludeFontPadding & Clip") { TextFontPaddingDemo() },
                     ComposableDemo("Line Height Behavior") { TextLineHeightDemo() },
+                    ComposableDemo("Line Height PerLine") { TextLineHeightPerLineDemo() },
                     ComposableDemo("Layout Reuse") { TextReuseLayoutDemo() },
                     ComposableDemo("Multi paragraph") { MultiParagraphDemo() },
                     ComposableDemo("Auto Size") { AutoSizeTextDemo() },
@@ -226,6 +228,16 @@ val TextDemos =
                     },
                     ComposableDemo("Selection & DropdownMenu") { DropdownMenuSelection() },
                     ComposableDemo("Selection in Popup") { SelectionPopupDemo() },
+                    ComposableDemo("Nested Selection") { NestedSelectionContainerDemo() },
+                    ComposableDemo("Select All Button") { SelectAllButtonDemo() },
+                    ComposableDemo("Extend Selection By Word Button") {
+                        ExtendSelectionButtonDemo()
+                    },
+                    ComposableDemo("Selection Translation") { SelectionTranslationDemo() },
+                    ComposableDemo("Share Selection") { ShareSelectionDemo() },
+                    ComposableDemo("Selected Character Count") { SelectionCharacterCountDemo() },
+                    ComposableDemo("Selection Query Programmatically") { SelectQueryDemo() },
+                    ComposableDemo("Select Third Text Programmatically") { SelectThirdTextDemo() },
                 ),
             ),
             DemoCategory(

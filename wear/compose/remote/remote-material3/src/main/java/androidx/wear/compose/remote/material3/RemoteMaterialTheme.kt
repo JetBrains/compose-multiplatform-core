@@ -30,18 +30,22 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * Remote Material components such as [RemoteButton] and [RemoteText] use values provided here when
  * retrieving default values.
  *
- * All values may be set by providing this component with the [RemoteColorScheme],
- * [RemoteTypography] attributes. Use this to configure the overall theme of elements within this
- * MaterialTheme.
+ * All values may be set by providing this component with the [RemoteColorScheme], [RemoteShapes],
+ * [RemoteTypography] and [RemoteMotionScheme] attributes. Use this to configure the overall theme
+ * of elements within this [RemoteMaterialTheme].
  *
  * Any values that are not set will inherit the current value from the theme, falling back to the
- * defaults if there is no parent MaterialTheme. This allows using a MaterialTheme at the top of
- * your application, and then separate MaterialTheme(s) for different screens / parts of your UI,
- * overriding only the parts of the theme definition that need to change.
+ * defaults if there is no parent [RemoteMaterialTheme]. This allows using a [RemoteMaterialTheme]
+ * at the top of your application, and then separate [RemoteMaterialTheme]s for different screens /
+ * parts of your UI, overriding only the parts of the theme definition that need to change.
  *
+ * Example of customizing [RemoteColorScheme] colors within a [RemoteMaterialTheme]:
+ *
+ * @sample androidx.wear.compose.remote.material3.samples.RemoteMaterialThemeSample
  * @param colorScheme A complete definition of the Material Color theme for this hierarchy
  * @param shapes A set of shapes to be used as this hierarchy's shape system
  * @param typography A set of text styles to be used as this hierarchy's typography system
+ * @param motionScheme A set of motion specs used to animate content for this hierarchy
  * @param content The content inheriting this theme
  */
 @Composable
@@ -50,9 +54,10 @@ public fun RemoteMaterialTheme(
     colorScheme: RemoteColorScheme = RemoteMaterialTheme.colorScheme,
     typography: RemoteTypography = RemoteMaterialTheme.typography,
     shapes: RemoteShapes = RemoteMaterialTheme.shapes,
+    motionScheme: RemoteMotionScheme = RemoteMaterialTheme.motionScheme,
     content: @RemoteComposable @Composable () -> Unit,
 ) {
-    val theme = RemoteMaterialTheme.Values(colorScheme, typography, shapes)
+    val theme = RemoteMaterialTheme.Values(colorScheme, typography, shapes, motionScheme)
 
     CompositionLocalProvider(LocalRemoteMaterialTheme provides theme) {
         ProvideRemoteTextStyle(value = typography.bodyLarge, content = content)
@@ -61,17 +66,32 @@ public fun RemoteMaterialTheme(
 
 /**
  * Contains functions to access the current theme values provided at the call site's
- * `RemoteMaterialTheme` context.
+ * [RemoteMaterialTheme] context.
  */
 public object RemoteMaterialTheme {
+    /** Retrieves the current [RemoteColorScheme] at the call site's position in the hierarchy. */
     public val colorScheme: RemoteColorScheme
-        @Composable @RemoteComposable get() = LocalRemoteMaterialTheme.current.colorScheme
+        @Composable
+        @RemoteComposable
+        get() = LocalRemoteMaterialTheme.current?.colorScheme ?: defaultRemoteColorScheme()
 
+    /** Retrieves the current [RemoteTypography] at the call site's position in the hierarchy. */
     public val typography: RemoteTypography
-        @Composable @RemoteComposable get() = LocalRemoteMaterialTheme.current.typography
+        @Composable
+        @RemoteComposable
+        get() = LocalRemoteMaterialTheme.current?.typography ?: RemoteTypography()
 
+    /** Retrieves the current [RemoteShapes] at the call site's position in the hierarchy. */
     public val shapes: RemoteShapes
-        @Composable @RemoteComposable get() = LocalRemoteMaterialTheme.current.shapes
+        @Composable
+        @RemoteComposable
+        get() = LocalRemoteMaterialTheme.current?.shapes ?: RemoteShapes()
+
+    /** Retrieves the current [RemoteMotionScheme] at the call site's position in the hierarchy. */
+    public val motionScheme: RemoteMotionScheme
+        @Composable
+        @RemoteComposable
+        get() = LocalRemoteMaterialTheme.current?.motionScheme ?: RemoteMotionScheme.standard()
 
     /**
      * Material 3 contains different theme subsystems to allow visual customization across a UI
@@ -82,12 +102,14 @@ public object RemoteMaterialTheme {
      * @property colorScheme [RemoteColorScheme] used by material components
      * @property typography [RemoteTypography] used by material components
      * @property shapes [RemoteShapes] used by material components
+     * @property motionScheme [RemoteMotionScheme] used by material components
      */
     @Immutable
     internal class Values(
         val colorScheme: RemoteColorScheme = RemoteColorScheme(),
         val typography: RemoteTypography = RemoteTypography(),
         val shapes: RemoteShapes = RemoteShapes(),
+        val motionScheme: RemoteMotionScheme = RemoteMotionScheme.standard(),
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -98,6 +120,7 @@ public object RemoteMaterialTheme {
             if (colorScheme != other.colorScheme) return false
             if (typography != other.typography) return false
             if (shapes != other.shapes) return false
+            if (motionScheme != other.motionScheme) return false
 
             return true
         }
@@ -106,16 +129,31 @@ public object RemoteMaterialTheme {
             var result = colorScheme.hashCode()
             result = 31 * result + typography.hashCode()
             result = 31 * result + shapes.hashCode()
+            result = 31 * result + motionScheme.hashCode()
             return result
         }
 
         override fun toString(): String {
-            return "Values(colorScheme=$colorScheme, typography=$typography, shapes=$shapes)"
+            return "Values(colorScheme=$colorScheme, typography=$typography, shapes=$shapes, " +
+                "motionScheme=$motionScheme)"
         }
     }
 }
 
-private val LocalRemoteMaterialTheme: ProvidableCompositionLocal<RemoteMaterialTheme.Values> =
+/**
+ * The color scheme used when no [RemoteMaterialTheme] color scheme has been provided. Follows
+ * [RemoteMaterial3Flags.isThemedColorsEnabled].
+ */
+@Composable
+@RemoteComposable
+private fun defaultRemoteColorScheme(): RemoteColorScheme =
+    if (RemoteMaterial3Flags.isThemedColorsEnabled) {
+        dynamicRemoteColorScheme()
+    } else {
+        RemoteColorScheme()
+    }
+
+private val LocalRemoteMaterialTheme: ProvidableCompositionLocal<RemoteMaterialTheme.Values?> =
     staticCompositionLocalOf {
-        RemoteMaterialTheme.Values()
+        null
     }

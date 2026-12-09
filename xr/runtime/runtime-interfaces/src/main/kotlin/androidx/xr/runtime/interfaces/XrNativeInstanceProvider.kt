@@ -22,12 +22,28 @@ import androidx.annotation.RestrictTo
 /** Interface that provides native instance handles. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP_PREFIX)
 public interface XrNativeInstanceProvider : Service {
-    /** Initializes the provider with the provided context. */
-    public fun initialize(context: Context)
+    /**
+     * Initializes the provider with the provided context.
+     *
+     * @param context the application context
+     * @param extraExtensions a list of extra OpenXR extension names to enable
+     */
+    public fun initialize(context: Context, extraExtensions: List<String> = emptyList())
 
     /** The handle of the native instance if available for the runtime. */
     public val xrInstanceHandle: Long
 
     /** The handle of the function table if available for the runtime. */
     public val xrInstanceProcAddr: Long
+
+    /**
+     * The handle of the native session if available for the runtime. Defaults to [INVALID_HANDLE].
+     */
+    public val xrSessionHandle: Long
+        get() = INVALID_HANDLE
+
+    public companion object {
+        /** Invalid handle value for native references. */
+        public const val INVALID_HANDLE: Long = 0L
+    }
 }

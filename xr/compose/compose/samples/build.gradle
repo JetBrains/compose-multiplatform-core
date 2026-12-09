@@ -27,7 +27,7 @@ dependencies {
     implementation(project(":xr:scenecore:scenecore"))
     implementation(project(":xr:scenecore:scenecore-spatial-core"))
     implementation(project(":xr:scenecore:scenecore-spatial-rendering"))
-    implementation(project(":compose:material3:material3"))
+    implementation("androidx.compose.material3:material3:1.5.0")
 
     compileOnly(project(":annotation:annotation-sampled"))
 
@@ -43,11 +43,11 @@ androidx {
     name = "Compose XR Samples"
     type = SoftwareType.SAMPLES
     inceptionYear = "2025"
-    description = "Contains the sample code for the Androidx JXR Compose Components"
+    description = "Contains the sample code for the AndroidX Compose for XR Components"
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     namespace = "androidx.xr.compose.samples"
     defaultConfig {
         minSdk { version = release(34) }

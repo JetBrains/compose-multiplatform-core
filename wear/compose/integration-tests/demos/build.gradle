@@ -22,39 +22,30 @@ plugins {
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "androidx.wear.compose.integration.demos"
         minSdk { version = release(25) }
-        versionCode = 104
-        versionName = "1.104"
+        versionCode = 124
+        versionName = "1.124"
     }
 
     buildTypes {
         release {
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            optimization {
+                enable = true
+            }
         }
-    }
-    buildFeatures {
-        viewBinding = true
     }
     namespace = "androidx.wear.compose.integration.demos"
 }
 
 dependencies {
 
-    implementation("androidx.wear:wear:1.1.0")
-
-    implementation("androidx.tracing:tracing:1.1.0")
-
     implementation(project(":compose:foundation:foundation"))
     implementation(project(":compose:foundation:foundation-layout"))
-    implementation(project(":compose:integration-tests:demos:common"))
     implementation(project(":compose:runtime:runtime"))
     implementation(project(":compose:ui:ui"))
-    implementation(project(":compose:ui:ui-util"))
     implementation(project(":compose:ui:ui:ui-samples"))
     implementation("androidx.compose.material:material-icons-core:1.6.7")
 
@@ -67,21 +58,14 @@ dependencies {
     implementation(project(":wear:compose:compose-navigation-samples"))
     implementation(project(":wear:compose:compose-navigation3"))
     implementation(project(":wear:compose:compose-navigation3-samples"))
+    implementation(project(":navigation3:navigation3-ui"))
+    implementation(project(":wear:compose:compose-material3-samples"))
     implementation(project(":wear:compose:integration-tests:demos:common"))
     implementation(project(":wear:compose:compose-material3-integration-tests"))
 
-    androidTestImplementation("androidx.activity:activity:1.8.2")
-    androidTestImplementation("androidx.activity:activity-compose:1.8.2")
-    androidTestImplementation("androidx.activity:activity-ktx:1.8.2")
+    // Needed for consistent resolution of androidx.concurrent:concurrent-futures in debugAndroidTestRuntimeClasspath
     androidTestImplementation(project(":compose:runtime:runtime"))
     androidTestImplementation(project(":compose:ui:ui-test-junit4"))
-    androidTestImplementation("androidx.lifecycle:lifecycle-runtime:2.7.0")
-    androidTestImplementation("androidx.lifecycle:lifecycle-common:2.7.0")
-    androidTestImplementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
-    androidTestImplementation("androidx.core:core:1.15.0")
-    androidTestImplementation("androidx.core:core-ktx:1.15.0")
-    androidTestImplementation(libs.testCore)
-    androidTestImplementation(libs.testRules)
     androidTestImplementation(libs.testRunner)
     androidTestImplementation(libs.espressoCore)
     androidTestImplementation(libs.junit)
@@ -89,4 +73,7 @@ dependencies {
 }
 
 androidx {
+    deviceTests {
+        maxShardCount = 1
+    }
 }

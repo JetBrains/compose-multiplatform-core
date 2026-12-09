@@ -60,7 +60,7 @@ import java.util.Iterator;
  * task.</p>
  *
  * <div class="special reference">
- * ### About Navigation
+ * <h3>About Navigation</h3>
  * For more detailed information about tasks, the back stack, and navigation design guidelines,
  * please read
  * <a href="{@docRoot}guide/topics/fundamentals/tasks-and-back-stack.html">Tasks and Back Stack</a>
@@ -207,7 +207,7 @@ public final class TaskStackBuilder implements Iterable<Intent> {
     }
 
     /**
-     * @return the number of intents added so far.
+     * Returns the number of intents added so far.
      */
     public int getIntentCount() {
         return mIntents.size();

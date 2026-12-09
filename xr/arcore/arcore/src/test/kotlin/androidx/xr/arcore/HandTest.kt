@@ -33,6 +33,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -49,6 +50,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class HandTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -60,7 +62,7 @@ class HandTest {
     private lateinit var mockContentResolver: ContentResolver
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -71,21 +73,23 @@ class HandTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
-        session.configure(Config(handTracking = HandTrackingMode.BOTH))
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
+        session.configure(Config.Builder().setHandTracking(HandTrackingMode.BOTH).build())
     }
 
     @After
     fun cleanUp() {
-        arCoreTestRule.leftHand.isVisible = false
-        arCoreTestRule.rightHand.isVisible = false
+        arCoreTestRule.leftHandTester.isVisible = false
+        arCoreTestRule.rightHandTester.isVisible = false
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_returnsLeftHand() =
         runTest(testDispatcher) {
-            arCoreTestRule.leftHand.isVisible = true
+            arCoreTestRule.leftHandTester.isVisible = true
             advanceUntilIdle()
 
             val leftHand = Hand.left(session)
@@ -93,7 +97,7 @@ class HandTest {
             assertThat(leftHand.state.value.trackingState.toRuntimeTrackingState())
                 .isEqualTo(TrackingState.TRACKING)
 
-            arCoreTestRule.leftHand.isVisible = false
+            arCoreTestRule.leftHandTester.isVisible = false
             advanceUntilIdle()
 
             assertThat(leftHand.state.value.trackingState.toRuntimeTrackingState())
@@ -102,7 +106,7 @@ class HandTest {
 
     @Test
     fun left_handTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(handTracking = HandTrackingMode.DISABLED))
+        session.configure(Config.Builder().setHandTracking(HandTrackingMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> { Hand.left(session) }
     }
@@ -116,11 +120,10 @@ class HandTest {
         assertFailsWith<IllegalStateException> { Hand.left(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_returnsRightHand() =
         runTest(testDispatcher) {
-            arCoreTestRule.rightHand.isVisible = true
+            arCoreTestRule.rightHandTester.isVisible = true
             advanceUntilIdle()
 
             val rightHand = Hand.right(session)
@@ -128,7 +131,7 @@ class HandTest {
             assertThat(rightHand.state.value.trackingState.toRuntimeTrackingState())
                 .isEqualTo(TrackingState.TRACKING)
 
-            arCoreTestRule.rightHand.isVisible = false
+            arCoreTestRule.rightHandTester.isVisible = false
             advanceUntilIdle()
 
             assertThat(rightHand.state.value.trackingState.toRuntimeTrackingState())
@@ -137,7 +140,7 @@ class HandTest {
 
     @Test
     fun right_handTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(handTracking = HandTrackingMode.DISABLED))
+        session.configure(Config.Builder().setHandTracking(HandTrackingMode.DISABLED).build())
 
         assertFailsWith<IllegalStateException> { Hand.right(session) }
     }
@@ -151,7 +154,6 @@ class HandTest {
         assertFailsWith<IllegalStateException> { Hand.right(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun update_stateMatchesRuntimeHand() =
         runTest(testDispatcher) {
@@ -163,8 +165,8 @@ class HandTest {
                         Quaternion(i + 0.1f, i + 0.2f, i + 0.3f, i + 0.4f),
                     )
                 }
-            arCoreTestRule.leftHand.isVisible = true
-            arCoreTestRule.leftHand.handJointMap = expectedHandJoints
+            arCoreTestRule.leftHandTester.isVisible = true
+            arCoreTestRule.leftHandTester.handJointMap = expectedHandJoints
             advanceUntilIdle()
 
             val underTest = Hand.left(session)

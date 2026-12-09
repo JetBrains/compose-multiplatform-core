@@ -18,6 +18,7 @@ package androidx.work
 
 import android.content.Context
 import android.os.Build
+import androidx.concurrent.futures.await
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.work.impl.Processor
@@ -40,6 +41,8 @@ import androidx.work.worker.TestWorker
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -142,7 +145,7 @@ class SchedulersTest {
     }
 
     @Test
-    fun interruptionReschedules() {
+    fun interruptionReschedules() = runBlocking {
         val schedulers = mutableListOf<Scheduler>()
         val wm =
             WorkManagerImpl(
@@ -154,30 +157,29 @@ class SchedulersTest {
                 env.processor,
                 trackers,
             )
-        val scheduledSpecs = mutableListOf<WorkSpec>()
-        val cancelledIds = mutableListOf<String>()
+        // Add a scheduler that actually launches the work where we can get the start stop token
         val launcher = WorkLauncherImpl(env.processor, env.taskExecutor)
         val scheduler =
             object : Scheduler {
                 val tokens = StartStopTokens.create()
 
                 override fun schedule(vararg workSpecs: WorkSpec) {
-                    scheduledSpecs.addAll(workSpecs)
                     workSpecs.forEach {
                         if (it.runAttemptCount == 0) launcher.startWork(tokens.tokenFor(it))
                     }
                 }
 
-                override fun cancel(workSpecId: String) {
-                    cancelledIds.add(workSpecId)
-                }
+                override fun cancel(workSpecId: String) {}
 
                 override fun hasLimitedSchedulingSlots() = false
             }
 
         schedulers.add(scheduler)
+        schedulers.add(unlimitedSlotsScheduler)
+        schedulers.add(limitedSlotsScheduler)
+
         val request = OneTimeWorkRequest.from(StopAwareWorker::class.java)
-        wm.enqueue(request)
+        wm.enqueue(request).await()
         val reenqueuedLatch = CountDownLatch(1)
         var running = false
         env.taskExecutor.mainThreadExecutor.execute {
@@ -196,10 +198,67 @@ class SchedulersTest {
             }
         }
         assertThat(reenqueuedLatch.await(5, TimeUnit.SECONDS)).isTrue()
-        assertThat(cancelledIds).containsExactly(request.stringId)
-        val workSpec = scheduledSpecs.last()
-        assertThat(workSpec.id).isEqualTo(request.stringId)
-        assertThat(workSpec.runAttemptCount).isEqualTo(1)
+        assertThat(limitedSlotsScheduler.scheduledWork).containsExactly(request.stringId)
+        assertThat(unlimitedSlotsScheduler.scheduledWork).containsExactly(request.stringId)
+        val workInfo = wm.getWorkInfoById(request.id).await()!!
+        assertThat(workInfo.runAttemptCount).isEqualTo(1)
+    }
+
+    @Test
+    fun interruptionReschedules_multipleStoppedWork() = runBlocking {
+        // This test exists as scheduling is a global work-agnostic operation so it is possible for
+        // work to be scheduled as part of a different work being stopped. We need to make sure
+        // that the stopping/cancellation logic does not accidentally remove the work that was just
+        // rescheduled as part of handling another work stopping.
+
+        val schedulers = mutableListOf<Scheduler>()
+        val wm =
+            WorkManagerImpl(
+                context,
+                configuration,
+                env.taskExecutor,
+                env.db,
+                schedulers,
+                env.processor,
+                trackers,
+            )
+        // Add a scheduler that actually launches the work where we can get the start stop token
+        val launcher = WorkLauncherImpl(env.processor, env.taskExecutor)
+        val scheduler =
+            object : Scheduler {
+                val tokens = StartStopTokens.create()
+
+                override fun schedule(vararg workSpecs: WorkSpec) {
+                    workSpecs.forEach {
+                        if (it.runAttemptCount == 0) launcher.startWork(tokens.tokenFor(it))
+                    }
+                }
+
+                override fun cancel(workSpecId: String) {}
+
+                override fun hasLimitedSchedulingSlots() = false
+            }
+
+        schedulers.add(scheduler)
+        schedulers.add(unlimitedSlotsScheduler)
+        schedulers.add(limitedSlotsScheduler)
+
+        val request1 = OneTimeWorkRequest.from(StopAwareWorker::class.java)
+        val request2 = OneTimeWorkRequest.from(StopAwareWorker::class.java)
+        wm.enqueue(request1).await()
+        wm.enqueue(request2).await()
+
+        val workInfos = wm.getWorkInfosFlow(WorkQuery.fromIds(listOf(request1.id, request2.id)))
+        workInfos.first { infos -> infos.all { info -> info.state == WorkInfo.State.RUNNING } }
+        launcher.stopWork(scheduler.tokens.remove(request1.stringId).first())
+        launcher.stopWork(scheduler.tokens.remove(request2.stringId).first())
+        workInfos.first { infos -> infos.all { info -> info.state == WorkInfo.State.ENQUEUED } }
+
+        assertThat(limitedSlotsScheduler.scheduledWork)
+            .containsExactly(request1.stringId, request2.stringId)
+        assertThat(unlimitedSlotsScheduler.scheduledWork)
+            .containsExactly(request1.stringId, request2.stringId)
+        assertThat(workInfos.first().all { it.runAttemptCount == 1 }).isTrue()
     }
 
     @Test
@@ -543,6 +602,116 @@ class SchedulersTest {
             assertThat(fakeScheduler.scheduledWork)
                 .containsExactlyElementsIn(longDelaySpecs.map { it.id })
         }
+    }
+
+    @Test
+    fun representativeJobs_runningWork_countsAgainstSchedulerLimit() {
+        val maxSchedulerLimit = 20
+        val config =
+            Configuration.Builder()
+                .setWorkerFactory(factory)
+                .setMaxSchedulerLimit(
+                    // SDK 23 halves the max slots for double scheduling.
+                    if (Build.VERSION.SDK_INT == 23) 2 * maxSchedulerLimit else maxSchedulerLimit
+                )
+                .setRepresentativeJobsEnabled(true)
+                .build()
+        val testEnv = TestEnv(config)
+        val db = testEnv.db
+
+        val emptyConstraints = Constraints.Builder().build()
+
+        // Schedule initial 20 workers
+        val initialSpecs = buildList {
+            for (i in 1..maxSchedulerLimit) {
+                add(createWorkSpec(testEnv, "ws_initial_$i", emptyConstraints, 1000L))
+            }
+        }
+        insertWorkSpecs(db, initialSpecs)
+        androidx.work.impl.Schedulers.schedule(config, db, fakeSchedulers)
+
+        assertThat(limitedSlotsScheduler.scheduledWork)
+            .containsExactlyElementsIn(initialSpecs.map { it.id })
+
+        // Transition 10 workers to RUNNING state
+        val runningSpecs = initialSpecs.take(10)
+        runningSpecs.forEach { db.workSpecDao().setState(WorkInfo.State.RUNNING, it.id) }
+
+        // Add 15 new unblocked workers
+        val newSpecs = buildList {
+            for (i in 1..15) {
+                add(createWorkSpec(testEnv, "ws_new_$i", emptyConstraints, 0L))
+            }
+        }
+        insertWorkSpecs(db, newSpecs)
+        androidx.work.impl.Schedulers.schedule(config, db, fakeSchedulers)
+
+        // Total scheduled work in limited scheduler must equal
+        // maxSchedulerLimit (20) and preserve all 10 running workers.
+        assertThat(limitedSlotsScheduler.scheduledWork).hasSize(maxSchedulerLimit)
+        assertThat(limitedSlotsScheduler.scheduledWork)
+            .containsAtLeastElementsIn(runningSpecs.map { it.id })
+    }
+
+    @Test
+    fun representativeJobs_runningWorkFillsSchedulerLimit_noNewWorkScheduled() {
+        val maxSchedulerLimit = 20
+        val config =
+            Configuration.Builder()
+                .setWorkerFactory(factory)
+                .setMaxSchedulerLimit(
+                    // SDK 23 halves the max slots for double scheduling.
+                    if (Build.VERSION.SDK_INT == 23) 2 * maxSchedulerLimit else maxSchedulerLimit
+                )
+                .setRepresentativeJobsEnabled(true)
+                .build()
+        val testEnv = TestEnv(config)
+        val db = testEnv.db
+
+        val emptyConstraints = Constraints.Builder().build()
+
+        // Fill every slot, then transition all of the scheduled work to RUNNING.
+        val runningSpecs = buildList {
+            for (i in 1..maxSchedulerLimit) {
+                add(createWorkSpec(testEnv, "ws_running_$i", emptyConstraints, 1000L))
+            }
+        }
+        insertWorkSpecs(db, runningSpecs)
+        androidx.work.impl.Schedulers.schedule(config, db, fakeSchedulers)
+        runningSpecs.forEach { db.workSpecDao().setState(WorkInfo.State.RUNNING, it.id) }
+
+        // Add workers that would be representative if any slots were left.
+        val newSpecs = buildList {
+            for (i in 1..5) {
+                add(createWorkSpec(testEnv, "ws_new_$i", emptyConstraints, 0L))
+            }
+        }
+        insertWorkSpecs(db, newSpecs)
+        androidx.work.impl.Schedulers.schedule(config, db, fakeSchedulers)
+
+        // No slots are available, so running work is preserved and no new work is scheduled.
+        assertThat(limitedSlotsScheduler.scheduledWork)
+            .containsExactlyElementsIn(runningSpecs.map { it.id })
+        // The unlimited scheduler is unaffected by the limit.
+        assertThat(unlimitedSlotsScheduler.scheduledWork)
+            .containsExactlyElementsIn(runningSpecs.plus(newSpecs).map { it.id })
+    }
+
+    @Test
+    fun greedyScheduler_createdByDefault() {
+        val config = Configuration.Builder().build()
+        val wm = WorkManagerImpl(context, config, env.taskExecutor, env.db)
+        val schedulers = wm.schedulers
+        assertThat(schedulers.any { it is GreedyScheduler }).isTrue()
+    }
+
+    @Test
+    fun greedyScheduler_omittedIfGreedySchedulerDisabled() {
+        val config = Configuration.Builder().setGreedySchedulerEnabled(false).build()
+        val testEnv = TestEnv(config)
+        val wm = WorkManagerImpl(context, config, testEnv.taskExecutor, testEnv.db)
+        val schedulers = wm.schedulers
+        assertThat(schedulers.any { it is GreedyScheduler }).isFalse()
     }
 
     private fun createWorkSpec(

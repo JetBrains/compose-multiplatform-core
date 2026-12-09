@@ -19,8 +19,7 @@ package androidx.appsearch.app;
 import android.annotation.SuppressLint;
 
 import androidx.annotation.RequiresFeature;
-import androidx.appsearch.flags.FlaggedApi;
-import androidx.appsearch.flags.Flags;
+import androidx.annotation.RestrictTo;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -157,7 +156,6 @@ public interface AppSearchSession extends Closeable {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.SCHEMA_BLOB_HANDLE)
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     default @NonNull ListenableFuture<OpenBlobForWriteResponse> openBlobForWriteAsync(
             @NonNull Set<AppSearchBlobHandle> handles) {
         throw new UnsupportedOperationException(Features.SCHEMA_BLOB_HANDLE
@@ -188,7 +186,6 @@ public interface AppSearchSession extends Closeable {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.SCHEMA_BLOB_HANDLE)
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     default @NonNull ListenableFuture<RemoveBlobResponse> removeBlobAsync(
             @NonNull Set<AppSearchBlobHandle> handles) {
         throw new UnsupportedOperationException(Features.SCHEMA_BLOB_HANDLE
@@ -228,10 +225,48 @@ public interface AppSearchSession extends Closeable {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.SCHEMA_BLOB_HANDLE)
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     default @NonNull ListenableFuture<CommitBlobResponse> commitBlobAsync(
             @NonNull Set<AppSearchBlobHandle> handles) {
         throw new UnsupportedOperationException(Features.SCHEMA_BLOB_HANDLE
+                + " is not available on this AppSearch implementation.");
+    }
+
+    /**
+     * Commits a batch of encrypted blobs along with their encryption parameters to make them
+     * retrievable and immutable.
+     *
+     * <p>The symmetric Data Encryption Key (DEK) in {@link CommitEncryptedBlobRequest} is
+     * only ever stored inside AppSearch's isolated storage. If the data of the
+     * calling user is not stored in isolated storage, the result for each blob is
+     * {@link AppSearchResult#RESULT_UNAVAILABLE} and the blob is left uncommitted, so the caller
+     * still owns the DEK and may retry later.
+     *
+     * @param request The {@link CommitEncryptedBlobRequest} containing the blobs to commit and
+     *                their encryption parameters.
+     * @return a response containing the commit results.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+            name = Features.ENCRYPTED_BLOB)
+    default @NonNull ListenableFuture<CommitBlobResponse> commitEncryptedBlobAsync(
+            @NonNull CommitEncryptedBlobRequest request) {
+        throw new UnsupportedOperationException(Features.ENCRYPTED_BLOB
+                + " is not available on this AppSearch implementation.");
+    }
+
+    /**
+     * Gets the Data Encryption Keys (DEKs) of a batch of encrypted blobs, wrapped with the public
+     * key of a trusted component.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+            name = Features.ENCRYPTED_BLOB)
+    default @NonNull ListenableFuture<GetWrappedBlobEncryptionKeysResponse>
+            getWrappedBlobEncryptionKeysAsync(
+                    @NonNull GetWrappedBlobEncryptionKeysRequest request) {
+        throw new UnsupportedOperationException(Features.ENCRYPTED_BLOB
                 + " is not available on this AppSearch implementation.");
     }
 
@@ -253,7 +288,6 @@ public interface AppSearchSession extends Closeable {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.SCHEMA_BLOB_HANDLE)
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     default @NonNull ListenableFuture<OpenBlobForReadResponse> openBlobForReadAsync(
             @NonNull Set<AppSearchBlobHandle> handles) {
         throw new UnsupportedOperationException(Features.SCHEMA_BLOB_HANDLE
@@ -276,7 +310,6 @@ public interface AppSearchSession extends Closeable {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.SCHEMA_BLOB_HANDLE)
-    @FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
     default @NonNull ListenableFuture<Void> setBlobVisibilityAsync(
             @NonNull SetBlobVisibilityRequest request) {
         throw new UnsupportedOperationException(Features.SCHEMA_BLOB_HANDLE

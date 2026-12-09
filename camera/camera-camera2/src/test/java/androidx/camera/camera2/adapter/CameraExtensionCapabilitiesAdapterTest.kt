@@ -22,10 +22,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.os.Build
+import android.util.Pair
 import android.util.Range
 import android.util.Size
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.testing.FakeCameraExtensionMetadata
+import androidx.camera.common.CameraId
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,7 +142,7 @@ class CameraExtensionCapabilitiesAdapterTest {
 
     @Test
     fun getAvailableCharacteristicsKeyValues_returnsCorrectValue() {
-        val expected = characteristics.toList()
+        val expected = characteristics.map { Pair.create(it.key as Any, it.value as Any) }
         assertThat(adapter.getAvailableCharacteristicsKeyValues())
             .containsExactlyElementsIn(expected)
     }

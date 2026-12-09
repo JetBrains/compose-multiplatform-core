@@ -34,10 +34,28 @@
     </plurals>
     <string name="wear_m3c_time_picker_period" msgid="5567285614451063120">"时段"</string>
     <string name="wear_m3c_time_picker_heading" msgid="1741225633698384262">"滚动即可设置时间"</string>
+    <string name="wear_m3c_duration_picker_hours" msgid="4288300928880452564">"小时"</string>
+    <string name="wear_m3c_duration_picker_minutes" msgid="6759764208576885024">"分钟"</string>
+    <string name="wear_m3c_duration_picker_seconds" msgid="5624751791165971941">"秒"</string>
+    <plurals name="wear_m3c_duration_picker_hours_content_description" formatted="false" msgid="2486089619879985882">
+      <item quantity="other">%d 小时</item>
+      <item quantity="one">%d 小时</item>
+    </plurals>
+    <plurals name="wear_m3c_duration_picker_minutes_content_description" formatted="false" msgid="2507197697775462986">
+      <item quantity="other">%d 分钟</item>
+      <item quantity="one">%d 分钟</item>
+    </plurals>
+    <plurals name="wear_m3c_duration_picker_seconds_content_description" formatted="false" msgid="6578662344009900525">
+      <item quantity="other">%d 秒</item>
+      <item quantity="one">%d 秒</item>
+    </plurals>
+    <string name="wear_m3c_duration_picker_heading" msgid="6793820977433803332">"滚动即可设置时长"</string>
+    <string name="wear_m3c_duration_picker_disabled_range_description" msgid="2362628454721917282">"时长必须介于 %1$s到 %2$s之间。"</string>
     <string name="wear_m3c_date_picker_day" msgid="8932770593644830235">"日"</string>
     <string name="wear_m3c_date_picker_month" msgid="5962969526377479136">"月"</string>
     <string name="wear_m3c_date_picker_year" msgid="4697690064312147449">"年"</string>
     <string name="wear_m3c_date_picker_heading" msgid="1824308273028674826">"滚动即可设置日期"</string>
+    <string name="wear_m3c_date_picker_content_description" msgid="3105311900321115237">"%1$s，%2$d"</string>
     <string name="wear_m3c_picker_click_to_adjust_hint" msgid="167976024035966099">"调整值"</string>
     <string name="wear_m3c_picker_click_to_select_hint" msgid="7994498880084699884">"选择值"</string>
     <string name="wear_m3c_picker_confirm_button_content_description" msgid="8440144719909288057">"确认"</string>
@@ -48,4 +66,14 @@
     <string name="wear_m3c_alert_dialog_content_description_dismiss_button" msgid="3572467833850785688">"关闭"</string>
     <string name="wear_m3c_open_on_phone" msgid="3200727397161392122">"请查看手机"</string>
     <string name="wear_m3c_open_on_phone_icon_content_description" msgid="5953380527505012363">"请查看手机图标"</string>
+    <string name="wear_m3c_capital_on_state_description" msgid="2318453447890695352">"已开启"</string>
+    <string name="wear_m3c_capital_off_state_description" msgid="7254055052192966171">"已关闭"</string>
+    <string name="wear_m3c_checked_state_description" msgid="2263865163063929072">"已选中"</string>
+    <string name="wear_m3c_not_checked_state_description" msgid="1264979459616838816">"未选中"</string>
+    <string name="one_handed_gesture_primary_action_accessibility_text" msgid="2122419773237007989">"双指张合两次即可%s"</string>
+    <string name="one_handed_gesture_dismiss_action_accessibility_text" msgid="8288713291513299429">"转动手腕即可%s"</string>
+    <string name="one_handed_gesture_accessibility_text" msgid="7256898346546654150">"用%1$s手势可以%2$s"</string>
+    <string name="one_handed_gesture_alert_dialog_dismiss_action_accessibility_text" msgid="7126315562625092176">"关闭"</string>
+    <string name="one_handed_gesture_alert_dialog_primary_action_confirm_accessibility_text" msgid="8406889962733668861">"确认"</string>
+    <string name="one_handed_gesture_alert_dialog_primary_action_scroll_accessibility_text" msgid="372111398123161696">"向下滚动"</string>
 </resources>

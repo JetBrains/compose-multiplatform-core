@@ -52,20 +52,19 @@ internal class FakeAnchorEntity : FakeSystemSpaceEntity(), AnchorEntity {
 
     override fun setAnchor(anchor: Anchor): Boolean {
         // detach current
-        anchor.detach()
+        this.anchor?.detach()
         this.anchor = anchor
-        onStateChangedListener?.onStateChanged(AnchorEntity.State.ANCHORED)
+        _state = AnchorEntity.State.ANCHORED
+        onStateChangedListener?.onStateChanged(_state)
         return true
     }
 
-    @Suppress("RestrictedApiAndroidX")
     override fun getPose(relativeTo: Int): Pose {
-        return anchor?.runtimeAnchor?.pose ?: Pose.Identity
+        return anchor?.state?.value?.pose ?: Pose.Identity
     }
 
-    @Suppress("RestrictedApiAndroidX")
     override fun dispose() {
-        anchor?.runtimeAnchor?.detach()
+        anchor?.detach()
     }
 
     /**
@@ -77,6 +76,7 @@ internal class FakeAnchorEntity : FakeSystemSpaceEntity(), AnchorEntity {
      * responds correctly to state updates.
      */
     fun onStateChanged(newState: @AnchorEntity.State Int) {
+        _state = newState
         onStateChangedListener?.onStateChanged(newState)
     }
 }

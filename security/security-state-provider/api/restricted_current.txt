@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-non-atomic-group
 package androidx.security.state.provider {
 
   public abstract class ListenableFutureUpdateInfoService extends androidx.security.state.provider.UpdateInfoService {
@@ -44,7 +45,9 @@ package androidx.security.state.provider {
     ctor public UpdateInfoManager(android.content.Context context, optional androidx.security.state.SecurityPatchState? customSecurityState);
     ctor @BytecodeOnly public UpdateInfoManager(android.content.Context!, androidx.security.state.SecurityPatchState!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     method public long getLastCheckTimeMillis();
+    method public long getLastCheckTimeMillis(@androidx.security.state.SecurityPatchState.Component String component);
     method public void registerUpdate(androidx.security.state.UpdateInfo updateInfo);
+    method public void setLastCheckTimeMillis(@androidx.security.state.SecurityPatchState.Component String component, long timestampMillis);
     method public void setLastCheckTimeMillis(long timestampMillis);
     method public void unregisterUpdate(androidx.security.state.UpdateInfo updateInfo);
   }

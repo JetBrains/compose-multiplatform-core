@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.window {
 
   @kotlin.annotation.MustBeDocumented @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.PROPERTY_SETTER, kotlin.annotation.AnnotationTarget.CONSTRUCTOR, kotlin.annotation.AnnotationTarget.FIELD, kotlin.annotation.AnnotationTarget.PROPERTY}) public @interface RequiresWindowSdkExtension {
@@ -42,9 +43,11 @@ package androidx.window.area {
 
   public final class WindowArea {
     method public androidx.window.area.WindowAreaCapability getCapability(androidx.window.area.WindowAreaCapability.Operation operation);
+    method @InaccessibleFromKotlin public java.util.Map<androidx.window.area.WindowAreaCapability.Operation,androidx.window.area.WindowAreaCapability> getCapabilityMap();
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaToken getToken();
     method @InaccessibleFromKotlin public androidx.window.area.WindowArea.Type getType();
     method @InaccessibleFromKotlin public androidx.window.layout.WindowMetrics getWindowMetrics();
+    property public java.util.Map<androidx.window.area.WindowAreaCapability.Operation,androidx.window.area.WindowAreaCapability> capabilityMap;
     property public androidx.window.area.WindowAreaToken token;
     property public androidx.window.area.WindowArea.Type type;
     property public androidx.window.layout.WindowMetrics windowMetrics;
@@ -60,6 +63,7 @@ package androidx.window.area {
   }
 
   public final class WindowAreaCapability {
+    ctor public WindowAreaCapability(androidx.window.area.WindowAreaCapability.Operation operation, androidx.window.area.WindowAreaCapability.Status status);
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaCapability.Operation getOperation();
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaCapability.Status getStatus();
     property public androidx.window.area.WindowAreaCapability.Operation operation;
@@ -94,9 +98,9 @@ package androidx.window.area {
 
   public abstract class WindowAreaController {
     method public abstract void addWindowAreasListener(java.util.concurrent.Executor executor, androidx.core.util.Consumer<java.util.List<androidx.window.area.WindowArea>> listener);
-    method @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public abstract androidx.window.area.WindowAreaSessionPresenter? getActivePresentationSession(androidx.window.area.WindowAreaToken windowAreaToken);
+    method public abstract androidx.window.area.WindowAreaSessionPresenter? getActivePresentationSession(androidx.window.area.WindowAreaToken windowAreaToken);
     method @InaccessibleFromKotlin public static final androidx.window.area.WindowAreaController getOrCreate();
-    method @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public abstract void presentContentOnWindowArea(androidx.window.area.WindowAreaToken windowAreaToken, android.app.Activity activity, java.util.concurrent.Executor executor, androidx.window.area.WindowAreaPresentationSessionCallback windowAreaPresentationSessionCallback);
+    method public abstract void presentContentOnWindowArea(androidx.window.area.WindowAreaToken windowAreaToken, android.app.Activity activity, java.util.concurrent.Executor executor, androidx.window.area.WindowAreaPresentationSessionCallback windowAreaPresentationSessionCallback);
     method public abstract void removeWindowAreasListener(androidx.core.util.Consumer<java.util.List<androidx.window.area.WindowArea>> listener);
     method public abstract void transferToWindowArea(androidx.window.area.WindowAreaToken? windowAreaToken, android.app.Activity activity);
     field public static final androidx.window.area.WindowAreaController.Companion Companion;
@@ -106,13 +110,13 @@ package androidx.window.area {
     method public androidx.window.area.WindowAreaController getOrCreate();
   }
 
-  @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public interface WindowAreaPresentationSessionCallback {
+  public interface WindowAreaPresentationSessionCallback {
     method public void onContainerVisibilityChanged(boolean isVisible);
     method public void onSessionEnded(Throwable? t);
     method public void onSessionStarted(androidx.window.area.WindowAreaSessionPresenter session);
   }
 
-  @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public interface WindowAreaSessionPresenter extends java.lang.AutoCloseable {
+  public interface WindowAreaSessionPresenter extends java.lang.AutoCloseable {
     method public void close();
     method @InaccessibleFromKotlin public android.content.Context getContext();
     method @InaccessibleFromKotlin public android.view.Window? getWindow();
@@ -156,7 +160,7 @@ package androidx.window.embedding {
 
   public final class ActivityEmbeddingOptions {
     method @androidx.window.RequiresWindowSdkExtension(version=5) public static android.os.Bundle setLaunchingActivityStack(android.os.Bundle, android.content.Context context, androidx.window.embedding.ActivityStack activityStack);
-    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) @androidx.window.RequiresWindowSdkExtension(version=androidx.window.embedding.OverlayController.OVERLAY_FEATURE_VERSION) public static android.os.Bundle setOverlayCreateParams(android.os.Bundle, android.app.Activity activity, androidx.window.embedding.OverlayCreateParams overlayCreateParams);
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) @androidx.window.RequiresWindowSdkExtension(version=0x8) public static android.os.Bundle setOverlayCreateParams(android.os.Bundle, android.app.Activity activity, androidx.window.embedding.OverlayCreateParams overlayCreateParams);
   }
 
   public final class ActivityFilter {
@@ -432,11 +436,11 @@ package androidx.window.embedding {
   }
 
   @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public final class OverlayController {
-    method @androidx.window.RequiresWindowSdkExtension(version=androidx.window.embedding.OverlayController.OVERLAY_FEATURE_VERSION) public void clearOverlayAttributesCalculator();
+    method @androidx.window.RequiresWindowSdkExtension(version=0x8) public void clearOverlayAttributesCalculator();
     method public static androidx.window.embedding.OverlayController getInstance(android.content.Context context);
-    method @androidx.window.RequiresWindowSdkExtension(version=androidx.window.embedding.OverlayController.OVERLAY_FEATURE_VERSION) public kotlinx.coroutines.flow.Flow<androidx.window.embedding.OverlayInfo> overlayInfo(String overlayTag);
-    method @androidx.window.RequiresWindowSdkExtension(version=androidx.window.embedding.OverlayController.OVERLAY_FEATURE_VERSION) public void setOverlayAttributesCalculator(kotlin.jvm.functions.Function1<? super androidx.window.embedding.OverlayAttributesCalculatorParams,androidx.window.embedding.OverlayAttributes> calculator);
-    method @androidx.window.RequiresWindowSdkExtension(version=androidx.window.embedding.OverlayController.OVERLAY_FEATURE_VERSION) public void updateOverlayAttributes(String overlayTag, androidx.window.embedding.OverlayAttributes overlayAttributes);
+    method @androidx.window.RequiresWindowSdkExtension(version=0x8) public kotlinx.coroutines.flow.Flow<androidx.window.embedding.OverlayInfo> overlayInfo(String overlayTag);
+    method @androidx.window.RequiresWindowSdkExtension(version=0x8) public void setOverlayAttributesCalculator(kotlin.jvm.functions.Function1<? super androidx.window.embedding.OverlayAttributesCalculatorParams,androidx.window.embedding.OverlayAttributes> calculator);
+    method @androidx.window.RequiresWindowSdkExtension(version=0x8) public void updateOverlayAttributes(String overlayTag, androidx.window.embedding.OverlayAttributes overlayAttributes);
     field public static final androidx.window.embedding.OverlayController.Companion Companion;
   }
 
@@ -798,6 +802,28 @@ package androidx.window.layout {
     method public androidx.window.layout.VisualStateRequest.Builder setSustainedVisualsEnabled(boolean isSustainedVisualsEnabled);
   }
 
+  public final class WindowEngagementInfo {
+    method @InaccessibleFromKotlin public java.util.Set<androidx.window.layout.WindowEngagementInfo.EngagementMode> getEngagementModes();
+    method public boolean hasEngagementMode(androidx.window.layout.WindowEngagementInfo.EngagementMode mode);
+    method public boolean hasEngagementModes(androidx.window.layout.WindowEngagementInfo.EngagementMode... modes);
+    property public java.util.Set<androidx.window.layout.WindowEngagementInfo.EngagementMode> engagementModes;
+  }
+
+  public static final class WindowEngagementInfo.EngagementMode {
+    field public static final androidx.window.layout.WindowEngagementInfo.EngagementMode AUDIO_ON;
+    field public static final androidx.window.layout.WindowEngagementInfo.EngagementMode.Companion Companion;
+    field public static final androidx.window.layout.WindowEngagementInfo.EngagementMode PRECISE_POINTER;
+    field public static final androidx.window.layout.WindowEngagementInfo.EngagementMode TOUCH;
+    field public static final androidx.window.layout.WindowEngagementInfo.EngagementMode VISUALS_ON;
+  }
+
+  public static final class WindowEngagementInfo.EngagementMode.Companion {
+    property public androidx.window.layout.WindowEngagementInfo.EngagementMode AUDIO_ON;
+    property public androidx.window.layout.WindowEngagementInfo.EngagementMode PRECISE_POINTER;
+    property public androidx.window.layout.WindowEngagementInfo.EngagementMode TOUCH;
+    property public androidx.window.layout.WindowEngagementInfo.EngagementMode VISUALS_ON;
+  }
+
   public abstract class WindowInfoController {
     method public static final androidx.window.layout.WindowInfoController getInstance(@UiContext android.content.Context context);
     method @MainThread public abstract void requestVisualState(@UiContext android.content.Context context, androidx.window.layout.VisualStateRequest request);
@@ -808,12 +834,15 @@ package androidx.window.layout {
     method public androidx.window.layout.WindowInfoController getInstance(@UiContext android.content.Context context);
   }
 
-  public interface WindowInfoTracker {
+  @kotlin.jvm.JvmDefaultWithCompatibility public interface WindowInfoTracker {
     method @androidx.window.RequiresWindowSdkExtension(version=9) public default androidx.window.layout.WindowLayoutInfo getCurrentWindowLayoutInfo(@UiContext android.content.Context context);
     method @InaccessibleFromKotlin public static androidx.window.layout.WindowInfoTracker getOrCreate(android.content.Context context);
     method @InaccessibleFromKotlin @androidx.window.RequiresWindowSdkExtension(version=6) public default java.util.List<androidx.window.layout.SupportedPosture> getSupportedPostures();
+    method public default void registerWindowEngagementInfoListener(@UiContext android.content.Context context, java.util.concurrent.Executor executor, androidx.core.util.Consumer<androidx.window.layout.WindowEngagementInfo> listener);
     method public default void registerWindowLayoutInfoListener(@UiContext android.content.Context context, java.util.concurrent.Executor executor, androidx.core.util.Consumer<androidx.window.layout.WindowLayoutInfo> listener);
+    method public default void unregisterWindowEngagementInfoListener(androidx.core.util.Consumer<androidx.window.layout.WindowEngagementInfo> listener);
     method public default void unregisterWindowLayoutInfoListener(androidx.core.util.Consumer<androidx.window.layout.WindowLayoutInfo> listener);
+    method public default kotlinx.coroutines.flow.Flow<androidx.window.layout.WindowEngagementInfo> windowEngagementInfo(@UiContext android.content.Context context);
     method public kotlinx.coroutines.flow.Flow<androidx.window.layout.WindowLayoutInfo> windowLayoutInfo(android.app.Activity activity);
     method public default kotlinx.coroutines.flow.Flow<androidx.window.layout.WindowLayoutInfo> windowLayoutInfo(@UiContext android.content.Context context);
     property @androidx.window.RequiresWindowSdkExtension(version=6) public default java.util.List<androidx.window.layout.SupportedPosture> supportedPostures;
@@ -826,22 +855,22 @@ package androidx.window.layout {
 
   public final class WindowLayoutInfo {
     method @InaccessibleFromKotlin public java.util.List<androidx.window.layout.DisplayFeature> getDisplayFeatures();
-    method @InaccessibleFromKotlin public java.util.Set<androidx.window.layout.WindowLayoutInfo.EngagementMode> getEngagementModes();
-    method public boolean hasEngagementMode(androidx.window.layout.WindowLayoutInfo.EngagementMode mode);
-    method public boolean hasEngagementModes(androidx.window.layout.WindowLayoutInfo.EngagementMode... modes);
+    method @InaccessibleFromKotlin @Deprecated public java.util.Set<androidx.window.layout.WindowLayoutInfo.EngagementMode> getEngagementModes();
+    method @Deprecated public boolean hasEngagementMode(androidx.window.layout.WindowLayoutInfo.EngagementMode mode);
+    method @Deprecated public boolean hasEngagementModes(androidx.window.layout.WindowLayoutInfo.EngagementMode... modes);
     property public java.util.List<androidx.window.layout.DisplayFeature> displayFeatures;
-    property public java.util.Set<androidx.window.layout.WindowLayoutInfo.EngagementMode> engagementModes;
+    property @Deprecated public java.util.Set<androidx.window.layout.WindowLayoutInfo.EngagementMode> engagementModes;
   }
 
-  public static final class WindowLayoutInfo.EngagementMode {
-    field public static final androidx.window.layout.WindowLayoutInfo.EngagementMode AUDIO_ON;
-    field public static final androidx.window.layout.WindowLayoutInfo.EngagementMode.Companion Companion;
-    field public static final androidx.window.layout.WindowLayoutInfo.EngagementMode VISUALS_ON;
+  @Deprecated public static final class WindowLayoutInfo.EngagementMode {
+    field @Deprecated public static final androidx.window.layout.WindowLayoutInfo.EngagementMode AUDIO_ON;
+    field @Deprecated public static final androidx.window.layout.WindowLayoutInfo.EngagementMode.Companion Companion;
+    field @Deprecated public static final androidx.window.layout.WindowLayoutInfo.EngagementMode VISUALS_ON;
   }
 
-  public static final class WindowLayoutInfo.EngagementMode.Companion {
-    property public androidx.window.layout.WindowLayoutInfo.EngagementMode AUDIO_ON;
-    property public androidx.window.layout.WindowLayoutInfo.EngagementMode VISUALS_ON;
+  @Deprecated public static final class WindowLayoutInfo.EngagementMode.Companion {
+    property @Deprecated public androidx.window.layout.WindowLayoutInfo.EngagementMode AUDIO_ON;
+    property @Deprecated public androidx.window.layout.WindowLayoutInfo.EngagementMode VISUALS_ON;
   }
 
   public final class WindowMetrics {

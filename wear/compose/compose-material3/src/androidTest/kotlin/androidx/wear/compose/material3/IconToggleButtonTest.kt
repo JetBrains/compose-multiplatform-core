@@ -60,14 +60,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.SdkSuppress
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert
 import org.junit.Rule
 import org.junit.Test
 
 class IconToggleButtonTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun supports_testTag() {
@@ -691,7 +690,12 @@ class IconToggleButtonTest {
                 onCheckedChange = { checked = !checked },
                 modifier = modifier,
                 shapes =
-                    IconToggleButtonShapes(uncheckedShape, checkedShape, pressedShape, pressedShape),
+                    IconToggleButtonShapes(
+                        uncheckedShape,
+                        checkedShape,
+                        pressedShape,
+                        pressedShape,
+                    ),
             ) {}
         }
     }
@@ -712,7 +716,10 @@ class IconToggleButtonTest {
             color = { shapeColor(checked = false) },
             releaseAfterTap = false,
         ) { modifier ->
-            CompositionLocalProvider(LocalContentColor provides shapeColor(checked = false)) {
+            CompositionLocalProvider(
+                LocalContentColor provides shapeColor(checked = false),
+                LocalRippleConfiguration provides null,
+            ) {
                 IconToggleButton(
                     checked = false,
                     onCheckedChange = {},
@@ -745,7 +752,10 @@ class IconToggleButtonTest {
             color = { shapeColor(checked = true) },
             releaseAfterTap = false,
         ) { modifier ->
-            CompositionLocalProvider(LocalContentColor provides shapeColor(checked = true)) {
+            CompositionLocalProvider(
+                LocalContentColor provides shapeColor(checked = true),
+                LocalRippleConfiguration provides null,
+            ) {
                 IconToggleButton(
                     checked = true,
                     onCheckedChange = {},
@@ -953,5 +963,18 @@ class IconToggleButtonTest {
                 antiAliasingGap = antiAliasingGap,
                 shape = endShape,
             )
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Test
+    fun draws_focus_ring_when_focused() {
+        rule.verifyFocusRingDrawnAfterFocusInteraction { modifier, interactionSource ->
+            IconToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                modifier = modifier,
+                interactionSource = interactionSource,
+            ) {}
+        }
     }
 }

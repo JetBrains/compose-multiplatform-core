@@ -17,6 +17,7 @@
 package androidx.compose.ui.test
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.ui.unit.Density
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -40,7 +41,26 @@ import kotlinx.coroutines.test.TestResult
  * framework is aware of the content. Whether you need to launch the host from within the test
  * lambda as well depends on the platform.
  *
+ * This function follows the semantics of [kotlinx.coroutines.test.runTest]. On JVM and Native it
+ * behaves similarly to `runBlocking`. On web targets it returns a [TestResult] backed by a
+ * `Promise`.
+ *
+ * For multiplatform tests, make the test return [TestResult] and immediately return the result of
+ * [runComposeUiTest]. Keep assertions inside the [block], and do not execute code after this call.
+ *
+ * Example:
+ * ```kotlin
+ * @Test
+ * fun myTest(): TestResult = runComposeUiTest {
+ *     setContent { /* content under test */ }
+ * }
+ * ```
+ *
  * Keeping a reference to the [ComposeUiTest] outside of this function is an error.
+ *
+ * See also:
+ * * [kotlinx.coroutines.test.runTest](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/run-test.html)
+ * * [TestResult](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/kotlinx.coroutines.test/-test-result/)
  *
  * @sample androidx.compose.ui.test.samples.RunComposeUiTestSample
  * @param effectContext The [CoroutineContext] used to run the composition. The context for
@@ -63,7 +83,7 @@ import kotlinx.coroutines.test.TestResult
     level = DeprecationLevel.WARNING,
 )
 @ExperimentalTestApi
-expect fun runComposeUiTest(
+public expect fun runComposeUiTest(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     runTestContext: CoroutineContext = EmptyCoroutineContext,
     testTimeout: Duration = 60.seconds,
@@ -94,12 +114,7 @@ expect fun runComposeUiTest(
  * An instance of [ComposeUiTest] can be obtained through [runComposeUiTest] or any of its platform
  * specific variants, the argument to which will have it as the receiver scope.
  */
-// Use an `expect sealed interface` with an actual copy for each platform to allow implementations
-// per platform. Each platform is considered a separate compilation unit, which means that when
-// just using `sealed interface` in commonMain, it would not be allowed to implement the interface
-// in platform specific code.
-@ExperimentalTestApi
-expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
+public interface ComposeUiTest : SemanticsNodeInteractionsProvider {
     /**
      * Current device screen's density. Note that it is technically possible for a Compose hierarchy
      * to define a different density for a certain subtree. Try to use
@@ -107,68 +122,60 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * be obtained from
      * [SemanticsNode.layoutInfo][androidx.compose.ui.semantics.SemanticsNode.layoutInfo].
      */
-    val density: Density
+    public val density: Density
 
     /** Clock that drives frames and recompositions in compose tests. */
-    val mainClock: MainTestClock
+    public val mainClock: MainTestClock
 
     /**
      * Runs the given [action] on the UI thread.
      *
      * This method blocks until the action is complete.
+     *
+     * @param action action to execute on the UI thread
+     * @return result of [action]
      */
-    fun <T> runOnUiThread(action: () -> T): T
+    public fun <T> runOnUiThread(action: () -> T): T
 
     /**
      * Executes the given [action] in the same way as [runOnUiThread] but [waits][waitForIdle] until
-     * the app is idle before executing the action. T
-     *
-     * Prefer using [runWhenIdle] as it optimizes performance by suppressing redundant
-     * synchronization during node queries.
+     * the app is idle before executing the action. This is the recommended way of doing your
+     * assertions on shared variables.
      *
      * This method blocks until the action is complete.
+     *
+     * @param action action to execute after the UI is idle
+     * @return result of [action]
      */
-    fun <T> runOnIdle(action: () -> T): T
+    public fun <T> runOnIdle(action: () -> T): T
 
     /**
-     * Executes the given [action] on the UI thread. It first [waits][waitForIdle] until the app is
-     * idle before executing the action.
+     * Executes the given [block] with implicit synchronization suppressed. [block] should contain
+     * read-only assertions, and any actions that mutate state should be performed outside of this
+     * block.
      *
-     * This method skips unnecessary synchronization inside the provided [action] block. Standard
-     * node queries (like `fetchSemanticsNode()`) normally trigger a redundant `waitForIdle()` under
-     * the hood, which can impose a significant performance toll in tests that manually step through
-     * frames. Bypassing this implicit wait makes this the highly optimized and preferred API for
-     * state inspection.
+     * To ensure stability of the UI tree while running assertions in this block, make sure to call
+     * this on the UI thread, such as with [runOnUiThread]. If you run this block off the UI thread,
+     * state might change in the background and be reflected in the UI while the block is executing.
+     * This exposes your test to race conditions, flakiness, and may cause you to read stale or
+     * inconsistent state.
      *
-     * This block is intended primarily for inspecting the UI state, making assertions, or capturing
-     * properties without the performance overhead of repeated synchronization. You should avoid
-     * mutating UI state (e.g., performing clicks, text input, or advancing the clock) inside this
-     * block. If your test requires driving the UI to a new state, perform those interactions
-     * outside of this block to ensure the framework can properly synchronize.
+     * Standard node queries (like `onNodeWithTag` or `fetchSemanticsNode`) normally trigger a
+     * `waitForIdle()` under the hood. In animation tests that manually step through frames in a
+     * loop, these implicit waits impose a severe performance penalty.
      *
-     * @sample androidx.compose.ui.test.samples.runWhenIdleSample
+     * This API acts as a performance optimization for motion tests that assert UI state across
+     * multiple frames. It is primarily designed for use when mainClock.autoAdvance is set to false
+     * and the UI is known to be in a stable state at the specific frame being tested (for example,
+     * by calling waitForIdle() before this block).
+     *
+     * @param block test body for assertions to run with implicit synchronization suppressed
+     * @return result of [block]
+     * @sample androidx.compose.ui.test.samples.runWithoutImplicitWaitSample
+     * @see runOnUiThread
+     * @see hasPendingWork
      */
-    fun <T> runWhenIdle(action: () -> T): T
-
-    /**
-     * Executes the given [action] on the UI thread. It first [suspends][awaitIdle] until the app is
-     * idle before executing the action.
-     *
-     * This method skips unnecessary synchronization inside the provided [action] block. Standard
-     * node queries (like `fetchSemanticsNode()`) normally trigger a redundant `waitForIdle()` under
-     * the hood, which can impose a significant performance toll in tests that manually step through
-     * frames. Bypassing this implicit wait makes this the highly optimized and preferred API for
-     * state inspection.
-     *
-     * This block is intended primarily for inspecting the UI state, making assertions, or capturing
-     * properties without the performance overhead of repeated synchronization. You should avoid
-     * mutating UI state (e.g., performing clicks, text input, or advancing the clock) inside this
-     * block. If your test requires driving the UI to a new state, perform those interactions
-     * outside of this block to ensure the framework can properly synchronize.
-     *
-     * @sample androidx.compose.ui.test.samples.awaitAndRunWhenIdleSample
-     */
-    suspend fun <T> awaitAndRunWhenIdle(action: () -> T): T
+    public fun <T> runWithoutImplicitWait(block: () -> T): T
 
     /**
      * Waits for the UI to become idle. Quiescence is reached when there are no more pending changes
@@ -184,7 +191,7 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * execute when auto advancement is disabled. For example, Android's measure, layout and draw
      * passes can still happen if required by the View system.
      */
-    fun waitForIdle()
+    public fun waitForIdle()
 
     /**
      * Suspends until the UI is idle. Quiescence is reached when there are no more pending changes
@@ -200,7 +207,7 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * execute when auto advancement is disabled. For example, Android's measure, layout and draw
      * passes can still happen if required by the View system.
      */
-    suspend fun awaitIdle()
+    public suspend fun awaitIdle()
 
     /**
      * Blocks until the given [condition] is satisfied.
@@ -226,7 +233,7 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * @throws androidx.compose.ui.test.ComposeTimeoutException If the condition is not satisfied
      *   after [timeoutMillis] (in wall clock time).
      */
-    fun waitUntil(
+    public fun waitUntil(
         conditionDescription: String? = null,
         timeoutMillis: Long = 1_000,
         condition: () -> Boolean,
@@ -236,10 +243,11 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * Sets the given [composable] as the content to be tested. This should be called exactly once
      * per test.
      *
+     * @param composable [Composable] content under test
      * @throws IllegalStateException if called more than once per test, or if the implementation
      *   doesn't have access to a host to set content in.
      */
-    fun setContent(composable: @Composable () -> Unit)
+    public fun setContent(composable: @Composable () -> Unit)
 
     /**
      * Returns whether the Compose UI has any pending work.
@@ -255,9 +263,44 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
      * if work is queued but the framework hasn't auto-advanced yet, making the result fleeting and
      * unreliable for driving test logic.
      *
+     * @return true if there is pending work, false otherwise
      * @sample androidx.compose.ui.test.samples.hasPendingWorkSample
      */
-    fun hasPendingWork(): Boolean
+    public fun hasPendingWork(): Boolean
+
+    /**
+     * Runs [block] every time a [Snapshot][androidx.compose.runtime.snapshots.Snapshot] is applied
+     * to global state, from now until the test finishes or the returned [ObserverHandle] is
+     * disposed.
+     *
+     * Use this to check invariants that must hold after every state change, not only where the test
+     * asserts, e.g. that a screen is never loading and showing an error at the same time. Register
+     * [block] before the actions that it should check: snapshots applied before this call aren't
+     * checked, and [block] doesn't run until the next one is applied.
+     *
+     * [block] runs in a read-only snapshot, so all reads see one consistent state. Node lookups and
+     * synchronization, such as [onNodeWithTag] or [waitForIdle], aren't supported inside [block]:
+     * to check what the UI shows, assert on the state that drives it, and use node assertions at
+     * checkpoints for layout and rendering. If [block] writes to snapshot state, looks up nodes or
+     * synchronizes, it throws an [IllegalStateException].
+     *
+     * @sample androidx.compose.ui.test.samples.runOnEachSnapshotApplySample
+     *
+     * [block] runs on the thread that applied the snapshot, often the main thread. If it throws,
+     * the error is rethrown on the test thread at the next synchronization, such as [waitForIdle]
+     * or a node action or assertion, or when the test finishes. If more errors occur before the
+     * first one is rethrown, they're dropped.
+     *
+     * Disposing the returned handle checks pending writes to global state, then stops observing. It
+     * doesn't throw: errors found until then are still rethrown as described above.
+     *
+     * @param block the assertions to run every time a snapshot is applied to global state
+     * @return a handle that stops observing when disposed
+     * @sample androidx.compose.ui.test.samples.runOnEachSnapshotApplyScopedSample
+     */
+    public fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
+        throw NotImplementedError("runOnEachSnapshotApply is not implemented")
+    }
 }
 
 /**
@@ -271,16 +314,44 @@ expect sealed interface ComposeUiTest : SemanticsNodeInteractionsProvider {
  *   [matcher] is not [count] after [timeoutMillis] (in wall clock time).
  * @see ComposeUiTest.waitUntil
  */
+@Deprecated(
+    message = "Replaced with same function, but with useUnmergedTree",
+    level = DeprecationLevel.HIDDEN,
+)
 @ExperimentalTestApi
-fun ComposeUiTest.waitUntilNodeCount(
+public fun ComposeUiTest.waitUntilNodeCount(
     matcher: SemanticsMatcher,
     count: Int,
     timeoutMillis: Long = 1_000L,
 ) {
+    waitUntilNodeCount(matcher, count, timeoutMillis, false)
+}
+
+/**
+ * Blocks until the number of nodes matching the given [matcher] is equal to the given [count].
+ *
+ * @param matcher The matcher that will be used to filter nodes.
+ * @param count The number of nodes that are expected to be matched.
+ * @param timeoutMillis The time after which this method throws an exception if the number of nodes
+ *   that match the [matcher] is not [count]. This observes wall clock time, not frame time.
+ * @param useUnmergedTree If true, searches the unmerged semantics tree instead of the merged
+ *   semantics tree.
+ * @throws androidx.compose.ui.test.ComposeTimeoutException If the number of nodes that match the
+ *   [matcher] is not [count] after [timeoutMillis] (in wall clock time).
+ * @see ComposeUiTest.waitUntil
+ */
+public fun ComposeUiTest.waitUntilNodeCount(
+    matcher: SemanticsMatcher,
+    count: Int,
+    timeoutMillis: Long = 1_000L,
+    useUnmergedTree: Boolean = false,
+) {
     waitUntil("exactly $count nodes match (${matcher.description})", timeoutMillis) {
         // Never require the existence of compose roots. Either the current UI or the anticipated UI
         // might not have any compose at all (i.e. View only).
-        onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).size == count
+        onAllNodes(matcher, useUnmergedTree)
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .size == count
     }
 }
 
@@ -294,13 +365,37 @@ fun ComposeUiTest.waitUntilNodeCount(
  *   after [timeoutMillis] (in wall clock time).
  * @see ComposeUiTest.waitUntil
  */
+@Deprecated(
+    message = "Replaced with same function, but with useUnmergedTree",
+    level = DeprecationLevel.HIDDEN,
+)
 @ExperimentalTestApi
-fun ComposeUiTest.waitUntilAtLeastOneExists(
+public fun ComposeUiTest.waitUntilAtLeastOneExists(
     matcher: SemanticsMatcher,
     timeoutMillis: Long = 1_000L,
 ) {
+    waitUntilAtLeastOneExists(matcher, timeoutMillis, false)
+}
+
+/**
+ * Blocks until at least one node matches the given [matcher].
+ *
+ * @param matcher The matcher that will be used to filter nodes.
+ * @param timeoutMillis The time after which this method throws an exception if no nodes match the
+ *   given [matcher]. This observes wall clock time, not frame time.
+ * @param useUnmergedTree If true, searches the unmerged semantics tree instead of the merged
+ *   semantics tree.
+ * @throws androidx.compose.ui.test.ComposeTimeoutException If no nodes match the given [matcher]
+ *   after [timeoutMillis] (in wall clock time).
+ * @see ComposeUiTest.waitUntil
+ */
+public fun ComposeUiTest.waitUntilAtLeastOneExists(
+    matcher: SemanticsMatcher,
+    timeoutMillis: Long = 1_000L,
+    useUnmergedTree: Boolean = false,
+) {
     waitUntil("at least one node matches (${matcher.description})", timeoutMillis) {
-        onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        onAllNodes(matcher, useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
     }
 }
 
@@ -314,11 +409,33 @@ fun ComposeUiTest.waitUntilAtLeastOneExists(
  *   given [matcher] after [timeoutMillis] (in wall clock time).
  * @see ComposeUiTest.waitUntil
  */
+@Deprecated(
+    message = "Replaced with same function, but with useUnmergedTree",
+    level = DeprecationLevel.HIDDEN,
+)
 @ExperimentalTestApi
-fun ComposeUiTest.waitUntilExactlyOneExists(
+public fun ComposeUiTest.waitUntilExactlyOneExists(
     matcher: SemanticsMatcher,
     timeoutMillis: Long = 1_000L,
-) = waitUntilNodeCount(matcher, 1, timeoutMillis)
+): Unit = waitUntilExactlyOneExists(matcher, timeoutMillis, false)
+
+/**
+ * Blocks until exactly one node matches the given [matcher].
+ *
+ * @param matcher The matcher that will be used to filter nodes.
+ * @param timeoutMillis The time after which this method throws an exception if exactly one node
+ *   does not match the given [matcher]. This observes wall clock time, not frame time.
+ * @param useUnmergedTree If true, searches the unmerged semantics tree instead of the merged
+ *   semantics tree.
+ * @throws androidx.compose.ui.test.ComposeTimeoutException If exactly one node does not match the
+ *   given [matcher] after [timeoutMillis] (in wall clock time).
+ * @see ComposeUiTest.waitUntil
+ */
+public fun ComposeUiTest.waitUntilExactlyOneExists(
+    matcher: SemanticsMatcher,
+    timeoutMillis: Long = 1_000L,
+    useUnmergedTree: Boolean = false,
+): Unit = waitUntilNodeCount(matcher, 1, timeoutMillis, useUnmergedTree)
 
 /**
  * Blocks until no nodes match the given [matcher].
@@ -330,9 +447,83 @@ fun ComposeUiTest.waitUntilExactlyOneExists(
  *   after [timeoutMillis] (in wall clock time).
  * @see ComposeUiTest.waitUntil
  */
+@Deprecated(
+    message = "Replaced with same function, but with useUnmergedTree",
+    level = DeprecationLevel.HIDDEN,
+)
 @ExperimentalTestApi
-fun ComposeUiTest.waitUntilDoesNotExist(matcher: SemanticsMatcher, timeoutMillis: Long = 1_000L) =
-    waitUntilNodeCount(matcher, 0, timeoutMillis)
+public fun ComposeUiTest.waitUntilDoesNotExist(
+    matcher: SemanticsMatcher,
+    timeoutMillis: Long = 1_000L,
+): Unit = waitUntilDoesNotExist(matcher, timeoutMillis, false)
+
+/**
+ * Blocks until no nodes match the given [matcher].
+ *
+ * @param matcher The matcher that will be used to filter nodes.
+ * @param timeoutMillis The time after which this method throws an exception if any nodes match the
+ *   given [matcher]. This observes wall clock time, not frame time.
+ * @param useUnmergedTree If true, searches the unmerged semantics tree instead of the merged
+ *   semantics tree.
+ * @throws androidx.compose.ui.test.ComposeTimeoutException If any nodes match the given [matcher]
+ *   after [timeoutMillis] (in wall clock time).
+ * @see ComposeUiTest.waitUntil
+ */
+public fun ComposeUiTest.waitUntilDoesNotExist(
+    matcher: SemanticsMatcher,
+    timeoutMillis: Long = 1_000L,
+    useUnmergedTree: Boolean = false,
+): Unit = waitUntilNodeCount(matcher, 0, timeoutMillis, useUnmergedTree)
+
+/**
+ * Capability query to determine if the current [ComposeUiTest] implementation supports registering
+ * an [IdlingResource].
+ *
+ * While [IdlingResource] is supported on Android and Desktop, currently it is not available on all
+ * targets (such as Web).
+ *
+ * @return true if the implementation supports [IdlingResource] registration, false otherwise.
+ * @see IdlingResourceOwner
+ */
+public fun ComposeUiTest.isIdlingResourceSupported(): Boolean {
+    return this is IdlingResourceOwner
+}
+
+/**
+ * Attempts to register an [IdlingResource] in this test.
+ *
+ * This implementation checks [isIdlingResourceSupported] before attempting to register the
+ * resource.
+ *
+ * @param idlingResource [IdlingResource] to register in the test
+ * @return true if the idling resource was successfully registered, or false if the implementation
+ *   does not support idling resources.
+ */
+public fun ComposeUiTest.registerIdlingResource(idlingResource: IdlingResource): Boolean {
+    if (!isIdlingResourceSupported()) {
+        return false
+    }
+    (this as IdlingResourceOwner).registerIdlingResource(idlingResource)
+    return true
+}
+
+/**
+ * Attempts to unregister an [IdlingResource] in this test.
+ *
+ * This implementation checks [isIdlingResourceSupported] before attempting to unregister the
+ * resource.
+ *
+ * @param idlingResource [IdlingResource] to unregister from the test
+ * @return true if the idling resource was successfully unregistered, or false if the implementation
+ *   does not support idling resources.
+ */
+public fun ComposeUiTest.unregisterIdlingResource(idlingResource: IdlingResource): Boolean {
+    if (!isIdlingResourceSupported()) {
+        return false
+    }
+    (this as IdlingResourceOwner).unregisterIdlingResource(idlingResource)
+    return true
+}
 
 internal const val NanoSecondsPerMilliSecond = 1_000_000L
 

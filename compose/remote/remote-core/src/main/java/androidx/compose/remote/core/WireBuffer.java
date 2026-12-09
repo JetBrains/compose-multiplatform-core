@@ -49,6 +49,29 @@ public class WireBuffer {
         this(Limits.BUFFER_SIZE);
     }
 
+    /**
+     * Create a wire buffer wrapping an existing byte array without copying.
+     *
+     * @param buffer the byte array to wrap
+     * @param size the size of valid data in the buffer
+     */
+    public WireBuffer(byte @NonNull [] buffer, int size) {
+        mBuffer = buffer;
+        mMaxSize = buffer.length;
+        mSize = size;
+        Arrays.fill(mValidOperations, true);
+    }
+
+    /**
+     * Wrap an existing byte array into a {@link WireBuffer} without copying.
+     *
+     * @param bytes the byte array to wrap
+     * @return a {@link WireBuffer} wrapping {@code bytes}
+     */
+    public static @NonNull WireBuffer wrap(byte @NonNull [] bytes) {
+        return new WireBuffer(bytes, bytes.length);
+    }
+
     private void resize(int need) {
         if (mSize + need >= mMaxSize) {
             mMaxSize = Math.max(mMaxSize * 2, mSize + need);
@@ -223,9 +246,9 @@ public class WireBuffer {
         return readLong();
     }
 
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Read values
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * read the operation type (reads a single byte)
@@ -385,9 +408,9 @@ public class WireBuffer {
         return new String(stringBuffer);
     }
 
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Write values
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * Write a boolean value. (written as a byte 1=true)
@@ -532,20 +555,6 @@ public class WireBuffer {
      */
     public byte @NonNull [] cloneBytes() {
         return Arrays.copyOfRange(mBuffer, 0, mSize);
-    }
-
-    /**
-     * Set the version used to write operations in this buffer. If not called, any operations will
-     * be allowed, but if called only operations valid for the given api level and profiles used
-     * will.
-     *
-     * @param documentApiLevel api level
-     * @param profiles profiles mask used
-     */
-    public void setVersion(int documentApiLevel, int profiles) {
-        for (int i = 0; i < mValidOperations.length; i++) {
-            mValidOperations[i] = Operations.valid(i, documentApiLevel, profiles);
-        }
     }
 
     /**

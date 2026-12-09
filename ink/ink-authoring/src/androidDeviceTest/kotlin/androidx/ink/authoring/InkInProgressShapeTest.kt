@@ -18,8 +18,10 @@ package androidx.ink.authoring
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushFamily
 import androidx.ink.brush.BrushPaint
-import androidx.ink.brush.ExperimentalInkCustomBrushApi
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.brush.InputToolType
+import androidx.ink.nativeloader.InkInternalOnlyApi
+import androidx.ink.nativeloader.testing.awaitNativePointerCleanupAfter
 import androidx.ink.strokes.ImmutableStrokeInputBatch
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -28,21 +30,19 @@ import kotlin.test.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
-@OptIn(ExperimentalInkCustomBrushApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkCustomShapeWorkflowApi::class, ExperimentalInkAnimationApi::class)
 @RunWith(AndroidJUnit4::class)
 class InkInProgressShapeTest {
 
     @Test
-    fun getUpdatedRegion_withTextureAnimationThatProgressed_shouldIncludeEntireStroke() {
+    fun getUpdatedRegion_withPaintAnimationThatProgressed_shouldIncludeEntireStroke() {
         val shape = InkInProgressShape()
 
-        // Create a brush with a texture animation.
+        // Create a brush with a brush paint animation.
         val brushSize = 10f
         val texture =
-            BrushPaint.TextureLayer(
+            BrushPaint.StampingTexture(
                 clientTextureId = "test",
-                sizeX = 10f,
-                sizeY = 10f,
                 animationFrames = 8,
                 animationRows = 3,
                 animationColumns = 3,
@@ -53,7 +53,7 @@ class InkInProgressShapeTest {
 
         shape.start(brush, systemElapsedTimeMillis = 0)
 
-        // Start a stroke with the texture-animated brush and an initial animation progress value.
+        // Start a stroke with the paint-animated brush and an initial animation progress value.
         shape.enqueueInputs(
             realInputs =
                 MutableStrokeInputBatch()
@@ -92,10 +92,98 @@ class InkInProgressShapeTest {
     }
 
     @Test
-    fun getUpdatedRegion_withTextureAnimationThatDidNotProgress_shouldIncludeOnlyNewPartOfStroke() {
+    fun getUpdatedRegion_withPaintAnimationThatDidNotProgress_shouldIncludeOnlyNewPartOfStroke() {
         // TODO: b/394129093 - Once the redraw bug is fixed, duplicate the above test without a
         // progress
         // update on the second add. Since the animation is still on the same progress, the modified
         // region should cover just the new part.
+    }
+
+    @OptIn(InkInternalOnlyApi::class)
+    @Test
+    fun prepareToRecycle_doesNotRetainBrush() {
+        val shape = InkInProgressShape()
+        // Warm up static companion state before tracking native allocations.
+        shape.start(
+            Brush(family = BrushFamily(), size = 10f, epsilon = 0.1f),
+            systemElapsedTimeMillis = 0,
+        )
+        shape.prepareToRecycle()
+
+        awaitNativePointerCleanupAfter {
+            shape.start(
+                Brush(family = BrushFamily(), size = 10f, epsilon = 0.1f),
+                systemElapsedTimeMillis = 0,
+            )
+            shape.prepareToRecycle()
+        }
+
+        assertThat(shape.isCanceled()).isFalse()
+    }
+
+    @Test
+    fun noiseSeed_defaultsToZeroAndResetsOnPrepareToRecycle() {
+        val shape = InkInProgressShape()
+        val brush = Brush(family = BrushFamily(), size = 10f, epsilon = 0.1f)
+
+        assertThat(shape.noiseSeed).isEqualTo(0)
+
+        shape.start(brush, systemElapsedTimeMillis = 0L, noiseSeed = 12345)
+        assertThat(shape.noiseSeed).isEqualTo(12345)
+
+        shape.prepareToRecycle()
+        assertThat(shape.noiseSeed).isEqualTo(0)
+    }
+
+    @Test
+    fun start_withExplicitNoiseSeed_propagatesToCompletedStrokeAndPreservesAcrossRestarts() {
+        val shape = InkInProgressShape()
+        val brush = Brush(family = BrushFamily(), size = 10f, epsilon = 0.1f)
+
+        shape.start(brush, systemElapsedTimeMillis = 0L, noiseSeed = 42)
+        assertThat(shape.noiseSeed).isEqualTo(42)
+
+        // Restart mid-gesture while preserving the current noiseSeed.
+        shape.cancel()
+        shape.start(brush, systemElapsedTimeMillis = 0L, noiseSeed = shape.noiseSeed)
+        assertThat(shape.noiseSeed).isEqualTo(42)
+
+        shape.enqueueInputs(
+            realInputs =
+                MutableStrokeInputBatch()
+                    .add(type = InputToolType.STYLUS, x = 10f, y = 20f, elapsedTimeMillis = 0L),
+            predictedInputs = ImmutableStrokeInputBatch.EMPTY,
+        )
+        shape.finishInput()
+        shape.update(shapeDurationMillis = 10L)
+
+        val completedStroke = assertNotNull(shape.getCompletedShape())
+        assertThat(completedStroke.inputs.getNoiseSeed()).isEqualTo(42)
+    }
+
+    @Test
+    fun start_withoutExplicitNoiseSeed_choosesRandomSeedAndPropagatesToCompletedStroke() {
+        val shape = InkInProgressShape()
+        val brush = Brush(family = BrushFamily(), size = 10f, epsilon = 0.1f)
+
+        val observedSeeds = mutableSetOf<Int>()
+        repeat(10) {
+            shape.start(brush, systemElapsedTimeMillis = 0L)
+            observedSeeds.add(shape.noiseSeed)
+        }
+        assertThat(observedSeeds.size).isGreaterThan(1)
+
+        val chosenSeed = shape.noiseSeed
+        shape.enqueueInputs(
+            realInputs =
+                MutableStrokeInputBatch()
+                    .add(type = InputToolType.STYLUS, x = 10f, y = 20f, elapsedTimeMillis = 0L),
+            predictedInputs = ImmutableStrokeInputBatch.EMPTY,
+        )
+        shape.finishInput()
+        shape.update(shapeDurationMillis = 10L)
+
+        val completedStroke = assertNotNull(shape.getCompletedShape())
+        assertThat(completedStroke.inputs.getNoiseSeed()).isEqualTo(chosenSeed)
     }
 }

@@ -41,25 +41,30 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.10.0")
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinTest)
+    testImplementation(libs.testExtJunit)
     testImplementation(libs.mockitoCore4)
-    testImplementation(libs.robolectric)
     testImplementation(libs.truth)
     testImplementation(libs.mockitoKotlin)
+    testImplementation(libs.testRunner)
     testImplementation(project(":xr:runtime:runtime-testing"))
     testImplementation(project(":xr:scenecore:scenecore-testing"))
 
     // For com.android.extensions.xr
-    // TODO(b/447454270): Remove this once extensions are in g3.
-    compileOnly(libs.androidExtensionsXr)
     testImplementation(files(new File(AndroidXConfig.getPrebuiltsRoot(project), "androidx/xr/extensions/com.android.extensions.xr.host.test.jar")))
     testImplementation(libs.androidExtensionsXr)
 }
 
-android {
-    defaultConfig {
-        minSdk { version = release(24) }
-        compileSdk { version = release(36) }
+dependencies {
+    constraints {
+        implementation(libs.guavaAndroid) {
+            because("b/578714386 - upgrading to fix vulns")
+        }
     }
+}
+
+android {
+    compileSdk { version = release(36) }
     namespace = "androidx.xr.scenecore.runtime"
 }
 
@@ -68,4 +73,5 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY
     inceptionYear = "2025"
     description = "Contains the runtime APIs that allow SceneCore to work on multiple devices. Developers are not expected to interact directly with these APIs, but rather use the ones from the top-level SceneCore library."
+    enableRobolectric()
 }

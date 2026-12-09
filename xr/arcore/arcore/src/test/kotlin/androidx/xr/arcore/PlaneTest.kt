@@ -32,9 +32,9 @@ import androidx.xr.runtime.math.Vector2
 import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -50,8 +50,13 @@ import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(ExperimentalCoroutinesApi::class)
-@Suppress("DEPRECATION")
 class PlaneTest {
+    companion object {
+        val DISABLED_CONFIG = Config.Builder().setPlaneTracking(PlaneTrackingMode.DISABLED).build()
+        val HORIZONTAL_AND_VERTICAL_CONFIG =
+            Config.Builder().setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL).build()
+    }
+
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
     private lateinit var activityController: ActivityController<ComponentActivity>
@@ -61,7 +66,7 @@ class PlaneTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -71,8 +76,11 @@ class PlaneTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
-        session.configure(Config(planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL))
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
+        session.configure(HORIZONTAL_AND_VERTICAL_CONFIG)
     }
 
     @Test
@@ -85,11 +93,11 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
-            check(underTest.size == 3)
             advanceUntilIdle()
+            check(underTest.size == 3)
 
             assertThat(underTest.count { it.type == PlaneType.HORIZONTAL_UPWARD_FACING })
                 .isEqualTo(1)
@@ -110,11 +118,11 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
-            check(underTest.size == 5)
             advanceUntilIdle()
+            check(underTest.size == 5)
 
             assertThat(underTest.count { it.state.value.label == PlaneLabel.UNKNOWN }).isEqualTo(1)
             assertThat(underTest.count { it.state.value.label == PlaneLabel.WALL }).isEqualTo(1)
@@ -131,7 +139,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -142,7 +150,7 @@ class PlaneTest {
 
     @Test
     fun subscribe_planeTrackingDisabled_throwsIllegalStateException() {
-        session.configure(Config(planeTracking = PlaneTrackingMode.DISABLED))
+        session.configure(DISABLED_CONFIG)
 
         assertFailsWith<IllegalStateException> { Plane.subscribe(session) }
     }
@@ -156,9 +164,10 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest: Plane? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.first() }
             }
+            advanceUntilIdle()
             check(underTest != null)
 
             val anchorPose = Pose(Vector3(1.0f, 2.0f, 3.0f), Quaternion(1.0f, 2.0f, 3.0f, 4.0f))
@@ -180,9 +189,10 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
+            advanceUntilIdle()
 
             repeat(arCoreTestRule.anchorResourceLimit) { underTest.single().createAnchor(Pose()) }
 
@@ -196,17 +206,18 @@ class PlaneTest {
             val testPlane = TestPlane(PlaneType.VERTICAL, PlaneLabel.WALL)
             arCoreTestRule.addTrackables(testPlane)
 
-            advanceUntilIdle()
-
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
-
-            activityController.pause()
+            // Gather the planes.
             advanceUntilIdle()
-            session.configure(Config(planeTracking = PlaneTrackingMode.DISABLED))
-            activityController.resume()
+
+            assertThat(underTest).isNotEmpty()
+
+            session.configure(DISABLED_CONFIG)
+            // Propagate the effects of configure().
+            advanceUntilIdle()
 
             assertFailsWith<IllegalStateException> { underTest.single().createAnchor(Pose()) }
         }
@@ -220,7 +231,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -240,17 +251,17 @@ class PlaneTest {
             val testPlane = TestPlane(PlaneType.VERTICAL, PlaneLabel.WALL)
             arCoreTestRule.addTrackables(testPlane)
 
-            advanceUntilIdle()
-
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
-
-            activityController.pause()
+            // Gather the planes.
             advanceUntilIdle()
-            session.configure(Config(planeTracking = PlaneTrackingMode.DISABLED))
-            activityController.resume()
+
+            assertThat(underTest).isNotEmpty()
+
+            session.configure(DISABLED_CONFIG)
+            // Propagate the effects of configure().
             advanceUntilIdle()
 
             assertThat(underTest.single().state.value.trackingState)
@@ -266,7 +277,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -289,7 +300,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -312,7 +323,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -336,7 +347,7 @@ class PlaneTest {
             advanceUntilIdle()
 
             var underTest = emptyList<Plane>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()

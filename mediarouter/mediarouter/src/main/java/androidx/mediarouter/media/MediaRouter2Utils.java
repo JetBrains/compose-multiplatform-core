@@ -74,10 +74,12 @@ import android.text.TextUtils;
 import android.util.ArraySet;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
+import androidx.core.os.BundleCompat;
 import androidx.mediarouter.media.MediaRouter.RouteInfo;
+
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -88,6 +90,7 @@ import java.util.Set;
 @RequiresApi(api = Build.VERSION_CODES.R)
 class MediaRouter2Utils {
     private static final String TAG = "MediaRouter2Utils";
+    private static final boolean DEBUG = Log.isLoggable(TAG, Log.DEBUG);
     static final String FEATURE_EMPTY = "android.media.route.feature.EMPTY";
     private static final String FEATURE_REMOTE_GROUP_PLAYBACK =
             "android.media.route.feature.REMOTE_GROUP_PLAYBACK";
@@ -122,8 +125,8 @@ class MediaRouter2Utils {
 
     private MediaRouter2Utils() {}
 
-    @Nullable
-    public static MediaRoute2Info toFwkMediaRoute2Info(@Nullable MediaRouteDescriptor descriptor) {
+    public static @Nullable MediaRoute2Info toFwkMediaRoute2Info(
+            @Nullable MediaRouteDescriptor descriptor) {
         if (descriptor == null) {
             return null;
         } else if (TextUtils.isEmpty(descriptor.getId())
@@ -194,8 +197,7 @@ class MediaRouter2Utils {
         return builder.build();
     }
 
-    @Nullable
-    public static MediaRouteDescriptor toMediaRouteDescriptor(
+    public static @Nullable MediaRouteDescriptor toMediaRouteDescriptor(
             @Nullable MediaRoute2Info fwkMediaRoute2Info) {
         if (fwkMediaRoute2Info == null) {
             return null;
@@ -207,7 +209,6 @@ class MediaRouter2Utils {
                 .setVolumeHandling(fwkMediaRoute2Info.getVolumeHandling())
                 .setVolumeMax(fwkMediaRoute2Info.getVolumeMax())
                 .setVolume(fwkMediaRoute2Info.getVolume())
-                .setExtras(fwkMediaRoute2Info.getExtras())
                 .setEnabled(true)
                 .setCanDisconnect(false);
 
@@ -217,6 +218,7 @@ class MediaRouter2Utils {
             deviceTypeInRouteInfo =
                     fwkDeviceTypeToAndroidXDeviceType(Api34Impl.getType(fwkMediaRoute2Info));
         }
+        builder.setDeviceType(deviceTypeInRouteInfo);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
                 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
             Api36Impl.copyFwkRequiredPermissionsToBuilder(builder,
@@ -233,40 +235,76 @@ class MediaRouter2Utils {
             builder.setIconUri(iconUri);
         }
 
-        Bundle extras = fwkMediaRoute2Info.getExtras();
-        if (extras == null || !extras.containsKey(KEY_EXTRAS)
-                || !extras.containsKey(KEY_DEVICE_TYPE)
-                || !extras.containsKey(KEY_CONTROL_FILTERS)) {
-            // Filter out routes from non-AndroidX MediaRouteProviderService.
-            return null;
-        }
-
-        builder.setExtras(extras.getBundle(KEY_EXTRAS));
-        builder.setDeviceType(
-                deviceTypeInRouteInfo != DEVICE_TYPE_UNKNOWN
-                        ? deviceTypeInRouteInfo
-                        : extras.getInt(KEY_DEVICE_TYPE, DEVICE_TYPE_UNKNOWN));
-        builder.setPlaybackType(extras.getInt(KEY_PLAYBACK_TYPE, RouteInfo.PLAYBACK_TYPE_REMOTE));
-
-        List<IntentFilter> controlFilters = extras.getParcelableArrayList(KEY_CONTROL_FILTERS);
-        if (controlFilters != null) {
-            builder.addControlFilters(controlFilters);
-        }
-
         List<String> features = fwkMediaRoute2Info.getFeatures();
-        if (features.contains(FEATURE_REMOTE_DYNAMIC_GROUP_ROUTE)) {
-            builder.setIsDynamicGroupRoute(true);
-        }
-        if (features.contains(FEATURE_REMOTE_GROUP_PLAYBACK)) {
-            ArrayList<String> groupMemberIds = extras.getStringArrayList(KEY_GROUP_MEMBER_IDS);
-            if (groupMemberIds == null || groupMemberIds.isEmpty()) {
-                Log.w(TAG, "Invalid feature of a group without members");
-            } else {
-                builder.addGroupMemberIds(groupMemberIds);
+        Bundle extras = fwkMediaRoute2Info.getExtras();
+        boolean isAndroidXRoute = false;
+        Bundle routeExtras = extras;
+        int extraDeviceType = DEVICE_TYPE_UNKNOWN;
+        int playbackType = RouteInfo.PLAYBACK_TYPE_REMOTE;
+        List<IntentFilter> controlFilters = null;
+        ArrayList<String> groupMemberIds = null;
+        if (extras != null) {
+            try {
+                isAndroidXRoute =
+                        extras.containsKey(KEY_EXTRAS)
+                                && extras.containsKey(KEY_DEVICE_TYPE)
+                                && extras.containsKey(KEY_CONTROL_FILTERS);
+                if (isAndroidXRoute) {
+                    routeExtras = extras.getBundle(KEY_EXTRAS);
+                    extraDeviceType = extras.getInt(KEY_DEVICE_TYPE, DEVICE_TYPE_UNKNOWN);
+                    playbackType = extras.getInt(KEY_PLAYBACK_TYPE, RouteInfo.PLAYBACK_TYPE_REMOTE);
+                    controlFilters =
+                            BundleCompat.getParcelableArrayList(
+                                    extras, KEY_CONTROL_FILTERS, IntentFilter.class);
+                    groupMemberIds = extras.getStringArrayList(KEY_GROUP_MEMBER_IDS);
+                }
+            } catch (Exception ex) {
+                if (DEBUG) {
+                    Log.d(TAG, "Exception while unparceling route extras.", ex);
+                }
+                isAndroidXRoute = false;
+                routeExtras = null;
             }
+        }
+        builder.setExtras(routeExtras);
+        if (isAndroidXRoute) {
+            if (deviceTypeInRouteInfo == DEVICE_TYPE_UNKNOWN) {
+                builder.setDeviceType(extraDeviceType);
+            }
+            builder.setPlaybackType(playbackType);
+            if (controlFilters != null) {
+                builder.addControlFilters(controlFilters);
+            }
+            if (features.contains(FEATURE_REMOTE_DYNAMIC_GROUP_ROUTE)) {
+                builder.setIsDynamicGroupRoute(true);
+            }
+            if (features.contains(FEATURE_REMOTE_GROUP_PLAYBACK)) {
+                if (groupMemberIds == null || groupMemberIds.isEmpty()) {
+                    Log.w(TAG, "Invalid feature of a group without members");
+                } else {
+                    builder.addGroupMemberIds(groupMemberIds);
+                }
+            }
+        } else {
+            builder.addControlFilters(toControlFilters(features));
         }
 
         return builder.build();
+    }
+
+    public static @Nullable String getOriginalRouteId(@NonNull MediaRoute2Info route) {
+        Bundle extras = route.getExtras();
+        if (extras == null) {
+            return null;
+        }
+        try {
+            return extras.getString(KEY_ORIGINAL_ROUTE_ID);
+        } catch (Exception ex) {
+            if (DEBUG) {
+                Log.d(TAG, "Exception while unparceling route extras for original route id.", ex);
+            }
+            return null;
+        }
     }
 
     static Collection<String> toFeatures(List<IntentFilter> controlFilters) {
@@ -280,8 +318,7 @@ class MediaRouter2Utils {
         return features;
     }
 
-    @NonNull
-    static List<IntentFilter> toControlFilters(@Nullable Collection<String> features) {
+    static @NonNull List<IntentFilter> toControlFilters(@Nullable Collection<String> features) {
         if (features == null) {
             return new ArrayList<>();
         }
@@ -289,8 +326,10 @@ class MediaRouter2Utils {
         List<IntentFilter> controlFilters = new ArrayList<>();
         Set<String> featuresSet = new ArraySet<>();
         for (String feature : features) {
-            // A feature should be unique.
-            if (featuresSet.contains(feature)) {
+            // A feature should be non-empty and unique.
+            if (TextUtils.isEmpty(feature)
+                    || TextUtils.equals(feature, FEATURE_EMPTY)
+                    || featuresSet.contains(feature)) {
                 continue;
             }
             featuresSet.add(feature);
@@ -307,8 +346,7 @@ class MediaRouter2Utils {
         return controlFilters;
     }
 
-    @NonNull
-    static List<String> getRouteIds(@Nullable List<MediaRoute2Info> routes) {
+    static @NonNull List<String> getRouteIds(@Nullable List<MediaRoute2Info> routes) {
         if (routes == null) {
             return new ArrayList<>();
         }
@@ -323,8 +361,7 @@ class MediaRouter2Utils {
         return routeIds;
     }
 
-    @NonNull
-    static MediaRouteDiscoveryRequest toMediaRouteDiscoveryRequest(
+    static @NonNull MediaRouteDiscoveryRequest toMediaRouteDiscoveryRequest(
             @NonNull RouteDiscoveryPreference preference, boolean shouldScanWithScreenOff) {
         List<String> controlCategories = new ArrayList<>();
         for (String feature : preference.getPreferredFeatures()) {
@@ -338,8 +375,7 @@ class MediaRouter2Utils {
                 selector, preference.shouldPerformActiveScan(), shouldScanWithScreenOff);
     }
 
-    @NonNull
-    static RouteDiscoveryPreference toDiscoveryPreference(
+    static @NonNull RouteDiscoveryPreference toDiscoveryPreference(
             @Nullable MediaRouteDiscoveryRequest discoveryRequest) {
         if (discoveryRequest == null || !discoveryRequest.isValid()) {
             return new RouteDiscoveryPreference.Builder(new ArrayList<>(), false).build();
@@ -531,8 +567,7 @@ class MediaRouter2Utils {
     static final class Api36Impl {
         private Api36Impl() {}
 
-        @NonNull
-        static android.media.SuggestedDeviceInfo toFwkSuggestedDeviceInfo(
+        static android.media.@NonNull SuggestedDeviceInfo toFwkSuggestedDeviceInfo(
                 @NonNull SuggestedDeviceInfo suggestedDeviceInfo) {
             return new android.media.SuggestedDeviceInfo.Builder(
                             suggestedDeviceInfo.getDeviceDisplayName(),
@@ -542,9 +577,8 @@ class MediaRouter2Utils {
                     .build();
         }
 
-        @NonNull
-        static SuggestedDeviceInfo toAndroidXSuggestedDeviceInfo(
-                @NonNull android.media.SuggestedDeviceInfo suggestedDeviceInfo) {
+        static @NonNull SuggestedDeviceInfo toAndroidXSuggestedDeviceInfo(
+                android.media.@NonNull SuggestedDeviceInfo suggestedDeviceInfo) {
             return new SuggestedDeviceInfo.Builder(
                             suggestedDeviceInfo.getDeviceDisplayName(),
                             suggestedDeviceInfo.getRouteId(),

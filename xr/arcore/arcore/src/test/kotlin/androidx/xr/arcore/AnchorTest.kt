@@ -17,8 +17,12 @@
 
 package androidx.xr.arcore
 
+import android.os.Binder
+import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.xr.arcore.runtime.Anchor as RuntimeAnchor
+import androidx.xr.arcore.runtime.TrackingState as RuntimeTrackingState
 import androidx.xr.arcore.testing.ArCoreTestRule
 import androidx.xr.arcore.testing.TestPlane
 import androidx.xr.runtime.AnchorPersistenceMode
@@ -33,9 +37,9 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import java.util.UUID
 import kotlin.test.assertFailsWith
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -63,7 +67,7 @@ class AnchorTest {
     private lateinit var xrResourcesManager: XrResourcesManager
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -73,12 +77,15 @@ class AnchorTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
         session.configure(
-            Config(
-                anchorPersistence = AnchorPersistenceMode.LOCAL,
-                planeTracking = PlaneTrackingMode.HORIZONTAL_AND_VERTICAL,
-            )
+            Config.Builder()
+                .setAnchorPersistence(AnchorPersistenceMode.LOCAL)
+                .setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL)
+                .build()
         )
         xrResourcesManager =
             session.stateExtenders
@@ -89,7 +96,7 @@ class AnchorTest {
 
     @After
     fun cleanUp() {
-        arCoreTestRule.device.isCameraTracking = true
+        arCoreTestRule.deviceTester.isCameraTracking = true
     }
 
     @Test
@@ -104,7 +111,7 @@ class AnchorTest {
     @Test
     fun create_notTracking_returnsAnchorNotTracking() =
         runTest(testDispatcher) {
-            arCoreTestRule.device.isCameraTracking = false
+            arCoreTestRule.deviceTester.isCameraTracking = false
             advanceUntilIdle()
 
             assertThat(Anchor.create(session, Pose()))
@@ -133,7 +140,7 @@ class AnchorTest {
             arCoreTestRule.addTrackables(testPlane)
             advanceUntilIdle()
             var trackable: Plane? = null
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 Plane.subscribe(session).collect { trackable = it.first() }
             }
             advanceUntilIdle()
@@ -156,6 +163,61 @@ class AnchorTest {
         }
 
     @Test
+    fun update_trackingState_matchesDeviceCameraTrackingState() =
+        runTest(testDispatcher) {
+            val anchor = (Anchor.create(session, Pose()) as AnchorCreateSuccess).anchor
+            assertThat(anchor.state.value.trackingState).isEqualTo(TrackingState.TRACKING)
+
+            arCoreTestRule.deviceTester.isCameraTracking = false
+            advanceUntilIdle()
+
+            assertThat(anchor.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
+        }
+
+    @Test
+    fun update_trackingState_matchesAnchorableTrackingState() =
+        runTest(testDispatcher) {
+            val testPlane = TestPlane(PlaneType.VERTICAL, PlaneLabel.WALL)
+            arCoreTestRule.addTrackables(testPlane)
+            advanceUntilIdle()
+            var anchorable: Plane? = null
+            testScope.launch() {
+                Plane.subscribe(session).collect { anchorable = it.first() }
+            }
+            advanceUntilIdle()
+            check(anchorable != null)
+
+            val anchor = (anchorable.createAnchor(Pose()) as AnchorCreateSuccess).anchor
+            assertThat(anchor.state.value.trackingState).isEqualTo(TrackingState.TRACKING)
+
+            testPlane.isVisible = false
+            advanceUntilIdle()
+            assertThat(anchor.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
+        }
+
+    @Test
+    fun update_trackingState_matchesStoppedAnchorableTrackingState() =
+        runTest(testDispatcher) {
+            val testPlane = TestPlane(PlaneType.VERTICAL, PlaneLabel.WALL)
+            arCoreTestRule.addTrackables(testPlane)
+            advanceUntilIdle()
+            var anchorable: Plane? = null
+            testScope.launch() {
+                Plane.subscribe(session).collect { anchorable = it.first() }
+            }
+            advanceUntilIdle()
+            check(anchorable != null)
+
+            val anchor = (anchorable.createAnchor(Pose()) as AnchorCreateSuccess).anchor
+            val newConfig =
+                Config.Builder(session.config).setPlaneTracking(PlaneTrackingMode.DISABLED).build()
+            session.configure(newConfig)
+            advanceUntilIdle()
+
+            assertThat(anchor.state.value.trackingState).isEqualTo(TrackingState.STOPPED)
+        }
+
+    @Test
     fun persist_runtimeAnchorIsPersisted() =
         runTest(testDispatcher) {
             val underTest = (Anchor.create(session, Pose()) as AnchorCreateSuccess).anchor
@@ -168,15 +230,21 @@ class AnchorTest {
         }
 
     @Test
-    fun persist_anchorPersistenceDisabled_throwsIllegalStateException() {
-        val anchorResult = Anchor.create(session, Pose())
-        check(anchorResult is AnchorCreateSuccess)
+    fun persist_anchorPersistenceDisabled_throwsIllegalStateException() =
+        runTest(testDispatcher) {
+            val anchorResult = Anchor.create(session, Pose())
+            check(anchorResult is AnchorCreateSuccess)
 
-        val underTest = anchorResult.anchor
-        session.configure(Config(anchorPersistence = AnchorPersistenceMode.DISABLED))
+            val underTest = anchorResult.anchor
+            session.configure(
+                Config.Builder().setAnchorPersistence(AnchorPersistenceMode.DISABLED).build()
+            )
+            // Most tests require an advanceUntilIdle to propagate the effects of configure, but
+            // this one doesn't. The Anchor impl directly checks the config stored in Session, which
+            // has already been updated.
 
-        runTest(testDispatcher) { assertFailsWith<IllegalStateException> { underTest.persist() } }
-    }
+            assertFailsWith<IllegalStateException> { underTest.persist() }
+        }
 
     @Test
     fun getPersistedAnchorUuids_previouslyPersistedAnchor_returnsPersistedAnchorUuid() =
@@ -198,7 +266,9 @@ class AnchorTest {
 
     @Test
     fun getPersistedAnchorUuids_anchorPersistenceDisabled_throwsIllegalStateException() {
-        session.configure(Config(anchorPersistence = AnchorPersistenceMode.DISABLED))
+        session.configure(
+            Config.Builder().setAnchorPersistence(AnchorPersistenceMode.DISABLED).build()
+        )
 
         assertFailsWith<IllegalStateException> { Anchor.getPersistedAnchorUuids(session) }
     }
@@ -239,7 +309,9 @@ class AnchorTest {
 
     @Test
     fun load_anchorPersistenceDisabled_throwsIllegalStateException() {
-        session.configure(Config(anchorPersistence = AnchorPersistenceMode.DISABLED))
+        session.configure(
+            Config.Builder().setAnchorPersistence(AnchorPersistenceMode.DISABLED).build()
+        )
 
         assertFailsWith<IllegalStateException> { Anchor.load(session, UUID.randomUUID()) }
     }
@@ -257,7 +329,9 @@ class AnchorTest {
 
     @Test
     fun unpersist_anchorPersistenceDisabled_throwsIllegalStateException() {
-        session.configure(Config(anchorPersistence = AnchorPersistenceMode.DISABLED))
+        session.configure(
+            Config.Builder().setAnchorPersistence(AnchorPersistenceMode.DISABLED).build()
+        )
 
         assertFailsWith<IllegalStateException> { Anchor.unpersist(session, UUID.randomUUID()) }
     }
@@ -323,5 +397,94 @@ class AnchorTest {
         val underTest2 = secondAnchorResult.anchor
 
         assertThat(underTest1.hashCode()).isNotEqualTo(underTest2.hashCode())
+    }
+
+    @Test
+    fun constructor_doesNotReadRuntimeAnchorToken() {
+        val runtimeAnchor = TokenCountingRuntimeAnchor(Binder())
+
+        Anchor(runtimeAnchor, xrResourcesManager)
+
+        assertThat(runtimeAnchor.anchorTokenReadCount).isEqualTo(0)
+    }
+
+    @Test
+    fun anchorToken_returnsRuntimeAnchorToken() {
+        val token = Binder()
+        val runtimeAnchor = TokenCountingRuntimeAnchor(token)
+        val underTest = Anchor(runtimeAnchor, xrResourcesManager)
+
+        assertThat(underTest.anchorToken).isSameInstanceAs(token)
+        assertThat(runtimeAnchor.anchorTokenReadCount).isEqualTo(1)
+    }
+
+    @Test
+    fun anchorToken_runtimeAnchorHasNoToken_returnsNull() {
+        val underTest = Anchor(TokenCountingRuntimeAnchor(token = null), xrResourcesManager)
+
+        assertThat(underTest.anchorToken).isNull()
+    }
+
+    @Test
+    fun nativeSpaceHandle_returnsRuntimeAnchorHandle() {
+        val underTest =
+            Anchor(SpaceHandleRuntimeAnchor(nativeSpaceHandle = 42L), xrResourcesManager)
+
+        assertThat(underTest.nativeSpaceHandle).isEqualTo(42L)
+    }
+
+    @Test
+    fun nativeSpaceHandle_runtimeAnchorHasNoHandle_returnsNull() {
+        // TokenCountingRuntimeAnchor doesn't override nativeSpaceHandle, like non-OpenXR runtimes.
+        val underTest = Anchor(TokenCountingRuntimeAnchor(token = null), xrResourcesManager)
+
+        assertThat(underTest.nativeSpaceHandle).isNull()
+    }
+
+    @Test
+    fun nativeSpaceHandle_afterDetach_returnsNull() {
+        val underTest =
+            Anchor(SpaceHandleRuntimeAnchor(nativeSpaceHandle = 42L), xrResourcesManager)
+
+        underTest.detach()
+
+        // The runtime anchor still has its handle until the next update detaches it.
+        assertThat(underTest.runtimeAnchor.nativeSpaceHandle).isEqualTo(42L)
+        assertThat(underTest.nativeSpaceHandle).isNull()
+    }
+
+    /** A [RuntimeAnchor] that counts how many times its [anchorToken] is read. */
+    private class TokenCountingRuntimeAnchor(private val token: IBinder?) : RuntimeAnchor {
+        var anchorTokenReadCount = 0
+            private set
+
+        override val pose: Pose = Pose()
+        override val trackingState: RuntimeTrackingState = RuntimeTrackingState.TRACKING
+        override val persistenceState: RuntimeAnchor.PersistenceState =
+            RuntimeAnchor.PersistenceState.NOT_PERSISTED
+        override val uuid: UUID? = null
+
+        override val anchorToken: IBinder?
+            get() {
+                anchorTokenReadCount++
+                return token
+            }
+
+        override fun detach() {}
+
+        override fun persist() {}
+    }
+
+    /** A [RuntimeAnchor] backed by the given native `XrSpace` handle. */
+    private class SpaceHandleRuntimeAnchor(override val nativeSpaceHandle: Long) : RuntimeAnchor {
+        override val pose: Pose = Pose()
+        override val trackingState: RuntimeTrackingState = RuntimeTrackingState.TRACKING
+        override val persistenceState: RuntimeAnchor.PersistenceState =
+            RuntimeAnchor.PersistenceState.NOT_PERSISTED
+        override val uuid: UUID? = null
+
+        override fun detach() {}
+
+        override fun persist() {}
     }
 }

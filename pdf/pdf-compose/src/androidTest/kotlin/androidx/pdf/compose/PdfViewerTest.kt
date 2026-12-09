@@ -23,7 +23,9 @@ import android.graphics.PointF
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -36,6 +38,8 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.pdf.BackgroundBitmapRelease
+import androidx.pdf.ExperimentalPdfApi
 import androidx.pdf.PdfFeature
 import androidx.pdf.PdfPoint
 import androidx.pdf.selection.PdfSelectionMenuKeys.CopyKey
@@ -57,7 +61,6 @@ import com.google.common.truth.Truth.assertThat
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Rule
@@ -65,9 +68,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalPdfApi::class)
 @LargeTest
 class PdfViewerTest {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
@@ -75,7 +79,7 @@ class PdfViewerTest {
     fun pdfViewerState_noDocument_defaults() {
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(state = pdfViewerState, pdfDocument = null)
         }
 
@@ -90,7 +94,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 1100.toDp(context)),
@@ -115,7 +119,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -154,13 +158,12 @@ class PdfViewerTest {
     @Test
     fun pdfViewerState_coordinateTranslation() {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
-        val topPageMarginPx = context.resources.getDimension(androidx.pdf.R.dimen.top_page_margin)
         val pageSpacingPx =
             context.resources.getDimension(androidx.pdf.R.dimen.pdf_vertical_page_spacing)
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -173,10 +176,10 @@ class PdfViewerTest {
         rule.waitUntil { pdfViewerState.zoom == 2.0F }
 
         // 2 x top margin to account for zoom
-        val pageZeroTop = topPageMarginPx * 2
+        val pageZeroTop = 0f
         val pageZeroTopLeft = PdfPoint(pageNum = 0, pagePoint = PointF(0F, 0F))
         val pageZeroTopLeftCompose = Offset(0F, pageZeroTop)
-        // Cross check each page coordinate API against each other
+        // Cross-check each page coordinate API against each other
         assertThat(pdfViewerState.visibleOffsetToPdfPoint(pageZeroTopLeftCompose))
             .isEqualTo(pageZeroTopLeft)
         assertThat(pdfViewerState.pdfPointToVisibleOffset(pageZeroTopLeft))
@@ -200,7 +203,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -224,7 +227,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -254,7 +257,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -281,7 +284,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -311,7 +314,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -331,7 +334,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -372,7 +375,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -408,7 +411,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -441,7 +444,7 @@ class PdfViewerTest {
         val pdfDocument = FakePdfDocument(List(10) { Point(425, 225) })
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(
                 modifier =
                     Modifier.requiredSize(width = 850.toDp(context), height = 550.toDp(context))
@@ -466,7 +469,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             // Only record the selection state when that state changes. Don't log it on every
             // Composition
             LaunchedEffect(pdfViewerState.currentSelection) {
@@ -514,7 +517,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             // Only record the selection state when that state changes. Don't log it on every
             // Composition
             LaunchedEffect(pdfViewerState.currentSelection) {
@@ -585,7 +588,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             // Only record the selection state when that state changes. Don't log it on every
             // Composition
             LaunchedEffect(pdfViewerState.currentSelection) {
@@ -638,7 +641,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             // Only record the selection state when that state changes. Don't log it on every
             // Composition
             LaunchedEffect(pdfViewerState.currentSelection) {
@@ -691,7 +694,7 @@ class PdfViewerTest {
 
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(state = pdfViewerState, pdfDocument = null, contentPadding = contentPadding)
         }
 
@@ -713,7 +716,7 @@ class PdfViewerTest {
     fun pdfViewer_noContentPadding_defaultApplied() {
         lateinit var pdfViewerState: PdfViewerState
         rule.setContent {
-            pdfViewerState = remember { PdfViewerState() }
+            pdfViewerState = rememberPdfViewerState()
             PdfViewer(state = pdfViewerState, pdfDocument = null)
         }
 
@@ -728,6 +731,46 @@ class PdfViewerTest {
                 assertThat(it.paddingBottom).isEqualTo(0)
                 assertThat(it.clipToPadding).isTrue()
             }
+        }
+    }
+
+    @Test
+    fun pdfViewer_backgroundBitmapRelease_defaultApplied() {
+        lateinit var pdfViewerState: PdfViewerState
+        rule.setContent {
+            pdfViewerState = rememberPdfViewerState()
+            PdfViewer(state = pdfViewerState, pdfDocument = null)
+        }
+
+        rule.runOnIdle {
+            val pdfView = checkNotNull(pdfViewerState.pdfView)
+            assertThat(pdfView.backgroundBitmapRelease).isEqualTo(BackgroundBitmapRelease.NONE)
+        }
+    }
+
+    @Test
+    fun pdfViewer_backgroundBitmapRelease_appliedAndUpdatedOnPdfView() {
+        lateinit var pdfViewerState: PdfViewerState
+        var releasePolicy by mutableStateOf(BackgroundBitmapRelease.ALL)
+        rule.setContent {
+            pdfViewerState = rememberPdfViewerState()
+            PdfViewer(
+                state = pdfViewerState,
+                pdfDocument = null,
+                bitmapReleasePolicy = releasePolicy,
+            )
+        }
+
+        rule.runOnIdle {
+            val pdfView = checkNotNull(pdfViewerState.pdfView)
+            assertThat(pdfView.backgroundBitmapRelease).isEqualTo(BackgroundBitmapRelease.ALL)
+        }
+
+        releasePolicy = BackgroundBitmapRelease.NONE
+
+        rule.runOnIdle {
+            val pdfView = checkNotNull(pdfViewerState.pdfView)
+            assertThat(pdfView.backgroundBitmapRelease).isEqualTo(BackgroundBitmapRelease.NONE)
         }
     }
 }

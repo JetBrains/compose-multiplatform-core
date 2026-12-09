@@ -141,7 +141,7 @@ public final class ContentInfoCompat {
 
     private final @NonNull Compat mCompat;
 
-    ContentInfoCompat(@NonNull Compat compat) {
+    private ContentInfoCompat(@NonNull Compat compat) {
         mCompat = compat;
     }
 
@@ -544,7 +544,7 @@ public final class ContentInfoCompat {
         }
 
         /**
-         * @return A new {@link ContentInfoCompat} instance with the data from this builder.
+         * Returns a new {@link ContentInfoCompat} instance with the data from this builder.
          */
         public @NonNull ContentInfoCompat build() {
             return mBuilderCompat.build();

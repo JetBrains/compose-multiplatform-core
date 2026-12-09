@@ -16,17 +16,21 @@
 
 package androidx.xr.compose.subspace
 
+import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.annotation.MainThread
+import androidx.annotation.RawRes
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.RememberObserver
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +54,6 @@ import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize3d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.GltfAnimation
-import androidx.xr.scenecore.GltfAnimationStartOptions
 import androidx.xr.scenecore.GltfModel
 import androidx.xr.scenecore.GltfModelEntity
 import androidx.xr.scenecore.GltfModelNode
@@ -60,12 +63,8 @@ import java.util.Collections
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.CancellationException
 
 /**
  * This composable renders a glTF or .glb model that is loaded asynchronously from the provided
@@ -88,6 +87,10 @@ import kotlinx.coroutines.supervisorScope
  *   the model has finished loading. You can use the [state] parameter to observe the loading status
  *   via [SpatialGltfModelState.status].
  *
+ * **Failure Behavior:** If the model fails to load for any reason, this composable will render
+ * nothing. You can inspect the exact reason for the failure by observing
+ * [SpatialGltfModelState.status].
+ *
  * @param state A [SpatialGltfModelState] object to observe and control the SpatialGltfModel. This
  *   can be created using [rememberSpatialGltfModelState]. The state should be created with a
  *   [SpatialGltfModelSource] that defines where to load the 3D model from. Use the helper functions
@@ -98,40 +101,23 @@ import kotlinx.coroutines.supervisorScope
  */
 @Composable
 @SubspaceComposable
+@ExperimentalSpatialGltfModelApi
 public fun SpatialGltfModel(
     state: SpatialGltfModelState,
     modifier: SubspaceModifier = SubspaceModifier,
     content: @Composable @SubspaceComposable () -> Unit = {},
 ) {
-    var loadingFailed by remember(state) { mutableStateOf(false) }
-    if (loadingFailed) return // Do not proceed until the source has changed.
-
     val session = checkNotNull(LocalSession.current) { "session must be initialized" }
-    val coreModelEntity = remember { CoreModelEntity() }
-    var intrinsicSize by remember { mutableStateOf(IntVolumeSize.Zero) }
+    val coreModelEntity = remember { CoreModelEntity(session.scene.virtualPixelDensity) }
 
-    LaunchedEffect(state) {
-        supervisorScope {
-            launch(
-                CoroutineExceptionHandler { _, throwable ->
-                    state.setLoadResult(Result.failure(throwable.cause ?: throwable))
-                    loadingFailed = true
-                }
-            ) {
-                val model = state.source.createModel(session)
-                val entity =
-                    GltfModelEntity.create(session, model, parent = session.scene.activitySpace)
-                coreModelEntity.attachEntity(entity)
-                state.setLoadResult(Result.success(coreModelEntity))
-                intrinsicSize = coreModelEntity.intrinsicSize
-            }
-        }
-    }
+    LaunchedEffect(state, session, coreModelEntity) { state.load(session, coreModelEntity) }
+
+    if (state.status is SpatialGltfModelStatus.Failed) return // Do not proceed if loading failed
 
     SubspaceLayout(
         modifier = modifier,
         coreEntity = coreModelEntity,
-        measurePolicy = SpatialGltfModelMeasurePolicy(intrinsicSize),
+        measurePolicy = SpatialGltfModelMeasurePolicy(state.modelSize),
         content = content,
     )
 }
@@ -142,9 +128,11 @@ public fun SpatialGltfModel(
  * @param source The [SpatialGltfModelSource] that defines where to load the 3D model from.
  */
 @Composable
+@ExperimentalSpatialGltfModelApi
 public fun rememberSpatialGltfModelState(source: SpatialGltfModelSource): SpatialGltfModelState =
     remember(source) { SpatialGltfModelStateHolder(SpatialGltfModelState(source)) }.state
 
+@kotlin.OptIn(ExperimentalSpatialGltfModelApi::class)
 private class SpatialGltfModelStateHolder(val state: SpatialGltfModelState) : RememberObserver {
     override fun onRemembered() {}
 
@@ -160,17 +148,20 @@ private class SpatialGltfModelStateHolder(val state: SpatialGltfModelState) : Re
 /**
  * A state object that can be hoisted to observe and control a [SpatialGltfModel].
  *
- * A `SpatialGltfModelState` can be used to query loading and animation status, and to start or stop
- * animations on the associated `SpatialGltfModel`.
+ * A `SpatialGltfModelState` can be used to query loading status on the associated
+ * `SpatialGltfModel`.
  *
  * To create and remember a `SpatialGltfModelState`, use [rememberSpatialGltfModelState]. If a
- * `SpatialGltfModelState` instance is manually created using the constructor then the caller needs
+ * `SpatialGltfModelState` instance is manually created using the constructor, then the caller needs
  * to call [close] to free its resources when it is no longer needed.
  *
  * @param source The [SpatialGltfModelSource] that defines where to load the 3D model from.
  */
+@ExperimentalSpatialGltfModelApi
 public class SpatialGltfModelState(internal val source: SpatialGltfModelSource) : AutoCloseable {
-    private val coreEntityActionQueue = ActionQueue<CoreModelEntity>()
+
+    internal var modelSize by mutableStateOf(IntVolumeSize.Zero)
+        private set
 
     /**
      * The current [SpatialGltfModelStatus] of the glTF model.
@@ -182,6 +173,9 @@ public class SpatialGltfModelState(internal val source: SpatialGltfModelSource) 
      */
     public val status: SpatialGltfModelStatus
         get() = _status.value
+
+    private val _status: MutableState<SpatialGltfModelStatus> =
+        mutableStateOf(SpatialGltfModelStatus.Loading)
 
     /**
      * The subnodes defined in the glTF model.
@@ -197,49 +191,65 @@ public class SpatialGltfModelState(internal val source: SpatialGltfModelSource) 
 
     private val _nodes: SnapshotStateList<GltfModelNode> = mutableStateListOf()
 
-    private val _status: MutableState<SpatialGltfModelStatus> =
-        mutableStateOf(SpatialGltfModelStatus.Loading())
-
     /**
-     * The animations defined in the glTF model.
+     * The animations defined in the source glTF model.
      *
-     * Each animation can be controlled individually and multiple animations may be playing at one
-     * time as long as those animations affect different parts of the model.
+     * The returned list corresponds to the array of animations defined in the source glTF file, and
+     * the order of elements is guaranteed to match the order in the glTF file's `animations` array.
+     * If the source model does not define any animations, this list is empty.
+     *
+     * Each animation can be controlled individually, and multiple animations may play at the same
+     * time.
      *
      * @sample androidx.xr.compose.samples.SpatialGltfModelAnimationSample
      */
+    @ExperimentalSpatialGltfAnimationApi
     public val animations: List<SpatialGltfModelAnimation>
-        @RequiresApi(Build.VERSION_CODES.O) get() = Collections.unmodifiableList(_animations)
+        get() = Collections.unmodifiableList(_animations)
 
+    @kotlin.OptIn(ExperimentalSpatialGltfAnimationApi::class)
     private val _animations: SnapshotStateList<SpatialGltfModelAnimation> = mutableStateListOf()
 
-    internal fun setLoadResult(result: Result<CoreModelEntity>) {
-        result
-            .onSuccess { coreEntity ->
-                coreEntityActionQueue.value = coreEntity
-                _status.value = SpatialGltfModelStatus.Loaded()
-                _nodes.clear()
-                _nodes.addAll(coreEntity.nodes)
+    private var isClosed: Boolean = false
 
-                // Usage of the Animation API requires SDK >= 26
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    _animations.clear()
-                    _animations.addAll(
-                        coreEntity.animations?.fastMap(::SpatialGltfModelAnimation) ?: emptyList()
-                    )
-                }
-            }
-            .onFailure { exception ->
-                val gltfException =
-                    exception as? GltfLoadException ?: GltfLoadException(cause = exception)
-                _status.value = SpatialGltfModelStatus.Failed(gltfException)
-            }
+    @kotlin.OptIn(ExperimentalSpatialGltfAnimationApi::class)
+    internal suspend fun load(session: Session, coreModelEntity: CoreModelEntity) {
+        if (isClosed) return
+        try {
+            _status.value = SpatialGltfModelStatus.Loading
+            clearAnimations()
+            _nodes.clear()
+            val model = source.createModel(session)
+            if (isClosed) return
+            val entity =
+                GltfModelEntity.create(session, model, parent = session.scene.activitySpace)
+
+            coreModelEntity.attachEntity(entity)
+
+            modelSize = coreModelEntity.modelSize
+
+            _nodes.addAll(coreModelEntity.nodes)
+            _animations.addAll(
+                coreModelEntity.animations?.fastMap(::SpatialGltfModelAnimation) ?: emptyList()
+            )
+            _status.value = SpatialGltfModelStatus.Loaded
+        } catch (throwable: Throwable) {
+            if (throwable is CancellationException) throw throwable
+            clearAnimations()
+            _nodes.clear()
+            _status.value = SpatialGltfModelStatus.Failed(throwable.cause ?: throwable)
+        }
     }
 
     override fun close() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            _animations.fastForEach { it.close() }
-        }
+        isClosed = true
+        clearAnimations()
+    }
+
+    @kotlin.OptIn(ExperimentalSpatialGltfAnimationApi::class)
+    private fun clearAnimations() {
+        _animations.toList().fastForEach { it.close() }
+        _animations.clear()
     }
 }
 
@@ -247,13 +257,14 @@ public class SpatialGltfModelState(internal val source: SpatialGltfModelSource) 
  * An object that describes and contains information relevant to the current loading state of the
  * glTF model.
  */
+@ExperimentalSpatialGltfModelApi
 public abstract class SpatialGltfModelStatus private constructor() {
 
     /** The glTF model is fully loaded and ready to be displayed. */
-    public class Loaded : SpatialGltfModelStatus()
+    @ExperimentalSpatialGltfModelApi public object Loaded : SpatialGltfModelStatus()
 
     /** The glTF model is currently loading and is not ready to be displayed. */
-    public class Loading : SpatialGltfModelStatus()
+    @ExperimentalSpatialGltfModelApi public object Loading : SpatialGltfModelStatus()
 
     /**
      * The glTF model has failed to load properly.
@@ -262,7 +273,8 @@ public abstract class SpatialGltfModelStatus private constructor() {
      *
      * @param exception thrown when the glTF model tried to load.
      */
-    public class Failed(public val exception: GltfLoadException) : SpatialGltfModelStatus() {
+    @ExperimentalSpatialGltfModelApi
+    public class Failed(public val exception: Throwable) : SpatialGltfModelStatus() {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is Failed) return false
@@ -283,6 +295,7 @@ public abstract class SpatialGltfModelStatus private constructor() {
  *
  * Instances of [SpatialGltfModelSource] are created using [fromPath] or [fromUri].
  */
+@ExperimentalSpatialGltfModelApi
 public interface SpatialGltfModelSource {
 
     /**
@@ -293,6 +306,7 @@ public interface SpatialGltfModelSource {
      */
     public suspend fun createModel(session: Session): GltfModel
 
+    @ExperimentalSpatialGltfModelApi
     public companion object {
         /**
          * Creates a [SpatialGltfModelSource] that loads a `glTF` model from a [Path] relative to
@@ -307,6 +321,7 @@ public interface SpatialGltfModelSource {
          * @throws IllegalArgumentException if [path] is an absolute path.
          */
         @JvmStatic
+        @ExperimentalSpatialGltfModelApi
         public fun fromPath(path: Path): SpatialGltfModelSource = PathGltfModelSource(path)
 
         private data class PathGltfModelSource(private val path: Path) : SpatialGltfModelSource {
@@ -326,16 +341,52 @@ public interface SpatialGltfModelSource {
          * @return A [SpatialGltfModelSource] that can be used with the [SpatialGltfModel]
          *   composable.
          */
-        @JvmStatic public fun fromUri(uri: Uri): SpatialGltfModelSource = UriGltfModelSource(uri)
+        @JvmStatic
+        @ExperimentalSpatialGltfModelApi
+        public fun fromUri(uri: Uri): SpatialGltfModelSource = UriGltfModelSource(uri)
 
         private data class UriGltfModelSource(private val uri: Uri) : SpatialGltfModelSource {
             override suspend fun createModel(session: Session): GltfModel =
                 GltfModel.create(session, uri)
         }
+
+        /**
+         * Creates a [SpatialGltfModelSource] that loads a `glTF` model from a resource ID.
+         *
+         * Currently, only binary `glTF` (`.glb`) files are supported.
+         *
+         * @param context The context to use for loading the resource.
+         * @param resId The resource ID of the binary `glTF` (`.glb`) model to be loaded.
+         * @return A [SpatialGltfModelSource] that can be used with the [SpatialGltfModel]
+         *   composable.
+         */
+        @JvmStatic
+        @ExperimentalSpatialGltfModelApi
+        public fun fromResource(context: Context, @RawRes resId: Int): SpatialGltfModelSource =
+            ResourceGltfModelSource(context.applicationContext, resId)
+
+        private data class ResourceGltfModelSource(
+            private val context: Context,
+            @RawRes private val resId: Int,
+        ) : SpatialGltfModelSource {
+            override suspend fun createModel(session: Session): GltfModel {
+                // TODO(b/508296996): Revisit this implementation when SceneCore 1.1 stabilizes the
+                // byte-array API.
+                //
+                // Commented out restricted API usage:
+                // val inputStream = context.resources.openRawResource(resId)
+                // val byteArray = inputStream.use { it.readBytes() }
+                // val key = resId.toString(radix = 16)
+                // return GltfModel.create(session, byteArray, key)
+
+                val uri = Uri.parse("android.resource://${context.packageName}/$resId")
+                return GltfModel.create(session, uri)
+            }
+        }
     }
 }
 
-private class SpatialGltfModelMeasurePolicy(private val intrinsicSize: IntVolumeSize) :
+private class SpatialGltfModelMeasurePolicy(private val modelSize: IntVolumeSize) :
     SubspaceMeasurePolicy {
     override fun SubspaceMeasureScope.measure(
         measurables: List<SubspaceMeasurable>,
@@ -343,16 +394,16 @@ private class SpatialGltfModelMeasurePolicy(private val intrinsicSize: IntVolume
     ): SubspaceMeasureResult {
 
         val boxSize: IntVolumeSize =
-            if (intrinsicSize == IntVolumeSize.Zero) {
+            if (modelSize == IntVolumeSize.Zero) {
                 IntVolumeSize(constraints.minWidth, constraints.minHeight, constraints.minDepth)
             } else {
                 val scales =
-                    constraints.map(intrinsicSize.toFloatSize3d()) { value, min, max ->
+                    constraints.map(modelSize.toFloatSize3d()) { value, min, max ->
                         value.coerceIn(min, max) / value.coerceAtLeast(1f)
                     }
                 val scaleFactor = minOf(scales.width, scales.height, scales.depth)
 
-                constraints.map(intrinsicSize) { value, min, max ->
+                constraints.map(modelSize) { value, min, max ->
                     (value * scaleFactor).roundToInt().coerceIn(min, max)
                 }
             }
@@ -391,32 +442,33 @@ private class SpatialGltfModelMeasurePolicy(private val intrinsicSize: IntVolume
 
         other as SpatialGltfModelMeasurePolicy
 
-        return intrinsicSize == other.intrinsicSize
+        return modelSize == other.modelSize
     }
 
     override fun hashCode(): Int {
-        return intrinsicSize.hashCode()
+        return modelSize.hashCode()
     }
 }
 
 /**
- * An animation that is attached to a glTF model.
+ * Controls and observes a single animation in a [SpatialGltfModel].
  *
- * This may be used to inspect or control the state of this animation.
+ * Instances are owned by the [SpatialGltfModelState] that exposed them and are bound to its
+ * lifecycle. Do not use an instance after [SpatialGltfModelState.close] has been called or after
+ * the state reloads a new model, as [animationState] will stop receiving updates.
+ *
+ * @sample androidx.xr.compose.samples.SpatialGltfModelAnimationSample
  */
-@RequiresApi(Build.VERSION_CODES.O)
-public class SpatialGltfModelAnimation internal constructor(private val animation: GltfAnimation) :
-    AutoCloseable {
+@ExperimentalSpatialGltfAnimationApi
+// Suppress NotCloseable: this class does not implement AutoCloseable because lifecycle and
+// listener cleanup are owned by SpatialGltfModelState; stop() only controls playback.
+@Suppress("NotCloseable")
+public class SpatialGltfModelAnimation internal constructor(private val animation: GltfAnimation) {
 
-    private val stateListener: Consumer<GltfAnimation.AnimationState> =
-        Consumer<GltfAnimation.AnimationState> { state ->
-                _animationState.value = AnimationState.fromSceneCoreAnimationState(state)
-            }
-            .also { animation.addAnimationStateListener(it) }
-
-    /** The current animation state of the [SpatialGltfModelAnimation]. */
+    /** Playback state of a [SpatialGltfModelAnimation]. */
     @JvmInline
-    public value class AnimationState private constructor(private val value: Int) {
+    @ExperimentalSpatialGltfAnimationApi
+    public value class AnimationState private constructor(internal val value: Int) {
         override fun toString(): String =
             when (this) {
                 Playing -> "Playing"
@@ -425,6 +477,7 @@ public class SpatialGltfModelAnimation internal constructor(private val animatio
                 else -> "Unknown"
             }
 
+        @ExperimentalSpatialGltfAnimationApi
         public companion object {
             /** The animation is currently playing. */
             public val Playing: AnimationState = AnimationState(0)
@@ -434,6 +487,8 @@ public class SpatialGltfModelAnimation internal constructor(private val animatio
 
             /** The animation is currently paused. */
             public val Paused: AnimationState = AnimationState(2)
+
+            internal fun fromInt(value: Int): AnimationState = AnimationState(value)
 
             internal fun fromSceneCoreAnimationState(
                 state: GltfAnimation.AnimationState
@@ -448,154 +503,141 @@ public class SpatialGltfModelAnimation internal constructor(private val animatio
     }
 
     /**
-     * The current playing state of this animation.
+     * Current playback state of this animation.
      *
-     * This is backed by a snapshot [State] object that is updated whenever the animation state
-     * changes and may trigger recomposition.
+     * Backed by snapshot [androidx.compose.runtime.State] so reading this property in composition
+     * triggers recomposition when the state changes.
      *
      * @see AnimationState
      */
     public val animationState: AnimationState
-        get() = _animationState.value
+        get() = AnimationState.fromInt(_animationState.intValue)
 
-    private val _animationState: MutableState<AnimationState> =
-        mutableStateOf(AnimationState.fromSceneCoreAnimationState(animation.animationState))
+    private val _animationState: MutableIntState =
+        mutableIntStateOf(
+            AnimationState.fromSceneCoreAnimationState(animation.animationState).value
+        )
 
     /**
-     * The name of this animation or null if the animation does not have a name.
+     * Name of this animation, or `null` if the animation is unnamed.
      *
-     * The name is not guaranteed to be unique across all animations.
+     * Animation names are not guaranteed to be unique across all animations in a model.
      */
     public val name: String?
         get() = animation.name
 
-    /** The duration of this animation. */
+    /** Total duration of this animation. */
+    @get:RequiresApi(Build.VERSION_CODES.O)
     public val duration: Duration
         get() = animation.duration.toKotlinDuration()
 
     /**
-     * The playback rate for this animation.
+     * Playback speed multiplier for this animation. Defaults to `1.0f`.
      *
-     * Negative multipliers will play the animation in reverse.
+     * Backed by snapshot [androidx.compose.runtime.State] so reading this property in composition
+     * triggers recomposition when the speed changes.
+     *
+     * The speed multiplier determines the playback rate:
+     * * **1.0**: Normal speed.
+     * * **> 1.0**: Faster playback.
+     * * **> 0.0 and < 1.0**: Slower playback (e.g., 0.5 is half speed).
+     * * **0.0**: Freezes the animation at the current frame while keeping it active (unlike
+     *   [pause]).
+     * * **< 0.0**: Plays the animation in reverse.
+     *
+     * **Note on Reverse Playback:** Starting a non-looping animation via [start] with a negative
+     * [playbackSpeed] starts from the beginning and immediately reaches the end of playback. Use
+     * [loop] to play the animation in reverse continuously.
+     *
+     * Updates immediately when [animationState] is [AnimationState.Playing] or
+     * [AnimationState.Paused]. When [AnimationState.Stopped], the speed is stored and applied on
+     * the next call to [start] or [loop].
      */
-    public var speed: Float
-        get() = _speed.floatValue
+    @set:MainThread
+    public var playbackSpeed: Float
+        get() = _playbackSpeed.floatValue
         set(value) {
-            // Update immediately if the animation is playing or paused; otherwise, store the speed
-            // to be updated on the next call to start or loop.
-            val sceneCoreState = animation.animationState
-            if (
-                sceneCoreState == GltfAnimation.AnimationState.PLAYING ||
-                    sceneCoreState == GltfAnimation.AnimationState.PAUSED
-            ) {
-                animation.setSpeed(value)
-            }
-
-            _speed.floatValue = value
+            animation.speed = value
+            _playbackSpeed.floatValue = value
         }
 
-    private val _speed: MutableFloatState = mutableFloatStateOf(1.0f)
+    private val _playbackSpeed: MutableFloatState = mutableFloatStateOf(1.0f)
 
-    private var seekStartTime: Duration = 0.seconds
+    private val stateListener: Consumer<GltfAnimation.AnimationState> =
+        Consumer<GltfAnimation.AnimationState> { state ->
+            _animationState.intValue = AnimationState.fromSceneCoreAnimationState(state).value
+        }
+
+    init {
+        animation.addAnimationStateListener(stateListener)
+    }
 
     /**
-     * Starts playing this animation. The animation will play once and stop once it reaches its
-     * duration.
+     * Starts playing this animation once from the beginning.
      *
-     * This transitions the animation state to [AnimationState.Playing].
+     * Transitions [animationState] to [AnimationState.Playing], then to [AnimationState.Stopped]
+     * when playback reaches [duration]. Calling [start] while already playing or paused restarts
+     * playback from the beginning without looping.
      *
-     * If the animation is already looping, calling this will start the animation again but it won't
-     * loop when the animation is over.
+     * **Note:** When [playbackSpeed] is negative, starting from the beginning causes playback to
+     * reach the end immediately. Use [loop] to play in reverse continuously.
      */
+    @MainThread
     public fun start() {
-        animation.start(
-            options =
-                GltfAnimationStartOptions(
-                    shouldLoop = false,
-                    speed = speed,
-                    seekStartTime = seekStartTime.toJavaDuration(),
-                )
-        )
+        animation.loop = false
+        animation.speed = playbackSpeed
+        animation.start()
     }
 
     /**
-     * Starts playing this animation. The animation will play and repeat from the beginning when it
-     * reaches its duration.
+     * Starts playing this animation in a continuous loop from the beginning.
      *
-     * This transitions the animation state to [AnimationState.Playing].
-     *
-     * If the animation is already playing, calling this will start the animation again but it will
-     * now loop instead of ending when the animation is over.
+     * Transitions [animationState] to [AnimationState.Playing] and repeats from the beginning each
+     * time playback reaches [duration]. Calling [loop] while already playing or paused restarts
+     * playback from the beginning with looping enabled.
      */
+    @MainThread
     public fun loop() {
-        animation.start(
-            options =
-                GltfAnimationStartOptions(
-                    shouldLoop = true,
-                    speed = speed,
-                    seekStartTime = seekStartTime.toJavaDuration(),
-                )
-        )
+        animation.loop = true
+        animation.speed = playbackSpeed
+        animation.start()
     }
 
     /**
-     * Stops this animation.
+     * Stops this animation and resets playback time to the beginning.
      *
-     * This resets the playback time to 0 and transitions the animation state to
-     * [AnimationState.Stopped]. If this animation is not currently playing or pausing, this method
-     * has no effect.
+     * Transitions [animationState] to [AnimationState.Stopped]. Has no effect if the animation is
+     * already stopped.
      */
+    @MainThread
     public fun stop() {
         animation.stop()
     }
 
     /**
-     * Pauses this animation.
+     * Pauses this animation at the current frame.
      *
-     * This freezes the animation at the current frame and transitions the animation state to
-     * [AnimationState.Paused]. Use [start] to continue playback.
-     *
-     * Note: Calling [start] or [loop] while in the [AnimationState.Paused] state will resume the
-     * animation from the current frame. To reset the animation, call stop() or seekTo(0.seconds).
+     * Transitions [animationState] to [AnimationState.Paused]. Has no effect if [animationState] is
+     * not [AnimationState.Playing]. Call [resume] to continue playback from the paused frame, or
+     * call [start] or [loop] to restart from the beginning.
      */
+    @MainThread
     public fun pause() {
         animation.pause()
     }
 
     /**
-     * Seeks the animation to a specific time offset from the start of the animation.
+     * Resumes this animation from the frame where it was paused.
      *
-     * If the [animationState] of the animation is [AnimationState.Stopped], this will set the start
-     * time of the animation that will take effect when the animation is played next. The state of
-     * glTF will not update until the next time [start] or [loop] is called.
-     *
-     * @param time The offset from the beginning of the animation. It must be greater than or equal
-     *   to zero. If [time] is larger than the duration of the animation, the duration of the
-     *   animation will be used instead.
-     * @throws IllegalArgumentException if [time] is negative.
+     * Transitions [animationState] to [AnimationState.Playing]. Has no effect if [animationState]
+     * is [AnimationState.Playing] or [AnimationState.Stopped].
      */
-    public fun seekTo(time: Duration) {
-        require(!time.isNegative()) { "time must be non-negative" }
-
-        if (animation.animationState == GltfAnimation.AnimationState.STOPPED) {
-            seekStartTime = time
-        } else {
-            animation.seekTo(time.toJavaDuration())
-        }
+    @MainThread
+    public fun resume() {
+        animation.resume()
     }
 
-    override fun close() {
+    internal fun close() {
         animation.removeAnimationStateListener(stateListener)
     }
 }
-
-/**
- * Exception thrown when a glTF model fails to load.
- *
- * @param message the detail message.
- * @param cause the underlying cause of the failure.
- */
-public class GltfLoadException(
-    message: String? = "Failed to load glTF model",
-    cause: Throwable? = null,
-) : RuntimeException(message, cause)

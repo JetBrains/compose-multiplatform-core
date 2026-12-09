@@ -1,0 +1,96 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.remote.creation.compose.state
+
+import androidx.compose.remote.creation.compose.state.RemoteInt.Companion.createNamedRemoteInt
+import androidx.compose.remote.creation.compose.state.RemoteString.Companion.createNamedRemoteString
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
+
+@RunWith(JUnit4::class)
+class RemoteStringArrayTest {
+    val context = TestRemoteContext()
+    val creationState = testCreationState()
+
+    @Test
+    fun arrayDeref_fetchesValueFromArray() {
+        val remoteStringArray = RemoteStringArray(listOf("A".rs, "B".rs, "C".rs))
+
+        val result = remoteStringArray[1]
+        val resultId = creationState.getId(result)
+
+        makeAndPaintCoreDocument()
+
+        assertThat(context.getText(resultId)).isEqualTo("B")
+    }
+
+    @Test
+    fun arrayDeref_fetchesVariableFromArray() {
+        val remoteStringArray =
+            RemoteStringArray(listOf("A".rs, createNamedRemoteString("test", "B"), "C".rs))
+
+        val result = remoteStringArray[1]
+        val resultId = creationState.getId(result)
+
+        makeAndPaintCoreDocument()
+
+        assertThat(context.getText(resultId)).isEqualTo("B")
+    }
+
+    @Test
+    fun arrayDeref_variableIntIndexFetchesFromArray() {
+        val remoteStringArray = RemoteStringArray(listOf("A".rs, "B".rs, "C".rs))
+        val index = 1.ri
+
+        val result = remoteStringArray[index]
+        val resultId = creationState.getId(result)
+
+        makeAndPaintCoreDocument()
+
+        assertThat(context.getText(resultId)).isEqualTo("B")
+    }
+
+    @Test
+    fun arrayDeref_variableFloatIndexFetchesFromArray() {
+        val remoteStringArray = RemoteStringArray(listOf("A".rs, "B".rs, "C".rs))
+        val index = 1f.rf
+
+        val result = remoteStringArray[index.toRemoteInt()]
+        val resultId = creationState.getId(result)
+
+        makeAndPaintCoreDocument()
+
+        assertThat(context.getText(resultId)).isEqualTo("B")
+    }
+
+    @Test
+    fun toString_create() {
+        val arr = RemoteStringArray(listOf("A".rs, "B".rs))
+        assertThat(arr.toString()).isEqualTo("""arrayOf("A", "B")""")
+    }
+
+    @Test
+    fun toString_get() {
+        val arr = RemoteStringArray(listOf("A".rs, "B".rs))
+        val idx = createNamedRemoteInt("idx", 1)
+        assertThat(arr[idx].toString()).isEqualTo("""arrayOf("A", "B")[user:idx]""")
+    }
+
+    private fun makeAndPaintCoreDocument() = context.loadDocument(creationState)
+}

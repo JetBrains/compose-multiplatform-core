@@ -19,10 +19,12 @@ package androidx.wear.compose.foundation.lazy
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.layout.LazyLayoutPinnedItemList
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.annotation.FrequentlyChangingValue
+import androidx.compose.runtime.annotation.RememberInComposition
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +57,14 @@ import kotlinx.coroutines.launch
  *   index is provided, the state will attempt to center this item in the viewport. If a negative
  *   index is provided then the list will be initialized with the first item (index 0) pinned to the
  *   start of the viewport, respecting any content padding. This is the default behavior.
- * @param initialAnchorItemScrollOffset The offset to be applied to the anchor item. Defaults to 0.
- *   This offset is ONLY used when a non-negative `initialAnchorItemIndex` is provided (i.e., when
- *   the item is being centered). It is ignored if `initialAnchorItemIndex` is less than 0. The
- *   offset is used when placing the item in the center of the screen; a positive value scrolls the
- *   item towards the end of the list, and a negative value scrolls it towards the start. This
- *   correlates with [TransformingLazyColumnState.anchorItemScrollOffset].
+ * @param initialAnchorItemScrollOffset The offset, in pixels, to be applied to the anchor item.
+ *   Defaults to 0. This offset is ONLY used when a non-negative `initialAnchorItemIndex` is
+ *   provided (i.e., when the item is being centered). It is ignored if `initialAnchorItemIndex` is
+ *   less than 0. The offset is applied relative to the item's untransformed
+ *   ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center when placing it in the center
+ *   of the viewport; a positive value shifts the item towards the start of the list (scrolling the
+ *   list forward), and a negative value shifts it towards the end. This correlates with
+ *   [TransformingLazyColumnState.anchorItemScrollOffset].
  */
 @Composable
 public fun rememberTransformingLazyColumnState(
@@ -79,18 +83,20 @@ public fun rememberTransformingLazyColumnState(
  *   index is provided, the state will attempt to center this item in the viewport. If a negative
  *   index is provided then the list will be initialized with the first item (index 0) pinned to the
  *   start of the viewport, respecting any content padding. This is the default behavior.
- * @param initialAnchorItemScrollOffset The offset to be applied to the anchor item. Defaults to 0.
- *   This offset is ONLY used when a non-negative `initialAnchorItemIndex` is provided (i.e., when
- *   the item is being centered). It is ignored if `initialAnchorItemIndex` is less than 0. The
- *   offset is used when placing the item in the center of the screen; a positive value scrolls the
- *   item towards the end of the list, and a negative value scrolls it towards the start. This
- *   correlates with [TransformingLazyColumnState.anchorItemScrollOffset].
+ * @param initialAnchorItemScrollOffset The offset, in pixels, to be applied to the anchor item.
+ *   Defaults to 0. This offset is ONLY used when a non-negative `initialAnchorItemIndex` is
+ *   provided (i.e., when the item is being centered). It is ignored if `initialAnchorItemIndex` is
+ *   less than 0. The offset is applied relative to the item's untransformed
+ *   ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center when placing it in the center
+ *   of the viewport; a positive value shifts the item towards the start of the list (scrolling the
+ *   list forward), and a negative value shifts it towards the end. This correlates with
+ *   [TransformingLazyColumnState.anchorItemScrollOffset].
  */
 @Stable
-public class TransformingLazyColumnState(
-    initialAnchorItemIndex: Int = -1,
-    initialAnchorItemScrollOffset: Int = 0,
-) : ScrollableState {
+public class TransformingLazyColumnState
+@RememberInComposition
+constructor(initialAnchorItemIndex: Int = -1, initialAnchorItemScrollOffset: Int = 0) :
+    ScrollableState {
 
     private val actualInitialAnchorItemIndex = max(0, initialAnchorItemIndex)
 
@@ -137,12 +143,12 @@ public class TransformingLazyColumnState(
      * can use it to calculate what items are currently visible. Note that this property is
      * observable and is updated after every scroll or remeasure. If you use it in the composable
      * function it will be recomposed on every change causing potential performance issues including
-     * infinity recomposition loop. Therefore, avoid using it in the composition. If you want to run
+     * infinite recomposition loop. Therefore, avoid using it in the composition. If you want to run
      * some side effects like sending an analytics event or updating a state based on this value
      * consider using "snapshotFlow":
      */
     public val layoutInfo: TransformingLazyColumnLayoutInfo
-        get() = layoutInfoState.value
+        @FrequentlyChangingValue get() = layoutInfoState.value
 
     internal val density: Density
         get() = layoutInfoState.value.density
@@ -169,63 +175,27 @@ public class TransformingLazyColumnState(
      *
      * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnScrollToItemSample
      */
+    @get:FrequentlyChangingValue
     public var anchorItemIndex: Int by mutableIntStateOf(actualInitialAnchorItemIndex)
         private set
 
     /**
-     * The scroll offset of the anchor item. Scrolling forward is positive - i.e., the amount that
-     * the item is offset backwards.
+     * The scroll offset, in pixels, of the anchor item's untransformed
+     * ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center relative to the viewport
+     * center. Scrolling forward is positive - i.e., the amount that the item is offset backwards.
+     * When height transformation changes the item's height
+     * ([TransformingLazyColumnVisibleItemInfo.transformedHeight] differs from
+     * [TransformingLazyColumnVisibleItemInfo.measuredHeight]), the item's visual center may differ
+     * from its untransformed center.
      *
      * Note that this property is observable and if you use it in the composable function it will be
      * recomposed on every scroll causing potential performance issues.
      *
      * @see anchorItemIndex for samples with the recommended usage patterns.
      */
+    @get:FrequentlyChangingValue
     public var anchorItemScrollOffset: Int by mutableIntStateOf(actualInitialAnchorItemScrollOffset)
         private set
-
-    /**
-     * Requests a specific item (identified by [key]) to act as the layout anchor for the list.
-     *
-     * The layout anchor determines which item remains stationary during a layout pass.
-     * [TransformingLazyColumn] natively measures items outwards from the anchor: items placed above
-     * the anchor are measured bottom-up, and items below are measured top-down. Anchoring a
-     * specific item using this method provides control over the direction in which it (or
-     * surrounding items) expands or shrinks when intrinsic heights change.
-     *
-     * For example, a "Show More" button that expands to reveal text below it can be requested with
-     * [TransformingLazyColumnAnchorType.ItemTop]. This keeps its visual top edge anchored and
-     * forces the new content to push downwards. For an input text box at the bottom of a list,
-     * [TransformingLazyColumnAnchorType.ItemBottom] can be used so its visual bottom edge is
-     * anchored and the text expands upwards.
-     *
-     * Call this method immediately before mutating the state that causes the item's size to change.
-     * The request will take effect in the very next remeasure pass.
-     *
-     * It is highly recommended to assign explicit, stable keys to items in the list (via the `key`
-     * parameter in the `item` or `items` DSL) when using this API. If explicit keys are not used,
-     * structural changes to the list may cause the anchor request to fail.
-     *
-     * **Visibility and Lifecycle:**
-     * - **Not Visible/Not Present:** If the provided [key] is not present in the list or is not
-     *   currently visible on screen during the layout pass, this request is ignored. The list will
-     *   fall back to its default anchoring logic (anchoring to the item closest to the viewport
-     *   center).
-     * - **Persistence:** The requested anchor persists across multiple frames. This allows it to
-     *   work seamlessly with `Modifier.animateContentSize()` as the item smoothly changes height
-     *   over time.
-     * - **Clearing:** The request is automatically cleared the moment the user initiates a scroll
-     *   gesture (when `isScrollInProgress` becomes true).
-     *
-     * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnRequestAnchorItemSample
-     * @param key The unique, stable key of the item to anchor.
-     * @param anchorType The [TransformingLazyColumnAnchorType] defining which visual edge of the
-     *   item remains anchored in place.
-     */
-    public fun requestAnchorItem(key: Any?, anchorType: TransformingLazyColumnAnchorType) {
-        requestedAnchorKey = key
-        requestedAnchorType = anchorType
-    }
 
     /**
      * The key of the item that is currently considered the anchor for scrolling purposes.
@@ -236,13 +206,6 @@ public class TransformingLazyColumnState(
      * [TransformingLazyColumn].
      */
     internal var anchorItemKey: Any = EmptyAnchorKey
-        private set
-
-    internal var requestedAnchorKey: Any? = null
-        private set
-
-    internal var requestedAnchorType: TransformingLazyColumnAnchorType =
-        TransformingLazyColumnAnchorType.ItemTop
         private set
 
     internal var nearestRange: IntRange by
@@ -273,6 +236,7 @@ public class TransformingLazyColumnState(
     internal val prefetchStrategy: TransformingLazyColumnPrefetchStrategy =
         TransformingLazyColumnPrefetchStrategy()
     internal val prefetchState = LazyLayoutPrefetchState()
+    internal val pinnedItems = LazyLayoutPinnedItemList()
 
     private val prefetchScope: TransformingLazyColumnPrefetchScope =
         object : TransformingLazyColumnPrefetchScope {
@@ -280,8 +244,9 @@ public class TransformingLazyColumnState(
                 // Without read observation since this can be triggered from scroll - this will then
                 // cause us to recompose when the measure result changes. We don't care since the
                 // prefetch is best effort.
-                val constraints =
-                    Snapshot.withoutReadObservation { layoutInfoState.value.childConstraints }
+                val constraints = Snapshot.withoutReadObservation {
+                    layoutInfoState.value.childConstraints
+                }
                 return prefetchState.schedulePrecompositionAndPremeasure(index, constraints)
             }
         }
@@ -377,8 +342,10 @@ public class TransformingLazyColumnState(
      * This operation happens instantly without animation.
      *
      * @param index The index of the item to scroll to. Must be non-negative.
-     * @param scrollOffset The offset between the center of the screen and item's center. Positive
-     *   offset means the item will be scrolled up.
+     * @param scrollOffset The offset, in pixels, between the viewport center and the item's
+     *   untransformed ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center. A positive
+     *   offset shifts the item towards the start of the list (e.g., up when `reverseLayout` is
+     *   `false`).
      */
     public suspend fun scrollToItem(
         @androidx.annotation.IntRange(from = 0) index: Int,
@@ -403,8 +370,10 @@ public class TransformingLazyColumnState(
      * Any scroll in progress will be cancelled.
      *
      * @param index the index to which to scroll. Must be non-negative.
-     * @param scrollOffset The offset between the center of the screen and item's center. Positive
-     *   offset means the item will be scrolled up.
+     * @param scrollOffset The offset, in pixels, between the viewport center and the item's
+     *   untransformed ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center. A positive
+     *   offset shifts the item towards the start of the list (e.g., up when `reverseLayout` is
+     *   `false`).
      */
     public fun requestScrollToItem(
         @androidx.annotation.IntRange(from = 0) index: Int,
@@ -428,8 +397,10 @@ public class TransformingLazyColumnState(
      *
      * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnScrollToItemSample
      * @param index the index to which to scroll. Must be non-negative.
-     * @param scrollOffset The offset between the center of the screen and item's center. Positive
-     *   offset means the item will be scrolled up.
+     * @param scrollOffset The offset, in pixels, between the viewport center and the item's
+     *   untransformed ([TransformingLazyColumnVisibleItemInfo.measuredHeight]) center. A positive
+     *   offset shifts the item towards the start of the list (e.g., up when `reverseLayout` is
+     *   `false`).
      */
     public suspend fun animateScrollToItem(
         @androidx.annotation.IntRange(from = 0) index: Int,
@@ -450,10 +421,26 @@ public class TransformingLazyColumnState(
         anchorItemKey = EmptyAnchorKey // reset anchorItemKey as anchorItemIndex changed
         anchorItemScrollOffset = scrollOffset
         lastMeasuredAnchorItemHeight = Int.MIN_VALUE
+        // The snap replaces the scroll position: drop any pending sub-pixel scroll, which would
+        // otherwise round to a pixel on the next measure pass (or never be consumed when the list
+        // is at a scroll bound).
+        scrollToBeConsumed = 0f
         if (forceRemeasure) {
             remeasurement?.forceRemeasure()
         }
         nearestRange = calculateNearestItemsRange(anchorItemIndex)
+    }
+
+    /**
+     * Discards a pending sub-pixel [scrollToBeConsumed] residual (`abs <= 0.5f`) once a snap
+     * gesture has settled on its target whole pixel, preventing a `+0.5f` residual from rounding to
+     * `+1px` on the post-scroll measure pass (including at `!canScrollForward`, where [onScroll]
+     * cannot cancel a positive residual).
+     */
+    internal fun clearSubpixelScrollResidual() {
+        if (abs(scrollToBeConsumed) <= 0.5f) {
+            scrollToBeConsumed = 0f
+        }
     }
 
     internal fun onScroll(distance: Float): Float {
@@ -489,47 +476,13 @@ public class TransformingLazyColumnState(
     }
 }
 
-/**
- * Represents the part of the item that should remain fixed when it is requested as a layout anchor
- * via[TransformingLazyColumnState.requestAnchorItem].
- *
- * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnRequestAnchorItemSample
- */
-@Immutable
-@JvmInline
-public value class TransformingLazyColumnAnchorType internal constructor(internal val type: Int) {
-    public companion object {
-        /**
-         * Anchors the visual top edge of the item to its current position on the screen. If the
-         * item's height grows, it will expand downwards. This behavior is absolute and remains the
-         * same regardless of the list's reverseLayout direction.
-         */
-        public val ItemTop: TransformingLazyColumnAnchorType = TransformingLazyColumnAnchorType(0)
-
-        /**
-         * Anchors the visual bottom edge of the item to its current position on the screen. If the
-         * item's height grows, it will expand upwards. This behavior is absolute and remains the
-         * same regardless of the list's reverseLayout direction.
-         */
-        public val ItemBottom: TransformingLazyColumnAnchorType =
-            TransformingLazyColumnAnchorType(1)
-    }
-
-    override fun toString(): String {
-        return when (this) {
-            ItemTop -> "TransformingLazyColumnAnchorType.ItemTop"
-            ItemBottom -> "TransformingLazyColumnAnchorType.ItemBottom"
-            else -> "TransformingLazyColumnAnchorType.Unknown"
-        }
-    }
-}
-
 private val EmptyTransformingLazyColumnMeasureResult =
     TransformingLazyColumnMeasureResult(
         anchorItemKey = EmptyAnchorKey,
         anchorItemIndex = 0,
         anchorItemScrollOffset = 0,
         visibleItems = emptyList(),
+        positionedItems = emptyList(),
         totalItemsCount = 0,
         lastMeasuredItemHeight = Int.MIN_VALUE,
         canScrollForward = false,

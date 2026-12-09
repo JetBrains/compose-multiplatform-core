@@ -135,6 +135,17 @@ public data class SurfaceConfig(
                         configSize = ConfigSize.MAXIMUM
                     }
                 }
+            } else if (configSource == ConfigSource.PREVIEW_STABILIZATION_TABLE) {
+                // The preview stabilization table only uses PREVIEW, s1440p and MAXIMUM sizes.
+                val s1440pSize = surfaceSizeDefinition.s1440pSizeMap[imageFormat]
+                val maximumSize = surfaceSizeDefinition.getMaximumSize(imageFormat)
+                if (sizeArea <= SizeUtil.getArea(surfaceSizeDefinition.getPreviewSize())) {
+                    configSize = ConfigSize.PREVIEW
+                } else if (s1440pSize != null && sizeArea <= SizeUtil.getArea(s1440pSize)) {
+                    configSize = ConfigSize.S1440P_4_3
+                } else if (maximumSize == null || sizeArea <= SizeUtil.getArea(maximumSize)) {
+                    configSize = ConfigSize.MAXIMUM
+                }
             } else {
                 if (sizeArea <= SizeUtil.getArea(surfaceSizeDefinition.getAnalysisSize())) {
                     configSize = ConfigSize.VGA
@@ -172,7 +183,10 @@ public data class SurfaceConfig(
      * A surface configuration is considered "supported" if its properties (size, type, and stream
      * use case) are compatible with this `SurfaceConfig`. Specifically, for `other` to be
      * supported:
-     * * The `other` surface's config size must be smaller than this SurfaceConfig's configSize.
+     * * The `other` surface's config size must be smaller than or equal to this SurfaceConfig's
+     *   configSize, except that a [ConfigSize.ULTRA_MAXIMUM] slot only accepts
+     *   [ConfigSize.ULTRA_MAXIMUM] surfaces (default-pixel-mode surfaces must be validated against
+     *   default-mode tables).
      * * The `other` surface's configType must match this SurfaceConfig.
      * * If both SurfaceConfig have a [StreamUseCase] other than [StreamUseCase.DEFAULT], then the
      *   [StreamUseCase] must match.
@@ -182,6 +196,13 @@ public data class SurfaceConfig(
      */
     public fun isSupported(other: SurfaceConfig): Boolean {
         if (other.configSize.id > configSize.id) {
+            return false
+        } else if (
+            // An ULTRA_MAXIMUM slot describes a SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION stream and
+            // can only be satisfied by a maximum-resolution surface. Default-pixel-mode surfaces
+            // must be validated against the default-mode guaranteed tables.
+            configSize == ConfigSize.ULTRA_MAXIMUM && other.configSize != ConfigSize.ULTRA_MAXIMUM
+        ) {
             return false
         } else if (other.configType != configType) {
             return false
@@ -243,6 +264,13 @@ public data class SurfaceConfig(
          * [CameraDevice.createCaptureSession].
          */
         CAPTURE_SESSION_TABLES,
+
+        /**
+         * Represents the preview stabilization guaranteed stream config table defined in
+         * [CameraDevice.createCaptureSession], which only uses the PREVIEW, s1440p and MAXIMUM
+         * sizes.
+         */
+        PREVIEW_STABILIZATION_TABLE,
     }
 
     /**

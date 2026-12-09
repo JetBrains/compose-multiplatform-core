@@ -34,13 +34,24 @@ import kotlinx.coroutines.suspendCancellableCoroutine
  *
  * @property state the current [Geospatial.State]
  */
-internal class OpenXrGeospatial
-internal constructor(
+internal class OpenXrGeospatial(
     private val xrResources: XrResources,
     private val timeSource: OpenXrTimeSource,
 ) : Geospatial, Updatable {
 
     override var state: Geospatial.State = Geospatial.State.NOT_RUNNING
+        private set
+
+    override var geospatialPose: GeospatialPose = GeospatialPose()
+        private set
+
+    override var horizontalAccuracy: Double = 0.0
+        private set
+
+    override var verticalAccuracy: Double = 0.0
+        private set
+
+    override var orientationYawAccuracy: Double = 0.0
         private set
 
     override fun createPoseFromGeospatialPose(geospatialPose: GeospatialPose): Pose {
@@ -117,6 +128,14 @@ internal constructor(
      */
     override fun update(xrTime: Long) {
         state = nativeGetGeospatialState(xrTime) ?: Geospatial.State.NOT_RUNNING
+        if (state == Geospatial.State.RUNNING) {
+            nativeCreateGeospatialPoseFromPose(xrTime, Pose())?.let {
+                geospatialPose = it.geospatialPose
+                horizontalAccuracy = it.horizontalAccuracy
+                verticalAccuracy = it.verticalAccuracy
+                orientationYawAccuracy = it.orientationYawAccuracy
+            }
+        }
     }
 
     private fun checkNativeAnchorIsValid(nativeAnchor: Long) {

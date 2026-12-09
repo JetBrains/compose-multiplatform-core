@@ -351,16 +351,12 @@ internal sealed class Operation(
         }
     }
 
-    object RemoveTailGroupsAndValues : Operation(ints = 2) {
-        inline val FirstTailGroupToRemove
-            get() = 0
-
+    object RemoveTailGroupsAndValues : Operation(ints = 1) {
         inline val TailSlotCount
-            get() = 1
+            get() = 0
 
         override fun intParamName(parameter: IntParameter): String =
             when (parameter) {
-                FirstTailGroupToRemove -> "firstTailGroupToRemove"
                 TailSlotCount -> "tailSlotCount"
                 else -> super.intParamName(parameter)
             }
@@ -372,11 +368,10 @@ internal sealed class Operation(
             errorContext: OperationErrorContext?,
         ) {
             val tailSlotCount = getInt(TailSlotCount)
-            val firstTailGroupToRemove = getInt(FirstTailGroupToRemove)
 
             slots.visitTailSlotsInRememberOrder(
                 inGroup = slots.parentGroup,
-                firstTailGroupToVisit = firstTailGroupToRemove,
+                firstTailGroupToVisit = slots.currentGroup,
                 tailSlots = tailSlotCount,
             ) { _, _, value ->
                 when (value) {
@@ -388,10 +383,6 @@ internal sealed class Operation(
             }
 
             slots.trimSlots(tailSlotCount)
-
-            while (slots.currentGroup != firstTailGroupToRemove) {
-                slots.skipGroup()
-            }
 
             while (slots.currentGroup >= 0) {
                 slots.removeGroup(true)
@@ -1081,31 +1072,40 @@ internal sealed class Operation(
             val to = getObject(To)
             val parentCompositionContext = getObject(ParentCompositionContext)
 
+            val providedResolvedState = getObject(ResolvedState)
+            // If the provided state did not exist when this operation was scheduled,
+            // resolve the state from the parent context. This also requires cleanup
+            // at the end of operation to ensure the objects are gc'd.
+            val fallbackState =
+                if (providedResolvedState == null) {
+                    parentCompositionContext.movableContentStateResolve(from)
+                } else {
+                    null
+                }
             val resolvedState =
-                getObject(ResolvedState)
-                    ?: parentCompositionContext.movableContentStateResolve(from)
+                providedResolvedState
+                    ?: fallbackState
                     ?: composeRuntimeError("Could not resolve state for movable content")
 
             val resolvedTable = resolvedState.slotStorage.asLinkBufferSlotTable()
-            val newGroup =
-                resolvedTable.edit {
-                    // At this point, slots' currentGroup and the root of the resolvedTable both
-                    // point to the wrapper group containing the MovableContent instance and the
-                    // IsMovableContent flag. We want to move the content itself, which is the
-                    // grandchild of this group (the child group is from invokeMovableContentLambda,
-                    // which we also don't want to copy)
-                    startGroup()
-                    startGroup()
-                    slots.moveFrom(
-                        sourceEditor = this@edit,
-                        sourceHandle = handle(),
-                        destination =
-                            makeGroupHandle(
-                                groupContext = slots.firstChildOf(slots.currentGroup),
-                                group = NULL_ADDRESS,
-                            ),
-                    )
-                }
+            val newGroup = resolvedTable.edit {
+                // At this point, slots' currentGroup and the root of the resolvedTable both
+                // point to the wrapper group containing the MovableContent instance and the
+                // IsMovableContent flag. We want to move the content itself, which is the
+                // grandchild of this group (the child group is from invokeMovableContentLambda,
+                // which we also don't want to copy)
+                startGroup()
+                startGroup()
+                slots.moveFrom(
+                    sourceEditor = this@edit,
+                    sourceHandle = handle(),
+                    destination =
+                        makeGroupHandle(
+                            groupContext = slots.firstChildOf(slots.currentGroup),
+                            group = NULL_ADDRESS,
+                        ),
+                )
+            }
 
             // For all the anchors that moved, if the anchor is tracking a recompose
             // scope, update it to reference its new composer.
@@ -1113,6 +1113,10 @@ internal sealed class Operation(
                 group = newGroup.group,
                 newOwner = to.composition as RecomposeScopeOwner,
             )
+
+            // Cleanup state resolved during this operation, as [DisposeMovableContentState] is not
+            // scheduled in this case and this state is not used anywhere else.
+            fallbackState?.dispose()
         }
     }
 
@@ -1194,6 +1198,7 @@ internal sealed class Operation(
             errorContext: OperationErrorContext?,
         ) {
             val effectiveNodeIndex = getObject(EffectiveNodeIndex)?.element ?: 0
+            val originalLocation = slots.handle()
 
             getObject(Changes)
                 .executeAndFlushAllPendingChanges(
@@ -1207,6 +1212,10 @@ internal sealed class Operation(
                     rememberManager = rememberManager,
                     errorContext = errorContext?.withCurrentStackTrace(slots),
                 )
+
+            if (slots.handle() != originalLocation) {
+                slots.seek(originalLocation)
+            }
         }
     }
 

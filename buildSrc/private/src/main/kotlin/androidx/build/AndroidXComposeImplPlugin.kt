@@ -28,7 +28,9 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.FileCollection
+import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.CompilerPluginConfig
 import org.jetbrains.kotlin.gradle.plugin.KotlinBaseApiPlugin
 import org.jetbrains.kotlin.gradle.plugin.KotlinBasePluginWrapper
@@ -47,25 +49,34 @@ class AndroidXComposeImplPlugin : Plugin<Project> {
                 is LibraryPlugin -> {
                     project.extensions
                         .findByType(LintLifecycleExtension::class.java)!!
-                        .finalizeDsl { project.configureAndroidCommonOptions(it) }
+                        .finalizeDsl { project.configureLintOptions(it) }
                 }
                 is KotlinMultiplatformAndroidPlugin -> {
                     project.extensions
                         .getByType<KotlinMultiplatformAndroidComponentsExtension>()
-                        .finalizeDsl { project.configureAndroidCommonOptions(it.lint) }
+                        .finalizeDsl { project.configureLintOptions(it.lint) }
                 }
                 is KotlinBasePluginWrapper,
                 is KotlinBaseApiPlugin -> {
                     configureComposeCompilerPlugin(project)
+
+                    // For multiplatform projects, configure lint for the JVM target (lint for the
+                    // android target is configured through KotlinMultiplatformAndroidPlugin above.)
+                    if (project.multiplatformExtension != null) {
+                        project.afterEvaluate {
+                            project.configureLintOptions(project.extensions.getByType())
+                        }
+                    }
                 }
             }
         }
     }
 
     companion object {
-        private fun Project.configureAndroidCommonOptions(lint: Lint) {
+        private fun Project.configureLintOptions(lint: Lint) {
             val isPublished = androidXExtension.shouldPublish.get()
             val type = androidXExtension.type.get()
+            val isKmp = project.extensions.findByType<KotlinMultiplatformExtension>() != null
 
             lint.apply {
                 // These lint checks are normally a warning (or lower), but we ignore (in
@@ -91,10 +102,11 @@ class AndroidXComposeImplPlugin : Plugin<Project> {
                         "wear:compose:compose-navigation",
                     )
 
-                // Disable ListIterator if we are not in a matching path, or we are in an
-                // unpublished project
+                // Disable ListIterator and LazyDelegate if we are not in a matching path, or we are
+                // in an unpublished project
                 if (ignoreListIteratorFilter.any { path.contains(it) } || !isPublished) {
                     disable.add("ListIterator")
+                    disable.add("LazyDelegate")
                 }
 
                 // b/333784604 Disable ConfigurationScreenWidthHeight for wear libraries, it
@@ -103,9 +115,16 @@ class AndroidXComposeImplPlugin : Plugin<Project> {
                     disable.add("ConfigurationScreenWidthHeight")
                 }
 
+                // BanRestrictTo is only an error for core Compose libraries, ignore it for other
+                // libraries.
+                if (!path.startsWith(":compose:") || path.startsWith(":compose:remote:")) {
+                    disable.add("BanRestrictTo")
+                }
+
                 // These checks are not required for samples projects.
                 if (type == SoftwareType.SAMPLES) {
                     disable.add("ListIterator")
+                    disable.add("LazyDelegate")
                     disable.add("PrimitiveInCollection")
                 }
 
@@ -124,6 +143,12 @@ class AndroidXComposeImplPlugin : Plugin<Project> {
                     disable.add("ComposableLambdaInMeasurePolicy")
                     // Disable lint rule for feature flag development outside shipped libraries
                     disable.add("FeatureFlagSetup")
+                }
+
+                // Kotlin `runTest` return result inspections only matter for Kotlin/JS.
+                // Disable the inspection if the module isn't a KMP project.
+                if (!isKmp) {
+                    disable.add("KotlinRunTestResultUnused")
                 }
             }
 
@@ -213,7 +238,8 @@ private fun configureComposeCompilerPlugin(project: Project) {
 private fun KotlinCompilationTask<*>.applyPlugin(plugins: FileCollection) =
     when (this) {
         is AbstractKotlinCompile<*> -> pluginClasspath.from(plugins)
-        is AbstractKotlinNativeCompile<*, *> -> compilerPluginClasspath = plugins
+        is AbstractKotlinNativeCompile<*, *> ->
+            compilerPluginClasspath = compilerPluginClasspath?.plus(plugins) ?: plugins
         else -> throw IllegalStateException("Unsupported Kotlin compilation task type")
     }
 

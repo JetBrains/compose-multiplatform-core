@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.window.PopupProperties
 
 @Composable
-actual fun DropdownMenu(
+public actual fun DropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier,
@@ -45,20 +45,8 @@ actual fun DropdownMenu(
     content: @Composable ColumnScope.() -> Unit,
 ): Unit = implementedInJetBrainsFork()
 
-@Deprecated("Maintained for binary compatibility.", level = DeprecationLevel.HIDDEN)
-@ExperimentalMaterial3ExpressiveApi
 @Composable
-actual fun DropdownMenuPopup(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier,
-    offset: DpOffset,
-    properties: PopupProperties,
-    content: @Composable ColumnScope.() -> Unit,
-): Unit = implementedInJetBrainsFork()
-
-@Composable
-actual fun DropdownMenuItem(
+public actual fun DropdownMenuItem(
     text: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier,
@@ -71,12 +59,9 @@ actual fun DropdownMenuItem(
 ): Unit = implementedInJetBrainsFork()
 
 @Composable
-@ExperimentalMaterial3ExpressiveApi
 internal actual fun DropdownMenuPopupImpl(
     onDismissRequest: () -> Unit,
     popupPositionProvider: DropdownMenuPopupPositionProvider,
     properties: PopupProperties,
     content: @Composable () -> Unit,
 ): Unit = implementedInJetBrainsFork()
-
-internal actual val DefaultMenuProperties: PopupProperties = implementedInJetBrainsFork()

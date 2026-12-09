@@ -82,9 +82,10 @@ import kotlinx.serialization.json.Json
  * update security states.
  *
  * Recommended pattern of usage:
- * - call [getVulnerabilityReportUrl] and make a request to download the JSON file containing
+ * - call [createVulnerabilityReportUrl] and make a request to download the JSON file containing
  *   vulnerability report data
- * - create SecurityPatchState object, passing in the downloaded JSON as a [String]
+ * - create SecurityPatchState object, passing in the downloaded JSON as a [String] (see
+ *   [loadVulnerabilityReport] for caching, refresh cadence, and background-threading guidance)
  * - call [getPublishedSecurityPatchLevel] or other APIs
  *
  * @param context Application context used for accessing shared preferences, resources, and other
@@ -99,7 +100,9 @@ import kotlinx.serialization.json.Json
  *
  *   If you only care about the Device SPL, this parameter is optional. If you need access to
  *   Published SPL and Available SPL, you must provide this JSON string, either here in the
- *   constructor, or later using [loadVulnerabilityReport].
+ *   constructor, or later using [loadVulnerabilityReport]. When non-null, the constructor invokes
+ *   [loadVulnerabilityReport] directly; see its documentation for caching, refresh cadence, and
+ *   background-threading guidance.
  *
  * @constructor Creates an instance of SecurityPatchState.
  */
@@ -134,8 +137,15 @@ constructor(
             )
 
         /** URL for the Google-provided data of vulnerabilities from Android Security Bulletin. */
+        @Deprecated(
+            message = "This URL will stop working. Use createVulnerabilityReportUrl instead.",
+            replaceWith = ReplaceWith("SecurityPatchState.createVulnerabilityReportUrl()"),
+            level = DeprecationLevel.WARNING,
+        )
         public const val DEFAULT_VULNERABILITY_REPORTS_URL: String =
             "https://storage.googleapis.com/osv-android-api"
+
+        private const val OSV_VULNERABILITY_REPORTS_URL: String = "https://android-api.osv.dev"
 
         /**
          * Timeout in milliseconds to wait for an [IUpdateInfoService] implementation to bind.
@@ -214,6 +224,30 @@ constructor(
          * @return A fully constructed URL pointing to the specific vulnerability report for this
          *   device.
          */
+        @JvmOverloads
+        @JvmStatic
+        @RequiresApi(26)
+        public fun createVulnerabilityReportUrl(
+            serverUrl: Uri = Uri.parse(OSV_VULNERABILITY_REPORTS_URL)
+        ): Uri {
+            val newEndpoint = "v1/android_sdk_${Build.VERSION.SDK_INT}.json"
+            return serverUrl.buildUpon().appendEncodedPath(newEndpoint).build()
+        }
+
+        /**
+         * Constructs a URL for fetching vulnerability reports based on the device's Android
+         * version.
+         *
+         * @param serverUrl The base URL of the server where vulnerability reports are stored.
+         * @return A fully constructed URL pointing to the specific vulnerability report for this
+         *   device.
+         */
+        @Suppress("DEPRECATION")
+        @Deprecated(
+            message = "Use createVulnerabilityReportUrl instead.",
+            replaceWith = ReplaceWith("SecurityPatchState.createVulnerabilityReportUrl()"),
+            level = DeprecationLevel.WARNING,
+        )
         @JvmOverloads
         @JvmStatic
         @RequiresApi(26)
@@ -545,6 +579,17 @@ constructor(
      * of the input JSON and constructs a [VulnerabilityReport] object, preparing the class to
      * provide published and available security state information.
      *
+     * **Local Caching & Refresh Frequency:** Cache the downloaded JSON in app-private internal
+     * storage and schedule a periodic background task with `WorkManager` (for example, every 24-48
+     * hours) to refresh it. Although Android Security Bulletins are published monthly, the values
+     * this class returns are only as current as the loaded report, so a 24-48 hour refresh picks up
+     * new bulletins promptly without downloading on every launch. On app launch, load the report
+     * from the local cache on a background thread rather than waiting on the network.
+     *
+     * **Background Threading:** Invoke this method on a background thread (`Dispatchers.IO` in
+     * Kotlin or an `Executor` in Java) to avoid blocking the main UI thread while parsing CVE
+     * records.
+     *
      * @param jsonString The JSON string containing the vulnerability data.
      * @throws IllegalArgumentException if the JSON input is malformed or contains invalid data.
      */
@@ -642,6 +687,51 @@ constructor(
             ?.let { latestDate -> DateBasedSecurityPatchLevel.fromString(latestDate) }
     }
 
+    private fun getMaxComponentSecurityPatchLevel(
+        component: String,
+        declaredSpl: DateBasedSecurityPatchLevel,
+    ): DateBasedSecurityPatchLevel {
+        val report = vulnerabilityReport ?: return declaredSpl
+
+        val oldestReportKey = report.vulnerabilities.keys.minOrNull()
+        if (oldestReportKey != null) {
+            val oldestReportSpl = DateBasedSecurityPatchLevel.fromString(oldestReportKey)
+            if (declaredSpl < oldestReportSpl) {
+                // The device is older than the report's historical records.
+                // We cannot mathematically guarantee the gap is clean, so we must safely return the
+                // device's actual SPL.
+                return declaredSpl
+            }
+        }
+
+        val globalMax = getLatestBulletinDate() ?: return declaredSpl
+        if (declaredSpl > globalMax) return globalMax
+
+        val sortedDates =
+            report.vulnerabilities.keys
+                .map { DateBasedSecurityPatchLevel.fromString(it) }
+                .filter { it > declaredSpl }
+                .sorted()
+
+        var currentSpl = declaredSpl
+        for (date in sortedDates) {
+            val hasVulnerability =
+                report.vulnerabilities[date.toString()]?.any { group ->
+                    when (component) {
+                        COMPONENT_SYSTEM_MODULES ->
+                            group.components.any { it in getSystemModules() }
+                        else -> group.components.contains(componentToString(component))
+                    }
+                } ?: false
+
+            if (hasVulnerability) {
+                break
+            }
+            currentSpl = date
+        }
+        return currentSpl
+    }
+
     private fun componentToString(@Component component: String): String {
         return component.lowercase(Locale.US)
     }
@@ -667,54 +757,47 @@ constructor(
      * This "Global Max" behavior ensures that in months where the Bulletin does not list specific
      * Mainline updates (e.g., due to Risk Based Update System (RBUS) policies), the reported SPL
      * "upgrades" to the current Bulletin date to signal ongoing compliance.
-     *
-     * @throws IllegalStateException if the vulnerability report is not loaded or contains no data.
      */
     private fun getSystemModulesSecurityPatchLevel(): DateBasedSecurityPatchLevel {
-        checkVulnerabilityReport()
+        if (vulnerabilityReport == null) {
+            // If no report is loaded, we can't determine mainline SPL accurately.
+            // However, we should return the lowest version among the monitored modules
+            // as a conservative estimate of the device state.
+            return getSystemModules()
+                .mapNotNull { module ->
+                    try {
+                        DateBasedSecurityPatchLevel.fromString(
+                            securityStateManagerCompat.getPackageVersion(module)
+                        )
+                    } catch (e: Exception) {
+                        // If a package is missing or returns a malformed version string,
+                        // skip it and focus on the valid modules.
+                        null
+                    }
+                }
+                .minOrNull() ?: DateBasedSecurityPatchLevel(1970, 1, 1)
+        }
 
         val modules: List<String> = getSystemModules()
-        var minSpl = DateBasedSecurityPatchLevel(1970, 1, 1)
-        var unpatched = false
-
-        // Determine the target "Upgraded" SPL (Global Max) from the Bulletin
-        val globalMaxSpl =
-            getLatestBulletinDate()
-                ?: throw IllegalStateException("No SPL data available for system modules.")
+        var minAdvancedSpl: DateBasedSecurityPatchLevel? = null
 
         modules.forEach { module ->
-            val maxComponentSpl = getMaxComponentSecurityPatchLevel(module) ?: return@forEach
+            val packageSplString = securityStateManagerCompat.getPackageVersion(module)
             val packageSpl: DateBasedSecurityPatchLevel
             try {
-                packageSpl =
-                    DateBasedSecurityPatchLevel.fromString(
-                        securityStateManagerCompat.getPackageVersion(module)
-                    )
+                packageSpl = DateBasedSecurityPatchLevel.fromString(packageSplString)
             } catch (e: Exception) {
                 // Prevent malformed package versions from interrupting the loop.
                 return@forEach
             }
 
-            // Check if the specific module is outdated relative to its last KNOWN update
-            if (packageSpl < maxComponentSpl) {
-                if (unpatched) {
-                    if (minSpl > packageSpl) minSpl = packageSpl
-                } else {
-                    minSpl = packageSpl
-                    unpatched = true
-                }
+            val advancedSpl = getMaxComponentSecurityPatchLevel(module, packageSpl)
+            if (minAdvancedSpl == null || advancedSpl < minAdvancedSpl) {
+                minAdvancedSpl = advancedSpl
             }
         }
 
-        // If any module is outdated, return the lowest version found (Device State).
-        if (unpatched) {
-            return minSpl
-        }
-
-        // If all modules meet their requirements, "Upgrade" the reported SPL to the
-        // Global Max (Bulletin Date). This handles Risk Based Update System (RBUS) months
-        // (hidden patches) and empty bulletins correctly.
-        return globalMaxSpl
+        return minAdvancedSpl ?: DateBasedSecurityPatchLevel(1970, 1, 1)
     }
 
     /**
@@ -743,6 +826,30 @@ constructor(
     }
 
     /**
+     * Returns the effective Security Patch Level (SPL) for the System image.
+     *
+     * This method determines the SPL based on the compliance of the device's
+     * ro.build.security_patch property against the loaded Vulnerability Report.
+     *
+     * Behavior:
+     * 1. **Compliant:** If the system SPL is up-to-date with its specific requirements in the
+     *    Vulnerability Report, this returns the **Latest SPL from the entire Vulnerability Report
+     *    (Global Max)**.
+     * 2. **Outdated:** If the system SPL is older than its required version, this returns the
+     *    actual device SPL.
+     *
+     * This "Global Max" behavior ensures that in months where the Bulletin does not list specific
+     * System updates (e.g., due to Risk Based Update System (RBUS) policies), the reported SPL
+     * "upgrades" to the current Bulletin date to signal ongoing compliance.
+     */
+    private fun getSystemSecurityPatchLevel(systemSplString: String): DateBasedSecurityPatchLevel {
+        val systemSpl = DateBasedSecurityPatchLevel.fromString(systemSplString)
+        if (vulnerabilityReport == null) return systemSpl
+
+        return getMaxComponentSecurityPatchLevel(COMPONENT_SYSTEM, systemSpl)
+    }
+
+    /**
      * Retrieves the current security patch level for a specified component.
      *
      * @param component The component for which the security patch level is requested.
@@ -766,11 +873,10 @@ constructor(
                 VersionedSecurityPatchLevel.fromString(kernelVersion)
             }
             COMPONENT_SYSTEM -> {
-                val systemSpl =
+                val systemSplString =
                     globalSecurityState.getString(KEY_SYSTEM_SPL)
                         ?: throw IllegalStateException("System SPL not available.")
-
-                DateBasedSecurityPatchLevel.fromString(systemSpl)
+                getSystemSecurityPatchLevel(systemSplString)
             }
             COMPONENT_VENDOR -> {
                 val vendorSpl =
@@ -939,6 +1045,10 @@ constructor(
      * cache (typically refreshing at least once per hour). If a provider determines its cache is
      * stale, this call may **suspend** while it performs a network fetch.
      *
+     * **Check Times:** Each result carries the time of its provider's last successful check in
+     * [UpdateCheckResult.lastCheckTimeMillis]. That is a single time for the whole provider, so to
+     * find out when one component was last checked, use [UpdateCheckResult.getLastCheckTimeMillis].
+     *
      * @param timeoutMillis The maximum time to wait for each provider to respond, in milliseconds.
      *   Defaults to [UPDATE_INFO_SERVICE_BINDING_TIMEOUT_MS].
      * @return A list of [UpdateCheckResult] objects. Each element represents the status reported by
@@ -957,10 +1067,9 @@ constructor(
             }
 
             // Bind to all providers concurrently to minimize total latency
-            val deferredResults =
-                trustedServices.map { serviceComponent ->
-                    async { fetchFromUpdateInfoService(serviceComponent, timeoutMillis) }
-                }
+            val deferredResults = trustedServices.map { serviceComponent ->
+                async { fetchFromUpdateInfoService(serviceComponent, timeoutMillis) }
+            }
 
             return@withContext deferredResults.awaitAll()
         }
@@ -1451,7 +1560,10 @@ constructor(
 
                     if (
                         publishedVersions
-                            .filter { it.getMajorVersion() == kernelVersion.getMajorVersion() }
+                            .filter {
+                                it.getMajorVersion() == kernelVersion.getMajorVersion() &&
+                                    it.getMinorVersion() == kernelVersion.getMinorVersion()
+                            }
                             .any { it > kernelVersion }
                     ) {
                         return false

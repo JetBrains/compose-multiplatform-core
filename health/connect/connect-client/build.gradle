@@ -37,6 +37,7 @@ dependencies {
     implementation(project(":health:connect:connect-client-proto"))
     implementation(libs.kotlinCoroutinesAndroid)
     implementation(libs.guavaAndroid) // upgrading to newer version of guava due to CVE-2023-2976
+    implementation(libs.findbugs)
     implementation(libs.kotlinCoroutinesGuava)
     implementation("androidx.core:core-ktx:1.12.0")
 
@@ -70,7 +71,7 @@ android {
         aidl = true
     }
     namespace = "androidx.health.connect.client"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 }
 
 androidx {
@@ -78,14 +79,7 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY
     inceptionYear = "2022"
     description = "read or write user's health and fitness records."
-    legacyDisableKotlinStrictApiMode = true
     samples(project(":health:connect:connect-client-samples"))
     enableRobolectric()
 }
 
-//TODO(b/407717306): Remove this block when RecordConvertersTest passes on API Level 21 and 34 devices
-tasks.withType(KotlinCompile).configureEach { task ->
-    task.compilerOptions {
-        it.freeCompilerArgs.add("-Xlambdas=class")
-    }
-}

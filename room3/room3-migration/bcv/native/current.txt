@@ -1,5 +1,5 @@
 // Klib ABI Dump
-// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, tvosArm64, tvosSimulatorArm64, watchosArm32, watchosArm64, watchosDeviceArm64, watchosSimulatorArm64]
+// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, tvosArm64, tvosSimulatorArm64, watchosArm64, watchosDeviceArm64, watchosSimulatorArm64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
@@ -255,8 +255,10 @@ final class androidx.room3.migration.bundle/IndexBundle : androidx.room3.migrati
 }
 
 final class androidx.room3.migration.bundle/PrimaryKeyBundle : androidx.room3.migration.bundle/SchemaEquality<androidx.room3.migration.bundle/PrimaryKeyBundle> { // androidx.room3.migration.bundle/PrimaryKeyBundle|null[0]
-    constructor <init>(kotlin/Boolean, kotlin.collections/List<kotlin/String>) // androidx.room3.migration.bundle/PrimaryKeyBundle.<init>|<init>(kotlin.Boolean;kotlin.collections.List<kotlin.String>){}[0]
+    constructor <init>(kotlin/Boolean, kotlin.collections/List<kotlin/String>, kotlin/String = ...) // androidx.room3.migration.bundle/PrimaryKeyBundle.<init>|<init>(kotlin.Boolean;kotlin.collections.List<kotlin.String>;kotlin.String){}[0]
 
+    final val algorithm // androidx.room3.migration.bundle/PrimaryKeyBundle.algorithm|{}algorithm[0]
+        final fun <get-algorithm>(): kotlin/String // androidx.room3.migration.bundle/PrimaryKeyBundle.algorithm.<get-algorithm>|<get-algorithm>(){}[0]
     final val columnNames // androidx.room3.migration.bundle/PrimaryKeyBundle.columnNames|{}columnNames[0]
         final fun <get-columnNames>(): kotlin.collections/List<kotlin/String> // androidx.room3.migration.bundle/PrimaryKeyBundle.columnNames.<get-columnNames>|<get-columnNames>(){}[0]
     final val isAutoGenerate // androidx.room3.migration.bundle/PrimaryKeyBundle.isAutoGenerate|{}isAutoGenerate[0]
@@ -307,9 +309,11 @@ final class androidx.room3.migration.bundle/SchemaBundle : androidx.room3.migrat
 }
 
 open class androidx.room3.migration.bundle/EntityBundle : androidx.room3.migration.bundle/BaseEntityBundle, androidx.room3.migration.bundle/SchemaEquality<androidx.room3.migration.bundle/EntityBundle> { // androidx.room3.migration.bundle/EntityBundle|null[0]
-    constructor <init>(kotlin/Int, kotlin/String?, kotlin/String?, kotlin.collections/List<androidx.room3.migration.bundle/FieldBundle>?, androidx.room3.migration.bundle/PrimaryKeyBundle?, kotlin.collections/List<androidx.room3.migration.bundle/IndexBundle>?, kotlin.collections/List<androidx.room3.migration.bundle/ForeignKeyBundle>?, kotlinx.serialization.internal/SerializationConstructorMarker?) // androidx.room3.migration.bundle/EntityBundle.<init>|<init>(kotlin.Int;kotlin.String?;kotlin.String?;kotlin.collections.List<androidx.room3.migration.bundle.FieldBundle>?;androidx.room3.migration.bundle.PrimaryKeyBundle?;kotlin.collections.List<androidx.room3.migration.bundle.IndexBundle>?;kotlin.collections.List<androidx.room3.migration.bundle.ForeignKeyBundle>?;kotlinx.serialization.internal.SerializationConstructorMarker?){}[0]
-    constructor <init>(kotlin/String, kotlin/String, kotlin.collections/List<androidx.room3.migration.bundle/FieldBundle>, androidx.room3.migration.bundle/PrimaryKeyBundle, kotlin.collections/List<androidx.room3.migration.bundle/IndexBundle> = ..., kotlin.collections/List<androidx.room3.migration.bundle/ForeignKeyBundle> = ...) // androidx.room3.migration.bundle/EntityBundle.<init>|<init>(kotlin.String;kotlin.String;kotlin.collections.List<androidx.room3.migration.bundle.FieldBundle>;androidx.room3.migration.bundle.PrimaryKeyBundle;kotlin.collections.List<androidx.room3.migration.bundle.IndexBundle>;kotlin.collections.List<androidx.room3.migration.bundle.ForeignKeyBundle>){}[0]
+    constructor <init>(kotlin/Int, kotlin/String?, kotlin/String?, kotlin.collections/List<androidx.room3.migration.bundle/FieldBundle>?, androidx.room3.migration.bundle/PrimaryKeyBundle?, kotlin.collections/List<androidx.room3.migration.bundle/IndexBundle>?, kotlin.collections/List<androidx.room3.migration.bundle/ForeignKeyBundle>?, kotlin/Boolean, kotlinx.serialization.internal/SerializationConstructorMarker?) // androidx.room3.migration.bundle/EntityBundle.<init>|<init>(kotlin.Int;kotlin.String?;kotlin.String?;kotlin.collections.List<androidx.room3.migration.bundle.FieldBundle>?;androidx.room3.migration.bundle.PrimaryKeyBundle?;kotlin.collections.List<androidx.room3.migration.bundle.IndexBundle>?;kotlin.collections.List<androidx.room3.migration.bundle.ForeignKeyBundle>?;kotlin.Boolean;kotlinx.serialization.internal.SerializationConstructorMarker?){}[0]
+    constructor <init>(kotlin/String, kotlin/String, kotlin.collections/List<androidx.room3.migration.bundle/FieldBundle>, androidx.room3.migration.bundle/PrimaryKeyBundle, kotlin.collections/List<androidx.room3.migration.bundle/IndexBundle> = ..., kotlin.collections/List<androidx.room3.migration.bundle/ForeignKeyBundle> = ..., kotlin/Boolean = ...) // androidx.room3.migration.bundle/EntityBundle.<init>|<init>(kotlin.String;kotlin.String;kotlin.collections.List<androidx.room3.migration.bundle.FieldBundle>;androidx.room3.migration.bundle.PrimaryKeyBundle;kotlin.collections.List<androidx.room3.migration.bundle.IndexBundle>;kotlin.collections.List<androidx.room3.migration.bundle.ForeignKeyBundle>;kotlin.Boolean){}[0]
 
+    final val withoutRowId // androidx.room3.migration.bundle/EntityBundle.withoutRowId|{}withoutRowId[0]
+        final fun <get-withoutRowId>(): kotlin/Boolean // androidx.room3.migration.bundle/EntityBundle.withoutRowId.<get-withoutRowId>|<get-withoutRowId>(){}[0]
     open val createSql // androidx.room3.migration.bundle/EntityBundle.createSql|{}createSql[0]
         open fun <get-createSql>(): kotlin/String // androidx.room3.migration.bundle/EntityBundle.createSql.<get-createSql>|<get-createSql>(){}[0]
     open val fields // androidx.room3.migration.bundle/EntityBundle.fields|{}fields[0]

@@ -20,12 +20,12 @@ dependencies {
         implementation(project(":core:core-testing"))
     }
 
-    api(project(":annotation:annotation"))
+    api("androidx.annotation:annotation:1.10.0")
     api("androidx.annotation:annotation-experimental:1.4.1")
-    api("androidx.lifecycle:lifecycle-runtime:2.6.2")
+    api("androidx.lifecycle:lifecycle-runtime:2.10.0")
     api("androidx.versionedparcelable:versionedparcelable:1.1.1")
     api("androidx.core:core-viewtree:1.0.0")
-    api("androidx.lifecycle:lifecycle-common:2.6.2")
+    api("androidx.lifecycle:lifecycle-common:2.10.0")
 
     api(libs.guavaListenableFuture)
     api(libs.jspecify)
@@ -36,13 +36,17 @@ dependencies {
     implementation("androidx.interpolator:interpolator:1.0.0")
     implementation("androidx.tracing:tracing:1.2.0")
 
+    // This has stub APIs for access to legacy Android APIs, so we don't want
+    // any dependency on this module.
+    compileOnly(project(":biometric:biometric-stubs"))
+
     // We don't ship this as a public artifact, so it must remain a project-type dependency.
     annotationProcessor(project(":versionedparcelable:versionedparcelable-compiler"))
 
     androidTestImplementation("androidx.activity:activity:1.0.0")
     androidTestImplementation("androidx.appcompat:appcompat:1.1.0")
-    androidTestImplementation("androidx.lifecycle:lifecycle-common:2.9.0")
-    androidTestImplementation("androidx.lifecycle:lifecycle-runtime-testing:2.6.2")
+    androidTestImplementation("androidx.lifecycle:lifecycle-common:2.10.0")
+    androidTestImplementation("androidx.lifecycle:lifecycle-runtime-testing:2.10.0")
     androidTestImplementation(project(":internal-testutils-runtime"))
     androidTestImplementation(project(":internal-testutils-lifecycle"))
     androidTestImplementation(project(":internal-testutils-fonts"))
@@ -87,7 +91,7 @@ dependencies {
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildFeatures {
         aidl = true
     }

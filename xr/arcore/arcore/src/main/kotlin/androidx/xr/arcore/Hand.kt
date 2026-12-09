@@ -39,7 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 @SuppressWarnings("HiddenSuperclass")
 public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
     Trackable<Hand.State>, Updatable() {
-    /** * Companion object holding info to the left and right hands. */
+    /** Companion object holding info to the left and right hands. */
     public companion object {
 
         internal const val PRIMARY_HAND_SETTING_NAME = "primary_hand"
@@ -48,7 +48,7 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
          * Returns the left hand.
          *
          * @param session the [Session] to retrieve the hand from
-         * @throws IllegalStateException if [androidx.xr.runtime.Config.handTracking] is set to
+         * @throws [IllegalStateException] if [androidx.xr.runtime.Config.handTracking] is set to
          *   [HandTrackingMode.DISABLED]
          * @sample androidx.xr.arcore.samples.getLeftHand
          */
@@ -69,7 +69,7 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
          * Returns the right hand.
          *
          * @param session the [Session] to retrieve the hand from
-         * @throws IllegalStateException if [androidx.xr.runtime.Config.handTracking] is set to
+         * @throws [IllegalStateException] if [androidx.xr.runtime.Config.handTracking] is set to
          *   [HandTrackingMode.DISABLED]
          * @sample androidx.xr.arcore.samples.getRightHand
          */
@@ -91,7 +91,7 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
          *
          * @param resolver the [ContentResolver] to use to retrieve the setting
          * @return the [HandSide] of the user's primary hand. If the setting is not configured,
-         *   returns [HandSide.UNKNOWN].
+         *   returns [HandSide.UNKNOWN]
          */
         @JvmStatic
         public fun getPrimaryHandSide(resolver: ContentResolver): androidx.xr.arcore.HandSide =
@@ -110,18 +110,6 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
         }
     }
 
-    /** @deprecated Use [HandSide][androidx.xr.arcore.HandSide] instead. */
-    @Deprecated(
-        "Use androidx.xr.arcore.HandSide instead.",
-        ReplaceWith("androidx.xr.arcore.HandSide"),
-    )
-    public enum class HandSide {
-        LEFT,
-        RIGHT,
-        /** The handedness is not available if it is not explicitly set. */
-        UNKNOWN,
-    }
-
     /**
      * The representation of the current state of a [Hand].
      *
@@ -131,11 +119,11 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
      * respectively. The order of the joints within the array follows the order in which the joints
      * are defined in [HandJointType].
      *
-     * @property trackingState the current [androidx.xr.runtime.TrackingState] of the hand
+     * @property trackingState the current [androidx.xr.arcore.TrackingState] of the hand
      * @property handJointsBuffer the [FloatBuffer] containing the current state of the hand
      * @property handJoints a map of [HandJointType] to [Pose] representing the current pose of each
      *   joint in the hand
-     * @property owner self-reference to the object that owns this state.
+     * @property owner self-reference to the object that owns this state
      */
     public class State
     internal constructor(
@@ -231,6 +219,17 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
             return result
         }
 
+        /**
+         * Returns a string representation of [Hand.State] for debugging.
+         *
+         * Note: Not intended for production use.
+         */
+        override fun toString(): String {
+            val bufferInfo =
+                "Buffer(capacity=${handJointsBuffer.capacity()}, limit=${handJointsBuffer.limit()})"
+            return "State(trackingState=$trackingState, handJointsBuffer=$bufferInfo)"
+        }
+
         private companion object {
             private const val FLOATS_PER_POSE = 7
         }
@@ -261,4 +260,11 @@ public class Hand internal constructor(internal val runtimeHand: RuntimeHand) :
     }
 
     override fun hashCode(): Int = runtimeHand.hashCode()
+
+    /**
+     * Returns a string representation of [Hand] for debugging.
+     *
+     * Note: Not intended for production use.
+     */
+    override fun toString(): String = "Hand(state=${state.value})"
 }

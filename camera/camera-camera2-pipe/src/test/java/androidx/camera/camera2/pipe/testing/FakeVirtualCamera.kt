@@ -17,7 +17,6 @@
 package androidx.camera.camera2.pipe.testing
 
 import androidx.camera.camera2.pipe.CameraError
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.compat.CameraDeviceWrapper
 import androidx.camera.camera2.pipe.compat.CameraState
 import androidx.camera.camera2.pipe.compat.CameraStateClosed
@@ -25,6 +24,7 @@ import androidx.camera.camera2.pipe.compat.CameraStateOpen
 import androidx.camera.camera2.pipe.compat.CameraStateUnopened
 import androidx.camera.camera2.pipe.compat.ClosedReason
 import androidx.camera.camera2.pipe.compat.VirtualCamera
+import androidx.camera.common.CameraId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,13 +43,26 @@ internal class FakeVirtualCamera(val cameraId: CameraId) : VirtualCamera {
     override val value: CameraState
         get() = _state.value
 
+    /** Whether [disconnect] has been called on this virtual camera. */
+    var isDisconnected: Boolean = false
+        private set
+
     override fun disconnect(lastCameraError: CameraError?) {
-        // No-op.
+        isDisconnected = true
     }
 
     suspend fun simulateCameraStateOpen() {
         whenever(fakeCameraDevice.cameraId).thenReturn(cameraId)
         val state = CameraStateOpen(fakeCameraDevice)
+        _state.value = state
+    }
+
+    suspend fun simulateCameraStateClosed() {
+        val state =
+            CameraStateClosed(
+                cameraId = cameraId,
+                cameraClosedReason = ClosedReason.CAMERA2_CLOSED,
+            )
         _state.value = state
     }
 

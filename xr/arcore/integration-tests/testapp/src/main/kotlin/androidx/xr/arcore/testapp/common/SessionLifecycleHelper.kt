@@ -23,18 +23,23 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.lifecycleScope
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.DeviceTrackingMode
+import androidx.xr.runtime.ExperimentalSpatialAnnotationsApi
 import androidx.xr.runtime.EyeTrackingMode
 import androidx.xr.runtime.FaceTrackingMode
 import androidx.xr.runtime.GeospatialMode
 import androidx.xr.runtime.HandTrackingMode
 import androidx.xr.runtime.PlaneTrackingMode
+import androidx.xr.runtime.QrCodeTrackingMode
 import androidx.xr.runtime.RequiredCalibrationType
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionConfigureCalibrationRequired
 import androidx.xr.runtime.SessionConfigureLibraryNotLinked
+import androidx.xr.runtime.SessionConfigureResult
 import androidx.xr.runtime.SessionConfigureSuccess
 import androidx.xr.runtime.SessionConfigureUnknownError
 import androidx.xr.runtime.SessionCreateApkRequired
@@ -43,6 +48,7 @@ import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.runtime.SessionCreateTimedOut
 import androidx.xr.runtime.SessionCreateUnknownError
 import androidx.xr.runtime.SessionCreateUnsupportedDevice
+import androidx.xr.runtime.SpatialAnnotationTrackingMode
 import androidx.xr.runtime.manifest.EYE_TRACKING_COARSE
 import androidx.xr.runtime.manifest.EYE_TRACKING_FINE
 import androidx.xr.runtime.manifest.FACE_TRACKING
@@ -50,14 +56,12 @@ import androidx.xr.runtime.manifest.HAND_TRACKING
 import androidx.xr.runtime.manifest.HEAD_TRACKING
 import androidx.xr.runtime.manifest.SCENE_UNDERSTANDING_COARSE
 import androidx.xr.runtime.manifest.SCENE_UNDERSTANDING_FINE
+import kotlinx.coroutines.launch
 
-/**
- * Observer class to manage the lifecycle of the JXR Runtime Session based on the lifecycle owner
- * (activity).
- */
+/** Manages JXR Runtime Session lifecycle based on an Activity. */
 class SessionLifecycleHelper(
     val activity: ComponentActivity,
-    val config: Config = Config(),
+    val config: Config = Config.Builder().build(),
     val onSessionAvailable: (Session) -> Unit = {},
     val onSessionCreateActionRequired: (SessionCreateResult) -> Unit = {},
     val onSessionCalibrationRequired: (RequiredCalibrationType) -> Unit = {},
@@ -67,6 +71,11 @@ class SessionLifecycleHelper(
     /** Accessed through the [onSessionAvailable] callback. */
     private lateinit var session: Session
     private lateinit var requestPermissionLauncher: ActivityResultLauncher<Array<String>>
+
+    @VisibleForTesting
+    @Volatile
+    internal var lastErrorMessage: String? = null
+        private set
 
     init {
         registerRequestPermissionLauncher(activity)
@@ -92,8 +101,12 @@ class SessionLifecycleHelper(
             }
     }
 
+    @OptIn(ExperimentalSpatialAnnotationsApi::class)
     private fun getRequiredPermissions(config: Config): List<String> {
         val permissions = mutableListOf<String>()
+        if (config.getSpatialAnnotationTracking() != SpatialAnnotationTrackingMode.DISABLED) {
+            permissions.add(SCENE_UNDERSTANDING_FINE)
+        }
         if (config.planeTracking != PlaneTrackingMode.DISABLED) {
             permissions.add(SCENE_UNDERSTANDING_COARSE)
         }
@@ -124,6 +137,9 @@ class SessionLifecycleHelper(
         if (config.augmentedImageDatabase?.entries?.isNotEmpty() == true) {
             permissions.add(SCENE_UNDERSTANDING_COARSE)
         }
+        if (config.qrCodeTracking != QrCodeTrackingMode.DISABLED) {
+            permissions.add(SCENE_UNDERSTANDING_COARSE)
+        }
         return permissions
     }
 
@@ -131,61 +147,36 @@ class SessionLifecycleHelper(
     // the correct usage pattern.
     @Suppress("deprecation")
     internal fun tryCreateSession() {
-        try {
-            when (val result = Session.create(context!!, activity)) {
-                is SessionCreateSuccess -> {
-                    session = result.session
-                    try {
-                        when (val configResult = session.configure(config)) {
-                            is SessionConfigureLibraryNotLinked -> {
-                                showErrorMessage(
-                                    "Library \"${configResult.libraryName}\" not linked."
-                                )
-                            }
-                            is SessionConfigureCalibrationRequired -> {
-                                onSessionCalibrationRequired(configResult.calibrationType)
-                            }
-                            is SessionConfigureSuccess -> {
-                                onSessionAvailable(session)
-                            }
-                            is SessionConfigureUnknownError -> {
-                                showErrorMessage(configResult.errorMessage)
-                            }
-                            else -> {
-                                showErrorMessage("Unexpected ${configResult::class.simpleName}")
-                            }
-                        }
-                    } catch (e: SecurityException) {
-                        requestPermissionLauncher.launch(
-                            getRequiredPermissions(config).toTypedArray()
-                        )
-                    } catch (e: UnsupportedOperationException) {
-                        showErrorMessage("Session configuration not supported.")
+        activity.lifecycleScope.launch {
+            try {
+                when (val result = Session.create(context = context!!, lifecycleOwner = activity)) {
+                    is SessionCreateSuccess -> {
+                        session = result.session
+                        configureSession(config)
+                    }
+                    is SessionCreateApkRequired -> {
+                        onSessionCreateActionRequired(result)
+                    }
+                    is SessionCreateUnsupportedDevice -> {
+                        showErrorMessage("Session could not be created, device is Unsupported.")
+                        activity.finish()
+                    }
+                    is SessionCreateTimedOut -> {
+                        showErrorMessage("Timed out")
+                        activity.finish()
+                    }
+                    is SessionCreateUnknownError -> {
+                        showErrorMessage(result.errorMessage)
+                        activity.finish()
+                    }
+                    else -> {
+                        showErrorMessage("Unexpected ${result::class.simpleName}")
                         activity.finish()
                     }
                 }
-                is SessionCreateApkRequired -> {
-                    onSessionCreateActionRequired(result)
-                }
-                is SessionCreateUnsupportedDevice -> {
-                    showErrorMessage("Session could not be created, device is Unsupported.")
-                    activity.finish()
-                }
-                is SessionCreateTimedOut -> {
-                    showErrorMessage("Timed out")
-                    activity.finish()
-                }
-                is SessionCreateUnknownError -> {
-                    showErrorMessage(result.errorMessage)
-                    activity.finish()
-                }
-                else -> {
-                    showErrorMessage("Unexpected ${result::class.simpleName}")
-                    activity.finish()
-                }
+            } catch (e: SecurityException) {
+                requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
             }
-        } catch (e: SecurityException) {
-            requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
         }
     }
 
@@ -194,38 +185,60 @@ class SessionLifecycleHelper(
             Log.e("JetpackXR", "Can't update config, session has not been initialized")
             return
         }
-        try {
-            when (val result = session.configure(config)) {
-                is SessionConfigureLibraryNotLinked -> {
-                    showErrorMessage("Library \"${result.libraryName}\" not linked.")
-                }
-                is SessionConfigureCalibrationRequired -> {
-                    onSessionCalibrationRequired(result.calibrationType)
-                }
-                is SessionConfigureSuccess -> {
-                    onSessionAvailable(session)
-                }
-                is SessionConfigureUnknownError -> {
-                    showErrorMessage(result.errorMessage)
-                }
-                else -> {
-                    showErrorMessage("Unexpected ${result::class.simpleName}")
-                }
+        configureSession(config)
+    }
+
+    private fun configureSession(config: Config) {
+        val result =
+            try {
+                session.configure(config)
+            } catch (e: SecurityException) {
+                requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
+                return
+            } catch (e: UnsupportedOperationException) {
+                handleConfigurationRejected(e)
+                return
+            } catch (e: IllegalArgumentException) {
+                handleConfigurationRejected(e)
+                return
             }
-        } catch (e: SecurityException) {
-            requestPermissionLauncher.launch(getRequiredPermissions(config).toTypedArray())
-        } catch (e: UnsupportedOperationException) {
-            showErrorMessage("Session configuration not supported.")
-            activity.finish()
+        handleConfigureResult(result)
+    }
+
+    private fun handleConfigureResult(result: SessionConfigureResult) {
+        when (result) {
+            is SessionConfigureLibraryNotLinked -> {
+                showErrorMessage("Library \"${result.libraryName}\" not linked.")
+            }
+            is SessionConfigureCalibrationRequired -> {
+                onSessionCalibrationRequired(result.calibrationType)
+            }
+            is SessionConfigureSuccess -> {
+                onSessionAvailable(session)
+            }
+            is SessionConfigureUnknownError -> {
+                showErrorMessage(result.errorMessage)
+            }
+            else -> {
+                showErrorMessage("Unexpected ${result::class.simpleName}")
+            }
         }
+    }
+
+    private fun handleConfigurationRejected(error: RuntimeException) {
+        showErrorMessage(UNSUPPORTED_CONFIG_MESSAGE, error)
+        activity.finish()
     }
 
     companion object {
         private val TAG = this::class.simpleName
+        private const val UNSUPPORTED_CONFIG_MESSAGE = "Session configuration not supported."
     }
 
-    private fun <F> showErrorMessage(error: F) {
-        Log.e("JetpackXR", error.toString())
-        Toast.makeText(activity, error.toString(), Toast.LENGTH_LONG).show()
+    private fun <F> showErrorMessage(error: F, throwable: Throwable? = null) {
+        val message = error.toString()
+        lastErrorMessage = message
+        Log.e("JetpackXR", message, throwable)
+        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
     }
 }

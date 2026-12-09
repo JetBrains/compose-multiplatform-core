@@ -13,21 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_11_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
 
 internal object NavigationRailColorTokens {
-    val ItemActiveFocusedStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemActiveHoveredStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemActiveIcon = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemActiveIndicator = ColorSchemeKeyTokens.SecondaryContainer
-    val ItemActiveLabelText = ColorSchemeKeyTokens.Secondary
-    val ItemActivePressedStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemInactiveFocusedStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemInactiveHoveredStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ItemInactiveIcon = ColorSchemeKeyTokens.OnSurfaceVariant
-    val ItemInactiveLabelText = ColorSchemeKeyTokens.OnSurfaceVariant
-    val ItemInactivePressedStateLayer = ColorSchemeKeyTokens.OnSecondaryContainer
+    // References
+    inline val ItemActiveFocusedStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemActiveHoveredStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemActiveIcon: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemActiveIndicator: ColorToken
+        get() = ColorSchemeKeyTokens.SecondaryContainer
+
+    inline val ItemActiveLabelText: ColorToken
+        get() = ColorSchemeKeyTokens.Secondary
+
+    inline val ItemActivePressedStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemInactiveFocusedStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemInactiveHoveredStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    inline val ItemInactiveIcon: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val ItemInactiveLabelText: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val ItemInactivePressedStateLayer: ColorToken
+        get() = ColorSchemeKeyTokens.OnSecondaryContainer
+
+    // Values
 }

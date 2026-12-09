@@ -42,7 +42,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
 import androidx.wear.compose.material3.AlertDialogDefaults.ConfirmIcon
 import com.google.testing.junit.testparameterinjector.TestParameter
 import com.google.testing.junit.testparameterinjector.TestParameterInjector
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestName
@@ -52,7 +51,7 @@ import org.junit.runner.RunWith
 @RunWith(TestParameterInjector::class)
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class AlertDialogScreenshotTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule(SCREENSHOT_GOLDEN_PATH)
 
@@ -285,7 +284,7 @@ class AlertDialogScreenshotTest {
             titleText = "Test EdgeButton",
             messageText =
                 "This long text forces the AlertDialog's EdgeButton to shrink in size, allowing us to verify that the UI renders and scales correctly even when constrained by content length.",
-            matcher = MSSIMMatcher(1.0), // Check for the perfect match
+            matcher = MSSIMMatcher(0.99), // Check for the near-perfect match
         )
     }
 

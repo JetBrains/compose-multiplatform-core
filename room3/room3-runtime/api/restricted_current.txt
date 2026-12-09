@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.room3 {
 
   @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public abstract class EntityDeleteOrUpdateAdapter<T> {
@@ -31,6 +32,7 @@ package androidx.room3 {
 
   @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public final class EntityUpsertAdapter<T> {
     ctor public EntityUpsertAdapter(androidx.room3.EntityInsertAdapter<T> entityInsertAdapter, androidx.room3.EntityDeleteOrUpdateAdapter<T> updateAdapter);
+    ctor public EntityUpsertAdapter(androidx.room3.EntityInsertAdapter<T> entityInsertAdapter, androidx.room3.EntityDeleteOrUpdateAdapter<T> updateAdapter, String? insertOrUpdateQuery, String? insertOrNothingQuery);
     method public suspend Object? upsert(androidx.sqlite.SQLiteConnection connection, Iterable<? extends T?>? entities, kotlin.coroutines.Continuation<? super kotlin.Unit>);
     method public suspend Object? upsert(androidx.sqlite.SQLiteConnection connection, T? entity, kotlin.coroutines.Continuation<? super kotlin.Unit>);
     method public suspend Object? upsert(androidx.sqlite.SQLiteConnection connection, T?[]? entities, kotlin.coroutines.Continuation<? super kotlin.Unit>);
@@ -84,11 +86,12 @@ package androidx.room3 {
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public java.util.List<androidx.room3.migration.Migration> createAutoMigrations(java.util.Map<kotlin.reflect.KClass<? extends androidx.room3.migration.AutoMigrationSpec>,? extends androidx.room3.migration.AutoMigrationSpec> autoMigrationSpecs);
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected androidx.room3.InvalidationTracker createInvalidationTracker();
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected androidx.room3.RoomOpenDelegateMarker createOpenDelegate();
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public final <T> T getColumnTypeConverter(kotlin.reflect.KClass<T> klass);
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public final <T> T getDaoReturnTypeConverter(kotlin.reflect.KClass<T> klass);
     method @InaccessibleFromKotlin public androidx.room3.InvalidationTracker getInvalidationTracker();
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public java.util.Set<kotlin.reflect.KClass<? extends androidx.room3.migration.AutoMigrationSpec>> getRequiredAutoMigrationSpecClasses();
-    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected java.util.Map<kotlin.reflect.KClass<? extends java.lang.Object?>,java.util.List<kotlin.reflect.KClass<? extends java.lang.Object?>>> getRequiredTypeConverterClasses();
-    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected java.util.Map<java.lang.Class<? extends java.lang.Object?>,java.util.List<java.lang.Class<? extends java.lang.Object?>>> getRequiredTypeConverters();
-    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public final <T> T getTypeConverter(kotlin.reflect.KClass<T> klass);
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected java.util.Map<kotlin.reflect.KClass<? extends java.lang.Object?>,java.util.List<kotlin.reflect.KClass<? extends java.lang.Object?>>> getRequiredColumnTypeConverterClasses();
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected java.util.Map<kotlin.reflect.KClass<? extends java.lang.Object?>,java.util.List<kotlin.reflect.KClass<? extends java.lang.Object?>>> getRequiredDaoReturnTypeConverterClasses();
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) protected final suspend Object? internalInitInvalidationTracker(androidx.sqlite.SQLiteConnection connection, kotlin.coroutines.Continuation<? super kotlin.Unit>);
     property public androidx.room3.InvalidationTracker invalidationTracker;
     field public static final androidx.room3.RoomDatabase.Companion Companion;
@@ -96,11 +99,15 @@ package androidx.room3 {
   }
 
   public static final class RoomDatabase.Builder<T extends androidx.room3.RoomDatabase> {
-    ctor @kotlin.PublishedApi internal RoomDatabase.Builder(kotlin.reflect.KClass<T> klass, String? name, kotlin.jvm.functions.Function0<? extends T>? factory, android.content.Context? context);
+    ctor @BytecodeOnly @kotlin.PublishedApi internal RoomDatabase.Builder(kotlin.reflect.KClass<T>, String?, kotlin.jvm.functions.Function0<? extends T>?, android.content.Context?);
     method public androidx.room3.RoomDatabase.Builder<T> addAutoMigrationSpec(androidx.room3.migration.AutoMigrationSpec autoMigrationSpec);
     method public androidx.room3.RoomDatabase.Builder<T> addCallback(androidx.room3.RoomDatabase.Callback callback);
+    method public androidx.room3.RoomDatabase.Builder<T> addColumnTypeConverter(Object typeConverter);
+    method public androidx.room3.RoomDatabase.Builder<T> addDaoReturnTypeConverter(Object daoReturnTypeConverter);
     method public androidx.room3.RoomDatabase.Builder<T> addMigrations(androidx.room3.migration.Migration... migrations);
-    method public androidx.room3.RoomDatabase.Builder<T> addTypeConverter(Object typeConverter);
+    method public androidx.room3.RoomDatabase.Builder<T> allowDataLossOnRecovery();
+    method public androidx.room3.RoomDatabase.Builder<T> allowDataLossOnRecovery(optional boolean allowDataLossOnRecovery);
+    method @BytecodeOnly public static androidx.room3.RoomDatabase.Builder! allowDataLossOnRecovery$default(androidx.room3.RoomDatabase.Builder!, boolean, int, Object!);
     method public androidx.room3.RoomDatabase.Builder<T> allowMainThreadQueries();
     method public T build();
     method public androidx.room3.RoomDatabase.Builder<T> createFromAsset(String databaseFilePath);
@@ -120,11 +127,14 @@ package androidx.room3 {
     method public androidx.room3.RoomDatabase.Builder<T> fallbackToDestructiveMigrationOnDowngrade(optional boolean dropAllTables);
     method @BytecodeOnly public static androidx.room3.RoomDatabase.Builder! fallbackToDestructiveMigrationOnDowngrade$default(androidx.room3.RoomDatabase.Builder!, boolean, int, Object!);
     method @SuppressCompatibility @androidx.room3.ExperimentalRoomApi public androidx.room3.RoomDatabase.Builder<T> setAutoCloseTimeout(@IntRange(from=0L) long autoCloseTimeout, java.util.concurrent.TimeUnit autoCloseTimeUnit);
+    method @KotlinOnly public androidx.room3.RoomDatabase.Builder<T> setConnectionPoolTimeout(kotlin.time.Duration timeout);
+    method @InaccessibleFromKotlin public androidx.room3.RoomDatabase.Builder<T> setConnectionPoolTimeout(long timeout);
     method public androidx.room3.RoomDatabase.Builder<T> setDriver(androidx.sqlite.SQLiteDriver driver);
     method @SuppressCompatibility @androidx.room3.ExperimentalRoomApi public androidx.room3.RoomDatabase.Builder<T> setInMemoryTrackingMode(boolean inMemory);
     method public androidx.room3.RoomDatabase.Builder<T> setJournalMode(androidx.room3.RoomDatabase.JournalMode journalMode);
     method @SuppressCompatibility @androidx.room3.ExperimentalRoomApi public androidx.room3.RoomDatabase.Builder<T> setMultiInstanceInvalidationServiceIntent(android.content.Intent invalidationServiceIntent);
     method public androidx.room3.RoomDatabase.Builder<T> setMultipleConnectionPool(@IntRange(from=1L) int maxNumOfReaders, @IntRange(from=1L) int maxNumOfWriters);
+    method @SuppressCompatibility @androidx.room3.ExperimentalRoomApi public androidx.room3.RoomDatabase.Builder<T> setPreparedStatementCacheSize(@IntRange(from=0L) int maxCacheSize);
     method public androidx.room3.RoomDatabase.Builder<T> setQueryCoroutineContext(kotlin.coroutines.CoroutineContext context);
     method public androidx.room3.RoomDatabase.Builder<T> setSingleConnectionPool();
   }
@@ -325,6 +335,7 @@ package androidx.room3.util {
   }
 
   public final class SQLiteStatementUtil {
+    method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public static androidx.sqlite.SQLiteStatement bufferStatement(androidx.sqlite.SQLiteStatement statement);
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public static int getColumnIndex(androidx.sqlite.SQLiteStatement stmt, String name);
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public static int getColumnIndexOrThrow(androidx.sqlite.SQLiteStatement stmt, String name);
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX) public static androidx.sqlite.SQLiteStatement wrapMappedColumns(androidx.sqlite.SQLiteStatement statement, String[] columnNames, int[] mapping);
@@ -332,7 +343,9 @@ package androidx.room3.util {
 
   @RestrictTo({androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX}) public final class StringUtil {
     method public static void appendPlaceholders(StringBuilder builder, int count);
+    method public static void appendRowValuePlaceholders(StringBuilder builder, int count, int columnsSize);
     method public static String? joinIntoString(java.util.List<java.lang.Integer>? input);
+    method public static String lowercaseAscii(String input);
     method public static java.util.List<java.lang.Integer>? splitToIntList(String? input);
   }
 

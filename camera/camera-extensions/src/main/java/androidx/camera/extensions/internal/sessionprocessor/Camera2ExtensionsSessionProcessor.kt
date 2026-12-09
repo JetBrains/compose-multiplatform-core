@@ -21,6 +21,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.os.Build
 import android.util.Pair
+import android.util.Range
 import android.util.Size
 import androidx.annotation.GuardedBy
 import androidx.annotation.RequiresApi
@@ -36,7 +37,6 @@ import androidx.camera.core.impl.SessionProcessor.CaptureSessionRequestProcessor
 import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.extensions.CameraExtensionsControl
 import androidx.camera.extensions.CameraExtensionsInfo
-import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.internal.Camera2ExtensionsUtil.convertCamera2ModeToCameraXMode
 import androidx.camera.extensions.internal.Camera2ExtensionsUtil.convertCameraXModeToCamera2Mode
 import androidx.camera.extensions.internal.ExtensionsUtils
@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @RequiresApi(31)
 public class Camera2ExtensionsSessionProcessor(
     private val availableCaptureRequestKeys: List<CaptureRequest.Key<*>>,
-    @ExtensionMode.Mode private val mode: Int,
+    private val mode: Int,
     private val vendorExtender: VendorExtender,
 ) : SessionProcessor, CameraExtensionsInfo, CameraExtensionsControl {
 
@@ -56,10 +56,8 @@ public class Camera2ExtensionsSessionProcessor(
 
     private var extensionStrengthLiveData: MutableLiveData<Int>? = null
     private var currentExtensionTypeLiveData: MutableLiveData<Int>? = null
-    private var nightModeIndicatorLiveData: MutableLiveData<Int>? = null
     private val extensionStrength: AtomicInteger = AtomicInteger(100)
     private val currentExtensionType: AtomicInteger = AtomicInteger(mode)
-    private val nightModeIndicator: AtomicInteger = AtomicInteger(0)
 
     @AdapterCameraInfo.CameraOperation
     private val supportedCameraOperations: Set<Int> =
@@ -79,9 +77,6 @@ public class Camera2ExtensionsSessionProcessor(
         }
         if (isExtensionStrengthAvailable()) {
             extensionStrengthLiveData = MutableLiveData<Int>(100)
-        }
-        if (isNightModeIndicatorAvailable()) {
-            nightModeIndicatorLiveData = MutableLiveData<Int>(0)
         }
     }
 
@@ -104,12 +99,9 @@ public class Camera2ExtensionsSessionProcessor(
                         cameraCaptureResult.captureResult
                             ?.get(CaptureResult.EXTENSION_CURRENT_TYPE)
                             ?.let { camera2Mode ->
-                                convertCamera2ModeToCameraXMode(camera2Mode)?.let { cameraXMode ->
-                                    if (
-                                        currentExtensionType.getAndSet(cameraXMode) != cameraXMode
-                                    ) {
-                                        currentExtensionTypeLiveData?.postValue(cameraXMode)
-                                    }
+                                val cameraXMode = convertCamera2ModeToCameraXMode(camera2Mode)
+                                if (currentExtensionType.getAndSet(cameraXMode) != cameraXMode) {
+                                    currentExtensionTypeLiveData?.postValue(cameraXMode)
                                 }
                             }
                     }
@@ -123,16 +115,6 @@ public class Camera2ExtensionsSessionProcessor(
                             ?.let {
                                 if (extensionStrength.getAndSet(it) != it) {
                                     extensionStrengthLiveData?.postValue(it)
-                                }
-                            }
-                    }
-
-                    if (Build.VERSION.SDK_INT >= 36 && isNightModeIndicatorAvailable()) {
-                        cameraCaptureResult.captureResult
-                            ?.get(CaptureResult.EXTENSION_NIGHT_MODE_INDICATOR)
-                            ?.let {
-                                if (nightModeIndicator.getAndSet(it) != it) {
-                                    nightModeIndicatorLiveData?.postValue(it)
                                 }
                             }
                     }
@@ -166,8 +148,12 @@ public class Camera2ExtensionsSessionProcessor(
         return vendorExtender.availableCharacteristicsKeyValues
     }
 
+    override fun getExtensionZoomRange(): Range<Float>? {
+        return vendorExtender.extensionZoomRange
+    }
+
     override fun getExtensionAvailableStabilizationModes(): IntArray? {
-        return super.getExtensionAvailableStabilizationModes()
+        return vendorExtender.extensionAvailableStabilizationModes
     }
 
     override fun getImplementationType(): Pair<Int, Int> {
@@ -183,11 +169,6 @@ public class Camera2ExtensionsSessionProcessor(
         vendorExtender.isCurrentExtensionModeAvailable
 
     override fun getCurrentExtensionMode(): LiveData<Int>? = currentExtensionTypeLiveData
-
-    override fun isNightModeIndicatorAvailable(): Boolean =
-        vendorExtender.isNightModeIndicatorAvailable
-
-    override fun getNightModeIndicator(): LiveData<Int>? = nightModeIndicatorLiveData
 
     override fun getRealtimeCaptureLatency(): Pair<Long, Long>? {
         synchronized(lock) {

@@ -48,8 +48,11 @@ import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
+import android.hardware.camera2.CameraCharacteristics;
 import android.media.CamcorderProfile;
 import android.media.ImageReader;
+import android.os.Build;
 import android.util.Pair;
 import android.util.Size;
 import android.view.Display;
@@ -116,10 +119,8 @@ import java.util.concurrent.Executor;
  */
 public final class ImageAnalysis extends UseCase {
 
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase lifetime constant] - Stays constant for the lifetime of the UseCase. Which means
     // they could be created in the constructor.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
      * Only deliver the latest image to the analyzer, dropping images as they arrive.
@@ -216,6 +217,39 @@ public final class ImageAnalysis extends UseCase {
     public static final int OUTPUT_IMAGE_FORMAT_NV21 = 3;
 
     /**
+     * Images sent to the analyzer will have PRIVATE format.
+     *
+     * <p>All {@link ImageProxy} sent to {@link Analyzer#analyze(ImageProxy)} will have
+     * format {@link ImageFormat#PRIVATE}.
+     *
+     * <p>When the output image format is set to {@code OUTPUT_IMAGE_FORMAT_PRIVATE}, the images
+     * will be produced with {@link ImageFormat#PRIVATE} format and
+     * {@link HardwareBuffer#USAGE_GPU_SAMPLED_IMAGE} usage flag.
+     *
+     * <p>Note: Applications should use
+     * {@link ImageAnalysis#getImageAnalysisCapabilities(CameraInfo)}
+     * and {@link ImageAnalysisCapabilities#isOutputFormatSupported(int)} to check whether the
+     * {@code OUTPUT_IMAGE_FORMAT_PRIVATE} format is supported on the device before setting this
+     * format.
+     *
+     * <p>There are several restrictions when using {@code OUTPUT_IMAGE_FORMAT_PRIVATE}:
+     * <ul>
+     *     <li>It is not CPU accessible. Calling {@link ImageProxy#getPlanes()} will return an
+     *     empty array. The application should use {@link ImageProxy#getHardwareBuffer()} to
+     *     access the image data.</li>
+     *     <li>Output image rotation is not supported. Calling
+     *     {@link Builder#setOutputImageRotationEnabled(boolean)} with {@code true} will cause
+     *     an {@link IllegalArgumentException} to be thrown when building the
+     *     {@link ImageAnalysis} instance.</li>
+     *     <li>Conversion to {@link android.graphics.Bitmap} is not supported. Calling
+     *     {@link ImageProxy#toBitmap()} will throw an {@link IllegalArgumentException}.</li>
+     * </ul>
+     *
+     * @see Builder#setOutputImageFormat(int)
+     */
+    public static final int OUTPUT_IMAGE_FORMAT_PRIVATE = 4;
+
+    /**
      * Provides a static configuration with implementation-agnostic options.
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
@@ -224,24 +258,60 @@ public final class ImageAnalysis extends UseCase {
     // ImageReader depth for KEEP_ONLY_LATEST mode.
     private static final int NON_BLOCKING_IMAGE_DEPTH = 4;
     @BackpressureStrategy
-    private static final int DEFAULT_BACKPRESSURE_STRATEGY = STRATEGY_KEEP_ONLY_LATEST;
-    private static final int DEFAULT_IMAGE_QUEUE_DEPTH = 6;
+    static final int DEFAULT_BACKPRESSURE_STRATEGY = STRATEGY_KEEP_ONLY_LATEST;
+    static final int DEFAULT_IMAGE_QUEUE_DEPTH = 6;
     // Default to YUV_420_888 format for output.
-    private static final int DEFAULT_OUTPUT_IMAGE_FORMAT = OUTPUT_IMAGE_FORMAT_YUV_420_888;
+    static final int DEFAULT_OUTPUT_IMAGE_FORMAT = OUTPUT_IMAGE_FORMAT_YUV_420_888;
     // One pixel shift for YUV.
     private static final Boolean DEFAULT_ONE_PIXEL_SHIFT_ENABLED = null;
     // Default to disabled for rotation.
     private static final boolean DEFAULT_OUTPUT_IMAGE_ROTATION_ENABLED = false;
+
+    /**
+     * Returns {@link ImageAnalysisCapabilities} to query ImageAnalysis capability of the given
+     * {@link CameraInfo}.
+     *
+     * @param cameraInfo the {@link CameraInfo} to query.
+     * @return {@link ImageAnalysisCapabilities}
+     */
+    public static @NonNull ImageAnalysisCapabilities getImageAnalysisCapabilities(
+            @NonNull CameraInfo cameraInfo) {
+        return new ImageAnalysisCapabilitiesImpl(cameraInfo);
+    }
+
+    private static class ImageAnalysisCapabilitiesImpl implements ImageAnalysisCapabilities {
+        private final CameraInfo mCameraInfo;
+
+        ImageAnalysisCapabilitiesImpl(@NonNull CameraInfo cameraInfo) {
+            mCameraInfo = cameraInfo;
+        }
+
+        @Override
+        public boolean isOutputFormatSupported(@OutputImageFormat int format) {
+            if (format == OUTPUT_IMAGE_FORMAT_PRIVATE) {
+                // OUTPUT_IMAGE_FORMAT_PRIVATE is only supported on API 29+ because HardwareBuffer
+                // can be retrieved on API 29+ devices.
+                if (Build.VERSION.SDK_INT >= 29) {
+                    return mCameraInfo instanceof CameraInfoInternal
+                            && ((CameraInfoInternal) mCameraInfo).getSupportedOutputFormats()
+                            .contains(ImageFormat.PRIVATE);
+                }
+                return false;
+            }
+            return format == OUTPUT_IMAGE_FORMAT_YUV_420_888
+                    || format == OUTPUT_IMAGE_FORMAT_RGBA_8888
+                    || format == OUTPUT_IMAGE_FORMAT_NV21;
+        }
+    }
+
     private final Object mAnalysisLock = new Object();
 
     @GuardedBy("mAnalysisLock")
     @SuppressWarnings("WeakerAccess") /* synthetic access */
     ImageAnalysisAbstractAnalyzer mImageAnalysisAbstractAnalyzer;
 
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase lifetime dynamic] - Dynamic variables which could change during anytime during
     // the UseCase lifetime.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     @GuardedBy("mAnalysisLock")
     private Executor mSubscribedAnalyzerExecutor;
@@ -252,9 +322,7 @@ public final class ImageAnalysis extends UseCase {
     @GuardedBy("mAnalysisLock")
     private Matrix mSensorToBufferTransformMatrix;
 
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase attached dynamic] - Can change but is only available when the UseCase is attached.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     SessionConfig.Builder mSessionConfigBuilder;
@@ -365,20 +433,9 @@ public final class ImageAnalysis extends UseCase {
         int imageQueueDepth =
                 getBackpressureStrategy() == STRATEGY_BLOCK_PRODUCER ? getImageQueueDepth()
                         : NON_BLOCKING_IMAGE_DEPTH;
-        SafeCloseImageReaderProxy imageReaderProxy;
-        if (config.getImageReaderProxyProvider() != null) {
-            imageReaderProxy = new SafeCloseImageReaderProxy(
-                    config.getImageReaderProxyProvider().newInstance(
-                            resolution.getWidth(), resolution.getHeight(), getImageFormat(),
-                            imageQueueDepth, 0));
-        } else {
-            imageReaderProxy =
-                    new SafeCloseImageReaderProxy(ImageReaderProxys.createIsolatedReader(
-                            resolution.getWidth(),
-                            resolution.getHeight(),
-                            getImageFormat(),
-                            imageQueueDepth));
-        }
+
+        final SafeCloseImageReaderProxy imageReaderProxy =
+                createImageReaderProxyWithFallback(config, resolution, imageQueueDepth);
 
         ImageAnalysisAbstractAnalyzer imageAnalysisAbstractAnalyzer;
         synchronized (mAnalysisLock) {
@@ -431,6 +488,11 @@ public final class ImageAnalysis extends UseCase {
         }
         mDeferrableSurface = new ImmediateSurface(imageReaderProxy.getSurface(), resolution,
                 getImageFormat());
+        // Release the listener and its executor thread lease as soon as the surface terminates,
+        // without waiting for safeClose() to run on the main thread.
+        mDeferrableSurface.getTerminationFuture().addListener(
+                imageReaderProxy::clearOnImageAvailableListener,
+                CameraXExecutors.directExecutor());
         mDeferrableSurface.getTerminationFuture().addListener(
                 () -> {
                     imageReaderProxy.safeClose();
@@ -447,7 +509,7 @@ public final class ImageAnalysis extends UseCase {
 
         sessionConfigBuilder.addSurface(mDeferrableSurface,
                 streamSpec.getDynamicRange(),
-                null,
+                getPhysicalCameraId(),
                 MirrorMode.MIRROR_MODE_UNSPECIFIED);
 
         if (mCloseableErrorListener != null) {
@@ -478,6 +540,9 @@ public final class ImageAnalysis extends UseCase {
 
     private void recreateImageAnalysisAbstractAnalyzer() {
         synchronized (mAnalysisLock) {
+            if (mImageAnalysisAbstractAnalyzer != null) {
+                mImageAnalysisAbstractAnalyzer.detach();
+            }
             ImageAnalysisConfig config = (ImageAnalysisConfig) getCurrentConfig();
 
             if (config.getBackpressureStrategy(DEFAULT_BACKPRESSURE_STRATEGY)
@@ -704,6 +769,57 @@ public final class ImageAnalysis extends UseCase {
                 ? ((getRelativeRotation(cameraInternal) % 180) != 0) : false;
     }
 
+    private @NonNull SafeCloseImageReaderProxy createImageReaderProxyWithFallback(
+            @NonNull ImageAnalysisConfig config, @NonNull Size resolution, int imageQueueDepth) {
+        if (getImageFormat() == ImageFormat.PRIVATE) {
+            // OUTPUT_IMAGE_FORMAT_PRIVATE is only supported on API 29+ because HardwareBuffer
+            // can be retrieved on API 29+ devices.
+            if (Build.VERSION.SDK_INT < 29) {
+                throw new IllegalArgumentException(
+                        "OUTPUT_IMAGE_FORMAT_PRIVATE is only supported on Android Q (API 29) "
+                                + "or higher.");
+            }
+            try {
+                return createImageReaderProxy(config, resolution, getImageFormat(),
+                        imageQueueDepth, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+            } catch (IllegalArgumentException e) {
+                Logger.w(TAG, "Failed to create ImageReader with USAGE_GPU_SAMPLED_IMAGE, "
+                        + "falling back to default usage.", e);
+            }
+        }
+
+        try {
+            return createImageReaderProxy(config, resolution, getImageFormat(),
+                    imageQueueDepth, 0);
+        } catch (IllegalArgumentException e) {
+            if (getImageFormat() == ImageFormat.PRIVATE) {
+                throw new IllegalArgumentException(
+                        "Failed to allocate ImageReader for OUTPUT_IMAGE_FORMAT_PRIVATE on "
+                                + "the device.", e);
+            }
+            throw e;
+        }
+    }
+
+    private @NonNull SafeCloseImageReaderProxy createImageReaderProxy(
+            @NonNull ImageAnalysisConfig config, @NonNull Size resolution, int imageFormat,
+            int queueDepth, long usage) {
+        if (config.getImageReaderProxyProvider() != null) {
+            return new SafeCloseImageReaderProxy(
+                    config.getImageReaderProxyProvider().newInstance(
+                            resolution.getWidth(), resolution.getHeight(), imageFormat,
+                            queueDepth, usage));
+        } else {
+            return new SafeCloseImageReaderProxy(
+                    ImageReaderProxys.createIsolatedReader(
+                            resolution.getWidth(),
+                            resolution.getHeight(),
+                            imageFormat,
+                            queueDepth,
+                            usage));
+        }
+    }
+
     /**
      * Returns the mode with which images are acquired from the {@linkplain ImageReader image
      * producer}.
@@ -760,8 +876,9 @@ public final class ImageAnalysis extends UseCase {
      *
      * <p>The returned image format will be
      * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_YUV_420_888},
-     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_RGBA_8888} or
-     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_NV21}.
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_RGBA_8888},
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_NV21} or
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_PRIVATE}.
      *
      * @return output image format.
      * @see ImageAnalysis.Builder#setOutputImageFormat(int)
@@ -947,15 +1064,16 @@ public final class ImageAnalysis extends UseCase {
      *
      * <p>The supported output image format
      * is {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_YUV_420_888},
-     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_RGBA_8888} and
-     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_NV21}.
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_RGBA_8888},
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_NV21} and
+     * {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_PRIVATE}.
      *
      * <p>By default, {@link ImageAnalysis#OUTPUT_IMAGE_FORMAT_YUV_420_888} will be used.
      *
      * @see Builder#setOutputImageFormat(int)
      */
     @IntDef({OUTPUT_IMAGE_FORMAT_YUV_420_888, OUTPUT_IMAGE_FORMAT_RGBA_8888,
-            OUTPUT_IMAGE_FORMAT_NV21})
+            OUTPUT_IMAGE_FORMAT_NV21, OUTPUT_IMAGE_FORMAT_PRIVATE})
     @Retention(RetentionPolicy.SOURCE)
     @RestrictTo(Scope.LIBRARY_GROUP)
     public @interface OutputImageFormat {
@@ -984,7 +1102,14 @@ public final class ImageAnalysis extends UseCase {
          * <p>Images produced here will no longer be valid after the {@link ImageAnalysis}
          * instance that produced it has been unbound from the camera.
          *
-         * <p>The image provided has format {@link android.graphics.ImageFormat#YUV_420_888}.
+         * <p>The image provided has format {@link ImageFormat#YUV_420_888} by default. It can be
+         * configured to other formats such as {@link PixelFormat#RGBA_8888} or
+         * {@link ImageFormat#PRIVATE} via {@link Builder#setOutputImageFormat(int)}.
+         *
+         * <p>When the output image format is set to {@link #OUTPUT_IMAGE_FORMAT_PRIVATE}, the
+         * returned {@link ImageProxy} is not CPU accessible. Calling {@link ImageProxy#toBitmap()}
+         * will throw an {@link IllegalArgumentException} and {@link ImageProxy#getPlanes()} will
+         * return an empty array.
          *
          * <p>The provided image is typically in the orientation of the sensor, meaning CameraX
          * does not perform an internal rotation of the data.  The rotationDegrees parameter allows
@@ -1175,6 +1300,7 @@ public final class ImageAnalysis extends UseCase {
             implements ImageOutputConfig.Builder<Builder>,
             ThreadConfig.Builder<Builder>,
             UseCaseConfig.Builder<ImageAnalysis, ImageAnalysisConfig, Builder>,
+            UseCase.InteropConfigurable<Builder>,
             ImageInputConfig.Builder<Builder> {
 
         private final MutableOptionsBundle mMutableConfig;
@@ -1276,8 +1402,9 @@ public final class ImageAnalysis extends UseCase {
          *
          * <p>The supported output image format
          * is {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_YUV_420_888},
-         * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_RGBA_8888} and
-         * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_NV21}.
+         * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_RGBA_8888},
+         * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_NV21} and
+         * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_PRIVATE}.
          *
          * <p>If not set, {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_YUV_420_888} will be used.
          *
@@ -1285,8 +1412,40 @@ public final class ImageAnalysis extends UseCase {
          * {@link OutputImageFormat#OUTPUT_IMAGE_FORMAT_NV21} will have extra overhead because
          * format conversion takes time.
          *
+         * <p>When the output image format is set to {@code OUTPUT_IMAGE_FORMAT_PRIVATE}, the
+         * {@link ImageProxy} passed to the {@link Analyzer} will have
+         * {@link ImageFormat#PRIVATE} format. This format is not CPU accessible and should be
+         * used with GPU-based processing. Note that when this format is used,
+         * {@link #setOutputImageRotationEnabled(boolean)} is not allowed to be set to true.
+         *
+         * <p>The following code snippet demonstrates how to use the PRIVATE format for
+         * GPU-based processing:
+         *
+         * <pre>{@code
+         * ImageAnalysisCapabilities capabilities =
+         *     ImageAnalysis.getImageAnalysisCapabilities(camera.getCameraInfo());
+         * if (capabilities.isOutputFormatSupported(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)) {
+         *     ImageAnalysis imageAnalysis = new ImageAnalysis.Builder()
+         *         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_PRIVATE)
+         *         .build();
+         *
+         *     imageAnalysis.setAnalyzer(executor, image -> {
+         *         // Access the HardwareBuffer for GPU processing
+         *         if (Build.VERSION.SDK_INT >= 28) {
+         *             HardwareBuffer hardwareBuffer = image.getHardwareBuffer();
+         *             if (hardwareBuffer != null) {
+         *                 // Do GPU processing with hardwareBuffer
+         *             }
+         *         }
+         *         image.close();
+         *     });
+         * }
+         * }</pre>
+         *
          * @param outputImageFormat The output image format.
          * @return The current Builder.
+         *
+         * @see ImageAnalysisCapabilities#isOutputFormatSupported(int)
          */
         public @NonNull Builder setOutputImageFormat(@OutputImageFormat int outputImageFormat) {
             getMutableConfig().insertOption(OPTION_OUTPUT_IMAGE_FORMAT, outputImageFormat);
@@ -1310,7 +1469,10 @@ public final class ImageAnalysis extends UseCase {
          * frame. The average processing time is about 10-15ms for 640x480 image on a mid-range
          * device.
          *
-         * By default, the rotation is disabled.
+         * <p>By default, the rotation is disabled.
+         *
+         * <p>Note that when the output image format is set to
+         * {@link #OUTPUT_IMAGE_FORMAT_PRIVATE}, this API is not allowed to be set to true.
          *
          * @param outputImageRotationEnabled flag to enable or disable.
          * @return The current Builder.
@@ -1340,6 +1502,13 @@ public final class ImageAnalysis extends UseCase {
             return mMutableConfig;
         }
 
+        @RestrictTo(Scope.LIBRARY_GROUP)
+        @Override
+        public @NonNull MutableConfig getInteropMutableConfig() {
+            return mMutableConfig;
+        }
+
+
         /**
          * {@inheritDoc}
          */
@@ -1360,6 +1529,15 @@ public final class ImageAnalysis extends UseCase {
         public @NonNull ImageAnalysis build() {
             ImageAnalysisConfig imageAnalysisConfig = getUseCaseConfig();
             ImageOutputConfig.validateConfig(imageAnalysisConfig);
+            if (imageAnalysisConfig.getOutputImageFormat(DEFAULT_OUTPUT_IMAGE_FORMAT)
+                    == OUTPUT_IMAGE_FORMAT_PRIVATE) {
+                if (imageAnalysisConfig.isOutputImageRotationEnabled(
+                        DEFAULT_OUTPUT_IMAGE_ROTATION_ENABLED)) {
+                    throw new IllegalArgumentException(
+                            "setOutputImageRotationEnabled(true) is not supported when PRIVATE "
+                                    + "format is used.");
+                }
+            }
             return new ImageAnalysis(imageAnalysisConfig);
         }
 

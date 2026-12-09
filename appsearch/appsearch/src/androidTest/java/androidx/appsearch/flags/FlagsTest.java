@@ -34,14 +34,6 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableListFilterMatchScoreExpressionFunction() {
-        assertThat(Flags.FLAG_ENABLE_LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION)
-                .isEqualTo(
-                        "com.android.appsearch"
-                                + ".flags.enable_list_filter_match_score_expression_function");
-    }
-
-    @Test
     public void testFlagValue_enableGroupingTypePerSchema() {
         assertThat(Flags.FLAG_ENABLE_GROUPING_TYPE_PER_SCHEMA).isEqualTo(
                 "com.android.appsearch.flags.enable_grouping_type_per_schema");
@@ -112,18 +104,6 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableSchemaEmbeddingPropertyConfig() {
-        assertThat(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
-                .isEqualTo("com.android.appsearch.flags.enable_schema_embedding_property_config");
-    }
-
-    @Test
-    public void testFlagValue_enableSchemaEmbeddingQuantization() {
-        assertThat(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_QUANTIZATION)
-                .isEqualTo("com.android.appsearch.flags.enable_schema_embedding_quantization");
-    }
-
-    @Test
     public void testFlagValue_enableSearchSpecSearchStringParameters() {
         assertThat(Flags.FLAG_ENABLE_SEARCH_SPEC_SEARCH_STRING_PARAMETERS)
                 .isEqualTo(
@@ -134,18 +114,6 @@ public class FlagsTest {
     public void testFlagValue_enableInformationalRankingExpressions() {
         assertThat(Flags.FLAG_ENABLE_INFORMATIONAL_RANKING_EXPRESSIONS)
                 .isEqualTo("com.android.appsearch.flags.enable_informational_ranking_expressions");
-    }
-
-    @Test
-    public void testFlagValue_enableResultAlreadyExists() {
-        assertThat(Flags.FLAG_ENABLE_RESULT_ALREADY_EXISTS)
-                .isEqualTo("com.android.appsearch.flags.enable_result_already_exists");
-    }
-
-    @Test
-    public void testFlagValue_enableBlobStore() {
-        assertThat(Flags.FLAG_ENABLE_BLOB_STORE)
-                .isEqualTo("com.android.appsearch.flags.enable_blob_store");
     }
 
     @Test
@@ -194,50 +162,6 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableCalculateTimeSinceLastAttemptedOptimize() {
-        assertThat(Flags.FLAG_ENABLE_CALCULATE_TIME_SINCE_LAST_ATTEMPTED_OPTIMIZE)
-                .isEqualTo("com.android.appsearch.flags"
-                        + ".enable_calculate_time_since_last_attempted_optimize");
-    }
-
-    @Test
-    public void testFlagValue_enableQualifiedIdJoinIndexV3() {
-        assertThat(Flags.FLAG_ENABLE_QUALIFIED_ID_JOIN_INDEX_V3)
-                .isEqualTo("com.android.appsearch.flags.enable_qualified_id_join_index_v3");
-    }
-
-    @Test
-    public void testFlagValue_enableSoftIndexRestoration() {
-        assertThat(Flags.FLAG_ENABLE_SOFT_INDEX_RESTORATION)
-                .isEqualTo("com.android.appsearch.flags.enable_soft_index_restoration");
-    }
-
-    @Test
-    public void testFlagValue_enableMarkerFileForOptimize() {
-        assertThat(Flags.FLAG_ENABLE_MARKER_FILE_FOR_OPTIMIZE)
-                .isEqualTo("com.android.appsearch.flags.enable_marker_file_for_optimize");
-    }
-
-    @Test
-    public void testFlagValue_enableReleaseBackupSchemaFileIfOverlayPresent() {
-        assertThat(Flags.FLAG_ENABLE_RELEASE_BACKUP_SCHEMA_FILE_IF_OVERLAY_PRESENT)
-                .isEqualTo("com.android.appsearch.flags"
-                        + ".enable_release_backup_schema_file_if_overlay_present");
-    }
-
-    @Test
-    public void testFlagValue_enableEmbeddingMatchInfo() {
-        assertThat(Flags.FLAG_ENABLE_EMBEDDING_MATCH_INFO)
-                .isEqualTo("com.android.appsearch.flags.enable_embedding_match_info");
-    }
-
-    @Test
-    public void testFlagValue_enableStrictPageByteSizeLimit() {
-        assertThat(Flags.FLAG_ENABLE_STRICT_PAGE_BYTE_SIZE_LIMIT)
-                .isEqualTo("com.android.appsearch.flags.enable_strict_page_byte_size_limit");
-    }
-
-    @Test
     public void testFlagValue_enableCompressionThreshold() {
         assertThat(Flags.FLAG_ENABLE_COMPRESSION_THRESHOLD)
                 .isEqualTo("com.android.appsearch.flags.enable_compression_threshold");
@@ -250,35 +174,10 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableThrowExceptionForNativeNotFoundPageToken() {
-        assertThat(Flags.FLAG_ENABLE_THROW_EXCEPTION_FOR_NATIVE_NOT_FOUND_PAGE_TOKEN)
-                .isEqualTo("com.android.appsearch.flags"
-                        + ".enable_throw_exception_for_native_not_found_page_token");
-    }
-
-    @Test
-    public void testFlagValue_enableDatabaseScopedSchemaOperations() {
-        assertThat(Flags.FLAG_ENABLE_DATABASE_SCOPED_SCHEMA_OPERATIONS)
-                .isEqualTo("com.android.appsearch.flags.enable_database_scoped_schema_operations");
-    }
-
-    @Test
-    public void testFlagValue_enableEigenEmbeddingScoring() {
-        assertThat(Flags.FLAG_ENABLE_EIGEN_EMBEDDING_SCORING)
-                .isEqualTo("com.android.appsearch.flags.enable_eigen_embedding_scoring");
-    }
-
-    @Test
     public void testFlagValue_enableInitializationRetriesBeforeReset() {
         assertThat(Flags.FLAG_ENABLE_INITIALIZATION_RETRIES_BEFORE_RESET)
                 .isEqualTo(
                         "com.android.appsearch.flags.enable_initialization_retries_before_reset");
-    }
-
-    @Test
-    public void testFlagValue_enablePassingFilterToChildren() {
-        assertThat(Flags.FLAG_ENABLE_PASSING_FILTER_TO_CHILDREN)
-                .isEqualTo("com.android.appsearch.flags.enable_passing_filter_to_children");
     }
 
     @Test
@@ -288,27 +187,9 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableShardedEmbeddingStorage() {
-        assertThat(Flags.FLAG_ENABLE_SHARDED_EMBEDDING_STORAGE)
-                .isEqualTo("com.android.appsearch.flags.enable_sharded_embedding_storage");
-    }
-
-    @Test
-    public void testFlagValue_enableSchemaTypeIdOptimization() {
-        assertThat(Flags.FLAG_ENABLE_SCHEMA_TYPE_ID_OPTIMIZATION).isEqualTo(
-                "com.android.appsearch.flags.enable_schema_type_id_optimization");
-    }
-
-    @Test
     public void testFlagValue_enableOptimizeImprovements() {
         assertThat(Flags.FLAG_ENABLE_OPTIMIZE_IMPROVEMENTS).isEqualTo(
                 "com.android.appsearch.flags.enable_optimize_improvements");
-    }
-
-    @Test
-    public void testFlagValue_enableRepeatedFieldJoins() {
-        assertThat(Flags.FLAG_ENABLE_REPEATED_FIELD_JOINS).isEqualTo(
-                "com.android.appsearch.flags.enable_repeated_field_joins");
     }
 
     @Test
@@ -324,21 +205,160 @@ public class FlagsTest {
     }
 
     @Test
-    public void testFlagValue_enableSkipSetSchemaTypeEqualityCheck() {
-        assertThat(Flags.FLAG_ENABLE_SKIP_SET_SCHEMA_TYPE_EQUALITY_CHECK)
-                .isEqualTo(
-                        "com.android.appsearch.flags.enable_skip_set_schema_type_equality_check");
-    }
-
-    @Test
-    public void testFlagValue_enableEmbedQueryOptimization() {
-        assertThat(Flags.FLAG_ENABLE_EMBED_QUERY_OPTIMIZATION)
-                .isEqualTo("com.android.appsearch.flags.enable_embed_query_optimization");
+    public void testFlagValue_enableSchemaDefinitionDeduping() {
+        assertThat(Flags.FLAG_ENABLE_SCHEMA_DEFINITION_DEDUPING)
+                .isEqualTo("com.android.appsearch.flags.enable_schema_definition_deduping");
     }
 
     @Test
     public void testFlagValue_enableClientSidePagination() {
         assertThat(Flags.FLAG_ENABLE_CLIENT_SIDE_PAGINATION)
                 .isEqualTo("com.android.appsearch.flags.enable_client_side_pagination");
+    }
+
+    @Test
+    public void testFlagValue_enableEmbeddingApproximateNearestNeighbor() {
+        assertThat(Flags.FLAG_ENABLE_EMBEDDING_APPROXIMATE_NEAREST_NEIGHBOR)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_embedding_approximate_nearest_neighbor");
+    }
+
+    @Test
+    public void testFlagValue_enableEmbeddingPreQuantizedData() {
+        assertThat(Flags.FLAG_ENABLE_EMBEDDING_PRE_QUANTIZED_DATA)
+                .isEqualTo("com.android.appsearch.flags.enable_embedding_pre_quantized_data");
+    }
+
+    @Test
+    public void testFlagValue_enableDatabaseStablenessLog() {
+        assertThat(Flags.FLAG_ENABLE_DATABASE_STABLENESS_LOG)
+                .isEqualTo("com.android.appsearch.flags.enable_database_stableness_log");
+    }
+
+    @Test
+    public void testFlagValue_enableAccountPropertyIncompatibilityCheck() {
+        assertThat(Flags.FLAG_ENABLE_ACCOUNT_PROPERTY_INCOMPATIBILITY_CHECK)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_account_property_incompatibility_check");
+    }
+
+    @Test
+    public void testFlagValue_releaseSchemaCacheAfterInitialization() {
+        assertThat(Flags.FLAG_RELEASE_SCHEMA_CACHE_AFTER_INITIALIZATION)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".release_schema_cache_after_initialization");
+    }
+
+    @Test
+    public void testFlagValue_removeSchemaStoreMoveAssignment() {
+        assertThat(Flags.FLAG_REMOVE_SCHEMA_STORE_MOVE_ASSIGNMENT)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".remove_schema_store_move_assignment");
+    }
+
+    @Test
+    public void testFlagValue_enableFineGrainedIndexRebuild() {
+        assertThat(Flags.FLAG_ENABLE_FINE_GRAINED_INDEX_REBUILD)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_fine_grained_index_rebuild");
+    }
+
+    @Test
+    public void testFlagValue_enableReadDuringAnnMaintenance() {
+        assertThat(Flags.FLAG_ENABLE_READ_DURING_ANN_MAINTENANCE)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_read_during_ann_maintenance");
+    }
+
+    @Test
+    public void testFlagValue_enableOptimizeResultStates() {
+        assertThat(Flags.FLAG_ENABLE_OPTIMIZE_RESULT_STATES)
+                .isEqualTo("com.android.appsearch.flags.enable_optimize_result_states");
+    }
+
+    @Test
+    public void testFlagValue_enableIndexRestorationCriticalErrorHandlingFix() {
+        assertThat(Flags.FLAG_ENABLE_INDEX_RESTORATION_CRITICAL_ERROR_HANDLING_FIX)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_index_restoration_critical_error_handling_fix");
+    }
+
+    @Test
+    public void testFlagValue_enablePackageIdentifierMultiCert() {
+        assertThat(Flags.FLAG_ENABLE_PACKAGE_IDENTIFIER_MULTI_CERT)
+                .isEqualTo("com.android.appsearch.flags.enable_package_identifier_multi_cert");
+    }
+
+    @Test
+    public void testFlagValue_enableAppsIndexerPwaMultiCert() {
+        assertThat(Flags.FLAG_ENABLE_APPS_INDEXER_PWA_MULTI_CERT)
+                .isEqualTo("com.android.appsearch.flags.enable_apps_indexer_pwa_multi_cert");
+    }
+
+    @Test
+    public void testFlagValue_enableUseNeedsPersistTypeFromIcing() {
+        assertThat(Flags.FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING)
+                .isEqualTo("com.android.appsearch.flags.enable_use_needs_persist_type_from_icing");
+    }
+
+    @Test
+    public void testFlagValue_enablePccDataEncapsulation() {
+        assertThat(Flags.FLAG_ENABLE_PCC_DATA_ENCAPSULATION)
+                .isEqualTo(
+                        "com.android.appsearch.flags.enable_pcc_data_encapsulation");
+    }
+
+    @Test
+    public void testFlagValue_enableQuantizationScoringOptimization() {
+        assertThat(Flags.FLAG_ENABLE_QUANTIZATION_SCORING_OPTIMIZATION)
+                .isEqualTo("com.android.appsearch.flags.enable_quantization_scoring_optimization");
+    }
+
+    @Test
+    public void testFlagValue_enableIcingTermIndexFlushFix() {
+        assertThat(Flags.FLAG_ENABLE_ICING_TERM_INDEX_FLUSH_FIX)
+                .isEqualTo("com.android.appsearch.flags.enable_icing_term_index_flush_fix");
+    }
+
+    @Test
+    public void testFlagValue_enableManagedProfileCalendarScreenshots() {
+        assertThat(Flags.FLAG_ENABLE_MANAGED_PROFILE_CALENDAR_SCREENSHOTS)
+                .isEqualTo(
+                        "com.android.appsearch.flags"
+                                + ".enable_managed_profile_calendar_screenshots");
+    }
+
+    @Test
+    public void testFlagValue_enableUpgradableLockAndTwoStageOptimize() {
+        assertThat(Flags.FLAG_ENABLE_UPGRADABLE_LOCK_AND_TWO_STAGE_OPTIMIZE)
+                .isEqualTo("com.android.appsearch.flags."
+                        + "enable_upgradable_lock_and_two_stage_optimize");
+    }
+
+    @Test
+    public void testFlagValue_enableSchemaVisibleToPackageWithTags() {
+        assertThat(Flags.FLAG_ENABLE_SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS)
+                .isEqualTo("com.android.appsearch.flags."
+                        + "enable_schema_visible_to_package_with_tags");
+    }
+
+    @Test
+    public void testFlagValue_enableHandleZeroFilledMagicRecovery() {
+        assertThat(Flags.FLAG_ENABLE_HANDLE_ZERO_FILLED_MAGIC_RECOVERY)
+                .isEqualTo("com.android.appsearch.flags."
+                        + "enable_handle_zero_filled_magic_recovery");
+    }
+
+    @Test
+    public void testFlagValue_enablePinyinTransliteration() {
+        assertThat(Flags.FLAG_ENABLE_PINYIN_TRANSLITERATION)
+                .isEqualTo("com.android.appsearch.flags.enable_pinyin_transliteration");
     }
 }

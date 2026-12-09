@@ -16,10 +16,14 @@
 
 package androidx.build.clang
 
+import androidx.testutils.assertThrows
+import com.android.build.gradle.LibraryPlugin
 import com.google.common.truth.Truth.assertThat
+import java.io.File
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.plugins.ExtraPropertiesExtension
+import org.gradle.testfixtures.ProjectBuilder
 import org.jetbrains.kotlin.konan.target.HostManager
-import org.jetbrains.kotlin.konan.target.KonanTarget
 import org.jetbrains.kotlin.konan.target.LinkerOutputKind
 import org.junit.AssumptionViolatedException
 import org.junit.Test
@@ -36,25 +40,66 @@ class AndroidXClangTest : BaseClangTest() {
                 it.configureEachTarget { it.addJniHeaders() }
             }
         multiTargetNativeCompilation.configureTargets(
-            listOf(KonanTarget.LINUX_X64, KonanTarget.ANDROID_X64)
+            listOf(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64)
         )
         // trigger configuration
-        multiTargetNativeCompilation.targetProvider(KonanTarget.LINUX_X64).get()
-        multiTargetNativeCompilation.targetProvider(KonanTarget.ANDROID_X64).get()
+        multiTargetNativeCompilation.targetProvider(NativeTarget.LINUX_X64).get()
+        multiTargetNativeCompilation.targetProvider(NativeTarget.ANDROID_X64).get()
         val compileTasks = project.tasks.withType(ClangCompileTask::class.java).toList()
-        val linuxCompileTask =
-            compileTasks.first {
-                it.clangParameters.konanTarget.get().asKonanTarget == KonanTarget.LINUX_X64
-            }
+        val linuxCompileTask = compileTasks.first {
+            it.clangParameters.target.get() == NativeTarget.LINUX_X64.name
+        }
         // make sure it includes linux header
         assertThat(linuxCompileTask.clangParameters.includes.regularFileNames()).contains("jni.h")
-        val androidCompileTask =
-            compileTasks.first {
-                it.clangParameters.konanTarget.get().asKonanTarget == KonanTarget.ANDROID_X64
-            }
+        val androidCompileTask = compileTasks.first {
+            it.clangParameters.target.get() == NativeTarget.ANDROID_X64.name
+        }
         // android has jni in sysroots, hence we shouldn't add that
         assertThat(androidCompileTask.clangParameters.includes.regularFileNames())
             .doesNotContain("jni.h")
+    }
+
+    @Test
+    fun toolchainVersionIsAnInputOfAllTasks() {
+        val multiTargetNativeCompilation =
+            clangExtension.createNativeCompilation(
+                archiveName = "mylib",
+                outputKind = LinkerOutputKind.DYNAMIC_LIBRARY,
+            ) {
+                it.configureEachTarget { it.sources.from(tmpFolder.newFolder()) }
+            }
+        multiTargetNativeCompilation.configureTargets(
+            listOf(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64)
+        )
+        // trigger configuration
+        multiTargetNativeCompilation.targetProvider(NativeTarget.LINUX_X64).get()
+        multiTargetNativeCompilation.targetProvider(NativeTarget.ANDROID_X64).get()
+
+        // Android targets use the NDK; other targets use Kotlin/Native.
+        val expectedToolchainVersions =
+            mapOf(
+                NativeTarget.ANDROID_X64.name to "ndk-${projectSetup.props.ndkVersion}",
+                NativeTarget.LINUX_X64.name to "kotlin-native-${projectSetup.props.kgpVersion}",
+            )
+        assertThat(
+                project.tasks.withType(ClangCompileTask::class.java).associate {
+                    it.clangParameters.target.get() to it.clangParameters.toolchainVersion.get()
+                }
+            )
+            .isEqualTo(expectedToolchainVersions)
+        assertThat(
+                project.tasks.withType(ClangArchiveTask::class.java).associate {
+                    it.llvmArchiveParameters.target.get() to
+                        it.llvmArchiveParameters.toolchainVersion.get()
+                }
+            )
+            .isEqualTo(expectedToolchainVersions)
+        assertThat(
+                project.tasks.withType(ClangLinkerTask::class.java).associate {
+                    it.clangParameters.target.get() to it.clangParameters.toolchainVersion.get()
+                }
+            )
+            .isEqualTo(expectedToolchainVersions)
     }
 
     @Test
@@ -65,20 +110,14 @@ class AndroidXClangTest : BaseClangTest() {
                 it.resolve("src2.c").writeText("")
             }
         val commonIncludeFolders =
-            listOf(
-                tmpFolder.newFolder("include1"),
-                tmpFolder.newFolder("include2"),
-            )
+            listOf(tmpFolder.newFolder("include1"), tmpFolder.newFolder("include2"))
         val linuxSrcFolder =
             tmpFolder.newFolder("linuxOnlySrc").also {
                 it.resolve("linuxSrc1.c").writeText("")
                 it.resolve("linuxSrc2.c").writeText("")
             }
         val androidIncludeFolders =
-            listOf(
-                tmpFolder.newFolder("androidInclude1"),
-                tmpFolder.newFolder("androidInclude2"),
-            )
+            listOf(tmpFolder.newFolder("androidInclude1"), tmpFolder.newFolder("androidInclude2"))
         val multiTargetNativeCompilation =
             clangExtension.createNativeCompilation(
                 archiveName = "mylib",
@@ -88,22 +127,22 @@ class AndroidXClangTest : BaseClangTest() {
                     it.sources.from(commonSourceFolders)
                     it.includes.from(commonIncludeFolders)
                     it.freeArgs.addAll("commonArg1", "commonArg2")
-                    if (it.konanTarget == KonanTarget.LINUX_X64) {
+                    if (it.target == NativeTarget.LINUX_X64) {
                         it.freeArgs.addAll("linuxArg1")
                     }
-                    if (it.konanTarget == KonanTarget.ANDROID_X64) {
+                    if (it.target == NativeTarget.ANDROID_X64) {
                         it.freeArgs.addAll("androidArg1")
                     }
                 }
             }
-        multiTargetNativeCompilation.configureTarget(KonanTarget.LINUX_X64) {
+        multiTargetNativeCompilation.configureTarget(NativeTarget.LINUX_X64) {
             it.sources.from(linuxSrcFolder)
         }
         // multiple configure calls on the target
-        multiTargetNativeCompilation.configureTarget(KonanTarget.LINUX_X64) {
+        multiTargetNativeCompilation.configureTarget(NativeTarget.LINUX_X64) {
             it.freeArgs.addAll("linuxArg2")
         }
-        multiTargetNativeCompilation.configureTarget(KonanTarget.ANDROID_X64) {
+        multiTargetNativeCompilation.configureTarget(NativeTarget.ANDROID_X64) {
             it.includes.from(androidIncludeFolders)
             it.freeArgs.addAll("androidArg2")
         }
@@ -114,17 +153,16 @@ class AndroidXClangTest : BaseClangTest() {
         //        ).toList()).isEmpty()
 
         // trigger configuration of targets
-        multiTargetNativeCompilation.targetProvider(KonanTarget.LINUX_X64).get()
-        multiTargetNativeCompilation.targetProvider(KonanTarget.ANDROID_X64).get()
+        multiTargetNativeCompilation.targetProvider(NativeTarget.LINUX_X64).get()
+        multiTargetNativeCompilation.targetProvider(NativeTarget.ANDROID_X64).get()
 
         // make sure it created tasks for it
         project.tasks.withType(ClangCompileTask::class.java).let { compileTasks ->
             // 2 compile tasks, 1 for linux, 1 for android
             assertThat(compileTasks).hasSize(2)
-            val linuxTask =
-                compileTasks.first {
-                    it.clangParameters.konanTarget.get().asKonanTarget == KonanTarget.LINUX_X64
-                }
+            val linuxTask = compileTasks.first {
+                it.clangParameters.target.get() == NativeTarget.LINUX_X64.name
+            }
             assertThat(linuxTask.clangParameters.sources.regularFileNames())
                 .containsExactly("src1.c", "src2.c", "linuxSrc1.c", "linuxSrc2.c")
             assertThat(linuxTask.clangParameters.includes.directoryNames())
@@ -132,10 +170,9 @@ class AndroidXClangTest : BaseClangTest() {
             assertThat(linuxTask.clangParameters.freeArgs.get())
                 .containsExactly("commonArg1", "commonArg2", "linuxArg1", "linuxArg2")
 
-            val androidTask =
-                compileTasks.first {
-                    it.clangParameters.konanTarget.get().asKonanTarget == KonanTarget.ANDROID_X64
-                }
+            val androidTask = compileTasks.first {
+                it.clangParameters.target.get() == NativeTarget.ANDROID_X64.name
+            }
             assertThat(androidTask.clangParameters.sources.regularFileNames())
                 .containsExactly("src1.c", "src2.c")
             assertThat(androidTask.clangParameters.includes.directoryNames())
@@ -147,9 +184,11 @@ class AndroidXClangTest : BaseClangTest() {
         project.tasks.withType(ClangArchiveTask::class.java).let { archiveTasks ->
             assertThat(archiveTasks).hasSize(2)
             assertThat(
-                    archiveTasks.map { it.llvmArchiveParameters.konanTarget.get().asKonanTarget }
+                    archiveTasks.map {
+                        NativeTarget.fromName(it.llvmArchiveParameters.target.get())
+                    }
                 )
-                .containsExactly(KonanTarget.LINUX_X64, KonanTarget.ANDROID_X64)
+                .containsExactly(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64)
             archiveTasks.forEach { archiveTask ->
                 assertThat(archiveTask.llvmArchiveParameters.outputFile.get().asFile.name)
                     .isEqualTo("libmylib.a")
@@ -158,8 +197,8 @@ class AndroidXClangTest : BaseClangTest() {
 
         // 2 shared library tasks, 1 for each target
         project.tasks.withType(ClangLinkerTask::class.java).let { soTasks ->
-            assertThat(soTasks.map { it.clangParameters.konanTarget.get().asKonanTarget })
-                .containsExactly(KonanTarget.LINUX_X64, KonanTarget.ANDROID_X64)
+            assertThat(soTasks.map { NativeTarget.fromName(it.clangParameters.target.get()) })
+                .containsExactly(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64)
             soTasks.forEach {
                 assertThat(it.clangParameters.outputFile.get().asFile.name).isEqualTo("libmylib.so")
             }
@@ -172,7 +211,7 @@ class AndroidXClangTest : BaseClangTest() {
             throw AssumptionViolatedException(
                 """
                 All targets are enabled on mac, hence we cannot end-to-end test disabled targets.
-            """
+                """
                     .trimIndent()
             )
         }
@@ -183,10 +222,10 @@ class AndroidXClangTest : BaseClangTest() {
             ) {
                 it.configureEachTarget { it.sources.from(tmpFolder.newFolder()) }
             }
-        multiTargetNativeCompilation.configureTarget(KonanTarget.LINUX_X64)
-        multiTargetNativeCompilation.configureTarget(KonanTarget.MACOS_ARM64)
-        assertThat(multiTargetNativeCompilation.hasTarget(KonanTarget.LINUX_X64)).isTrue()
-        assertThat(multiTargetNativeCompilation.hasTarget(KonanTarget.MACOS_ARM64)).isFalse()
+        multiTargetNativeCompilation.configureTarget(NativeTarget.LINUX_X64)
+        multiTargetNativeCompilation.configureTarget(NativeTarget.MACOS_ARM64)
+        assertThat(multiTargetNativeCompilation.hasTarget(NativeTarget.LINUX_X64)).isTrue()
+        assertThat(multiTargetNativeCompilation.hasTarget(NativeTarget.MACOS_ARM64)).isFalse()
     }
 
     @Test
@@ -200,7 +239,7 @@ class AndroidXClangTest : BaseClangTest() {
             ) {
                 it.configureEachTarget { it.sources.from(lib1Sources) }
             }
-        compilation1.configureTargets(listOf(KonanTarget.LINUX_X64, KonanTarget.ANDROID_X64))
+        compilation1.configureTargets(listOf(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64))
         val compilation2 =
             clangExtension.createNativeCompilation(
                 archiveName = "lib2",
@@ -211,10 +250,10 @@ class AndroidXClangTest : BaseClangTest() {
                     it.linkWith(compilation1)
                 }
             }
-        compilation2.configureTargets(listOf(KonanTarget.LINUX_X64, KonanTarget.ANDROID_X64))
+        compilation2.configureTargets(listOf(NativeTarget.LINUX_X64, NativeTarget.ANDROID_X64))
         // trigger configuration
-        compilation2.targetProvider(KonanTarget.LINUX_X64).get()
-        compilation2.targetProvider(KonanTarget.ANDROID_X64).get()
+        compilation2.targetProvider(NativeTarget.LINUX_X64).get()
+        compilation2.targetProvider(NativeTarget.ANDROID_X64).get()
         val sharedLibrariesTasks =
             project.tasks.withType(ClangLinkerTask::class.java).toList().filter {
                 it.name.contains("lib2", ignoreCase = true)
@@ -239,8 +278,8 @@ class AndroidXClangTest : BaseClangTest() {
             ) {
                 it.configureEachTarget { it.sources.from(sources) }
             }
-        compilation.configureTargets(listOf(KonanTarget.ANDROID_X64))
-        compilation.targetProvider(KonanTarget.ANDROID_X64).get()
+        compilation.configureTargets(listOf(NativeTarget.ANDROID_X64))
+        compilation.targetProvider(NativeTarget.ANDROID_X64).get()
 
         val tasks =
             project.tasks.withType(ClangLinkerTask::class.java).toList().filter {
@@ -254,6 +293,56 @@ class AndroidXClangTest : BaseClangTest() {
                 assertThat(outputFile.get().asFile.name).isEqualTo("exec1")
             }
         }
+    }
+
+    @Test
+    fun missingNdkFailsWithExpectedPath() {
+        val mockCheckoutRoot = tmpFolder.newFolder()
+        val platform = if (HostManager.hostIsMac) "darwin" else "linux"
+        // An empty checkout, without source.properties.
+        val ndkDir = mockCheckoutRoot.resolve("prebuilts/fullsdk-$platform/ndk/30.0.16248370")
+        ndkDir.mkdirs()
+
+        val mockSupportRoot = mockCheckoutRoot.resolve("frameworks/support")
+        mockSupportRoot.mkdirs()
+
+        val testProject = ProjectBuilder.builder().withProjectDir(projectSetup.rootDir).build()
+        val extension = testProject.rootProject.property("ext") as ExtraPropertiesExtension
+        extension.set("supportRootFolder", mockSupportRoot)
+        extension.set("androidx.ndkVersion", "30.0.16248370")
+
+        assertThrows<IllegalStateException> { testProject.getNdkDirectory() }
+            .hasMessageThat()
+            .contains("NDK 30.0.16248370 not found at $ndkDir")
+    }
+
+    @Test
+    fun testAndroidXNativeExtensionDefaults() {
+        val nativeProject = ProjectBuilder.builder().withProjectDir(projectSetup.rootDir).build()
+        val extension = nativeProject.rootProject.property("ext") as ExtraPropertiesExtension
+        extension.set("androidx.ndkVersion", projectSetup.props.ndkVersion)
+        projectSetup.props.prebuiltsPath?.let { extension.set("prebuiltsRoot", it) }
+        extension.set("supportRootFolder", File(projectSetup.props.rootProjectPath))
+
+        nativeProject.pluginManager.apply(LibraryPlugin::class.java)
+
+        val nativeExtension =
+            nativeProject.objects.newInstance(AndroidXNativeExtension::class.java, nativeProject)
+        val compilation =
+            nativeExtension.createNativeCompilation("testlib") {
+                it.configureEachTarget { targetCompilation ->
+                    targetCompilation.sources.from(nativeProject.file("src/main/cpp/dummy.cpp"))
+                }
+            }
+
+        // Verify that it defaults to compiling for all known Android targets:
+        assertThat(compilation.hasTarget(NativeTarget.ANDROID_ARM32)).isTrue()
+        assertThat(compilation.hasTarget(NativeTarget.ANDROID_ARM64)).isTrue()
+        assertThat(compilation.hasTarget(NativeTarget.ANDROID_X86)).isTrue()
+        assertThat(compilation.hasTarget(NativeTarget.ANDROID_X64)).isTrue()
+
+        // Verify that it does NOT configure any non-Android target:
+        assertThat(compilation.hasTarget(NativeTarget.LINUX_X64)).isFalse()
     }
 
     private fun ConfigurableFileCollection.regularFileNames() = asFileTree.files.map { it.name }

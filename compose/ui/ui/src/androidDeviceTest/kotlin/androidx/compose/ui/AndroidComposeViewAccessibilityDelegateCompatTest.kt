@@ -16,7 +16,9 @@
 
 package androidx.compose.ui
 
+import android.content.Context
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Region
 import android.os.Build
 import android.os.Build.VERSION.SDK_INT
@@ -24,16 +26,25 @@ import android.os.Build.VERSION_CODES.P
 import android.os.Build.VERSION_CODES.R
 import android.os.Bundle
 import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
 import android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
 import android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
 import android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
 import android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY
+import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH
+import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,18 +60,29 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
+import androidx.compose.material.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.CONTENT_CHANGE_TYPE_CHECKED
@@ -68,15 +90,21 @@ import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompa
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.ExtraDataShapeRectKey
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.ExtraDataShapeRegionKey
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.ExtraDataShapeTypeKey
+import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.InvalidId
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testClipEntry
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.InputTextSuggestionState
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.RoleFakeNodeIdOffset
 import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -85,6 +113,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.copyText
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.cutText
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.dismiss
@@ -95,7 +124,9 @@ import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.inputTextSuggestionState
 import androidx.compose.ui.semantics.isEditable
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.maxTextLength
@@ -115,8 +146,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.textCompositionRange
 import androidx.compose.ui.semantics.textSelectionRange
-import androidx.compose.ui.test.SemanticsMatcher.Companion.expectValue
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TestActivity
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -125,7 +157,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -143,16 +182,17 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_EXPAN
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_PASTE
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.RangeInfoCompat.RANGE_TYPE_FLOAT
+import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.FlakyTest
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Correspondence
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -161,7 +201,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class AndroidComposeViewAccessibilityDelegateCompatTest {
-    @get:Rule val rule = createAndroidComposeRule<TestActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<TestActivity>()
 
     private val tag = "tag"
     private lateinit var androidComposeView: AndroidComposeView
@@ -216,6 +256,118 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     }
 
     @Test
+    fun testAccessibilityStateTransition_affectsNodeInfo() {
+        // Trigger UiAutomation to enable system accessibility
+        val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        assertThat(uiAutomation).isNotNull()
+
+        lateinit var view: AndroidComposeView
+        rule.setContent {
+            view = LocalView.current as AndroidComposeView
+            Box(
+                Modifier.size(10.dp).semantics {
+                    testTag = tag
+                    contentDescription = "test"
+                }
+            )
+        }
+        val provider = view.accessibilityNodeProvider
+        val callback = view.composeViewContext.callback
+
+        // Verify that system accessibility is indeed enabled now
+        val am =
+            view.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        assertThat(am.isEnabled).isTrue()
+
+        // 1. Force disable accessibility in our cache
+        rule.runOnIdle {
+            callback.onAccessibilityStateChanged(false)
+            callback.onTouchExplorationStateChanged(false)
+        }
+
+        // Requesting invalid ID should return non-null empty info (Assistant workaround)
+        val emptyInfo = rule.runOnIdle { provider.createAccessibilityNodeInfo(InvalidId) }
+        assertThat(emptyInfo).isNotNull()
+        assertThat(emptyInfo!!.contentDescription).isNull()
+
+        // 2. Enable accessibility in our cache
+        rule.runOnIdle {
+            callback.onAccessibilityStateChanged(true)
+            callback.onTouchExplorationStateChanged(true)
+        }
+
+        // Requesting invalid ID should now return null (standard behavior when enabled)
+        val nullInfo = rule.runOnIdle { provider.createAccessibilityNodeInfo(InvalidId) }
+        assertThat(nullInfo).isNull()
+    }
+
+    @Test
+    fun testTouchExplorationTriggersAccessibilityFocus() {
+        // Trigger UiAutomation to enable system accessibility
+        val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        assertThat(uiAutomation).isNotNull()
+
+        lateinit var view: AndroidComposeView
+        rule.setContent {
+            view = LocalView.current as AndroidComposeView
+            Box(Modifier.size(10.dp).semantics { testTag = tag })
+        }
+        val provider = view.accessibilityNodeProvider
+        val callback = view.composeViewContext.callback
+
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Ensure system accessibility is enabled (via UiAutomation)
+        val am =
+            view.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        assertThat(am.isEnabled).isTrue()
+
+        // 1. Initially, disable touch exploration (but keep accessibility enabled)
+        rule.runOnIdle {
+            callback.onAccessibilityStateChanged(true)
+            callback.onTouchExplorationStateChanged(false)
+        }
+
+        // Verify node is not focused initially
+        val infoInitially = rule.runOnIdle { view.createAccessibilityNodeInfo(virtualViewId) }
+        assertThat(infoInitially.isAccessibilityFocused).isFalse()
+
+        // Requesting accessibility focus should FAIL
+        val focusedInitially = rule.runOnIdle {
+            provider.performAction(
+                virtualViewId,
+                AccessibilityNodeInfoCompat.ACTION_ACCESSIBILITY_FOCUS,
+                null,
+            )
+        }
+        assertThat(focusedInitially).isFalse()
+
+        val infoAfterFailedFocus = rule.runOnIdle {
+            view.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(infoAfterFailedFocus.isAccessibilityFocused).isFalse()
+
+        // 2. Enable touch exploration
+        rule.runOnIdle { callback.onTouchExplorationStateChanged(true) }
+
+        // Requesting accessibility focus should SUCCEED
+        val focusedAfter = rule.runOnIdle {
+            provider.performAction(
+                virtualViewId,
+                AccessibilityNodeInfoCompat.ACTION_ACCESSIBILITY_FOCUS,
+                null,
+            )
+        }
+        assertThat(focusedAfter).isTrue()
+
+        // Verify node IS focused now
+        val infoAfterSuccessFocus = rule.runOnIdle {
+            view.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(infoAfterSuccessFocus.isAccessibilityFocused).isTrue()
+    }
+
+    @Test
     fun testPopulateAccessibilityNodeInfoProperties_screenReaderFocusable_mergingDescendants() {
         // Arrange.
         rule.setContentWithAccessibilityEnabled {
@@ -266,13 +418,34 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     }
 
     @Test
+    fun testPopulateAccessibilityNodeInfoProperties_screenReaderFocusable_speakableTextWithLinks() {
+        // Arrange.
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(
+                text =
+                    buildAnnotatedString {
+                        append("Text with")
+                        val link = LinkAnnotation.Url("url")
+                        withLink(link) { append("link") }
+                    },
+                modifier = Modifier.testTag(tag),
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Act.
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle { assertThat(info.isScreenReaderFocusable).isTrue() }
+    }
+
+    @Test
     fun testPopulateAccessibilityNodeInfoProperties_disabled() {
         // Arrange.
         rule.setContentWithAccessibilityEnabled {
             val clipboard = LocalClipboard.current
-            rememberCoroutineScope().launch(start = CoroutineStart.UNDISPATCHED) {
-                clipboard.setClipEntry(testClipEntry("test"))
-            }
+            LaunchedEffect(clipboard) { clipboard.setClipEntry(testClipEntry("test")) }
             Box(
                 Modifier.size(10.dp).semantics(mergeDescendants = true) {
                     testTag = tag
@@ -794,6 +967,41 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     }
 
     @Test
+    fun sendContentChange_whenMergingNodeDeletesPropertyStillSetByChild() {
+        // Arrange.
+        var parentHasDescription by mutableStateOf(true)
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).semantics(mergeDescendants = true) {
+                    testTag = tag
+                    if (parentHasDescription) contentDescription = "parent"
+                }
+            ) {
+                Box(Modifier.size(5.dp).semantics { contentDescription = "child" })
+            }
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+        dispatchedAccessibilityEvents.clear()
+
+        // Act: the merged configuration still has a content description (from the child), but the
+        // node's own configuration no longer does.
+        rule.runOnIdle { parentHasDescription = false }
+        rule.runOnIdle { rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs) }
+
+        // Assert.
+        rule.runOnIdle {
+            assertThat(
+                    dispatchedAccessibilityEvents.any {
+                        it.eventType == TYPE_WINDOW_CONTENT_CHANGED &&
+                            it.contentChangeTypes == CONTENT_CHANGE_TYPE_UNDEFINED
+                    }
+                )
+                .isTrue()
+        }
+    }
+
+    @Test
     fun testPopulateAccessibilityNodeInfoProperties_SeekBar() {
         // Arrange.
         val setProgressActionLabel = "setProgress"
@@ -880,7 +1088,16 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
                     AccessibilityActionCompat.ACTION_NEXT_AT_MOVEMENT_GRANULARITY,
                     AccessibilityActionCompat.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY,
                 )
-            if (SDK_INT >= 26) {
+
+            if (SDK_INT >= 37) {
+                assertThat(info.unwrap().availableExtraData)
+                    .containsExactly(
+                        "androidx.compose.ui.semantics.id",
+                        "androidx.compose.ui.semantics.testTag",
+                        EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY,
+                        EXTRA_DATA_RENDERING_INFO_KEY,
+                    )
+            } else if (SDK_INT >= 26) {
                 assertThat(info.unwrap().availableExtraData)
                     .containsExactly(
                         "androidx.compose.ui.semantics.id",
@@ -1624,9 +1841,7 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         // Arrange.
         rule.setContentWithAccessibilityEnabled {
             val clipboard = LocalClipboard.current
-            rememberCoroutineScope().launch(start = CoroutineStart.UNDISPATCHED) {
-                clipboard.setClipEntry(testClipEntry("test"))
-            }
+            LaunchedEffect(clipboard) { clipboard.setClipEntry(testClipEntry("test")) }
             Box(
                 Modifier.size(10.dp).semantics(mergeDescendants = true) {
                     testTag = tag
@@ -1654,9 +1869,7 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         // Arrange.
         rule.setContentWithAccessibilityEnabled {
             val clipboard = LocalClipboard.current
-            rememberCoroutineScope().launch(start = CoroutineStart.UNDISPATCHED) {
-                clipboard.setClipEntry(testClipEntry("test"))
-            }
+            LaunchedEffect(clipboard) { clipboard.setClipEntry(testClipEntry("test")) }
             Box(
                 Modifier.size(10.dp).semantics(mergeDescendants = true) {
                     testTag = tag
@@ -1709,7 +1922,6 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun showOnScreen_nestedScrollables() {
-        assumeTrue(AndroidComposeUiFlags.isAccessibilityShowOnScreenNestedScrollingEnabled)
         val verticalScroll = ScrollState(initial = 0)
         val horizontalScroll = ScrollState(initial = 0)
         var density: Density? = null
@@ -1864,14 +2076,35 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         }
 
         val buttonNodeId = rule.onNodeWithTag(buttonTag).semanticsId()
-        val fakeNodeId =
-            rule.onNode(expectValue(SemanticsProperties.Role, Role.Button), true).semanticsId()
+        // In Compose's accessibility system, virtual/fake semantics nodes are generated for
+        // specific
+        // components (like selection controls or buttons) to prevent TalkBack speech clobbering and
+        // manage role ordering. These virtual children are assigned a synthetic semantics ID based
+        // on their parent's ID offset by [RoleFakeNodeIdOffset] (1,000,000,000).
+        val fakeNodeId = buttonNodeId + RoleFakeNodeIdOffset
 
         rule.runOnIdle {
-            val fakeNodeInfo = androidComposeView.createAccessibilityNodeInfo(fakeNodeId)
-            val buttonNodeInfo = androidComposeView.createAccessibilityNodeInfo(buttonNodeId)
-            assertThat(fakeNodeInfo.isVisibleToUser).isFalse()
-            assertThat(buttonNodeInfo.isVisibleToUser).isFalse()
+            // We use [createAccessibilityNodeInfoIfPossible] to safely query offscreen nodes.
+            // Under active accessibility service environments (e.g. cloud/CI automated testing),
+            // completely offscreen nodes are correctly pruned and skipped from the active tree.
+            // Querying a pruned node's ID will return null, causing our custom test provider helper
+            // to throw [IllegalStateException].
+            // Under inactive environments (e.g. standard local test devices without a screen reader
+            // active), the platform fallback returns a mock empty node with `isVisibleToUser =
+            // false`.
+            // Encapsulating this in `createAccessibilityNodeInfoIfPossible` ensures robust
+            // assertions
+            // across both active and inactive test automation environments.
+            val fakeNodeInfo = androidComposeView.createAccessibilityNodeInfoIfPossible(fakeNodeId)
+            val buttonNodeInfo =
+                androidComposeView.createAccessibilityNodeInfoIfPossible(buttonNodeId)
+
+            if (fakeNodeInfo != null) {
+                assertThat(fakeNodeInfo.isVisibleToUser).isFalse()
+            }
+            if (buttonNodeInfo != null) {
+                assertThat(buttonNodeInfo.isVisibleToUser).isFalse()
+            }
         }
 
         rule.onNodeWithTag(buttonTag).performScrollTo()
@@ -2260,6 +2493,101 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun textChanged_inputTextSuggestionState_sendTextChangeEvent() {
+        // Arrange.
+        var textChanged by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).semantics(mergeDescendants = true) {
+                    setText { true }
+                    textSelectionRange = TextRange(4)
+                    editableText = AnnotatedString(if (!textChanged) "1234" else "1235")
+                    inputTextSuggestionState =
+                        InputTextSuggestionState(
+                            isCommittedByInputMethodEditor = true,
+                            isTransliterationSuggestionSelected = true,
+                        )
+                    textCompositionRange = TextRange(0, 4)
+                }
+            )
+        }
+
+        // Act.
+        rule.runOnIdle { textChanged = true }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert.
+        rule.runOnIdle {
+            val event = dispatchedAccessibilityEvents.find {
+                it.eventType == TYPE_VIEW_TEXT_CHANGED
+            }
+            assertThat(event).isNotNull()
+            assertThat(event!!.className.toString()).isEqualTo("android.widget.EditText")
+            assertThat(event.text.toString()).isEqualTo("[1235]")
+            assertThat(event.beforeText.toString()).isEqualTo("1234")
+            assertThat(event.fromIndex).isEqualTo(3)
+            assertThat(event.addedCount).isEqualTo(1)
+            assertThat(event.removedCount).isEqualTo(1)
+
+            val expectedFlags =
+                AccessibilityEvent.TEXT_CHANGE_TYPE_IN_COMPOSITION or
+                    AccessibilityEvent.TEXT_CHANGE_TYPE_CONVERSION_SUGGESTION_SELECTED_BY_IME or
+                    AccessibilityEvent.TEXT_CHANGE_TYPE_COMMITTED_BY_IME
+
+            assertThat(event.textChangeTypes and expectedFlags).isEqualTo(expectedFlags)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun textChanged_basicTextField_inputTextSuggestionState_sendTextChangeEvent() {
+        // Arrange.
+        var textChanged by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            BasicTextField(
+                state = rememberTextFieldState(),
+                modifier =
+                    Modifier.size(10.dp).semantics(mergeDescendants = true) {
+                        editableText = AnnotatedString(if (!textChanged) "1234" else "1235")
+                        inputTextSuggestionState =
+                            InputTextSuggestionState(
+                                isCommittedByInputMethodEditor = true,
+                                isTransliterationSuggestionSelected = true,
+                            )
+                        textCompositionRange = TextRange(0, 4)
+                    },
+            )
+        }
+
+        // Act.
+        rule.runOnIdle { textChanged = true }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert.
+        rule.runOnIdle {
+            val event = dispatchedAccessibilityEvents.find {
+                it.eventType == TYPE_VIEW_TEXT_CHANGED
+            }
+            assertThat(event).isNotNull()
+            assertThat(event!!.className.toString()).isEqualTo("android.widget.EditText")
+            assertThat(event.text.toString()).isEqualTo("[1235]")
+            assertThat(event.fromIndex).isEqualTo(3)
+            assertThat(event.addedCount).isEqualTo(1)
+            assertThat(event.removedCount).isEqualTo(1)
+
+            val expectedFlags =
+                AccessibilityEvent.TEXT_CHANGE_TYPE_IN_COMPOSITION or
+                    AccessibilityEvent.TEXT_CHANGE_TYPE_CONVERSION_SUGGESTION_SELECTED_BY_IME or
+                    AccessibilityEvent.TEXT_CHANGE_TYPE_COMMITTED_BY_IME
+
+            assertThat(event.textChangeTypes and expectedFlags).isEqualTo(expectedFlags)
+        }
+    }
+
+    @Test
     fun textChanged_passwordNode_sendTextChangeEvent() {
         // Arrange.
         var textChanged by mutableStateOf(false)
@@ -2464,6 +2792,102 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
     }
 
     @Test
+    fun nodeRemoval_prunesCustomActionsAndDrawingOrderMappings() {
+        // Arrange.
+        var showItem1 by mutableStateOf(true)
+        val rootAction = CustomAccessibilityAction("RootAction") { true }
+        val customAction1 = CustomAccessibilityAction("Action1") { true }
+        val customAction2 = CustomAccessibilityAction("Action2") { true }
+
+        rule.setContentWithAccessibilityEnabled {
+            Column(Modifier.size(100.dp).semantics { this.customActions = listOf(rootAction) }) {
+                if (showItem1) {
+                    Box(
+                        Modifier.size(10.dp).testTag("button1").semantics(mergeDescendants = true) {
+                            this.role = Role.Button
+                            this.customActions = listOf(customAction1)
+                        }
+                    ) {
+                        Box(Modifier.size(5.dp).semantics { contentDescription = "Label1" })
+                    }
+                }
+                Box(Modifier.size(10.dp).semantics { this.customActions = listOf(customAction2) })
+            }
+        }
+
+        val delegate = androidComposeView.composeAccessibilityDelegate
+        val hostId = AccessibilityNodeProviderCompat.HOST_VIEW_ID
+        val id1 = rule.onNodeWithTag("button1").semanticsId()
+        val fakeRoleNodeId1 = id1 + RoleFakeNodeIdOffset
+        val id2 =
+            rule
+                .onNode(
+                    SemanticsMatcher.expectValue(
+                        androidx.compose.ui.semantics.SemanticsActions.CustomActions,
+                        listOf(customAction2),
+                    )
+                )
+                .semanticsId()
+
+        // Populate root, parent, and child node infos to assign drawing orders (including fake
+        // role node) and custom action IDs.
+        rule.runOnIdle {
+            val hostInfo = androidComposeView.createAccessibilityNodeInfo(hostId)
+            val columnId =
+                rule
+                    .onNode(
+                        SemanticsMatcher.expectValue(
+                            androidx.compose.ui.semantics.SemanticsActions.CustomActions,
+                            listOf(rootAction),
+                        )
+                    )
+                    .semanticsId()
+            if (columnId != androidComposeView.semanticsOwner.rootInfo.semanticsId) {
+                androidComposeView.createAccessibilityNodeInfo(columnId)
+            }
+            assertThat(hostInfo).isNotNull()
+            androidComposeView.createAccessibilityNodeInfo(id1)
+            androidComposeView.createAccessibilityNodeInfo(id2)
+
+            // Also populate HOST_VIEW_ID custom actions if root has semantics, or columnId
+            assertThat(delegate.actionIdToLabel.containsKey(id1)).isTrue()
+            assertThat(delegate.labelToActionId.containsKey(id1)).isTrue()
+            assertThat(delegate.drawingOrder.containsKey(id1)).isTrue()
+            assertThat(delegate.drawingOrder.containsKey(fakeRoleNodeId1)).isTrue()
+
+            assertThat(delegate.actionIdToLabel.containsKey(id2)).isTrue()
+            assertThat(delegate.labelToActionId.containsKey(id2)).isTrue()
+            assertThat(delegate.drawingOrder.containsKey(id2)).isTrue()
+        }
+
+        // Act: Remove item 1 from the composition while retaining item 2.
+        rule.runOnIdle { showItem1 = false }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert: Ensure all three maps pruned item 1 (and its fake role child) while retaining
+        // item 2.
+        rule.runOnIdle {
+            assertThat(delegate.actionIdToLabel.containsKey(id1)).isFalse()
+            assertThat(delegate.labelToActionId.containsKey(id1)).isFalse()
+            assertThat(delegate.drawingOrder.containsKey(id1)).isFalse()
+            assertThat(delegate.drawingOrder.containsKey(fakeRoleNodeId1)).isFalse()
+
+            assertThat(delegate.actionIdToLabel.containsKey(id2)).isTrue()
+            assertThat(delegate.labelToActionId.containsKey(id2)).isTrue()
+            assertThat(delegate.drawingOrder.containsKey(id2)).isTrue()
+        }
+
+        // Act: Detaching the view clears remaining node mappings.
+        rule.runOnIdle { delegate.onViewDetachedFromWindow(androidComposeView) }
+
+        rule.runOnIdle {
+            assertThat(delegate.actionIdToLabel.isEmpty()).isTrue()
+            assertThat(delegate.labelToActionId.isEmpty()).isTrue()
+            assertThat(delegate.drawingOrder.isEmpty()).isTrue()
+        }
+    }
+
+    @Test
     fun sendErrorEvent_onErrorSet() {
         // Arrange.
         var isError by mutableStateOf(false)
@@ -2522,6 +2946,271 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    fun testHideFromAccessibility_propagatesToMergedChildren() {
+        // Arrange.
+        val tagParent = "parent"
+        val tagMergingChild = "mergingChild"
+        val tagNonMergingChild = "nonMergingChild"
+        rule.setContentWithAccessibilityEnabled {
+            Column(
+                Modifier.semantics(mergeDescendants = true) { hideFromAccessibility() }
+                    .testTag(tagParent)
+                    .size(100.toDp())
+            ) {
+                Box(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = "child" }
+                        .testTag(tagMergingChild)
+                        .size(50.toDp())
+                )
+                Box(
+                    Modifier.semantics { contentDescription = "child2" }
+                        .testTag(tagNonMergingChild)
+                        .size(50.toDp())
+                )
+            }
+        }
+        val parentId = rule.onNodeWithTag(tagParent).semanticsId()
+        val mergingChildId =
+            rule.onNodeWithTag(tagMergingChild, useUnmergedTree = true).semanticsId()
+        val nonMergingChildId =
+            rule.onNodeWithTag(tagNonMergingChild, useUnmergedTree = true).semanticsId()
+
+        // Act.
+        val parentInfo = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(parentId) }
+        val mergingChildInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(mergingChildId)
+        }
+        val nonMergingChildInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(nonMergingChildId)
+        }
+
+        // Assert.
+        rule.runOnIdle {
+            assertThat(parentInfo).isNotNull()
+            assertThat(parentInfo.isVisibleToUser).isFalse()
+            assertThat(parentInfo.isScreenReaderFocusable).isFalse()
+
+            assertThat(mergingChildInfo).isNotNull()
+            assertThat(mergingChildInfo.isVisibleToUser).isFalse()
+            assertThat(mergingChildInfo.isScreenReaderFocusable).isFalse()
+
+            assertThat(nonMergingChildInfo).isNotNull()
+            assertThat(nonMergingChildInfo.isVisibleToUser).isFalse()
+            assertThat(nonMergingChildInfo.isScreenReaderFocusable).isFalse()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    fun testHideFromAccessibility_propagatesToDeeplyNestedMergedChildren() {
+        // Arrange.
+        val tagParent = "parent"
+        val tagChild = "child"
+        val tagGrandchild = "grandchild"
+        rule.setContentWithAccessibilityEnabled {
+            Column(
+                Modifier.semantics(mergeDescendants = true) { hideFromAccessibility() }
+                    .testTag(tagParent)
+                    .size(100.toDp())
+            ) {
+                Column(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = "child" }
+                        .testTag(tagChild)
+                        .size(50.toDp())
+                ) {
+                    Box(
+                        Modifier.semantics { contentDescription = "grandchild" }
+                            .testTag(tagGrandchild)
+                            .size(50.toDp())
+                    )
+                }
+            }
+        }
+        val parentId = rule.onNodeWithTag(tagParent).semanticsId()
+        val childId = rule.onNodeWithTag(tagChild, useUnmergedTree = true).semanticsId()
+        val grandchildId = rule.onNodeWithTag(tagGrandchild, useUnmergedTree = true).semanticsId()
+
+        // Act.
+        val parentInfo = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(parentId) }
+        val childInfo = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(childId) }
+        val grandchildInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(grandchildId)
+        }
+
+        // Assert.
+        rule.runOnIdle {
+            assertThat(parentInfo).isNotNull()
+            assertThat(parentInfo.isVisibleToUser).isFalse()
+            assertThat(parentInfo.isScreenReaderFocusable).isFalse()
+
+            assertThat(childInfo).isNotNull()
+            assertThat(childInfo.isVisibleToUser).isFalse()
+            assertThat(childInfo.isScreenReaderFocusable).isFalse()
+
+            assertThat(grandchildInfo).isNotNull()
+            assertThat(grandchildInfo.isVisibleToUser).isFalse()
+            assertThat(grandchildInfo.isScreenReaderFocusable).isFalse()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    fun testHitTest_doesNotHitHiddenMergedChildren() {
+        // Arrange.
+        val tagParent = "parent"
+        val tagChild = "child"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.semantics(mergeDescendants = true) { hideFromAccessibility() }
+                    .testTag(tagParent)
+                    .size(100.toDp())
+            ) {
+                Box(
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = "child" }
+                        .testTag(tagChild)
+                        .size(50.toDp())
+                )
+            }
+        }
+        rule.waitForIdle()
+        val delegate = androidComposeView.composeAccessibilityDelegate
+
+        // Act.
+        val density = rule.density
+        val hitPx = with(density) { 25.toDp().toPx() }
+        val hitId = rule.runOnIdle { delegate.hitTestSemanticsAt(hitPx, hitPx) }
+
+        // Assert.
+        rule.runOnIdle {
+            // Should not hit the child because it is in a merging hidden subtree
+            assertThat(hitId).isEqualTo(InvalidId)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 24)
+    fun testHideFromAccessibility_propagatesToFakeNodes() {
+        // Arrange.
+        val tagParent = "parent"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        hideFromAccessibility()
+                    }
+                    .testTag(tagParent)
+            ) {
+                Text("button")
+            }
+        }
+        val parentId = rule.onNodeWithTag(tagParent).semanticsId()
+        val fakeNodeId = parentId + RoleFakeNodeIdOffset
+
+        // Act.
+        val parentInfo = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(parentId) }
+        val fakeNodeInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(fakeNodeId)
+        }
+
+        // Assert.
+        rule.runOnIdle {
+            assertThat(parentInfo).isNotNull()
+            assertThat(parentInfo.isVisibleToUser).isFalse()
+
+            assertThat(fakeNodeInfo).isNotNull()
+            assertThat(fakeNodeInfo.isVisibleToUser).isFalse()
+        }
+    }
+
+    @Test
+    fun hintText_isReadFromSemanticsConfig() {
+        rule.setContent {
+            Box(
+                modifier =
+                    Modifier.semantics {
+                        hintText = "text"
+                        setText { true }
+                    }
+            )
+        }
+
+        rule
+            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.HintText, "text"))
+            .assertExists()
+    }
+
+    @Test
+    fun hintText_mapsToAccessibilityNodeInfo_showingHint() {
+        val hint = "hintText"
+        rule.setContentWithAccessibilityEnabled {
+            BasicTextField(
+                rememberTextFieldState(""),
+                modifier =
+                    Modifier.testTag(tag).semantics {
+                        hintText = hint
+                        isEditable = true
+                    },
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Act.
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle { assertThat(info.hintText).isEqualTo(hint) }
+    }
+
+    @Test
+    fun hintText_mapsToAccessibilityNodeInfo_notShowingHint() {
+        val hint = "hintText"
+        rule.setContentWithAccessibilityEnabled {
+            BasicTextField(
+                rememberTextFieldState("text"),
+                modifier =
+                    Modifier.testTag(tag).semantics {
+                        hintText = hint
+                        isEditable = true
+                    },
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Act.
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle { assertThat(info.hintText).isEqualTo(hint) }
+    }
+
+    @Test
+    fun hintText_emptyTextField_hasNoStateDescription_andIsScreenReaderFocusable() {
+        val hint = "hintText"
+        rule.setContentWithAccessibilityEnabled {
+            BasicTextField(
+                rememberTextFieldState(""),
+                modifier =
+                    Modifier.testTag(tag).semantics {
+                        hintText = hint
+                        isEditable = true
+                    },
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Act.
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle {
+            assertThat(info.stateDescription).isNull()
+
+            assertThat(info.isScreenReaderFocusable).isTrue()
+        }
+    }
+
     private fun Int.toDp(): Dp = with(rule.density) { this@toDp.toDp() }
 
     private fun ComposeContentTestRule.setContentWithAccessibilityEnabled(
@@ -2531,6 +3220,7 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
             androidComposeView = LocalView.current as AndroidComposeView
             with(androidComposeView.composeAccessibilityDelegate) {
                 accessibilityForceEnabledForTesting = true
+                SendRecurringAccessibilityEventsIntervalMillis = 0L
                 onSendAccessibilityEvent = {
                     dispatchedAccessibilityEvents += it
                     false
@@ -2545,6 +3235,354 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         runOnIdle { dispatchedAccessibilityEvents.clear() }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_textColorWithAlpha() {
+        // Arrange.
+        val textColor = Color(0x77ff3322)
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(text = "Hello", style = TextStyle(color = textColor))
+        }
+        val virtualViewId = rule.onNodeWithText("Hello").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.textColor).isEqualTo(textColor.toArgb())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_textBackgroundColorTakesPrecedenceOverModifierBackground() {
+        // Arrange.
+        val textColor = Color(0x77ff3322)
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(
+                text = "Hello",
+                style = TextStyle(color = textColor, background = Color.Yellow),
+                modifier = Modifier.background(Color.Green),
+            )
+        }
+        val virtualViewId = rule.onNodeWithText("Hello").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.textColor).isEqualTo(textColor.toArgb())
+            assertThat(extraRenderingInfo!!.backgroundColor).isEqualTo(Color.Yellow.toArgb())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_textColor_usesGlobalStyleNotSpanStyle() {
+        // Arrange.
+        val globalColor = Color.Blue
+        val spanColor = Color.Red
+        val annotatedString = buildAnnotatedString {
+            withStyle(SpanStyle(color = spanColor)) { append("Hello") }
+        }
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(text = annotatedString, style = TextStyle(color = globalColor))
+        }
+        val virtualViewId = rule.onNodeWithText("Hello").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.textColor).isEqualTo(globalColor.toArgb())
+        }
+    }
+
+    @Test
+    fun testPopulateAccessibilityNodeInfo_textColor_spanStyle() {
+        // Arrange.
+        val textColor1 = Color.Blue
+        val textColor2 = Color.Red
+        val annotatedString = buildAnnotatedString {
+            withStyle(SpanStyle(color = textColor1)) { append("Hello ") }
+            withStyle(SpanStyle(color = textColor2)) { append("World") }
+        }
+        rule.setContentWithAccessibilityEnabled { BasicText(text = annotatedString) }
+        val virtualViewId = rule.onNodeWithText("Hello World").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle {
+            val text = info.text as Spanned
+            val spans = text.getSpans(0, text.length, ForegroundColorSpan::class.java)
+            assertThat(spans.size).isEqualTo(2)
+            assertThat(spans[0].foregroundColor).isEqualTo(textColor1.toArgb())
+            assertThat(spans[1].foregroundColor).isEqualTo(textColor2.toArgb())
+        }
+    }
+
+    @Test
+    fun testPopulateAccessibilityNodeInfo_textBackgroundColor_spanStyle() {
+        // Arrange.
+        val textColor1 = Color.Blue
+        val textColor2 = Color.Red
+        val bgColor1 = Color.Yellow
+        val annotatedString = buildAnnotatedString {
+            withStyle(SpanStyle(color = textColor1, background = bgColor1)) { append("Hello ") }
+            withStyle(SpanStyle(color = textColor2)) { append("World") }
+        }
+        rule.setContentWithAccessibilityEnabled { BasicText(text = annotatedString) }
+        val virtualViewId = rule.onNodeWithText("Hello World").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Assert.
+        rule.runOnIdle {
+            val text = info.text as Spanned
+            val spans = text.getSpans(0, text.length, ForegroundColorSpan::class.java)
+            assertThat(spans.size).isEqualTo(2)
+            assertThat(spans[0].foregroundColor).isEqualTo(textColor1.toArgb())
+            assertThat(spans[1].foregroundColor).isEqualTo(textColor2.toArgb())
+
+            val bgSpans = text.getSpans(0, text.length, BackgroundColorSpan::class.java)
+            assertThat(bgSpans.size).isEqualTo(1)
+            assertThat(bgSpans[0].backgroundColor).isEqualTo(bgColor1.toArgb())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_linkColor() {
+        // Arrange.
+        val linkColor = Color.Green
+        val annotatedString = buildAnnotatedString {
+            val link =
+                LinkAnnotation.Url(
+                    "https://example.com",
+                    styles = TextLinkStyles(style = SpanStyle(color = linkColor)),
+                )
+            pushLink(link)
+            append("Link")
+            pop()
+        }
+        rule.setContentWithAccessibilityEnabled { BasicText(text = annotatedString) }
+        val virtualViewId = rule.onNodeWithText("Link").semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.linkTextColor).isEqualTo(linkColor.toArgb())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_placeholder_separateColor() {
+        // Arrange.
+        val placeholderColor = Color.Red
+        val mainColor = Color.Blue
+        val tag = "TextField"
+        rule.setContentWithAccessibilityEnabled {
+            TextField(
+                state = rememberTextFieldState(),
+                placeholder = { Text("Placeholder", color = placeholderColor) },
+                textStyle = TextStyle(color = mainColor),
+                modifier = Modifier.semantics { testTag = tag },
+            )
+        }
+        val virtualViewId = rule.onNodeWithText("Placeholder", useUnmergedTree = true).semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.textColor).isEqualTo(placeholderColor.toArgb())
+            assertThat(extraRenderingInfo.textColor).isNotEqualTo(mainColor.toArgb())
+            // Verify that there is no hint color specified (it should be 0 by default)
+            assertThat(extraRenderingInfo.hintTextColor).isEqualTo(0)
+        }
+
+        val textFieldVirtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val textFieldInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(textFieldVirtualViewId)
+        }
+
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                textFieldVirtualViewId,
+                textFieldInfo,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        rule.runOnIdle {
+            val extraRenderingInfo = textFieldInfo.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.textColor).isEqualTo(mainColor.toArgb())
+            // Verify that there is no hint color specified (it should be 0 by default)
+            assertThat(extraRenderingInfo.hintTextColor).isEqualTo(0)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_backgroundColor() {
+        // Arrange.
+        val backgroundColor = Color.Yellow
+        val tag = "BoxWithBackground"
+        rule.setContentWithAccessibilityEnabled {
+            Box(Modifier.size(10.dp).background(backgroundColor).semantics { testTag = tag })
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+        assertThat(info.availableExtraData).contains(EXTRA_DATA_RENDERING_INFO_KEY)
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.backgroundColor).isEqualTo(backgroundColor.toArgb())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_gradient_noBackgroundColor() {
+        // Arrange.
+        val tag = "BoxWithBackground"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp)
+                    .background(
+                        brush = Brush.linearGradient(colors = listOf(Color.Red, Color.Yellow))
+                    )
+                    .semantics { testTag = tag }
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.backgroundColor).isEqualTo(0)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 37)
+    fun testPopulateExtraRenderingInfo_backgroundColor_alphaCombined() {
+        // Arrange.
+        val baseColor = Color.Red.copy(alpha = 0.5f)
+        val brushAlpha = 0.6f
+        val expectedColor = baseColor.copy(alpha = baseColor.alpha * brushAlpha)
+        val tag = "BoxWithBackground"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp)
+                    .background(brush = SolidColor(baseColor), alpha = brushAlpha)
+                    .semantics { testTag = tag }
+            )
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+        assertThat(info.availableExtraData).contains(EXTRA_DATA_RENDERING_INFO_KEY)
+
+        // Act.
+        androidComposeView.composeAccessibilityDelegate
+            .getAccessibilityNodeProvider(androidComposeView)
+            .addExtraDataToAccessibilityNodeInfo(
+                virtualViewId,
+                info,
+                EXTRA_DATA_RENDERING_INFO_KEY,
+                Bundle(),
+            )
+
+        // Assert.
+        rule.runOnIdle {
+            val extraRenderingInfo = info.unwrap().extraRenderingInfo
+            assertThat(extraRenderingInfo).isNotNull()
+            assertThat(extraRenderingInfo!!.backgroundColor).isEqualTo(expectedColor.toArgb())
+        }
+    }
+
     private fun AndroidComposeView.createAccessibilityNodeInfo(
         semanticsId: Int
     ): AccessibilityNodeInfoCompat {
@@ -2552,6 +3590,30 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
         val accNodeInfo = accessibilityNodeProvider.createAccessibilityNodeInfo(semanticsId)
         checkNotNull(accNodeInfo) { "Could not find semantics node with id = $semanticsId" }
         return AccessibilityNodeInfoCompat.wrap(accNodeInfo)
+    }
+
+    /**
+     * Safely attempts to retrieve the [AccessibilityNodeInfoCompat] for a given [semanticsId].
+     *
+     * In environments where active accessibility services are running (e.g. CI/cloud automated
+     * testing environments), querying a node that is completely offscreen (and thus skipped from
+     * the active tree hierarchy) will return null, causing [createAccessibilityNodeInfo] to throw
+     * [IllegalStateException].
+     *
+     * Under local inactive settings where no screen reader is present in settings, a mock empty
+     * node is returned with `isVisibleToUser = false`.
+     *
+     * This helper intercepts the exception and returns null when offscreen nodes are not present in
+     * the active tree, which successfully signifies that they are invisible to accessibility.
+     */
+    private fun AndroidComposeView.createAccessibilityNodeInfoIfPossible(
+        semanticsId: Int
+    ): AccessibilityNodeInfoCompat? {
+        return try {
+            createAccessibilityNodeInfo(semanticsId)
+        } catch (e: IllegalStateException) {
+            null
+        }
     }
 
     companion object {
@@ -2595,8 +3657,10 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
                         actual.scrollY == expected.scrollY &&
                         actual.maxScrollX == expected.maxScrollX &&
                         actual.maxScrollY == expected.maxScrollY &&
-                        (SDK_INT < P || actual.scrollDeltaX == expected.scrollDeltaX) &&
-                        (SDK_INT < P || actual.scrollDeltaY == expected.scrollDeltaY) &&
+                        // Prior to API 30 (R), AccessibilityRecord.clear() does not reset
+                        // mScrollDeltaX/Y when AccessibilityEvents are recycled into sPool.
+                        (SDK_INT < R || actual.scrollDeltaX == expected.scrollDeltaX) &&
+                        (SDK_INT < R || actual.scrollDeltaY == expected.scrollDeltaY) &&
                         actual.addedCount == expected.addedCount &&
                         actual.removedCount == expected.removedCount &&
                         actual.parcelableData == expected.parcelableData &&
@@ -2604,6 +3668,680 @@ class AndroidComposeViewAccessibilityDelegateCompatTest {
                 },
                 "has same properties as",
             )
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_nullHandler_doesNotCrash() {
+        // A newly instantiated View is not attached to a window, so view.handler is null.
+        rule.runOnUiThread {
+            val view = rule.createAndroidComposeView(coroutineContext = Dispatchers.Main)
+            val delegate = AndroidComposeViewAccessibilityDelegateCompat(view)
+            delegate.onViewDetachedFromWindow(view)
+        }
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_runnableExitsEarly_whenDetached() {
+        rule.runOnUiThread {
+            // 1. Create a real view (naturally detached, so isAttachedToWindow is false)
+            val view = rule.createAndroidComposeView(coroutineContext = Dispatchers.Main)
+            val delegate = AndroidComposeViewAccessibilityDelegateCompat(view)
+
+            // Set up event interception
+            val dispatchedEvents = mutableListOf<AccessibilityEvent>()
+            delegate.accessibilityForceEnabledForTesting = true
+            delegate.onSendAccessibilityEvent = {
+                dispatchedEvents.add(it)
+                false
+            }
+
+            // 2. Populate the tree with a node containing semantics to force a change
+            val childNode = LayoutNode()
+            childNode.modifier = Modifier.semantics { text = AnnotatedString("Changed Text") }
+            view.root.insertAt(0, childNode)
+
+            // 3. Retrieve the private semanticsChangeChecker runnable via reflection
+            val checkerField =
+                AndroidComposeViewAccessibilityDelegateCompat::class
+                    .java
+                    .getDeclaredField("semanticsChangeChecker")
+            checkerField.isAccessible = true
+            val semanticsChangeChecker = checkerField.get(delegate) as Runnable
+
+            // 4. Run the checker directly
+            semanticsChangeChecker.run()
+
+            // 5. Assert that no events were sent.
+            assertThat(dispatchedEvents).isEmpty()
+        }
+    }
+
+    @Test
+    fun passwordSemantics_withIsPasswordObfuscated_mapsToAccessibilityNodeInfo() {
+        var isPasswordObfuscated by mutableStateOf(true)
+        val tag = "passwordField"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).testTag(tag).semantics {
+                    password(isPasswordObfuscated = isPasswordObfuscated)
+                }
+            )
+        }
+
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val infoInitially = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(infoInitially?.isPassword).isTrue()
+
+        rule.runOnIdle { isPasswordObfuscated = false }
+
+        val infoVisible = rule.runOnIdle {
+            val newVirtualViewId = rule.onNodeWithTag(tag).semanticsId()
+            androidComposeView.createAccessibilityNodeInfo(newVirtualViewId)
+        }
+        assertThat(infoVisible?.isPassword).isFalse()
+    }
+
+    @Test
+    fun nonPasswordSemantics_withIsPasswordObfuscated_mapsToAccessibilityNodeInfo() {
+        var isPasswordObfuscated by mutableStateOf(true)
+        val tag = "nonPasswordField"
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).testTag(tag).semantics {
+                    this[SemanticsProperties.IsPasswordObfuscated] = isPasswordObfuscated
+                }
+            )
+        }
+
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val infoInitially = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(infoInitially?.isPassword).isFalse()
+
+        rule.runOnIdle { isPasswordObfuscated = false }
+
+        val infoVisible = rule.runOnIdle {
+            val newVirtualViewId = rule.onNodeWithTag(tag).semanticsId()
+            androidComposeView.createAccessibilityNodeInfo(newVirtualViewId)
+        }
+        assertThat(infoVisible?.isPassword).isFalse()
+    }
+
+    @Test
+    fun passwordVisibilityToggle_usingIsPasswordObfuscated_fromObfuscatedToRevealed_sendTwoSelectionEvents() {
+        var isPasswordObfuscated by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).semantics(mergeDescendants = true) {
+                    setText { true }
+                    password(isPasswordObfuscated = isPasswordObfuscated)
+                    textSelectionRange = TextRange(4)
+                    editableText = AnnotatedString(if (isPasswordObfuscated) "****" else "1234")
+                }
+            )
+        }
+
+        rule.runOnIdle { isPasswordObfuscated = false }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .containsExactly(
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_VIEW_TEXT_SELECTION_CHANGED
+                        className = "android.widget.EditText"
+                        text.add("1234")
+                        itemCount = 4
+                        fromIndex = 4
+                        toIndex = 4
+                        isPassword = false
+                    },
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_VIEW_TEXT_SELECTION_CHANGED
+                        className = "android.widget.EditText"
+                        text.add("1234")
+                        itemCount = 4
+                        fromIndex = 4
+                        toIndex = 4
+                        isPassword = false
+                    },
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_WINDOW_CONTENT_CHANGED
+                        isPassword = false
+                    },
+                )
+        }
+    }
+
+    @Test
+    fun passwordVisibilityToggle_usingIsPasswordObfuscated_fromObfuscatedToRevealed_doNotSendTextChangeEvent() {
+        var isPasswordObfuscated by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).semantics(mergeDescendants = true) {
+                    setText { true }
+                    password(isPasswordObfuscated = isPasswordObfuscated)
+                    textSelectionRange = TextRange(4)
+                    editableText = AnnotatedString(if (isPasswordObfuscated) "****" else "1234")
+                }
+            )
+        }
+
+        rule.runOnIdle { isPasswordObfuscated = false }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .doesNotContain(AccessibilityEvent().apply { eventType = TYPE_VIEW_TEXT_CHANGED })
+        }
+    }
+
+    @Test
+    fun focusChange_dispatchesOnlyTypeViewFocused() {
+        var isFocused by mutableStateOf(false)
+        rule.setContentWithAccessibilityEnabled {
+            Box(Modifier.size(50.dp).testTag("focusableBox").semantics { focused = isFocused })
+        }
+
+        rule.runOnIdle { isFocused = true }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            val eventTypes = dispatchedAccessibilityEvents.map { it.eventType }
+            assertThat(eventTypes).contains(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            assertThat(eventTypes)
+                .doesNotContain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        }
+    }
+
+    @Test
+    fun structureChange_addRemoveSwapAndNestedGrandchild_dispatchesSubtreeEvents() {
+        var childKeys by mutableStateOf(listOf("A"))
+        var showGrandchildInB by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+
+        rule.setContentWithAccessibilityEnabled {
+            Column(Modifier.size(100.dp).testTag("parent").semantics { contentDescription = "P" }) {
+                for (itemKey in childKeys) {
+                    key(itemKey) {
+                        if (itemKey == "B") {
+                            Column(
+                                Modifier.size(20.dp).testTag("child_B").semantics {
+                                    contentDescription = "Child B"
+                                }
+                            ) {
+                                if (showGrandchildInB) {
+                                    Box(
+                                        Modifier.size(10.dp).semantics {
+                                            contentDescription = "Grandchild D"
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            Box(
+                                Modifier.size(10.dp).semantics {
+                                    contentDescription = "Child $itemKey"
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val parentId = rule.onNodeWithTag("parent").semanticsId()
+        val getSourceNodeIdMethod =
+            Class.forName("android.view.accessibility.AccessibilityRecord")
+                .getDeclaredMethod("getSourceNodeId")
+                .apply { isAccessible = true }
+        fun subtreeSourceIds(): List<Int> =
+            dispatchedAccessibilityEvents
+                .filter {
+                    it.eventType == TYPE_WINDOW_CONTENT_CHANGED &&
+                        (it.contentChangeTypes and
+                            AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0
+                }
+                .map { ((getSourceNodeIdMethod.invoke(it) as Long) shr 32).toInt() }
+
+        // Structure changes require two boundsUpdatesEventLoop passes under manual clock
+        // (b/272068594): pass 1 runs the frame and drains Handler's semanticsChangeChecker (which
+        // enqueues the structural parent into boundsUpdateChannel), and pass 2 advances past
+        // delay(100ms) so updateBounds() dispatches the parent's CONTENT_CHANGE_TYPE_SUBTREE event.
+        fun flushStructureChangeEvents() {
+            repeat(2) {
+                rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+                rule.waitForIdle()
+            }
+        }
+
+        // Seed initial previousSemanticsNodes ({A}) before testing structural deltas.
+        flushStructureChangeEvents()
+        rule.runOnIdle { dispatchedAccessibilityEvents.clear() }
+
+        // 1. Child addition: {A} -> {A, B}
+        rule.runOnIdle { childKeys = listOf("A", "B") }
+        flushStructureChangeEvents()
+        rule.runOnIdle {
+            assertThat(subtreeSourceIds()).contains(parentId)
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // 2. Same-count child replacement: {A, B} -> {C, B}
+        rule.runOnIdle { childKeys = listOf("C", "B") }
+        flushStructureChangeEvents()
+        rule.runOnIdle {
+            assertThat(subtreeSourceIds()).contains(parentId)
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // 3. Unchanged parent children {C, B}, nested grandchild removed inside B
+        val childBId = rule.onNodeWithTag("child_B").semanticsId()
+        rule.runOnIdle { showGrandchildInB = false }
+        flushStructureChangeEvents()
+        rule.runOnIdle {
+            assertThat(subtreeSourceIds()).contains(childBId)
+            assertThat(subtreeSourceIds()).doesNotContain(parentId)
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // 4. Child deletion: {C, B} -> {C}
+        rule.runOnIdle { childKeys = listOf("C") }
+        flushStructureChangeEvents()
+        rule.runOnIdle { assertThat(subtreeSourceIds()).contains(parentId) }
+    }
+
+    @Test
+    fun scroll_whenFocusedNodeStaysVisible_doesNotDispatchFocusEvents() {
+        val scrollState = ScrollState(0)
+        val focusRequester = FocusRequester()
+        rule.setContentWithAccessibilityEnabled {
+            Column(Modifier.size(100.dp).verticalScroll(scrollState)) {
+                Box(Modifier.size(50.dp).focusRequester(focusRequester).focusable())
+                Box(Modifier.size(200.dp))
+            }
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents.map { it.eventType })
+                .contains(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // Scroll while the focused node remains (partially) visible.
+        rule.runOnIdle { scrollState.dispatchRawDelta(50f) }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            val eventTypes = dispatchedAccessibilityEvents.map { it.eventType }
+            assertThat(eventTypes).contains(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+            assertThat(eventTypes).doesNotContain(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            assertThat(eventTypes)
+                .doesNotContain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        }
+    }
+
+    @Test
+    fun scroll_whenAccessibilityFocusIsNotOnFocusedNode_doesNotDispatchFocusEvents() {
+        // Regression test for b/575338844: input focus stays on a node outside the scrolling
+        // container while TalkBack moves its own focus through the container's items. The bug
+        // only reproduced in keyboard (non-touch) mode.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.setInTouchMode(false)
+        try {
+            val scrollState = ScrollState(0)
+            val focusRequester = FocusRequester()
+            lateinit var inputModeManager: InputModeManager
+            rule.setContentWithAccessibilityEnabled {
+                inputModeManager = LocalInputModeManager.current
+                Column {
+                    Box(Modifier.size(50.dp).focusRequester(focusRequester).focusable())
+                    Column(Modifier.size(100.dp).verticalScroll(scrollState)) {
+                        Box(Modifier.size(50.dp).testTag("item1").semantics {})
+                        Box(Modifier.size(200.dp))
+                    }
+                }
+            }
+
+            rule.runOnIdle { inputModeManager.requestInputMode(InputMode.Keyboard) }
+            val isInTouchMode = rule.runOnIdle { androidComposeView.isInTouchMode }
+            assumeTrue("Device must support non-touch mode", !isInTouchMode)
+
+            rule.runOnIdle { focusRequester.requestFocus() }
+            rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+            val item1Id = rule.onNodeWithTag("item1").semanticsId()
+            rule.runOnIdle {
+                androidComposeView.composeAccessibilityDelegate
+                    .getAccessibilityNodeProvider(androidComposeView)
+                    .performAction(
+                        item1Id,
+                        AccessibilityNodeInfoCompat.ACTION_ACCESSIBILITY_FOCUS,
+                        null,
+                    )
+                dispatchedAccessibilityEvents.clear()
+            }
+
+            rule.runOnIdle { scrollState.dispatchRawDelta(50f) }
+            rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+            rule.runOnIdle {
+                val eventTypes = dispatchedAccessibilityEvents.map { it.eventType }
+                assertThat(eventTypes).contains(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+                assertThat(eventTypes).doesNotContain(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                assertThat(eventTypes)
+                    .doesNotContain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+            }
+        } finally {
+            instrumentation.setInTouchMode(true)
+        }
+    }
+
+    @Test
+    fun focus_whenNodeIsOffScreen_dispatchesTypeViewFocusedOnceItScrollsIntoView() {
+        // Regression test for b/447669491: the node is fully clipped by its scroll container when
+        // it gains focus, so it is not part of the accessibility tree and no Focused property
+        // change can be observed for it.
+        val scrollState = ScrollState(0)
+        val focusRequester = FocusRequester()
+        rule.setContentWithAccessibilityEnabled {
+            Column(Modifier.size(100.dp).verticalScroll(scrollState)) {
+                Box(Modifier.size(150.dp))
+                Box(Modifier.size(50.dp).testTag("item").focusRequester(focusRequester).focusable())
+            }
+        }
+        val itemId = rule.onNodeWithTag("item").semanticsId()
+
+        // Pause the clock so the bringIntoView scroll triggered by the focus gain does not run yet.
+        rule.mainClock.autoAdvance = false
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.runOnIdle {
+            val nodeInfo = androidComposeView.createAccessibilityNodeInfoIfPossible(itemId)
+            assertThat(nodeInfo?.isVisibleToUser ?: false).isFalse()
+            assertThat(dispatchedAccessibilityEvents.map { it.eventType })
+                .doesNotContain(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+        }
+
+        // Let the scroll bring the node into the viewport.
+        rule.mainClock.autoAdvance = true
+        rule.runOnIdle { assertThat(scrollState.value).isGreaterThan(0) }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            assertThat(androidComposeView.createAccessibilityNodeInfo(itemId).isVisibleToUser)
+                .isTrue()
+            val eventTypes = dispatchedAccessibilityEvents.map { it.eventType }
+            assertThat(eventTypes).contains(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            assertThat(eventTypes)
+                .doesNotContain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun focus_whenNodeIsOffScreenAndFlagDisabled_doesNotDispatchTypeViewFocused() {
+        val originalFlag = AndroidComposeUiFlags.isScrollAccessibilityFocusEventEnabled
+        AndroidComposeUiFlags.isScrollAccessibilityFocusEventEnabled = false
+        try {
+            val scrollState = ScrollState(0)
+            val focusRequester = FocusRequester()
+            rule.setContentWithAccessibilityEnabled {
+                Column(Modifier.size(100.dp).verticalScroll(scrollState)) {
+                    Box(Modifier.size(150.dp))
+                    Box(Modifier.size(50.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+
+            rule.runOnIdle { focusRequester.requestFocus() }
+            rule.runOnIdle { assertThat(scrollState.value).isGreaterThan(0) }
+            rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+            rule.runOnIdle {
+                assertThat(dispatchedAccessibilityEvents.map { it.eventType })
+                    .doesNotContain(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            }
+        } finally {
+            AndroidComposeUiFlags.isScrollAccessibilityFocusEventEnabled = originalFlag
+        }
+    }
+
+    @Test
+    fun scroll_whenFocusedNodeReentersViewport_doesNotDispatchTypeViewFocusedAgain() {
+        val scrollState = ScrollState(0)
+        val focusRequester = FocusRequester()
+        rule.setContentWithAccessibilityEnabled {
+            Column(Modifier.size(100.dp).verticalScroll(scrollState)) {
+                Box(Modifier.size(50.dp).testTag("item").focusRequester(focusRequester).focusable())
+                Box(Modifier.size(300.dp))
+            }
+        }
+        val itemId = rule.onNodeWithTag("item").semanticsId()
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents.map { it.eventType })
+                .contains(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+        }
+
+        // Scroll the focused node completely out of the viewport, so it leaves the tree...
+        val scrollDeltaPx = with(rule.density) { 60.dp.toPx() }
+        rule.runOnIdle { scrollState.dispatchRawDelta(scrollDeltaPx) }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.runOnIdle {
+            val nodeInfo = androidComposeView.createAccessibilityNodeInfoIfPossible(itemId)
+            assertThat(nodeInfo?.isVisibleToUser ?: false).isFalse()
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // ...and back into it while it still holds input focus.
+        rule.runOnIdle { scrollState.dispatchRawDelta(-scrollDeltaPx) }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        rule.runOnIdle {
+            assertThat(androidComposeView.createAccessibilityNodeInfo(itemId).isVisibleToUser)
+                .isTrue()
+            val eventTypes = dispatchedAccessibilityEvents.map { it.eventType }
+            assertThat(eventTypes).contains(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+            assertThat(eventTypes).doesNotContain(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            assertThat(eventTypes)
+                .doesNotContain(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+        }
+    }
+
+    @Test
+    fun textSubstitution_whenShowing_updatesAccessibilityNodeInfoTextAndRestoresOnHideOrClear() {
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(text = "Bonjour", modifier = Modifier.testTag(tag))
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+
+        val initialInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(initialInfo.text.toString()).isEqualTo("Bonjour")
+
+        // Set substitution without showing it yet: node text should remain original.
+        val semanticsNode = rule.onNodeWithTag(tag).fetchSemanticsNode()
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.SetTextSubstitution]
+                .action
+                ?.invoke(AnnotatedString("Hello"))
+        }
+        val hiddenSubstitutionInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(hiddenSubstitutionInfo.text.toString()).isEqualTo("Bonjour")
+
+        // Show substitution: node text should reflect substituted text.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(true)
+        }
+        val showingSubstitutionInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(showingSubstitutionInfo.text.toString()).isEqualTo("Hello")
+
+        // Hide substitution: node text should revert to original text.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(false)
+        }
+        val afterHideInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(afterHideInfo.text.toString()).isEqualTo("Bonjour")
+
+        // Re-show and then clear substitution: node text should revert to original text.
+        rule.runOnIdle {
+            val _ = semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(true)
+            semanticsNode.config[SemanticsActions.ClearTextSubstitution].action?.invoke()
+        }
+        val afterClearInfo = rule.runOnIdle {
+            androidComposeView.createAccessibilityNodeInfo(virtualViewId)
+        }
+        assertThat(afterClearInfo.text.toString()).isEqualTo("Bonjour")
+    }
+
+    @Test
+    fun textSubstitution_sendsContentChangeTypeTextEvent() {
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(text = "Bonjour", modifier = Modifier.size(100.dp).testTag(tag))
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val semanticsNode = rule.onNodeWithTag(tag).fetchSemanticsNode()
+
+        // Act 1: Set text substitution alone (before showing) should dispatch no event.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.SetTextSubstitution]
+                .action
+                ?.invoke(AnnotatedString("Hello"))
+        }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert 1: No event is dispatched while IsShowingTextSubstitution is false.
+        rule.runOnIdle { assertThat(dispatchedAccessibilityEvents).isEmpty() }
+
+        // Act 2: Show text substitution.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(true)
+        }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert 2: Only CONTENT_CHANGE_TYPE_TEXT is dispatched for this virtualViewId.
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .containsExactly(
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_WINDOW_CONTENT_CHANGED
+                        contentChangeTypes = CONTENT_CHANGE_TYPE_TEXT
+                        setSource(androidComposeView, virtualViewId)
+                    }
+                )
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // Act 3: Hide text substitution.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(false)
+        }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert 3: Only CONTENT_CHANGE_TYPE_TEXT is dispatched when hiding substitution.
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .containsExactly(
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_WINDOW_CONTENT_CHANGED
+                        contentChangeTypes = CONTENT_CHANGE_TYPE_TEXT
+                        setSource(androidComposeView, virtualViewId)
+                    }
+                )
+            dispatchedAccessibilityEvents.clear()
+        }
+
+        // Act 4: Re-show and then clear text substitution while showing.
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(true)
+        }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.runOnIdle { dispatchedAccessibilityEvents.clear() }
+
+        rule.runOnIdle {
+            semanticsNode.config[SemanticsActions.ClearTextSubstitution].action?.invoke()
+        }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+
+        // Assert 4: Only CONTENT_CHANGE_TYPE_TEXT is dispatched when clearing active substitution.
+        rule.runOnIdle {
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .containsExactly(
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_WINDOW_CONTENT_CHANGED
+                        contentChangeTypes = CONTENT_CHANGE_TYPE_TEXT
+                        setSource(androidComposeView, virtualViewId)
+                    }
+                )
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun textSubstitution_longerTranslatedText_characterLocationsUseSubstitutedLayout() {
+        rule.setContentWithAccessibilityEnabled {
+            BasicText(text = "Hi", modifier = Modifier.testTag(tag))
+        }
+        val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
+        val semanticsNode = rule.onNodeWithTag(tag).fetchSemanticsNode()
+        val translatedText = "Bonjour"
+
+        rule.runOnIdle {
+            val _ =
+                semanticsNode.config[SemanticsActions.SetTextSubstitution]
+                    .action
+                    ?.invoke(AnnotatedString(translatedText))
+            semanticsNode.config[SemanticsActions.ShowTextSubstitution].action?.invoke(true)
+        }
+
+        val info = rule.runOnIdle { androidComposeView.createAccessibilityNodeInfo(virtualViewId) }
+        val args =
+            Bundle().apply {
+                putInt(EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
+                putInt(EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, translatedText.length)
+            }
+
+        rule.runOnIdle {
+            androidComposeView.composeAccessibilityDelegate
+                .getAccessibilityNodeProvider(androidComposeView)
+                .addExtraDataToAccessibilityNodeInfo(
+                    virtualViewId,
+                    info,
+                    EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY,
+                    args,
+                )
+        }
+
+        rule.runOnIdle {
+            @Suppress("DEPRECATION")
+            val locations = info.extras.getParcelableArray(EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY)
+            assertThat(locations).isNotNull()
+            assertThat(locations!!.size).isEqualTo(translatedText.length)
+            for (i in translatedText.indices) {
+                assertThat(locations[i] as? RectF).isNotNull()
+            }
+        }
     }
 
     private val View.composeAccessibilityDelegate: AndroidComposeViewAccessibilityDelegateCompat

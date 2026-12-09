@@ -43,6 +43,9 @@ import androidx.compose.ui.graphics.drawscope.DefaultDensity
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.draw
+import androidx.compose.ui.graphics.layer.backdrop.Api31BackdropUtils
+import androidx.compose.ui.graphics.layer.backdrop.BackdropHost
+import androidx.compose.ui.graphics.layer.backdrop.BackdropHostProvider
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.unit.Density
@@ -55,20 +58,24 @@ import androidx.compose.ui.util.fastRoundToInt
 import org.jetbrains.annotations.TestOnly
 
 @Suppress("NotCloseable")
-actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayerImpl) {
+public actual class GraphicsLayer internal constructor(impl: GraphicsLayerImpl) {
+    /**
+     * Backing implementation for this layer's properties, recording, and drawing. Replaced with an
+     * observing wrapper while this layer participates in a [backdropRenderEffect].
+     */
+    internal var impl: GraphicsLayerImpl = impl
+
+    internal val backdropLayer: BackdropLayer?
+        get() = impl as? BackdropLayer
+
     private var density = DefaultDensity
     private var layoutDirection = LayoutDirection.Ltr
     private var drawBlock: DrawScope.() -> Unit = {}
 
     // Wrapper draw lambda used to record path clipping operations within the displaylist of
-    // the layer itself. This is used in cases where an unsupported outline is
+    // the layer itself when the platform outline cannot clip directly.
     private val clipDrawBlock: DrawScope.() -> Unit = {
-        val path = outlinePath
-        if (usePathForClip && clip && path != null) {
-            clipPath(path) { drawWithChildTracking() }
-        } else {
-            drawWithChildTracking()
-        }
+        clipToPathOutline { drawWithChildTracking() }
     }
 
     private var androidOutline: AndroidOutline? = null
@@ -100,7 +107,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * Determines if this [GraphicsLayer] has been released. Any attempts to use a [GraphicsLayer]
      * after it has been released is an error.
      */
-    actual var isReleased: Boolean = false
+    public actual var isReleased: Boolean = false
         private set
 
     /**
@@ -112,7 +119,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * situations where creating an offscreen buffer is preferred usually in conjunction with
      * [BlendMode] usage.
      */
-    actual var compositingStrategy: CompositingStrategy
+    public actual var compositingStrategy: CompositingStrategy
         get() = impl.compositingStrategy
         set(value) {
             if (impl.compositingStrategy != value) {
@@ -126,7 +133,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerTopLeftSample
      */
-    actual var topLeft: IntOffset = IntOffset.Zero
+    public actual var topLeft: IntOffset = IntOffset.Zero
         set(value) {
             if (field != value) {
                 field = value
@@ -142,7 +149,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerSizeSample
      */
-    actual var size: IntSize = IntSize.Zero
+    public actual var size: IntSize = IntSize.Zero
         private set(value) {
             if (field != value) {
                 field = value
@@ -155,16 +162,20 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
         }
 
     /** Adds to the [GraphicsLayer] size extending it to the left in pixels. */
-    private var outsetLeft: Int = 0
+    internal var outsetLeft: Int = 0
+        private set
 
     /** Adds to the [GraphicsLayer] size extending its top in pixels. */
-    private var outsetTop: Int = 0
+    internal var outsetTop: Int = 0
+        private set
 
     /** Adds to the [GraphicsLayer] size extending it to the right in pixels. */
-    private var outsetRight: Int = 0
+    internal var outsetRight: Int = 0
+        private set
 
     /** Adds to the [GraphicsLayer] size extending its bottom in pixels. */
-    private var outsetBottom: Int = 0
+    internal var outsetBottom: Int = 0
+        private set
 
     /**
      * Sets the outsets for this [GraphicsLayer]. GraphicsLayer implicitly clips to its bounds when
@@ -181,17 +192,33 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * @param bottom The outset on the bottom side.
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerOutsetsSample
      */
-    actual fun setOutsets(
+    public actual fun setOutsets(
         @IntRange(from = 0) left: Int,
         @IntRange(from = 0) top: Int,
         @IntRange(from = 0) right: Int,
         @IntRange(from = 0) bottom: Int,
     ) {
+        if (
+            left == outsetLeft && top == outsetTop && right == outsetRight && bottom == outsetBottom
+        ) {
+            return
+        }
+        impl.setOutsets(left, top, right, bottom)
+        val prevLeft = outsetLeft
+        val prevTop = outsetTop
         outsetLeft = left
         outsetTop = top
         outsetRight = right
         outsetBottom = bottom
-        impl.setOutsets(left, top, right, bottom)
+        if (left != prevLeft || top != prevTop) {
+            if (outlinePath == null) {
+                roundRectOutlineTopLeft +=
+                    Offset((left - prevLeft).toFloat(), (top - prevTop).toFloat())
+            }
+            internalOutline = null
+            outlineDirty = true
+            configureOutlineAndClip()
+        }
     }
 
     /**
@@ -201,7 +228,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerAlphaSample
      */
-    actual var alpha: Float
+    public actual var alpha: Float
         get() = impl.alpha
         set(value) {
             if (impl.alpha != value) {
@@ -217,7 +244,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerBlendModeSample
      */
-    actual var blendMode: BlendMode
+    public actual var blendMode: BlendMode
         get() = impl.blendMode
         set(value) {
             if (impl.blendMode != value) {
@@ -232,7 +259,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerColorFilterSample
      */
-    actual var colorFilter: ColorFilter?
+    public actual var colorFilter: ColorFilter?
         get() = impl.colorFilter
         set(value) {
             if (impl.colorFilter != value) {
@@ -247,7 +274,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerScaleAndPivotSample
      */
-    actual var pivotOffset: Offset = Offset.Unspecified
+    public actual var pivotOffset: Offset = Offset.Unspecified
         set(value) {
             if (field != value) {
                 field = value
@@ -260,7 +287,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerScaleAndPivotSample
      */
-    actual var scaleX: Float
+    public actual var scaleX: Float
         get() = impl.scaleX
         set(value) {
             if (impl.scaleX != value) {
@@ -273,7 +300,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerScaleAndPivotSample
      */
-    actual var scaleY: Float
+    public actual var scaleY: Float
         get() = impl.scaleY
         set(value) {
             if (impl.scaleY != value) {
@@ -286,7 +313,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerTranslateSample
      */
-    actual var translationX: Float
+    public actual var translationX: Float
         get() = impl.translationX
         set(value) {
             if (impl.translationX != value) {
@@ -299,7 +326,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerTranslateSample
      */
-    actual var translationY: Float
+    public actual var translationY: Float
         get() = impl.translationY
         set(value) {
             if (impl.translationY != value) {
@@ -317,7 +344,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerShadowSample
      */
-    actual var shadowElevation: Float
+    public actual var shadowElevation: Float
         get() = impl.shadowElevation
         set(value) {
             if (impl.shadowElevation != value) {
@@ -333,7 +360,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRotationX
      */
-    actual var rotationX: Float
+    public actual var rotationX: Float
         get() = impl.rotationX
         set(value) {
             if (impl.rotationX != value) {
@@ -347,7 +374,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRotationYWithCameraDistance
      */
-    actual var rotationY: Float
+    public actual var rotationY: Float
         get() = impl.rotationY
         set(value) {
             if (impl.rotationY != value) {
@@ -358,7 +385,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
     /**
      * The rotation, in degrees, of the contents around the Z axis in degrees. Default value is `0`.
      */
-    actual var rotationZ: Float
+    public actual var rotationZ: Float
         get() = impl.rotationZ
         set(value) {
             if (impl.rotationZ != value) {
@@ -387,7 +414,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRotationYWithCameraDistance
      */
-    actual var cameraDistance: Float
+    public actual var cameraDistance: Float
         get() = impl.cameraDistance
         set(value) {
             if (impl.cameraDistance != value) {
@@ -402,7 +429,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      */
     @Suppress("GetterSetterNames")
     @get:Suppress("GetterSetterNames")
-    actual var clip: Boolean = false
+    public actual var clip: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
@@ -422,7 +449,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRenderEffectSample
      */
-    actual var renderEffect: RenderEffect?
+    public actual var renderEffect: RenderEffect?
         get() = impl.renderEffect
         set(value) {
             if (impl.renderEffect != value) {
@@ -455,7 +482,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerBlendModeSample
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerTranslateSample
      */
-    actual fun record(
+    public actual fun record(
         density: Density,
         layoutDirection: LayoutDirection,
         size: IntSize,
@@ -481,7 +508,260 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
         }
     }
 
-    private fun addSubLayer(graphicsLayer: GraphicsLayer) {
+    /**
+     * Applies a [RenderEffect] to the content behind this [GraphicsLayer].
+     *
+     * Filters content drawn before this layer within its bounds expanded by [setOutsets], drawing
+     * the result beneath this layer's own content. For example, a [BlurEffect] blurs content behind
+     * the layer while keeping the layer's content sharp.
+     *
+     * The filtered backdrop is composited as part of this layer: [clip], transforms, [alpha],
+     * [colorFilter], [blendMode], [renderEffect], and ancestor layer properties all apply to it.
+     *
+     * Notes:
+     * - Sampling stays within the layer's bounds and [setOutsets], except uniform blurs
+     *   ([BlurEffect] or [androidx.compose.ui.graphics.blur.BlurRadiusSpec.uniform]) with
+     *   [androidx.compose.ui.graphics.TileMode.Decal], which extend by their fade-out distance.
+     * - Captures only content drawn earlier by the same host view. Sibling views,
+     *   [android.view.SurfaceView]s, and content behind the host view are excluded. Compose's
+     *   `LocalGraphicsContext` manages draw passes automatically; standalone
+     *   [androidx.compose.ui.graphics.GraphicsContext] hosts should wrap their host view's draw
+     *   dispatch in [androidx.compose.ui.graphics.withDrawPass].
+     * - Layers drawn multiple times in a frame, drawn into an untracked
+     *   [android.graphics.RenderNode], drawn parentless into a canvas outside the host view, or
+     *   drawn onto a software canvas omit the backdrop. Calling [toImageBitmap] includes the
+     *   captured backdrop for layers drawn into a hardware-accelerated host view, and omits it for
+     *   layers drawn outside a host view or software snapshots.
+     * - Overlapping and nested backdrop layers are bounded; layers beyond the limit render their
+     *   own content without a backdrop.
+     * - [layerId] on this layer and its ancestor layers may change when a backdrop effect
+     *   activates.
+     *
+     * Defaults to `null`. Supported on Android 12 (API 31) and above; on older versions this
+     * property returns `null` and setting it is ignored. On API 31 and above, assigning a
+     * [RenderEffect] whose [RenderEffect.isSupported] returns `false` retains the value on this
+     * property without applying a backdrop effect.
+     *
+     * @sample androidx.compose.ui.graphics.samples.GraphicsLayerBackdropRenderEffectSample
+     */
+    public actual var backdropRenderEffect: RenderEffect?
+        get() =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                backdropLayer?.backdropEffect
+            } else {
+                null
+            }
+        set(value) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Api31BackdropUtils.setBackdropRenderEffect(this, value)
+            }
+        }
+
+    /**
+     * Whether this layer's content must composite as an isolated group (e.g. for [renderEffect],
+     * [colorFilter], non-default [blendMode], or [CompositingStrategy.Offscreen]) rather than being
+     * replayed inline into another canvas.
+     */
+    internal val requiresIsolatedCompositing: Boolean
+        get() =
+            renderEffect != null ||
+                colorFilter != null ||
+                blendMode != BlendMode.SrcOver ||
+                compositingStrategy == CompositingStrategy.Offscreen
+
+    /** Whether the content of this layer is rendered into an offscreen buffer of its bounds. */
+    private val compositesOffscreen: Boolean
+        get() =
+            requiresIsolatedCompositing ||
+                (alpha < 1f && compositingStrategy == CompositingStrategy.Auto)
+
+    /**
+     * Runs [block] clipped to the path of the outline when this layer clips with that path in its
+     * draw block: on the API levels where an outline with a path cannot clip.
+     */
+    internal inline fun DrawScope.clipToPathOutline(block: DrawScope.() -> Unit) {
+        val path = outlinePath
+        if (usePathForClip && clip && path != null) clipPath(path, block = block) else block()
+    }
+
+    internal fun replayDrawBlock(scope: DrawScope) {
+        scope.drawBlock()
+    }
+
+    internal fun rerecord(force: Boolean = false) {
+        if (force || impl.hasDisplayList) recordInternal()
+    }
+
+    internal val recordedDensity: Density
+        get() = density
+
+    internal val recordedLayoutDirection: LayoutDirection
+        get() = layoutDirection
+
+    internal val trackedParentCount: Int
+        get() = parentLayerUsages
+
+    internal inline fun forEachChildLayer(block: (GraphicsLayer) -> Unit) {
+        childDependenciesTracker.forEachDependency(block)
+    }
+
+    internal fun drawsChildLayer(layer: GraphicsLayer): Boolean =
+        childDependenciesTracker.contains(layer)
+
+    /** Copies this layer's current configuration onto [target]. */
+    internal fun syncPropertiesTo(target: GraphicsLayerImpl) {
+        val source = impl
+        target.setPosition(topLeft.x, topLeft.y, size)
+        target.setOutsets(outsetLeft, outsetTop, outsetRight, outsetBottom)
+        target.pivotOffset = source.pivotOffset
+        target.alpha = source.alpha
+        if (target.blendMode != source.blendMode) {
+            target.blendMode = source.blendMode
+        }
+        if (target.colorFilter != source.colorFilter) {
+            target.colorFilter = source.colorFilter
+        }
+        target.renderEffect = source.renderEffect
+        target.compositingStrategy = source.compositingStrategy
+        target.scaleX = source.scaleX
+        target.scaleY = source.scaleY
+        target.translationX = source.translationX
+        target.translationY = source.translationY
+        target.shadowElevation = source.shadowElevation
+        target.ambientShadowColor = source.ambientShadowColor
+        target.spotShadowColor = source.spotShadowColor
+        target.rotationX = source.rotationX
+        target.rotationY = source.rotationY
+        target.rotationZ = source.rotationZ
+        target.cameraDistance = source.cameraDistance
+        configureOutlineAndClip()
+        val appliedOutline = if (clip || shadowElevation > 0f) androidOutline else null
+        target.setOutline(appliedOutline, IntSize.Zero)
+        target.clip = source.clip
+    }
+
+    internal fun obtainConfiguredAndroidOutline(): AndroidOutline? {
+        configureOutlineAndClip()
+        return androidOutline
+    }
+
+    /**
+     * Applies this layer's position, transform, clip, and [CompositingStrategy.ModulateAlpha] alpha
+     * to [canvas] so its draw block can be replayed inline. Returns the canvas save count to pass
+     * to [android.graphics.Canvas.restoreToCount].
+     */
+    internal fun applyLayerTransformAndClip(canvas: Canvas): Int {
+        val androidCanvas = canvas.nativeCanvas
+        val saveCount = androidCanvas.save()
+        androidCanvas.translate(topLeft.x.toFloat() - outsetLeft, topLeft.y.toFloat() - outsetTop)
+        val transformationMatrix = impl.calculateMatrix()
+        transformationMatrix.preTranslate(outsetLeft.toFloat(), outsetTop.toFloat())
+        androidCanvas.concat(transformationMatrix)
+        if (compositesOffscreen) {
+            androidCanvas.clipRect(
+                -outsetLeft.toFloat(),
+                -outsetTop.toFloat(),
+                (size.width + outsetRight).toFloat(),
+                (size.height + outsetBottom).toFloat(),
+            )
+        }
+        if (clip) {
+            val path = outlinePath
+            if (path != null) {
+                canvas.clipPath(path)
+            } else {
+                resolveOutlinePosition { outlineTopLeft, outlineSize ->
+                    val left = outlineTopLeft.x - outsetLeft
+                    val top = outlineTopLeft.y - outsetTop
+                    val right = left + outlineSize.width
+                    val bottom = top + outlineSize.height
+                    if (roundRectCornerRadius > 0f) {
+                        val rRectPath =
+                            roundRectClipPath?.apply { rewind() }
+                                ?: Path().also { roundRectClipPath = it }
+                        rRectPath.addRoundRect(
+                            RoundRect(left, top, right, bottom, CornerRadius(roundRectCornerRadius))
+                        )
+                        canvas.clipPath(rRectPath)
+                    } else {
+                        canvas.clipRect(left, top, right, bottom)
+                    }
+                }
+            }
+        }
+        if (alpha < 1f && compositingStrategy == CompositingStrategy.ModulateAlpha) {
+            // Unbounded, after the transformation: only the layer's own clip bounds the content.
+            androidCanvas.saveLayerAlpha(null, (alpha.coerceIn(0f, 1f) * 255f).fastRoundToInt())
+        }
+        return saveCount
+    }
+
+    /**
+     * Maps the bounds of this layer through [canvasMatrix], the matrix of the canvas it is drawn
+     * into, and returns true when everything this layer draws stays inside them. Returns false when
+     * it can draw outside: it does not clip, has a [renderEffect], casts a shadow, or its transform
+     * has perspective. [canvasMatrix] is modified.
+     */
+    internal fun mapClippedBounds(
+        canvasMatrix: android.graphics.Matrix,
+        outBounds: RectF,
+    ): Boolean {
+        if (
+            !clip ||
+                renderEffect != null ||
+                shadowElevation > 0f ||
+                rotationX != 0f ||
+                rotationY != 0f
+        ) {
+            return false
+        }
+        preConcatLayerTransform(canvasMatrix)
+        if (!canvasMatrix.isAffine) return false
+        // A rectangular outline is in render node coordinates, which start at the outsets.
+        val bounds = outline.bounds
+        outBounds.set(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        if (outlinePath == null) outBounds.offset(-outsetLeft.toFloat(), -outsetTop.toFloat())
+        canvasMatrix.mapRect(outBounds)
+        return outBounds.left.isFinite() &&
+            outBounds.top.isFinite() &&
+            outBounds.right.isFinite() &&
+            outBounds.bottom.isFinite()
+    }
+
+    /**
+     * Pre-concatenates [matrix] with the mapping from this layer's content coordinates to the
+     * coordinates of the canvas it is drawn into.
+     */
+    internal fun preConcatLayerTransform(matrix: android.graphics.Matrix) {
+        matrix.preTranslate(topLeft.x.toFloat() - outsetLeft, topLeft.y.toFloat() - outsetTop)
+        val transformationMatrix = impl.calculateMatrix()
+        transformationMatrix.preTranslate(outsetLeft.toFloat(), outsetTop.toFloat())
+        matrix.preConcat(transformationMatrix)
+    }
+
+    /**
+     * Draws this layer for [toImageBitmap]: into a one-off bitmap canvas that retains no display
+     * list reference, so backdrop bookkeeping is left untouched.
+     */
+    internal fun drawSnapshot(canvas: Canvas) {
+        if (!canvas.nativeCanvas.isHardwareAccelerated) {
+            draw(canvas, null)
+            return
+        }
+        if (isReleased) return
+        configureOutlineAndClip()
+        recreateDisplayListIfNeeded()
+        val useZ = shadowElevation > 0f
+        if (useZ) canvas.enableZ()
+        try {
+            val backdrop = backdropLayer
+            if (backdrop != null) backdrop.drawForSnapshot(canvas) else impl.draw(canvas)
+        } finally {
+            if (useZ) canvas.disableZ()
+        }
+    }
+
+    internal fun addSubLayer(graphicsLayer: GraphicsLayer) {
         if (childDependenciesTracker.onDependencyAdded(graphicsLayer)) {
             graphicsLayer.onAddedToParentLayer()
         }
@@ -522,7 +802,11 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
     }
 
     internal fun drawForPersistence(canvas: Canvas) {
-        if (canvas.nativeCanvas.isHardwareAccelerated || impl.supportsSoftwareRendering) {
+        if (canvas.nativeCanvas.isHardwareAccelerated) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Drawn without a parent layer: the window may draw this display list later.
+                backdropLayer?.backdropHost?.onParentlessDraw(this, canvas)?.addSubLayer(this)
+            }
             recreateDisplayListIfNeeded()
             impl.draw(canvas)
         }
@@ -554,9 +838,17 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
         if (isReleased) {
             return
         }
-        val previousRoundRectOutlineTopLeft = roundRectOutlineTopLeft
         val androidCanvas = canvas.nativeCanvas
         val softwareRendered = !androidCanvas.isHardwareAccelerated
+        if (
+            parentLayer == null &&
+                !softwareRendered &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ) {
+            // No parent layer tracks this draw; the window may.
+            backdropLayer?.backdropHost?.onParentlessDraw(this, canvas)?.addSubLayer(this)
+        }
+        val previousRoundRectOutlineTopLeft = roundRectOutlineTopLeft
 
         if (softwareRendered) {
             transformCanvas(androidCanvas)
@@ -592,15 +884,22 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
             }
         }
 
-        parentLayer?.addSubLayer(this)
-
-        if (canvas.nativeCanvas.isHardwareAccelerated || impl.supportsSoftwareRendering) {
-            impl.draw(canvas)
-        } else {
+        if (softwareRendered) {
+            if (parentLayer?.impl is GraphicsViewLayer) {
+                parentLayer.addSubLayer(this)
+            }
+            // The hardware display list still draws what record() tracked: keep its children.
             val drawScope = softwareDrawScope ?: CanvasDrawScope().also { softwareDrawScope = it }
             drawScope.draw(density, layoutDirection, canvas, size.toSize(), this) {
-                drawWithChildTracking()
+                if (impl is GraphicsViewLayer) {
+                    drawWithChildTracking()
+                } else {
+                    drawBlock()
+                }
             }
+        } else {
+            parentLayer?.addSubLayer(this)
+            impl.draw(canvas)
         }
 
         if (willClipPath) {
@@ -732,6 +1031,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
     internal fun release() {
         if (!isReleased) {
             isReleased = true
+            backdropLayer?.onReleased()
             discardContentIfReleasedAndHaveNoParentLayerUsages()
         }
     }
@@ -764,18 +1064,19 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
 
     /**
      * The ID of the layer. This is used by tooling to match a layer to the associated LayoutNode.
+     * May change on this layer and its ancestor layers when [backdropRenderEffect] activates.
      */
-    val layerId: Long
+    public val layerId: Long
         get() = impl.layerId
 
     /**
      * The uniqueDrawingId of the owner view of this graphics layer. This is used by tooling to
      * match a layer to the associated owner View.
      */
-    val ownerViewId: Long
+    public val ownerViewId: Long
         get() = impl.ownerId
 
-    actual val outline: Outline
+    public actual val outline: Outline
         get() {
             val tmpOutline = internalOutline
             val tmpPath = outlinePath
@@ -785,19 +1086,19 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
                 Outline.Generic(tmpPath).also { internalOutline = it }
             } else {
                 resolveOutlinePosition { outlineTopLeft, outlineSize ->
-                        val left = outlineTopLeft.x
-                        val top = outlineTopLeft.y
-                        val right = left + outlineSize.width
-                        val bottom = top + outlineSize.height
-                        val cornerRadius = this.roundRectCornerRadius
-                        if (cornerRadius > 0f) {
-                            Outline.Rounded(
-                                RoundRect(left, top, right, bottom, CornerRadius(cornerRadius))
-                            )
-                        } else {
-                            Outline.Rectangle(Rect(left, top, right, bottom))
-                        }
+                    val left = outlineTopLeft.x
+                    val top = outlineTopLeft.y
+                    val right = left + outlineSize.width
+                    val bottom = top + outlineSize.height
+                    val cornerRadius = this.roundRectCornerRadius
+                    if (cornerRadius > 0f) {
+                        Outline.Rounded(
+                            RoundRect(left, top, right, bottom, CornerRadius(cornerRadius))
+                        )
+                    } else {
+                        Outline.Rectangle(Rect(left, top, right, bottom))
                     }
+                }
                     .also { internalOutline = it }
             }
         }
@@ -819,7 +1120,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * @param path Path to be used as the Outline for the [GraphicsLayer]
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerOutlineSample
      */
-    actual fun setPathOutline(path: Path) {
+    public actual fun setPathOutline(path: Path) {
         resetOutlineParams()
         this.outlinePath = path
         configureOutlineAndClip()
@@ -837,7 +1138,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * @param cornerRadius The corner radius of the rounded rect outline
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRoundRectOutline
      */
-    actual fun setRoundRectOutline(topLeft: Offset, size: Size, cornerRadius: Float) {
+    public actual fun setRoundRectOutline(topLeft: Offset, size: Size, cornerRadius: Float) {
         val topLeftWithOutsets = topLeft + Offset(outsetLeft.toFloat(), outsetTop.toFloat())
         if (
             this.roundRectOutlineTopLeft != topLeftWithOutsets ||
@@ -864,7 +1165,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * @param size The size of the rounded rect outline
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerRectOutline
      */
-    actual fun setRectOutline(topLeft: Offset, size: Size) {
+    public actual fun setRectOutline(topLeft: Offset, size: Size) {
         setRoundRectOutline(topLeft, size, 0f)
     }
 
@@ -881,7 +1182,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * Note that this parameter is only supported on Android 9 (Pie) and above. On older versions,
      * this property always returns [Color.Black] and setting new values is ignored.
      */
-    actual var ambientShadowColor: Color
+    public actual var ambientShadowColor: Color
         get() = impl.ambientShadowColor
         set(value) {
             if (value != impl.ambientShadowColor) {
@@ -902,7 +1203,7 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      * Note that this parameter is only supported on Android 9 (Pie) and above. On older versions,
      * this property always returns [Color.Black] and setting new values is ignored.
      */
-    actual var spotShadowColor: Color
+    public actual var spotShadowColor: Color
         get() = impl.spotShadowColor
         set(value) {
             if (value != impl.spotShadowColor) {
@@ -917,10 +1218,12 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
      *
      * @sample androidx.compose.ui.graphics.samples.GraphicsLayerToImageBitmap
      */
-    actual suspend fun toImageBitmap(): ImageBitmap = SnapshotImpl.toBitmap(this).asImageBitmap()
+    public actual suspend fun toImageBitmap(): ImageBitmap =
+        SnapshotImpl.toBitmap(this).asImageBitmap()
 
-    companion object {
-        private val isRobolectric = Build.FINGERPRINT.lowercase() == "robolectric"
+    public companion object {
+        private val isRobolectric
+            get() = Build.FINGERPRINT == "robolectric"
 
         // See b/340578758, fallback to software rendering for Robolectric tests
         private val SnapshotImpl =
@@ -928,17 +1231,14 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
                 LayerSnapshotV21
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 LayerSnapshotV28
-            } else if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 &&
-                    SurfaceUtils.isLockHardwareCanvasAvailable()
-            ) {
-                LayerSnapshotV22
             } else {
-                LayerSnapshotV21
+                LayerSnapshotV22
             }
     }
 }
 
+// Any new properties added to GraphicsLayerImpl must also be copied in
+// GraphicsLayer.syncPropertiesTo().
 internal interface GraphicsLayerImpl {
 
     /**
@@ -1018,14 +1318,6 @@ internal interface GraphicsLayerImpl {
      */
     fun setOutline(outline: AndroidOutline?, outlineSize: IntSize)
 
-    /**
-     * Flag to determine if the layer implementation has a software backed implementation On Android
-     * L we conditionally also record drawing commands into a Picture as it does not natively
-     * support rendering into a Bitmap with hardware acceleration
-     */
-    val supportsSoftwareRendering: Boolean
-        get() = false
-
     /** Draw the GraphicsLayer into the provided canvas */
     fun draw(canvas: Canvas)
 
@@ -1057,6 +1349,50 @@ internal interface GraphicsLayerImpl {
     companion object {
         val DefaultDrawBlock: DrawScope.() -> Unit = { drawRect(Color.Transparent) }
     }
+}
+
+/**
+ * Optional capability interface implemented alongside [GraphicsLayerImpl] by RenderNode-backed
+ * layers that can participate in [GraphicsLayer.backdropRenderEffect].
+ */
+internal interface BackdropLayer {
+
+    /** Draws the layer's recorded display list directly, bypassing backdrop bookkeeping. */
+    fun drawForSnapshot(canvas: Canvas)
+
+    /**
+     * Lazy provider of the host view's [BackdropHost], or `null` when this implementation cannot
+     * participate in backdrop effects.
+     */
+    val backdropHostProvider: BackdropHostProvider?
+
+    /**
+     * Active host-view [BackdropHost] for this layer, or `null` when no backdrop effect is active
+     * or this implementation does not support backdrop effects.
+     */
+    val backdropHost: BackdropHost?
+
+    /** Called when the owning [GraphicsLayer] is released, even if parents still reference it. */
+    fun onReleased()
+
+    /** The [GraphicsLayer.backdropRenderEffect] set on this layer, if any. */
+    val backdropEffect: RenderEffect?
+
+    /**
+     * The reusable [Canvas] wrapper passed to the draw block while this layer records, or `null` if
+     * unsupported. Implementations must return the same wrapper instance across recordings so
+     * identity checks against `drawContext.canvas` remain valid.
+     */
+    val recordingCanvas: Canvas?
+
+    /** Returns true while this layer records into [canvas]. */
+    fun isRecordingInto(canvas: android.graphics.Canvas): Boolean
+
+    /**
+     * Returns a fresh unrecorded [GraphicsLayerImpl] sharing this layer's owner and host so old
+     * untracked display lists retain the previous backing node, or `null` if unsupported.
+     */
+    fun recreateImpl(): GraphicsLayerImpl?
 }
 
 @RequiresApi(Build.VERSION_CODES.R)

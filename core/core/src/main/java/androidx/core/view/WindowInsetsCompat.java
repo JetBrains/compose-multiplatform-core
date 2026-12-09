@@ -760,8 +760,8 @@ public class WindowInsetsCompat {
      *
      * <p>
      * The {@link Rect}s returned are always cropped to the bounds of the window frame and their
-     * coordinate values are relative to the {@link #getFrame()}, regardless of the window's
-     * position on screen.
+     * coordinate values are relative to the {@link WindowInsets#getFrame()}, regardless of the
+     * window's position on screen.
      * </p>
      *
      * <p>
@@ -802,8 +802,8 @@ public class WindowInsetsCompat {
      *
      * <p>
      * The {@link Rect}s returned are always cropped to the bounds of the window frame and their
-     * coordinate values are relative to the {@link #getFrame()}, regardless of the window's
-     * position on screen.
+     * coordinate values are relative to the {@link WindowInsets#getFrame()}, regardless of the
+     * window's position on screen.
      * </p>
      *
      * <p>
@@ -1640,16 +1640,22 @@ public class WindowInsetsCompat {
 
         @Override
         public @NonNull Insets getInsets(int typeMask) {
-            return toCompatInsets(
+            Insets insets = toCompatInsets(
                     mPlatformInsets.getInsets(TypeImpl30.toPlatformType(typeMask))
             );
+            // Sanitize negative insets erroneously received on Android 11, due to race conditions
+            // (e.g. during screen rotation). Prevents crash during subsequent preconditions check.
+            return Insets.max(Insets.NONE, insets);
         }
 
         @Override
         public @NonNull Insets getInsetsIgnoringVisibility(int typeMask) {
-            return toCompatInsets(
+            Insets insets = toCompatInsets(
                     mPlatformInsets.getInsetsIgnoringVisibility(TypeImpl30.toPlatformType(typeMask))
             );
+            // Sanitize negative insets erroneously received on Android 11, due to race conditions
+            // (e.g. during screen rotation). Prevents crash during subsequent preconditions check.
+            return Insets.max(Insets.NONE, insets);
         }
 
         @Override
@@ -1675,6 +1681,20 @@ public class WindowInsetsCompat {
 
         Impl31(@NonNull WindowInsetsCompat host, @NonNull Impl31 other) {
             super(host, other);
+        }
+
+        @Override
+        public @NonNull Insets getInsets(int typeMask) {
+            return toCompatInsets(
+                    mPlatformInsets.getInsets(TypeImpl30.toPlatformType(typeMask))
+            );
+        }
+
+        @Override
+        public @NonNull Insets getInsetsIgnoringVisibility(int typeMask) {
+            return toCompatInsets(
+                    mPlatformInsets.getInsetsIgnoringVisibility(TypeImpl30.toPlatformType(typeMask))
+            );
         }
 
         @Override
@@ -2608,7 +2628,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return An insets type representing any system bars for displaying status.
+         * Returns an insets type representing any system bars for displaying status.
          */
         @InsetsType
         public static int statusBars() {
@@ -2616,7 +2636,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return An insets type representing any system bars for navigation.
+         * Returns an insets type representing any system bars for navigation.
          */
         @InsetsType
         public static int navigationBars() {
@@ -2624,7 +2644,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return An insets type representing the window of a caption bar.
+         * Returns an insets type representing the window of a caption bar.
          */
         @InsetsType
         public static int captionBar() {
@@ -2632,7 +2652,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return An insets type representing the window of an {@link InputMethod}.
+         * Returns an insets type representing the window of an {@link InputMethod}.
          */
         @InsetsType
         public static int ime() {
@@ -2710,7 +2730,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return All system bars. Includes {@link #statusBars()}, {@link #captionBar()} as well as
+         * Returns all system bars. Includes {@link #statusBars()}, {@link #captionBar()} as well as
          * {@link #navigationBars()}, {@link #systemOverlays()} but not {@link #ime()}.
          */
         @InsetsType
@@ -2784,7 +2804,7 @@ public class WindowInsetsCompat {
         }
 
         /**
-         * @return all four sides.
+         * Returns all four sides.
          */
         public static @InsetsSide int all() {
             return LEFT | TOP | RIGHT | BOTTOM;

@@ -16,9 +16,9 @@
 
 package androidx.xr.projected.testing
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
 import android.companion.virtual.VirtualDeviceManager
 import android.content.ComponentName
 import android.content.Context
@@ -28,49 +28,48 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.util.SparseIntArray
+import androidx.annotation.GuardedBy
 import androidx.annotation.RequiresApi
+import androidx.annotation.RestrictTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.xr.projected.BatteryState
 import androidx.xr.projected.ProjectedDeviceController.Capability
 import androidx.xr.projected.ProjectedDisplayController
 import androidx.xr.projected.ProjectedDisplayController.ProjectedLayoutParamsFlags
 import androidx.xr.projected.ProjectedInputEvent.ProjectedInputAction
 import androidx.xr.projected.experimental.ExperimentalProjectedApi
-import androidx.xr.projected.platform.IEngagementModeCallback
+import androidx.xr.projected.platform.BatteryState as PlatformBatteryState
 import androidx.xr.projected.platform.IEngagementModeService
-import androidx.xr.projected.platform.IProjectedDeviceStateListener
-import androidx.xr.projected.platform.IProjectedInputEventListener
-import androidx.xr.projected.platform.IProjectedService
 import androidx.xr.projected.platform.ProjectedDeviceState
 import androidx.xr.projected.platform.ProjectedInputEvent
-import java.lang.reflect.Constructor
-import java.lang.reflect.Method
+import androidx.xr.projected.platform.ProjectedPermissionRequestState
 import org.junit.rules.TestRule
 import org.junit.runner.Description
+import org.junit.runners.model.MultipleFailureException
 import org.junit.runners.model.Statement
-import org.mockito.ArgumentCaptor
-import org.mockito.kotlin.any
-import org.mockito.kotlin.argumentCaptor
-import org.mockito.kotlin.doAnswer
-import org.mockito.kotlin.firstValue
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
-import org.mockito.kotlin.whenever
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowVirtualDeviceManager
+import org.robolectric.shadows.VirtualDeviceParamsBuilder
+import org.robolectric.util.ReflectionHelpers
 
 /**
- * Test rule for the Projected clients.
+ * Test rule for Projected clients in Robolectric unit tests.
  *
- * This rule sets up a virtual device and a virtual display using `VirtualDeviceManager` before each
- * test method and ensures they are properly torn down afterward. This allows testing of components
- * that interact with Projected devices.
+ * This rule only supports Robolectric tests (not on-device instrumentation tests). It uses
+ * Robolectric shadows to set up a virtual device and a virtual display via `VirtualDeviceManager`
+ * before each test method and ensures they are properly torn down afterward. This allows testing of
+ * components that interact with Projected devices.
  *
  * Usage:
  * ```kotlin
@@ -101,23 +100,34 @@ import org.robolectric.shadows.ShadowVirtualDeviceManager
  *
  * The Projected device is connected by default at the start of each test. The connection state can
  * be controlled via the [isDeviceConnected] property.
+ *
+ * Because this rule connects the virtual device before each test and disconnects it during teardown
+ * (notifying any registered listeners), order it relative to other JUnit [TestRule]s as follows:
+ * - Place `ProjectedTestRule` **before** (lower `@Rule(order = ...)`) rules that require the
+ *   Projected device to be connected during their own setup or teardown.
+ * - Place `ProjectedTestRule` **after** (higher `@Rule(order = ...)`) rules that manage test
+ *   resources needed for disconnect listeners to run (such as executors), so the device disconnects
+ *   before those resources are shut down.
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 @ExperimentalProjectedApi
 public class ProjectedTestRule : TestRule {
 
     /**
-     * This property can be used to control whether the device is connected or not. By default, the
-     * device is disconnected.
+     * Controls whether the Projected device is connected. By default, the device is connected at
+     * the start of each test and disconnected when the test finishes.
+     *
+     * Setting this property to its current value is a no-op; to simulate connecting a new virtual
+     * device, set it to `false` and then `true`.
      */
-    public var isDeviceConnected: Boolean = true
+    public var isDeviceConnected: Boolean
+        get() = virtualDeviceController.isCreated()
         set(value) {
             if (value) {
-                createVirtualDevice()
+                virtualDeviceController.create()
             } else {
-                ShadowVirtualDeviceManager.ShadowVirtualDevice.reset()
+                virtualDeviceController.close()
             }
-            field = value
         }
 
     /**
@@ -144,11 +154,20 @@ public class ProjectedTestRule : TestRule {
      */
     public var capabilities: Set<Capability> = setOf(Capability.CAPABILITY_VISUAL_UI)
         set(value) {
-            if (value.contains(Capability.CAPABILITY_VISUAL_UI)) {
-                whenever(mockProjectedService.isDisplayCapable()).thenReturn(true)
-            } else {
-                whenever(mockProjectedService.isDisplayCapable()).thenReturn(false)
-            }
+            fakeProjectedService.isDisplayCapableValue =
+                value.contains(Capability.CAPABILITY_VISUAL_UI)
+            field = value
+        }
+
+    /**
+     * This property can be used to control the Projected audio devices, as returned by
+     * [androidx.xr.projected.ProjectedDeviceController.audioDevices]. By default, the list of audio
+     * devices includes a single input and a single output audio device.
+     */
+    public var audioDevices: List<AudioDeviceInfo> =
+        listOf(INPUT_PROJECTED_AUDIO_DEVICE_INFO, OUTPUT_PROJECTED_AUDIO_DEVICE_INFO)
+        set(value) {
+            fakeProjectedService.audioDeviceIdsValue = value.map { it.id }.toIntArray()
             field = value
         }
 
@@ -158,23 +177,27 @@ public class ProjectedTestRule : TestRule {
      * [androidx.xr.projected.ProjectedDisplayController.removeLayoutParamsFlags].
      */
     @ProjectedLayoutParamsFlags
-    public var projectedLayoutParamFlags: Int = 0
-        private set
+    public val projectedLayoutParamFlags: Int
+        get() = fakeProjectedService.projectedLayoutParamFlags
+
+    private var presentationModeFlagsValue: Set<ProjectedDisplayController.PresentationMode> =
+        setOf(
+            ProjectedDisplayController.PresentationMode.AUDIO_ON,
+            ProjectedDisplayController.PresentationMode.VISUALS_ON,
+        )
 
     /**
      * This property can be used to control the
      * [androidx.xr.projected.ProjectedDisplayController.PresentationMode] flags. By default, all
      * the presentation mode flags are set.
+     *
+     * Can be set either before or after a listener is registered with
+     * [androidx.xr.projected.ProjectedDisplayController.addPresentationModeChangedListener]; if set
+     * beforehand, the configured flags are delivered when the client registers its callback.
      */
-    public var presentationModeFlags: Set<ProjectedDisplayController.PresentationMode> =
-        setOf(
-            ProjectedDisplayController.PresentationMode.AUDIO_ON,
-            ProjectedDisplayController.PresentationMode.VISUALS_ON,
-        )
+    public var presentationModeFlags: Set<ProjectedDisplayController.PresentationMode>
+        get() = presentationModeFlagsValue
         set(value) {
-            val callbackCaptor = argumentCaptor<IEngagementModeCallback>()
-            verify(mockEngagementModeService).registerCallback(callbackCaptor.capture())
-
             var engagementModeFlags = 0
             if (value.contains(ProjectedDisplayController.PresentationMode.AUDIO_ON)) {
                 engagementModeFlags =
@@ -185,15 +208,25 @@ public class ProjectedTestRule : TestRule {
                     engagementModeFlags or IEngagementModeService.ENGAGEMENT_STATE_FLAG_VISUALS_ON
             }
 
-            callbackCaptor.firstValue.onEngagementModeChanged(engagementModeFlags)
-            field = value
+            fakeEngagementModeService.notifyEngagementModeChanged(engagementModeFlags)
+            presentationModeFlagsValue = value
         }
+
+    private var lifecycleStateValue: Lifecycle.State = Lifecycle.State.INITIALIZED
 
     /**
      * This property can be used to control the lifecycle state of the Projected device. By default,
      * the Projected device is in the [Lifecycle.State.INITIALIZED] state.
+     *
+     * Can be set either before or after a [androidx.lifecycle.LifecycleObserver] is added to the
+     * Projected device lifecycle; if set to [Lifecycle.State.STARTED] or [Lifecycle.State.RESUMED]
+     * beforehand, the active state is delivered when the client registers its device state
+     * listener. Setting [Lifecycle.State.INITIALIZED], [Lifecycle.State.CREATED], or
+     * [Lifecycle.State.DESTROYED] beforehand is not replayed on registration, matching the platform
+     * service behavior.
      */
-    public var lifecycleState: Lifecycle.State = Lifecycle.State.INITIALIZED
+    public var lifecycleState: Lifecycle.State
+        get() = lifecycleStateValue
         set(value) {
             val projectedDeviceState =
                 when (value) {
@@ -203,64 +236,140 @@ public class ProjectedTestRule : TestRule {
                     Lifecycle.State.RESUMED -> ProjectedDeviceState.ACTIVE
                     Lifecycle.State.DESTROYED -> ProjectedDeviceState.DESTROYED
                 }
-            val deviceStateListenerArgumentCaptor = argumentCaptor<IProjectedDeviceStateListener>()
-            verify(mockProjectedService)
-                .registerProjectedDeviceStateListener(deviceStateListenerArgumentCaptor.capture())
-            deviceStateListenerArgumentCaptor.firstValue.onProjectedDeviceStateChanged(
-                projectedDeviceState,
-                /* data= */ null,
-            )
-            field = value
+            fakeProjectedService.notifyProjectedDeviceStateChanged(projectedDeviceState)
+            lifecycleStateValue = value
         }
 
+    /**
+     * Retrieves the [PendingIntent] most recently registered by the application as the input
+     * receiver, or null if none is registered.
+     *
+     * Reflects the current state resulting from calls to
+     * [androidx.xr.projected.ProjectedActivityCompat.setActivityAsInputReceiver] and
+     * [androidx.xr.projected.ProjectedActivityCompat.clearActivityAsInputReceiver].
+     */
+    public val registeredInputReceiver: PendingIntent?
+        get() = fakeProjectedService.registeredInputReceiver
+
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var isPermissionRequestAllowed: Boolean
+        get() =
+            fakeProjectedService.permissionRequestState == ProjectedPermissionRequestState.ALLOWED
+        set(value) {
+            fakeProjectedService.permissionRequestState =
+                if (value) {
+                    ProjectedPermissionRequestState.ALLOWED
+                } else {
+                    ProjectedPermissionRequestState.DENIED
+                }
+        }
+
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val launchPermissionRequestCount: Int
+        get() = fakeProjectedService.launchProjectedPermissionRequestCount
+
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val registeredInputEventListenerCount: Int
+        get() = fakeProjectedService.registeredInputEventListenerCount
+
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val registeredBatteryStateListenerCount: Int
+        get() = fakeProjectedService.registeredBatteryStateListenerCount
+
     private val context: Application = ApplicationProvider.getApplicationContext()
-    private val virtualDeviceManager =
-        context.getSystemService(Context.VIRTUAL_DEVICE_SERVICE) as VirtualDeviceManager
-    private val mockProjectedService: IProjectedService =
-        mock<IProjectedService> {
-            on { addWindowFlags(any()) } doAnswer
-                { invocation ->
-                    val flag = invocation.arguments[0] as Int
-                    projectedLayoutParamFlags = projectedLayoutParamFlags or flag
-                }
-            on { clearWindowFlags(any()) } doAnswer
-                { invocation ->
-                    val flag = invocation.arguments[0] as Int
-                    projectedLayoutParamFlags = projectedLayoutParamFlags and flag.inv()
-                }
-        }
-    private val mockProjectedServiceStub =
-        mock<IProjectedService.Stub> {
-            on { queryLocalInterface(any()) }.thenReturn(mockProjectedService)
-        }
-    private val mockEngagementModeService = mock<IEngagementModeService>()
-    private val mockEngagementModeServiceStub =
-        mock<IEngagementModeService.Stub> {
-            on { queryLocalInterface(any()) }.thenReturn(mockEngagementModeService)
-        }
+    private val virtualDeviceController = VirtualDeviceController(context)
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var fakeProjectedService = FakeProjectedService(context)
+    private var fakeEngagementModeService = FakeEngagementModeService()
 
     override fun apply(base: Statement?, description: Description?): Statement =
         object : Statement() {
             override fun evaluate() {
-                shouldThrowIllegalStateExceptionWhenCreatingControllers = false
-                isDeviceConnected = true
-                capabilities = setOf(Capability.CAPABILITY_VISUAL_UI)
-                base?.evaluate()
+                runWithCleanup(
+                    block = {
+                        fakeProjectedService = FakeProjectedService(context)
+                        fakeEngagementModeService = FakeEngagementModeService()
+                        presentationModeFlagsValue =
+                            setOf(
+                                ProjectedDisplayController.PresentationMode.AUDIO_ON,
+                                ProjectedDisplayController.PresentationMode.VISUALS_ON,
+                            )
+                        lifecycleStateValue = Lifecycle.State.INITIALIZED
+                        shouldThrowIllegalStateExceptionWhenCreatingControllers = false
+                        isDeviceConnected = true
+                        capabilities = setOf(Capability.CAPABILITY_VISUAL_UI)
+                        audioDevices =
+                            listOf(
+                                INPUT_PROJECTED_AUDIO_DEVICE_INFO,
+                                OUTPUT_PROJECTED_AUDIO_DEVICE_INFO,
+                            )
+                        shadowOf(audioManager).apply {
+                            setInputDevices(listOf(INPUT_PROJECTED_AUDIO_DEVICE_INFO))
+                            setOutputDevices(listOf(OUTPUT_PROJECTED_AUDIO_DEVICE_INFO))
+                        }
+                        base?.evaluate()
+                    },
+                    cleanup = { isDeviceConnected = false },
+                )
             }
         }
 
-    /**
-     * Emits a [ProjectedInputEvent] with the given [ProjectedInputAction] to
-     * [androidx.xr.projected.ProjectedActivityCompat.projectedInputEvents].
-     */
-    public fun sendProjectedInputEvent(projectedInputAction: ProjectedInputAction) {
-        val inputEventListenerCaptor =
-            ArgumentCaptor.forClass(IProjectedInputEventListener::class.java)
-        verify(mockProjectedService)
-            .registerProjectedInputEventListener(inputEventListenerCaptor.capture())
-        inputEventListenerCaptor.firstValue.onProjectedInputEvent(
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun throwOnNextInputEventListenerRegistration(exception: Throwable) {
+        fakeProjectedService.throwOnNextInputEventListenerRegistration(exception)
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun sendProjectedInputEventOnNextRegistration(
+        projectedInputAction: ProjectedInputAction
+    ) {
+        fakeProjectedService.sendProjectedInputEventOnNextRegistration(
             ProjectedInputEvent().apply { action = projectedInputAction.code }
         )
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun throwOnNextBatteryStateListenerRegistration(exception: Throwable) {
+        fakeProjectedService.throwOnNextBatteryStateListenerRegistration(exception)
+    }
+
+    /**
+     * Sends a [androidx.xr.projected.ProjectedInputEvent] with the given [ProjectedInputAction] to
+     * all listeners added using
+     * [androidx.xr.projected.ProjectedActivityCompat.addProjectedInputEventListener].
+     */
+    public fun sendProjectedInputEvent(projectedInputAction: ProjectedInputAction) {
+        fakeProjectedService.notifyProjectedInputEvent(
+            ProjectedInputEvent().apply { action = projectedInputAction.code }
+        )
+    }
+
+    /**
+     * Updates battery state to the one provided. Calling this function notifies listeners
+     * registered using
+     * [androidx.xr.projected.ProjectedDeviceController.addBatteryStateChangedListener].
+     *
+     * Can be called either before or after a listener is registered with
+     * [androidx.xr.projected.ProjectedDeviceController.addBatteryStateChangedListener]; if called
+     * beforehand, the configured battery state is delivered when the client registers its listener.
+     */
+    public fun setBatteryState(batteryState: BatteryState) {
+        setRawBatteryState(batteryState.isCharging, batteryState.batteryLevel)
+    }
+
+    /**
+     * Like [setBatteryState], but sends [batteryLevel] as is, without [BatteryState]'s 0 to 100
+     * validation, the way the service reports it (e.g. -1 while the level is unknown).
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun setRawBatteryState(isCharging: Boolean, batteryLevel: Int) {
+        val aidlState =
+            PlatformBatteryState().apply {
+                this.isCharging = isCharging
+                this.batteryLevel = batteryLevel
+            }
+        fakeProjectedService.notifyBatteryStateChanged(aidlState)
     }
 
     /**
@@ -269,6 +378,7 @@ public class ProjectedTestRule : TestRule {
      * @param block The block to execute on the test activity.
      */
     public fun launchTestProjectedDeviceActivity(block: (Activity) -> Unit) {
+        isDeviceConnected = true
         shadowOf(context.packageManager)
             .addOrUpdateActivity(
                 ActivityInfo().apply {
@@ -276,81 +386,13 @@ public class ProjectedTestRule : TestRule {
                     packageName = context.packageName
                 }
             )
-        val activityScenario: ActivityScenario<TestProjectedDeviceActivity> =
-            ActivityScenario.launch(Intent(context, TestProjectedDeviceActivity::class.java))
-        activityScenario.onActivity { activity -> block(activity) }
-    }
-
-    // TODO: b/476403759 - Replace reflection with the shadow APIs when they are available.
-    @SuppressLint("BanUncheckedReflection")
-    private fun createVirtualDevice() {
-        try {
-            // 1. Get Class objects
-            val virtualDeviceParamsBuilderClass =
-                Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
-            val virtualDeviceParamsClass =
-                Class.forName("android.companion.virtual.VirtualDeviceParams")
-
-            // 2. Call constructor for the Builder
-            val builderConstructor: Constructor<*> =
-                virtualDeviceParamsBuilderClass.getDeclaredConstructor()
-            var virtualDeviceParamsBuilderInstance: Any? = builderConstructor.newInstance()
-
-            // 3. Call setName method
-            val setNameMethod: Method =
-                virtualDeviceParamsBuilderClass.getMethod("setName", String::class.java)
-            virtualDeviceParamsBuilderInstance =
-                setNameMethod.invoke(virtualDeviceParamsBuilderInstance, PROJECTED_DEVICE_NAME)
-
-            // 4. Call build method
-            val buildMethod: Method = virtualDeviceParamsBuilderClass.getMethod("build")
-            val virtualDeviceParamsInstance: Any? =
-                buildMethod.invoke(virtualDeviceParamsBuilderInstance)
-
-            // 5. Call virtualDeviceManager.createVirtualDevice
-            val createVirtualDeviceMethod: Method =
-                virtualDeviceManager::class
-                    .java
-                    .getMethod(
-                        "createVirtualDevice",
-                        Int::class
-                            .javaPrimitiveType, // or Int::class.java for boxed, but primitiveType
-                        // is more exact
-                        virtualDeviceParamsClass,
-                    )
-
-            val virtualDevice: Any? =
-                createVirtualDeviceMethod.invoke(
-                    virtualDeviceManager,
-                    ASSOCIATION_ID,
-                    virtualDeviceParamsInstance,
-                )
-
-            createVirtualDisplayForDevice(virtualDevice!!)
-        } catch (e: ClassNotFoundException) {
-            throw RuntimeException("Reflection failed: Class not found", e)
-        } catch (e: NoSuchMethodException) {
-            throw RuntimeException("Reflection failed: Method not found", e)
-        } catch (e: Exception) {
-            // Catch other reflection-related exceptions like IllegalAccessException,
-            // InvocationTargetException, InstantiationException
-            throw RuntimeException("Reflection failed", e)
-        }
-    }
-
-    private fun createVirtualDisplayForDevice(virtualDevice: Any): VirtualDisplay =
-        Shadow.extract<ShadowVirtualDeviceManager.ShadowVirtualDevice>(virtualDevice)
-            .createVirtualDisplay(
-                VirtualDisplayConfig.Builder(
-                        PROJECTED_DISPLAY_NAME,
-                        DISPLAY_WIDTH,
-                        DISPLAY_HEIGHT,
-                        DISPLAY_DENSITY,
-                    )
-                    .build(),
-                /* executor= */ null,
-                /* callback= */ null,
+        ActivityScenario.launch<TestProjectedDeviceActivity>(
+                Intent(context, TestProjectedDeviceActivity::class.java)
             )
+            .use { activityScenario ->
+                activityScenario.onActivity { activity -> block(activity) }
+            }
+    }
 
     private fun enableProjectedService() {
         shadowOf(context.packageManager).apply {
@@ -369,7 +411,7 @@ public class ProjectedTestRule : TestRule {
                     component = PROJECTED_SERVICE_COMPONENT_NAME
                 },
                 PROJECTED_SERVICE_COMPONENT_NAME,
-                mockProjectedServiceStub,
+                fakeProjectedService,
             )
             setBindServiceCallsOnServiceConnectedDirectly(true)
         }
@@ -397,7 +439,7 @@ public class ProjectedTestRule : TestRule {
                     `package` = ENGAGEMENT_MODE_SYSTEM_PACKAGE_NAME
                 },
                 ENGAGEMENT_MODE_SERVICE_COMPONENT_NAME,
-                mockEngagementModeServiceStub,
+                fakeEngagementModeService,
             )
             setBindServiceCallsOnServiceConnectedDirectly(true)
         }
@@ -409,6 +451,70 @@ public class ProjectedTestRule : TestRule {
         }
     }
 
+    private class VirtualDeviceController(private val context: Context) {
+        private val lock = Any()
+        private val virtualDeviceManager =
+            context.getSystemService(Context.VIRTUAL_DEVICE_SERVICE) as VirtualDeviceManager
+        private val displayManager =
+            context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+
+        @GuardedBy("lock") private var createdDevice: CreatedDevice? = null
+
+        fun isCreated(): Boolean = synchronized(lock) { createdDevice != null }
+
+        fun create() {
+            synchronized(lock) {
+                if (createdDevice != null) {
+                    return
+                }
+                val virtualDeviceParams =
+                    VirtualDeviceParamsBuilder.newBuilder().setName(PROJECTED_DEVICE_NAME).build()
+                val device =
+                    Shadow.extract<ShadowVirtualDeviceManager>(virtualDeviceManager)
+                        .createVirtualDevice(ASSOCIATION_ID, virtualDeviceParams)
+                val display =
+                    Shadow.extract<ShadowVirtualDeviceManager.ShadowVirtualDevice>(device)
+                        .createVirtualDisplay(
+                            VirtualDisplayConfig.Builder(
+                                    PROJECTED_DISPLAY_NAME,
+                                    DISPLAY_WIDTH,
+                                    DISPLAY_HEIGHT,
+                                    DISPLAY_DENSITY,
+                                )
+                                .build(),
+                            /* executor= */ null,
+                            /* callback= */ null,
+                        )
+                createdDevice = CreatedDevice(device, display)
+            }
+        }
+
+        fun close() {
+            synchronized(lock) {
+                val currentDevice = createdDevice ?: return
+                createdDevice = null
+                runWithCleanup(
+                    block = { releaseDisplay(currentDevice.display) },
+                    cleanup = { closeVirtualDevice(currentDevice.device) },
+                )
+            }
+        }
+
+        private fun releaseDisplay(display: VirtualDisplay) {
+            // ShadowDisplayManager.removeDisplay() removes the display from DisplayManager
+            // without updating VirtualDisplay, which would cause release() to throw.
+            if (displayManager.getDisplay(display.display.displayId) != null) {
+                display.release()
+            }
+        }
+
+        private fun closeVirtualDevice(device: Any) {
+            Shadow.extract<ShadowVirtualDeviceManager.ShadowVirtualDevice>(device).close()
+        }
+
+        private class CreatedDevice(val device: Any, val display: VirtualDisplay)
+    }
+
     private class TestProjectedDeviceActivity : Activity() {
 
         private lateinit var virtualDeviceManager: VirtualDeviceManager
@@ -416,7 +522,6 @@ public class ProjectedTestRule : TestRule {
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
             virtualDeviceManager = getSystemService(VIRTUAL_DEVICE_SERVICE) as VirtualDeviceManager
-            ProjectedTestRule().createVirtualDevice()
         }
 
         override fun getDeviceId(): Int {
@@ -424,7 +529,28 @@ public class ProjectedTestRule : TestRule {
         }
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * Runs [block] and guarantees [cleanup] runs afterward, even if [block] throws.
+         *
+         * If only one throws (or both throw the same instance), that throwable is rethrown
+         * directly. If both throw distinct throwables, both failures are reported together via
+         * [MultipleFailureException] so neither masks the other.
+         */
+        private fun runWithCleanup(block: () -> Unit, cleanup: () -> Unit) {
+            val errors =
+                listOfNotNull(
+                        runCatching(block).exceptionOrNull(),
+                        runCatching(cleanup).exceptionOrNull(),
+                    )
+                    .distinct()
+            MultipleFailureException.assertEmpty(errors)
+        }
+
+        internal val INPUT_PROJECTED_AUDIO_DEVICE_INFO: AudioDeviceInfo =
+            AudioDeviceInfoBuilder().setId(17).build()
+        internal val OUTPUT_PROJECTED_AUDIO_DEVICE_INFO: AudioDeviceInfo =
+            AudioDeviceInfoBuilder().setId(18).build()
         private const val PROJECTED_DEVICE_NAME = "ProjectionDevice"
         private const val PROJECTED_DISPLAY_NAME = "ProjectionDisplay"
         private const val ASSOCIATION_ID = 1
@@ -467,5 +593,43 @@ public class ProjectedTestRule : TestRule {
                 services = arrayOf(ENGAGEMENT_MODE_SERVICE_INFO)
                 applicationInfo = ApplicationInfo().apply { flags = ApplicationInfo.FLAG_SYSTEM }
             }
+    }
+
+    private class AudioDeviceInfoBuilder {
+
+        private var id = 0
+
+        fun setId(id: Int): AudioDeviceInfoBuilder {
+            this.id = id
+            return this
+        }
+
+        fun build(): AudioDeviceInfo {
+            val port: Any = Shadow.newInstanceOf("android.media.AudioDevicePort")
+            ReflectionHelpers.setField(
+                port,
+                "mType",
+                externalToInternalType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP),
+            ) // Assuming type and externalToInternalType are accessible
+            ReflectionHelpers.setField(port, "mAddress", "")
+
+            val handle: Any = Shadow.newInstanceOf("android.media.AudioHandle")
+            ReflectionHelpers.setField(handle, "mId", id)
+            ReflectionHelpers.setField(port, "mHandle", handle)
+
+            return ReflectionHelpers.callConstructor(
+                AudioDeviceInfo::class.java,
+                ReflectionHelpers.ClassParameter.from(port::class.java, port),
+            )
+        }
+
+        private fun externalToInternalType(externalType: Int): Int {
+            val mapping =
+                ReflectionHelpers.getStaticField<SparseIntArray>(
+                    AudioDeviceInfo::class.java,
+                    "EXT_TO_INT_DEVICE_MAPPING",
+                )
+            return mapping.get(externalType)
+        }
     }
 }

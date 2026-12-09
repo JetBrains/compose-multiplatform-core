@@ -1,0 +1,91 @@
+
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+
+/**
+ * This file was created using the `createProject` gradle task (./gradlew createProject)
+ *
+ * Please use the task when creating a new project, rather than copying an existing project and
+ * modifying its settings.
+ */
+import androidx.build.SoftwareType
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
+plugins {
+    id("AndroidXPlugin")
+    id("com.android.library")
+    id("AndroidXComposePlugin")
+}
+
+dependencies {
+    def compose_version = "1.10.0"
+
+    api(project(":web:web"))
+    api("androidx.annotation:annotation:1.8.1")
+    api("androidx.compose.runtime:runtime:$compose_version")
+    api("androidx.compose.ui:ui:$compose_version")
+    implementation("androidx.compose.runtime:runtime-retain:$compose_version")
+    implementation("androidx.compose.ui:ui-graphics:$compose_version")
+    implementation("androidx.compose.ui:ui-unit:$compose_version")
+    implementation("androidx.compose.ui:ui-util:$compose_version")
+    implementation("androidx.compose.foundation:foundation-layout:$compose_version")
+    implementation("androidx.core:core:1.16.0")
+
+    // Older versions of lifecycle-runtime lint checks use a deleted lint API
+    implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinTest)
+    testImplementation(libs.truth)
+
+    androidTestImplementation(project(":compose:foundation:foundation"))
+    androidTestImplementation(project(":compose:material3:material3"))
+    androidTestImplementation(project(":compose:ui:ui-test-junit4"))
+    androidTestImplementation(libs.testExtJunit)
+    androidTestImplementation(libs.testCore)
+    androidTestImplementation(libs.testRunner)
+    androidTestImplementation(libs.testRules)
+    androidTestImplementation(libs.truth)
+}
+
+
+android {
+    namespace = "androidx.web.compose"
+    // Minimum compileSdk required by pinned Compose UI 1.10.0 dependencies and
+    // @RequiresApi(35) View overrides in WebViewBridge.
+    compileSdk { version = release(35) }
+}
+
+
+androidx {
+    name = "web:web-compose"
+    type = SoftwareType.PUBLISHED_LIBRARY
+
+    inceptionYear = "2026"
+    description = "This package provides a composable that displays web pages."
+    samples(project(":web:web-compose:web-compose-samples"))
+    additionalDeviceTestApkKeys.add("chrome")
+    deviceTests {
+        maxShardCount = 1
+    }
+}
+
+tasks.withType(KotlinCompile).configureEach { task ->
+    task.compilerOptions {
+        it.freeCompilerArgs.add("-opt-in=androidx.web.InternalWebApi")
+    }
+}

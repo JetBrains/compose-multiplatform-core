@@ -23,22 +23,23 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkCustomShapeWorkflowApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InkInProgressShape
 import androidx.ink.authoring.InkInProgressShapeRenderer
 import androidx.ink.brush.Brush
-import androidx.ink.brush.ExperimentalInkCustomBrushApi
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import androidx.ink.strokes.StrokePaintAnimationClock
 import java.util.concurrent.TimeUnit
 import org.mockito.kotlin.mock
 
 /** An [Activity] to support [CanvasInProgressStrokesRenderHelperV33]. */
 @OptIn(
-    ExperimentalLatencyDataApi::class,
-    ExperimentalInkCustomBrushApi::class,
-    ExperimentalCustomShapeWorkflowApi::class,
+    ExperimentalInkAnimationApi::class,
+    ExperimentalInkCustomShapeWorkflowApi::class,
+    ExperimentalInkLatencyDataApi::class,
 )
 @SuppressLint("UseSdkSuppress") // SdkSuppress is on the test class.
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -64,10 +65,18 @@ class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
 
         renderHelper =
             CanvasInProgressStrokesRenderHelperV33(
-                mainView,
-                InkInProgressShapeRenderer(mockRenderer),
-                fakeThreads.uiThreadExecutor,
-                { fakeThreads.renderThreadExecutor.apply { isShutdown = false } },
+                mainView = mainView,
+                renderer =
+                    InkInProgressShapeRenderer(
+                        strokePaintAnimationClock = StrokePaintAnimationClock.STOPPED_CLOCK,
+                        canvasStrokeRenderer = mockRenderer,
+                    ),
+                uiThreadExecutor = fakeThreads.uiThreadExecutor,
+                renderThreadExecutorFactory = {
+                    fakeThreads.renderThreadExecutorFactoryCallCount++
+                    fakeThreads.renderThreadExecutor.apply { isShutdown = false }
+                },
+                getSystemElapsedTimeNanos = { fakeThreads.clock.currentTimeMillis * 1_000_000L },
             )
         renderHelper.callback = mockCallback
     }
@@ -90,6 +99,8 @@ class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
         val uiThreadExecutor = FakeScheduledExecutor(ThreadId.UI)
 
         val renderThreadExecutor = FakeScheduledExecutor(ThreadId.RENDER)
+
+        var renderThreadExecutorFactoryCallCount = 0
 
         fun uiThreadReadyTaskCount() = uiThreadExecutor.tasks.size
 
@@ -126,24 +137,17 @@ class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
         private fun runFakeThreadOnce(fakeThread: FakeScheduledExecutor): Boolean {
             val previousThreadId = currentThreadId
             currentThreadId = fakeThread.threadId
-            var ranAny = false
-            if (fakeThread.tasks.isNotEmpty()) {
-                fakeThread.tasks.removeAt(0).run()
-                ranAny = true
-            }
+            val task = fakeThread.tasks.removeFirstOrNull()
+            task?.run()
             currentThreadId = previousThreadId
-            return ranAny
+            return task != null
         }
 
         private fun runFakeThreadToIdle(fakeThread: FakeScheduledExecutor): Boolean {
-            val previousThreadId = currentThreadId
-            currentThreadId = fakeThread.threadId
             var ranAny = false
-            while (fakeThread.tasks.isNotEmpty()) {
-                fakeThread.tasks.removeAt(0).run()
+            while (runFakeThreadOnce(fakeThread)) {
                 ranAny = true
             }
-            currentThreadId = previousThreadId
             return ranAny
         }
 

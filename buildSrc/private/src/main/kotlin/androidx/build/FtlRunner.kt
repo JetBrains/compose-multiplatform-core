@@ -122,6 +122,14 @@ abstract class FtlRunner : DefaultTask() {
     )
     abstract val excludeAnnotations: ListProperty<String>
 
+    @get:Optional
+    @get:Input
+    @get:Option(
+        option = "instrumentInPcc",
+        description = "true if Private Compute Core (PCC) sandbox testing should be used",
+    )
+    abstract val instrumentInPcc: Property<String>
+
     @get:Input abstract val device: ListProperty<String>
 
     @TaskAction
@@ -144,7 +152,7 @@ abstract class FtlRunner : DefaultTask() {
                 appApk.elements.single().outputFile
             } else {
                 "gs://androidx-ftl-test-results/github-ci-action/placeholderApp/" +
-                    "d345c82828c355acc1432535153cf1dcf456e559c26f735346bf5f38859e0512.apk"
+                    "1297efeb51398f19a36588c7f43d0463d4ff7c7501c4d8579fb03db54156e6c9.apk"
             }
         try {
             execOperations.printCommandAndExec { it.commandLine("gcloud", "--version") }
@@ -165,6 +173,22 @@ abstract class FtlRunner : DefaultTask() {
         val filters = filterList.joinToString(separator = ",")
 
         val shouldPull = pullScreenshots.isPresent && pullScreenshots.get() == "true"
+        val isPccRequested = instrumentInPcc.isPresent && instrumentInPcc.get() == "true"
+        val devices = device.get().ifEmpty { readApis() }
+        val instrumentInPcc =
+            if (isPccRequested) {
+                if (devices.isNotEmpty() && devices.all { it == PHYSICAL_PIXEL11_PRO }) {
+                    true
+                } else {
+                    logger.warn(
+                        "Ignoring --instrumentInPcc: PCC testing is only supported on " +
+                            "$PHYSICAL_PIXEL11_PRO, but found: ${devices.ifEmpty { listOf("none") }}"
+                    )
+                    false
+                }
+            } else {
+                false
+            }
 
         val needsBeta = shardCount.isPresent
         execOperations.printCommandAndExec {
@@ -199,6 +223,7 @@ abstract class FtlRunner : DefaultTask() {
                     if (shardCount.isPresent) shardCount.get() else null,
                     if (instrumentationArgs.isPresent) "--environment-variables" else null,
                     if (instrumentationArgs.isPresent) instrumentationArgs.get() else null,
+                    if (instrumentInPcc) "--instrument-in-private-compute-core=true" else null,
                 ) + getDeviceArguments()
             )
         }
@@ -231,6 +256,8 @@ private const val HWCOR = "HWCOR,version=27"
 private const val Q2Q = "q2q,version=31"
 
 private const val PHYSICAL_PIXEL9 = "tokay,version=34"
+private const val PHYSICAL_PIXEL11_PRO = "grizzly,version=37"
+private const val MEDIUM_PHONE_37 = "MediumPhone_ps16k.arm,version=37"
 private const val MEDIUM_PHONE_36 = "MediumPhone.arm,version=36"
 private const val MEDIUM_PHONE_35 = "MediumPhone.arm,version=35"
 private const val MEDIUM_PHONE_34 = "MediumPhone.arm,version=34"
@@ -238,14 +265,12 @@ private const val MEDIUM_PHONE_33 = "MediumPhone.arm,version=33"
 private const val MEDIUM_PHONE_30 = "MediumPhone.arm,version=30"
 private const val MEDIUM_PHONE_28 = "MediumPhone.arm,version=28"
 private const val MEDIUM_PHONE_26 = "MediumPhone.arm,version=26"
+private const val NEXUS5X_24 = "Nexus5X,version=24"
 private const val NEXUS5_23 = "Nexus5.gce_x86,version=23"
-private const val PIXEL2_33 = "Pixel2.arm,version=33"
-private const val PIXEL2_30 = "Pixel2.arm,version=30"
-private const val PIXEL2_28 = "Pixel2.arm,version=28"
-private const val PIXEL2_26 = "Pixel2.arm,version=26"
 
 private val API_TO_MODEL_MAP =
     mapOf(
+        37 to MEDIUM_PHONE_37,
         36 to MEDIUM_PHONE_36,
         35 to MEDIUM_PHONE_35,
         34 to MEDIUM_PHONE_34,
@@ -253,6 +278,7 @@ private val API_TO_MODEL_MAP =
         30 to MEDIUM_PHONE_30,
         28 to MEDIUM_PHONE_28,
         26 to MEDIUM_PHONE_26,
+        24 to NEXUS5X_24,
         23 to NEXUS5_23,
     )
 
@@ -261,6 +287,8 @@ private val devicesToRunOn =
     listOf(
         FTL_ON_APIS_NAME to listOf(), // instead read devices via repeatable --api
         "ftlphysicalpixel9api34" to listOf(PHYSICAL_PIXEL9),
+        "ftlphysicalpixel11proapi37" to listOf(PHYSICAL_PIXEL11_PRO),
+        "ftlmediumphoneapi37" to listOf(MEDIUM_PHONE_37),
         "ftlmediumphoneapi36" to listOf(MEDIUM_PHONE_36),
         "ftlmediumphoneapi35" to listOf(MEDIUM_PHONE_35),
         "ftlmediumphoneapi34" to listOf(MEDIUM_PHONE_34),
@@ -268,15 +296,12 @@ private val devicesToRunOn =
         "ftlmediumphoneapi30" to listOf(MEDIUM_PHONE_30),
         "ftlmediumphoneapi28" to listOf(MEDIUM_PHONE_28),
         "ftlmediumphoneapi26" to listOf(MEDIUM_PHONE_26),
+        "ftlnexus5xapi24" to listOf(NEXUS5X_24),
         "ftlnexus5api23" to listOf(NEXUS5_23),
         "ftlCoreTelecomDeviceSet" to listOf(NEXUS_6P, A10, PETTYL, HWCOR, Q2Q),
-        "ftlpixel2api33" to listOf(PIXEL2_33),
-        "ftlpixel2api30" to listOf(PIXEL2_30),
-        "ftlpixel2api28" to listOf(PIXEL2_28),
-        "ftlpixel2api26" to listOf(PIXEL2_26),
     )
 
-internal fun Project.registerRunner(
+private fun Project.registerRunner(
     name: String,
     artifacts: Artifacts,
     namespace: Provider<String>,

@@ -176,6 +176,27 @@ class SessionConfigTest {
     }
 
     @Test
+    fun closeableErrorListener_close_stopsForwardingAndReleasesDelegate() {
+        var invokedCount = 0
+        val listener = SessionConfig.ErrorListener { _, _ -> invokedCount++ }
+        val closeableListener = SessionConfig.CloseableErrorListener(listener)
+
+        val sessionConfig = SessionConfig.defaultEmptySessionConfig()
+        closeableListener.onError(
+            sessionConfig,
+            SessionConfig.SessionError.SESSION_ERROR_SURFACE_NEEDS_RESET,
+        )
+        assertThat(invokedCount).isEqualTo(1)
+
+        closeableListener.close()
+        closeableListener.onError(
+            sessionConfig,
+            SessionConfig.SessionError.SESSION_ERROR_SURFACE_NEEDS_RESET,
+        )
+        assertThat(invokedCount).isEqualTo(1)
+    }
+
+    @Test
     fun builderAddOption() {
         val builder = SessionConfig.Builder()
 
@@ -1092,6 +1113,51 @@ class SessionConfigTest {
             SessionConfig.SessionError.SESSION_ERROR_SURFACE_NEEDS_RESET,
         )
         assertThat(errorCallbackInvoked1).isTrue()
+    }
+
+    @Test
+    fun validatingBuilder_colorSpace_mergesUnspecifiedAndRejectsConflict() {
+        val unspecifiedConfig =
+            SessionConfig.Builder()
+                .addSurface(mMockSurface0!!)
+                .setTemplateType(CameraDevice.TEMPLATE_PREVIEW)
+                .setColorSpace(androidx.camera.core.ColorSpace.UNSPECIFIED)
+                .build()
+        val p3Config1 =
+            SessionConfig.Builder()
+                .addSurface(mMockSurface1!!)
+                .setTemplateType(CameraDevice.TEMPLATE_PREVIEW)
+                .setColorSpace(androidx.camera.core.ColorSpace.DISPLAY_P3)
+                .build()
+        val p3Config2 =
+            SessionConfig.Builder()
+                .addSurface(mMockSurface0!!)
+                .setTemplateType(CameraDevice.TEMPLATE_PREVIEW)
+                .setColorSpace(androidx.camera.core.ColorSpace.DISPLAY_P3)
+                .build()
+        val srgbConfig =
+            SessionConfig.Builder()
+                .addSurface(mMockSurface0!!)
+                .setTemplateType(CameraDevice.TEMPLATE_PREVIEW)
+                .setColorSpace(androidx.camera.core.ColorSpace.SRGB)
+                .build()
+
+        val mergedBuilder = ValidatingBuilder()
+        mergedBuilder.add(unspecifiedConfig)
+        mergedBuilder.add(p3Config1)
+        mergedBuilder.add(p3Config2)
+        assertThat(mergedBuilder.isValid).isTrue()
+        assertThat(mergedBuilder.build().colorSpace)
+            .isEqualTo(androidx.camera.core.ColorSpace.DISPLAY_P3)
+
+        val conflictingBuilder = ValidatingBuilder()
+        conflictingBuilder.add(p3Config1)
+        conflictingBuilder.add(srgbConfig)
+        assertThat(conflictingBuilder.isValid).isFalse()
+        assertThat(conflictingBuilder.invalidReason).contains("ColorSpace")
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            conflictingBuilder.build()
+        }
     }
 
     private fun createSessionConfigWithTag(key: String, tagValue: Any): SessionConfig {

@@ -26,12 +26,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
 import android.os.Parcelable
+import android.os.PatternMatcher
 import android.os.ext.SdkExtensions
 import androidx.appfunctions.Attachment.Companion.ATTACHMENT_OBJECT_TYPE_METADATA
 import androidx.appfunctions.Note.Companion.NOTE_OBJECT_TYPE_METADATA
 import androidx.appfunctions.internal.AppFunctionUriGrantTestInventory.Companion.TEST_APP_FUNCTION_URI_GRANT_HOLDER_OBJECT_METADATA
 import androidx.appfunctions.internal.AppFunctionUriGrantTestInventory.Companion.TEST_COMPONENT_METADATA
 import androidx.appfunctions.internal.AppFunctionUriGrantTestInventory.Companion.TEST_NESTED_APP_FUNCTION_URI_GRANT_OBJECT_METADATA
+import androidx.appfunctions.internal.AppFunctionUriGrantTestInventory.Companion.URI_GRANT_OBJECT_TYPE_METADATA
 import androidx.appfunctions.metadata.AppFunctionAllOfTypeMetadata
 import androidx.appfunctions.metadata.AppFunctionArrayTypeMetadata
 import androidx.appfunctions.metadata.AppFunctionBooleanTypeMetadata
@@ -55,7 +57,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import org.junit.Assume.assumeTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.TIRAMISU)
@@ -1072,111 +1073,35 @@ class AppFunctionDataTest {
     }
 
     @Test
-    @Ignore("b/447064745: Re-enable when the child object validation is fixed")
-    fun testWrite_nestedAppFunctionData_notConformSpec() {
-        val innerObjectType =
+    fun testReadWrite_recursiveStructure_conformSpec() {
+        val recursiveNodeMetadata =
             AppFunctionObjectTypeMetadata(
                 properties =
-                    mapOf("innerDouble" to AppFunctionDoubleTypeMetadata(isNullable = false)),
-                required = emptyList(),
-                qualifiedName = "innerData",
-                isNullable = false,
-                description = "Inner data description",
+                    mapOf(
+                        "value" to AppFunctionLongTypeMetadata(isNullable = false),
+                        "next" to AppFunctionReferenceTypeMetadata("Node", isNullable = true),
+                    ),
+                required = listOf("value"),
+                qualifiedName = "com.example.Node",
+                isNullable = true,
             )
-        val incorrectInnerObjectType =
-            AppFunctionObjectTypeMetadata(
-                properties =
-                    mapOf("innerDouble" to AppFunctionLongTypeMetadata(isNullable = false)),
-                required = emptyList(),
-                qualifiedName = "innerData",
-                isNullable = false,
-                description = "Incorrect inner data description",
-            )
-        val outerObjectType =
-            AppFunctionObjectTypeMetadata(
-                properties = mapOf("nestedData" to innerObjectType),
-                required = emptyList(),
-                qualifiedName = "outerData",
-                isNullable = false,
-                description = "Outer data description",
-            )
-        val incorrectInnerDataBuilder =
-            AppFunctionData.Builder(incorrectInnerObjectType, AppFunctionComponentsMetadata())
-        val outerDataBuilder =
-            AppFunctionData.Builder(outerObjectType, AppFunctionComponentsMetadata())
 
-        incorrectInnerDataBuilder.setLong("innerDouble", 500)
-        assertFailsWith(IllegalArgumentException::class) {
-            outerDataBuilder.setAppFunctionData("nestedData", incorrectInnerDataBuilder.build())
-        }
-    }
+        val componentMetadata =
+            AppFunctionComponentsMetadata(dataTypes = mapOf("Node" to recursiveNodeMetadata))
 
-    @Test
-    @Ignore("b/447064745: Re-enable when the child object validation is fixed")
-    fun testWrite_nestedListAppFunctionData_notConformSpec() {
-        val innerObjectType =
-            AppFunctionObjectTypeMetadata(
-                properties =
-                    mapOf("innerDouble" to AppFunctionDoubleTypeMetadata(isNullable = false)),
-                required = emptyList(),
-                qualifiedName = "innerData",
-                isNullable = false,
-                description = "Inner data description",
-            )
-        val incorrectInnerObjectType =
-            AppFunctionObjectTypeMetadata(
-                properties =
-                    mapOf("innerDouble" to AppFunctionLongTypeMetadata(isNullable = false)),
-                required = emptyList(),
-                qualifiedName = "innerData",
-                isNullable = false,
-                description = "Incorrect inner data description",
-            )
-        val outerObjectType =
-            AppFunctionObjectTypeMetadata(
-                properties =
-                    mapOf("nestedDataList" to AppFunctionArrayTypeMetadata(innerObjectType, false)),
-                required = emptyList(),
-                qualifiedName = "outerData",
-                isNullable = false,
-                description = "Outer data description",
-            )
-        val correctInnerDataBuilder =
-            AppFunctionData.Builder(innerObjectType, AppFunctionComponentsMetadata())
-        val incorrectInnerDataBuilder =
-            AppFunctionData.Builder(incorrectInnerObjectType, AppFunctionComponentsMetadata())
-        val outerDataBuilder =
-            AppFunctionData.Builder(outerObjectType, AppFunctionComponentsMetadata())
+        val node2 =
+            AppFunctionData.Builder(recursiveNodeMetadata, componentMetadata)
+                .setLong("value", 200L)
+                .build()
 
-        correctInnerDataBuilder.setDouble("innerDouble", 500.0)
-        incorrectInnerDataBuilder.setLong("innerDouble", 500)
+        val node1 =
+            AppFunctionData.Builder(recursiveNodeMetadata, componentMetadata)
+                .setLong("value", 100L)
+                .setAppFunctionData("next", node2)
+                .build()
 
-        assertFailsWith(IllegalArgumentException::class) {
-            outerDataBuilder.setAppFunctionDataList(
-                "nestedDataList",
-                listOf(correctInnerDataBuilder.build(), incorrectInnerDataBuilder.build()),
-            )
-        }
-    }
-
-    @Test
-    fun testSerialize() {
-        val note = Note(title = "Test Title", attachment = Attachment(uri = "Test Uri"))
-
-        val data = AppFunctionData.serialize(note, Note::class.java)
-
-        assertThat(data.getString("title")).isEqualTo("Test Title")
-        assertThat(data.getAppFunctionData("attachment")?.getString("uri")).isEqualTo("Test Uri")
-    }
-
-    @Test
-    fun testSerialize_withQualifiedName() {
-        val note = Note(title = "Test Title", attachment = Attachment(uri = "Test Uri"))
-
-        val data = AppFunctionData.serialize(note, "androidx.appfunctions.Note")
-
-        assertThat(data.getString("title")).isEqualTo("Test Title")
-        assertThat(data.getAppFunctionData("attachment")?.getString("uri")).isEqualTo("Test Uri")
+        assertThat(node1.getLong("value")).isEqualTo(100L)
+        assertThat(node1.getAppFunctionData("next")?.getLong("value")).isEqualTo(200L)
     }
 
     @Test
@@ -1247,15 +1172,6 @@ class AppFunctionDataTest {
 
         assertThat(note.title).isEqualTo("Test Title")
         assertThat(note.attachment.uri).isEqualTo("Test Uri")
-    }
-
-    @Test
-    fun testSerialize_missingFactory() {
-        val missingFactoryClass = MissingFactoryClass("test")
-
-        assertFailsWith(IllegalArgumentException::class) {
-            AppFunctionData.serialize(missingFactoryClass, MissingFactoryClass::class.java)
-        }
     }
 
     @Test
@@ -1420,6 +1336,8 @@ class AppFunctionDataTest {
                 .setAppFunctionData(
                     "firstGrant",
                     AppFunctionData.serialize(
+                        URI_GRANT_OBJECT_TYPE_METADATA,
+                        TEST_COMPONENT_METADATA,
                         AppFunctionUriGrant(
                             uri = Uri.parse("content://com.example/1"),
                             modeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
@@ -1436,6 +1354,8 @@ class AppFunctionDataTest {
                         .setAppFunctionData(
                             "secondGrant",
                             AppFunctionData.serialize(
+                                URI_GRANT_OBJECT_TYPE_METADATA,
+                                TEST_COMPONENT_METADATA,
                                 AppFunctionUriGrant(
                                     uri = Uri.parse("content://com.example/2"),
                                     modeFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
@@ -1449,6 +1369,8 @@ class AppFunctionDataTest {
                     "thirdGrants",
                     listOf(
                         AppFunctionData.serialize(
+                            URI_GRANT_OBJECT_TYPE_METADATA,
+                            TEST_COMPONENT_METADATA,
                             AppFunctionUriGrant(
                                 uri = Uri.parse("content://com.example/3-1"),
                                 modeFlags =
@@ -1458,6 +1380,8 @@ class AppFunctionDataTest {
                             AppFunctionUriGrant::class.java,
                         ),
                         AppFunctionData.serialize(
+                            URI_GRANT_OBJECT_TYPE_METADATA,
+                            TEST_COMPONENT_METADATA,
                             AppFunctionUriGrant(
                                 uri = Uri.parse("content://com.example/3-2"),
                                 modeFlags =
@@ -1579,31 +1503,6 @@ class AppFunctionDataTest {
     }
 
     @Test
-    fun serializeAllOfTypeObject_allRequiredField_success() {
-        val data =
-            AppFunctionData.serialize(
-                OpenableNote(
-                    title = "test",
-                    attachment = Attachment(uri = "test"),
-                    intentToOpen =
-                        PendingIntent.getActivity(
-                            context,
-                            0,
-                            Intent(),
-                            PendingIntent.FLAG_IMMUTABLE,
-                        ),
-                ),
-                OpenableNote::class.java,
-            )
-
-        assertThat(data.getString("title")).isEqualTo("test")
-        assertThat(data.getAppFunctionData("attachment")?.getString("uri")).isEqualTo("test")
-        assertThat(data.getParcelable<PendingIntent>("intentToOpen")).isNotNull()
-        // Also ensure that read validation is applied
-        assertFailsWith<IllegalArgumentException> { data.getInt("intentToOpen") }
-    }
-
-    @Test
     fun buildAllOfTypeObject_missOriginalClassField_fail() {
         assertFailsWith<IllegalArgumentException> {
             AppFunctionData.Builder(
@@ -1715,6 +1614,850 @@ class AppFunctionDataTest {
         assertThat(oneOfList[1].getString("str")).isEqualTo("hello")
         assertThat(oneOfList[1].getAppFunctionDataList("resources")?.single()?.getString("content"))
             .isEqualTo("hello again!")
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_structuralMatch_succeeds() {
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "str" to
+                            AppFunctionStringTypeMetadata(
+                                isNullable = false,
+                                description = "desc1",
+                            ),
+                        "int" to AppFunctionIntTypeMetadata(isNullable = false),
+                    ),
+                required = listOf("str", "int"),
+                qualifiedName = "TestName",
+                isNullable = false,
+                description = "desc1",
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "int" to AppFunctionIntTypeMetadata(isNullable = false),
+                        "str" to
+                            AppFunctionStringTypeMetadata(
+                                isNullable = false,
+                                description = "desc2",
+                            ),
+                    ),
+                required = listOf("int", "str"),
+                qualifiedName = "TestName",
+                isNullable = false,
+                description = "desc2",
+            )
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setString("str", "hello")
+                .setInt("int", 123)
+                .build()
+
+        // Validate using a spec created from spec2, which has different description and order
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        targetSpec.validateDataSpecMatches(data)
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_allOfStructuralMatch_succeeds() {
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "allOfProp" to
+                            AppFunctionAllOfTypeMetadata(
+                                matchAll =
+                                    listOf(
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "str" to
+                                                        AppFunctionStringTypeMetadata(
+                                                            isNullable = false,
+                                                            description = "desc1",
+                                                        )
+                                                ),
+                                            required = listOf("str"),
+                                            qualifiedName = "Obj1",
+                                            isNullable = false,
+                                        ),
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "int" to
+                                                        AppFunctionIntTypeMetadata(
+                                                            isNullable = false
+                                                        )
+                                                ),
+                                            required = listOf("int"),
+                                            qualifiedName = "Obj2",
+                                            isNullable = false,
+                                        ),
+                                    ),
+                                qualifiedName = "TestAllOf",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("allOfProp"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "allOfProp" to
+                            AppFunctionAllOfTypeMetadata(
+                                matchAll =
+                                    listOf(
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "int" to
+                                                        AppFunctionIntTypeMetadata(
+                                                            isNullable = false
+                                                        ),
+                                                    "str" to
+                                                        AppFunctionStringTypeMetadata(
+                                                            isNullable = false,
+                                                            description = "desc2",
+                                                        ),
+                                                ),
+                                            required = listOf("int", "str"),
+                                            qualifiedName = "ObjCombined",
+                                            isNullable = false,
+                                        )
+                                    ),
+                                qualifiedName = "TestAllOf",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("allOfProp"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+
+        val innerData =
+            AppFunctionData.Builder(
+                    AppFunctionObjectTypeMetadata(
+                        properties =
+                            mapOf(
+                                "str" to AppFunctionStringTypeMetadata(isNullable = false),
+                                "int" to AppFunctionIntTypeMetadata(isNullable = false),
+                            ),
+                        required = listOf("str", "int"),
+                        qualifiedName = "TestAllOf",
+                        isNullable = false,
+                    ),
+                    AppFunctionComponentsMetadata(),
+                )
+                .setString("str", "hello")
+                .setInt("int", 123)
+                .build()
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setAppFunctionData("allOfProp", innerData)
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        targetSpec.validateDataSpecMatches(data)
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_oneOfStructuralMatch_succeeds() {
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "oneOfProp" to
+                            AppFunctionOneOfTypeMetadata(
+                                matchOneOf =
+                                    listOf(
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "str" to
+                                                        AppFunctionStringTypeMetadata(
+                                                            isNullable = false,
+                                                            description = "desc1",
+                                                        )
+                                                ),
+                                            required = listOf("str"),
+                                            qualifiedName = "Obj1",
+                                            isNullable = false,
+                                        ),
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "int" to
+                                                        AppFunctionIntTypeMetadata(
+                                                            isNullable = false
+                                                        )
+                                                ),
+                                            required = listOf("int"),
+                                            qualifiedName = "Obj2",
+                                            isNullable = false,
+                                        ),
+                                    ),
+                                qualifiedName = "TestOneOf",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("oneOfProp"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "oneOfProp" to
+                            AppFunctionOneOfTypeMetadata(
+                                matchOneOf =
+                                    listOf(
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "int" to
+                                                        AppFunctionIntTypeMetadata(
+                                                            isNullable = false
+                                                        )
+                                                ),
+                                            required = listOf("int"),
+                                            qualifiedName = "Obj2",
+                                            isNullable = false,
+                                        ),
+                                        AppFunctionObjectTypeMetadata(
+                                            properties =
+                                                mapOf(
+                                                    "str" to
+                                                        AppFunctionStringTypeMetadata(
+                                                            isNullable = false,
+                                                            description = "desc2",
+                                                        )
+                                                ),
+                                            required = listOf("str"),
+                                            qualifiedName = "Obj1",
+                                            isNullable = false,
+                                        ),
+                                    ),
+                                qualifiedName = "TestOneOf",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("oneOfProp"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+
+        val innerData =
+            AppFunctionData.Builder(
+                    AppFunctionObjectTypeMetadata(
+                        properties =
+                            mapOf("str" to AppFunctionStringTypeMetadata(isNullable = false)),
+                        required = listOf("str"),
+                        qualifiedName = "Obj1",
+                        isNullable = false,
+                    ),
+                    AppFunctionComponentsMetadata(),
+                )
+                .setString("str", "hello")
+                .build()
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setAppFunctionData("oneOfProp", innerData)
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        targetSpec.validateDataSpecMatches(data)
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_missingRequiredFieldInChild_throwsException() {
+        val childSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("req" to AppFunctionStringTypeMetadata(isNullable = false)),
+                required = listOf("req"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val parentSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("child" to childSpec),
+                required = listOf("child"),
+                qualifiedName = "Parent",
+                isNullable = false,
+            )
+
+        // Build the child using a spec that doesn't require "req"
+        val emptyChildSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = emptyMap(),
+                required = emptyList(),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val invalidChild =
+            AppFunctionData.Builder(emptyChildSpec, AppFunctionComponentsMetadata()).build()
+
+        val builder = AppFunctionData.Builder(parentSpec, AppFunctionComponentsMetadata())
+
+        assertFailsWith<IllegalArgumentException> {
+            builder.setAppFunctionData("child", invalidChild)
+        }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_typeMismatchInChild_throwsException() {
+        val childSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("field" to AppFunctionStringTypeMetadata(isNullable = false)),
+                required = listOf("field"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val parentSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("child" to childSpec),
+                required = listOf("child"),
+                qualifiedName = "Parent",
+                isNullable = false,
+            )
+
+        // Build the child using a spec that defines "field" as Int
+        val wrongTypeChildSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("field" to AppFunctionIntTypeMetadata(isNullable = false)),
+                required = listOf("field"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val invalidChild =
+            AppFunctionData.Builder(wrongTypeChildSpec, AppFunctionComponentsMetadata())
+                .setInt("field", 123)
+                .build()
+
+        val builder = AppFunctionData.Builder(parentSpec, AppFunctionComponentsMetadata())
+
+        assertFailsWith<IllegalArgumentException> {
+            builder.setAppFunctionData("child", invalidChild)
+        }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_equalSpecSameComponents_succeeds() {
+        val components =
+            AppFunctionComponentsMetadata(
+                dataTypes =
+                    mapOf(
+                        "Leaf" to
+                            AppFunctionObjectTypeMetadata(
+                                properties =
+                                    mapOf("v" to AppFunctionStringTypeMetadata(isNullable = false)),
+                                required = listOf("v"),
+                                qualifiedName = "Leaf",
+                                isNullable = false,
+                            )
+                    )
+            )
+        val childType =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf("leaf" to AppFunctionReferenceTypeMetadata("Leaf", isNullable = false)),
+                required = listOf("leaf"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val spec = AppFunctionDataSpec.create(childType, components)
+        val leaf =
+            AppFunctionData.Builder(
+                    components.dataTypes["Leaf"] as AppFunctionObjectTypeMetadata,
+                    components,
+                )
+                .setString("v", "hello")
+                .build()
+        val data =
+            AppFunctionData.Builder(childType, components).setAppFunctionData("leaf", leaf).build()
+
+        spec.validateDataSpecMatches(data)
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_equalObjectTypeDifferentComponents_throwsException() {
+        // Both specs use the same object type, but "Leaf" resolves to different types.
+        val childType =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf("leaf" to AppFunctionReferenceTypeMetadata("Leaf", isNullable = false)),
+                required = listOf("leaf"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val stringLeaf =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("v" to AppFunctionStringTypeMetadata(isNullable = false)),
+                required = listOf("v"),
+                qualifiedName = "Leaf",
+                isNullable = false,
+            )
+        val intLeaf =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("v" to AppFunctionIntTypeMetadata(isNullable = false)),
+                required = listOf("v"),
+                qualifiedName = "Leaf",
+                isNullable = false,
+            )
+        val expectedComponents =
+            AppFunctionComponentsMetadata(dataTypes = mapOf("Leaf" to stringLeaf))
+        val actualComponents = AppFunctionComponentsMetadata(dataTypes = mapOf("Leaf" to intLeaf))
+        val leaf = AppFunctionData.Builder(intLeaf, actualComponents).setInt("v", 1).build()
+        val data =
+            AppFunctionData.Builder(childType, actualComponents)
+                .setAppFunctionData("leaf", leaf)
+                .build()
+
+        val expectedSpec = AppFunctionDataSpec.create(childType, expectedComponents)
+
+        assertFailsWith<IllegalArgumentException> { expectedSpec.validateDataSpecMatches(data) }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_recursiveValidation_throwsException() {
+        val grandChildSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("req" to AppFunctionStringTypeMetadata(isNullable = false)),
+                required = listOf("req"),
+                qualifiedName = "GrandChild",
+                isNullable = false,
+            )
+        val childSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("gc" to grandChildSpec),
+                required = listOf("gc"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val parentSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("c" to childSpec),
+                required = listOf("c"),
+                qualifiedName = "Parent",
+                isNullable = false,
+            )
+
+        val emptyGrandChildSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = emptyMap(),
+                required = emptyList(),
+                qualifiedName = "GrandChild",
+                isNullable = false,
+            )
+        val invalidGrandChild =
+            AppFunctionData.Builder(emptyGrandChildSpec, AppFunctionComponentsMetadata()).build()
+        val laxChildSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("gc" to emptyGrandChildSpec),
+                required = listOf("gc"),
+                qualifiedName = "Child",
+                isNullable = false,
+            )
+        val child =
+            AppFunctionData.Builder(laxChildSpec, AppFunctionComponentsMetadata())
+                .setAppFunctionData("gc", invalidGrandChild)
+                .build()
+
+        val builder = AppFunctionData.Builder(parentSpec, AppFunctionComponentsMetadata())
+
+        assertFailsWith<IllegalArgumentException> { builder.setAppFunctionData("c", child) }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_enumConstraintMismatch_throwsException() {
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "enumField" to
+                            AppFunctionIntTypeMetadata(isNullable = false, enumValues = setOf(1, 2))
+                    ),
+                required = listOf("enumField"),
+                qualifiedName = "EnumTest",
+                isNullable = false,
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "enumField" to
+                            AppFunctionIntTypeMetadata(isNullable = false, enumValues = setOf(1, 3))
+                    ),
+                required = listOf("enumField"),
+                qualifiedName = "EnumTest",
+                isNullable = false,
+            )
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setInt("enumField", 1)
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        assertFailsWith<IllegalArgumentException> { targetSpec.validateDataSpecMatches(data) }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_arrayItemTypeMismatch_throwsException() {
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "listField" to
+                            AppFunctionArrayTypeMetadata(
+                                isNullable = false,
+                                itemType = AppFunctionIntTypeMetadata(isNullable = false),
+                            )
+                    ),
+                required = listOf("listField"),
+                qualifiedName = "ArrayTest",
+                isNullable = false,
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "listField" to
+                            AppFunctionArrayTypeMetadata(
+                                isNullable = false,
+                                itemType = AppFunctionStringTypeMetadata(isNullable = false),
+                            )
+                    ),
+                required = listOf("listField"),
+                qualifiedName = "ArrayTest",
+                isNullable = false,
+            )
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setIntArray("listField", intArrayOf(1, 2))
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        assertFailsWith<IllegalArgumentException> { targetSpec.validateDataSpecMatches(data) }
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_oneOfOptionMismatch_throwsException() {
+        val typeA =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("a" to AppFunctionIntTypeMetadata(isNullable = false)),
+                required = listOf("a"),
+                qualifiedName = "ObjA",
+                isNullable = false,
+            )
+        val typeB =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("b" to AppFunctionStringTypeMetadata(isNullable = false)),
+                required = listOf("b"),
+                qualifiedName = "ObjB",
+                isNullable = false,
+            )
+        val typeC =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("c" to AppFunctionBooleanTypeMetadata(isNullable = false)),
+                required = listOf("c"),
+                qualifiedName = "ObjC",
+                isNullable = false,
+            )
+
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "oneOfField" to
+                            AppFunctionOneOfTypeMetadata(
+                                matchOneOf = listOf(typeA, typeB),
+                                qualifiedName = "OneOfTest",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("oneOfField"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties =
+                    mapOf(
+                        "oneOfField" to
+                            AppFunctionOneOfTypeMetadata(
+                                matchOneOf = listOf(typeA, typeC),
+                                qualifiedName = "OneOfTest",
+                                isNullable = false,
+                            )
+                    ),
+                required = listOf("oneOfField"),
+                qualifiedName = "Wrapper",
+                isNullable = false,
+            )
+
+        val innerData =
+            AppFunctionData.Builder(typeA, AppFunctionComponentsMetadata()).setInt("a", 1).build()
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setAppFunctionData("oneOfField", innerData)
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        assertFailsWith<IllegalArgumentException> { targetSpec.validateDataSpecMatches(data) }
+    }
+
+    @Test
+    fun testReadWrite_stringPatternValue_conformanceSuccess() {
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(PatternMatcher("content://", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val objectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val builder = AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+        builder.setString("uriParam", "content://media/external/images")
+        val data = builder.build()
+        assertThat(data.getString("uriParam")).isEqualTo("content://media/external/images")
+    }
+
+    @Test
+    fun testWrite_stringPatternValue_conformanceFailsForInvalidValues() {
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(PatternMatcher("content://", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val objectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val builder = AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+        val exception =
+            assertFailsWith<IllegalArgumentException> {
+                builder.setString("uriParam", "http://example.com")
+            }
+        assertThat(exception).hasMessageThat().contains("expecting match with one of")
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_stringPatternMismatch_throwsException() {
+        val stringTypeWithConflictingPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers = listOf(PatternMatcher("http://", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithConflictingPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(PatternMatcher("content://", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setString("uriParam", "http://example.com")
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        val exception =
+            assertFailsWith<IllegalArgumentException> { targetSpec.validateDataSpecMatches(data) }
+        assertThat(exception).hasMessageThat().contains("Patterns mismatch for String type")
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_unconstrainedToConstrainedPattern_throwsException() {
+        val stringTypeWithoutPattern =
+            AppFunctionStringTypeMetadata(format = "uri", isNullable = false)
+        val spec1 =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithoutPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(PatternMatcher("content://", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val spec2 =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithPattern),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        val data =
+            AppFunctionData.Builder(spec1, AppFunctionComponentsMetadata())
+                .setString("uriParam", "content://media/123")
+                .build()
+
+        val targetSpec = AppFunctionDataSpec.create(spec2, AppFunctionComponentsMetadata())
+        val exception =
+            assertFailsWith<IllegalArgumentException> { targetSpec.validateDataSpecMatches(data) }
+        assertThat(exception).hasMessageThat().contains("Patterns mismatch for String type")
+    }
+
+    @Test
+    fun testValidateDataSpecMatches_nestedObjectConstraint_matchingPattern_succeeds() {
+        val uriInnerSpec =
+            AppFunctionStringTypeMetadata(
+                patternMatchers = listOf(PatternMatcher("content:", PatternMatcher.PATTERN_PREFIX)),
+                format = "uri",
+                isNullable = false,
+            )
+        val uriObjectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uri" to uriInnerSpec),
+                required = listOf("uri"),
+                qualifiedName = "android.net.Uri",
+                isNullable = false,
+            )
+        val outerSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("wallpaperUri" to uriObjectSpec),
+                required = listOf("wallpaperUri"),
+                qualifiedName = "OuterSpec",
+                isNullable = false,
+            )
+
+        val validUriData =
+            AppFunctionData.Builder(uriObjectSpec, AppFunctionComponentsMetadata())
+                .setString("uri", "content://media/external/images/1")
+                .build()
+
+        val outerData =
+            AppFunctionData.Builder(outerSpec, AppFunctionComponentsMetadata())
+                .setAppFunctionData("wallpaperUri", validUriData)
+                .build()
+
+        assertThat(outerData.getAppFunctionData("wallpaperUri")?.getString("uri"))
+            .isEqualTo("content://media/external/images/1")
+    }
+
+    @Test
+    fun testWrite_multiplePatterns_matchesAnyPattern() {
+        val stringTypeWithPatterns =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(
+                        PatternMatcher("content:", PatternMatcher.PATTERN_PREFIX),
+                        PatternMatcher("file:", PatternMatcher.PATTERN_PREFIX),
+                    ),
+                format = "uri",
+                isNullable = false,
+            )
+        val objectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("uriParam" to stringTypeWithPatterns),
+                required = listOf("uriParam"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+            .setString("uriParam", "content://media/1")
+        AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+            .setString("uriParam", "file:///sdcard/1")
+        assertFailsWith<IllegalArgumentException> {
+            AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+                .setString("uriParam", "http://example.com")
+        }
+    }
+
+    @Test
+    fun testWrite_suffixPattern_conformance() {
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers = listOf(PatternMatcher(".png", PatternMatcher.PATTERN_SUFFIX)),
+                isNullable = false,
+            )
+        val objectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("fileName" to stringTypeWithPattern),
+                required = listOf("fileName"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+            .setString("fileName", "image.png")
+        assertFailsWith<IllegalArgumentException> {
+            AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+                .setString("fileName", "image.jpg")
+        }
+    }
+
+    @Test
+    fun testWrite_advancedGlobPattern_conformance() {
+        val stringTypeWithPattern =
+            AppFunctionStringTypeMetadata(
+                patternMatchers =
+                    listOf(PatternMatcher("[0-9]+", PatternMatcher.PATTERN_ADVANCED_GLOB)),
+                isNullable = false,
+            )
+        val objectSpec =
+            AppFunctionObjectTypeMetadata(
+                properties = mapOf("digits" to stringTypeWithPattern),
+                required = listOf("digits"),
+                qualifiedName = "TestSpec",
+                isNullable = false,
+            )
+
+        AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+            .setString("digits", "12345")
+        assertFailsWith<IllegalArgumentException> {
+            AppFunctionData.Builder(objectSpec, AppFunctionComponentsMetadata())
+                .setString("digits", "12a45")
+        }
     }
 
     companion object {

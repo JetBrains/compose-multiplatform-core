@@ -18,15 +18,20 @@ package androidx.camera.extensions.internal
 
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.util.Size
+import androidx.annotation.RequiresApi
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.internal.utils.SizeUtil.RESOLUTION_VGA
 import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.internal.compat.quirk.DeviceQuirks
+import androidx.camera.extensions.internal.compat.quirk.ExtensionDisabledQuirk
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
+import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,6 +40,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -45,6 +51,8 @@ class Camera2ExtensionsVendorExtenderTest(
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
     private val mode: Int,
 ) {
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
+
     private val context = InstrumentationRegistry.getInstrumentation().context
     private val cameraId2ExtensionCharacteristicsMap =
         Camera2ExtensionsUtil.createCameraId2CameraExtensionCharacteristicsMap(context)
@@ -78,9 +86,15 @@ class Camera2ExtensionsVendorExtenderTest(
 
     @Test
     fun isExtensionsAvailable_returnCorrectValue() {
+        val isDisabledByQuirk =
+            DeviceQuirks.get(ExtensionDisabledQuirk::class.java)
+                ?.shouldDisableExtension(cameraId, mode) == true
         assertThat(camera2ExtensionsVendorExtender.isExtensionAvailable(cameraInfo))
             .isEqualTo(
-                cameraExtensionsCharacteristics.supportedExtensions.contains(camera2ExtensionMode)
+                !isDisabledByQuirk &&
+                    cameraExtensionsCharacteristics.supportedExtensions.contains(
+                        camera2ExtensionMode
+                    )
             )
     }
 
@@ -178,17 +192,44 @@ class Camera2ExtensionsVendorExtenderTest(
             )
     }
 
-    @SdkSuppress(minSdkVersion = 36)
+    @SdkSuppress(minSdkVersion = 35)
     @Test
-    fun isNightModeIndicatorAvailable_returnCorrectValue() {
+    fun getExtensionZoomRange_returnCorrectValue() {
         checkAvailabilityAndInit()
-        assertThat(camera2ExtensionsVendorExtender.isNightModeIndicatorAvailable)
-            .isEqualTo(
-                cameraExtensionsCharacteristics
-                    .getAvailableCaptureResultKeys(camera2ExtensionMode)
-                    .contains(CaptureResult.EXTENSION_NIGHT_MODE_INDICATOR)
-            )
+        val expectedZoomRange =
+            getExtensionCharacteristicSafely(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+        assertThat(camera2ExtensionsVendorExtender.extensionZoomRange).isEqualTo(expectedZoomRange)
+        val sessionProcessor =
+            requireNotNull(camera2ExtensionsVendorExtender.createSessionProcessor(context))
+        assertThat(sessionProcessor.extensionZoomRange).isEqualTo(expectedZoomRange)
     }
+
+    @SdkSuppress(minSdkVersion = 35)
+    @Test
+    fun getExtensionAvailableStabilizationModes_returnCorrectValue() {
+        checkAvailabilityAndInit()
+        val expectedModes =
+            getExtensionCharacteristicSafely(
+                    CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+                )
+                ?.toList()
+        assertThat(camera2ExtensionsVendorExtender.extensionAvailableStabilizationModes?.toList())
+            .isEqualTo(expectedModes)
+        val sessionProcessor =
+            requireNotNull(camera2ExtensionsVendorExtender.createSessionProcessor(context))
+        assertThat(sessionProcessor.extensionAvailableStabilizationModes?.toList())
+            .isEqualTo(expectedModes)
+    }
+
+    @RequiresApi(35)
+    private fun <T> getExtensionCharacteristicSafely(key: CameraCharacteristics.Key<T>): T? =
+        try {
+            cameraExtensionsCharacteristics.get(camera2ExtensionMode, key)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: AssertionError) {
+            null
+        }
 
     private fun checkAvailabilityAndInit() {
         assumeTrue(camera2ExtensionsVendorExtender.isExtensionAvailable(cameraInfo))

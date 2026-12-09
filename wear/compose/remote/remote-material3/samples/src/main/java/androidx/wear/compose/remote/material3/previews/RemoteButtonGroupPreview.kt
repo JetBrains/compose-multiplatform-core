@@ -20,81 +20,117 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MailOutline
-import androidx.compose.remote.creation.compose.action.HostAction
+import androidx.compose.remote.creation.compose.action.hostAction
+import androidx.compose.remote.creation.compose.capture.AndroidX
+import androidx.compose.remote.creation.compose.capture.RemoteImageVector
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
+import androidx.compose.remote.creation.compose.capture.toRemoteImageVector
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
-import androidx.compose.remote.creation.compose.modifier.size
-import androidx.compose.remote.creation.compose.modifier.widthIn
 import androidx.compose.remote.creation.compose.state.rb
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.Profile
-import androidx.compose.remote.tooling.preview.RemotePreview
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.wear.compose.remote.material3.RemoteButtonDefaults
 import androidx.wear.compose.remote.material3.RemoteButtonGroup
-import androidx.wear.compose.remote.material3.RemoteButtonGroupDefaults
 import androidx.wear.compose.remote.material3.RemoteIcon
 import androidx.wear.compose.remote.material3.RemoteIconButton
 import androidx.wear.compose.remote.material3.RemoteIconButtonDefaults
 import androidx.wear.compose.remote.material3.RemoteMaterialTheme
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @Composable
 @RemoteComposable
 fun RemoteButtonGroupThreeButtons() {
     RemoteButtonGroup(modifier = RemoteModifier.fillMaxWidth()) {
-        Button(Icons.Filled.MailOutline, RemoteModifier.weight(1f))
-        Button(Icons.Filled.Favorite, RemoteModifier.weight(1.5f))
-        Button(Icons.Filled.Call, RemoteModifier.weight(1f))
+        Button(Icons.Filled.MailOutline.toRemoteImageVector(), RemoteModifier.weight(1f.rf))
+        Button(Icons.Filled.Favorite.toRemoteImageVector(), RemoteModifier.weight(1.5f.rf))
+        Button(Icons.Filled.Call.toRemoteImageVector(), RemoteModifier.weight(1f.rf))
     }
 }
 
 @WearPreviewDevices
 @Composable
 private fun RemoteButtonGroupThreeButtonsPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteButtonGroupThreeButtons() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteButtonGroupThreeButtons() } }
 
 @Composable
 @RemoteComposable
 fun RemoteButtonGroupTwoButtons() {
     RemoteButtonGroup(modifier = RemoteModifier.fillMaxWidth()) {
-        Button(Icons.Filled.MailOutline, RemoteModifier.weight(1f))
-        Button(Icons.Filled.Call, RemoteModifier.weight(1f))
+        Button(Icons.Filled.MailOutline.toRemoteImageVector(), RemoteModifier.weight(1f.rf))
+        Button(Icons.Filled.Call.toRemoteImageVector(), RemoteModifier.weight(1f.rf))
     }
 }
 
 @WearPreviewDevices
 @Composable
 private fun RemoteButtonGroupTwoButtonsPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteButtonGroupTwoButtons() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteButtonGroupTwoButtons() } }
 
 @Composable
 @RemoteComposable
-private fun Button(imageVector: ImageVector, modifier: RemoteModifier) {
-    RemoteIconButton(
-        testAction,
-        modifier = modifier.widthIn(RemoteButtonGroupDefaults.MinWidth),
-        enabled = true.rb,
-        colors = tonalColors,
-        shape = RemoteButtonDefaults.shape,
-    ) {
-        RemoteIcon(imageVector = imageVector, contentDescription = null)
+fun RemoteButtonGroupTwoButtonsAnimated() {
+    RemoteButtonGroup(modifier = RemoteModifier.fillMaxWidth()) {
+        Button(
+            Icons.Filled.MailOutline.toRemoteImageVector(),
+            RemoteModifier.weight(1f.rf).animateWidth(),
+        )
+        Button(Icons.Filled.Call.toRemoteImageVector(), RemoteModifier.weight(1f.rf).animateWidth())
     }
 }
 
+@WearPreviewDevices
+@Composable
+private fun RemoteButtonGroupTwoButtonsAnimatedPreview() =
+    RemoteContentPreview(profile = RemoteProfile.AndroidX) {
+        Container { RemoteButtonGroupTwoButtonsAnimated() }
+    }
+
 @Composable
 @RemoteComposable
-private fun Spacer() {
-    RemoteBox(RemoteModifier.size(RemoteButtonGroupDefaults.Spacing))
+fun RemoteButtonGroupThreeButtonsAnimated() {
+    RemoteButtonGroup(modifier = RemoteModifier.fillMaxWidth()) {
+        Button(
+            Icons.Filled.MailOutline.toRemoteImageVector(),
+            RemoteModifier.weight(1f.rf).animateWidth(),
+        )
+        Button(
+            Icons.Filled.Favorite.toRemoteImageVector(),
+            RemoteModifier.weight(1.5f.rf).animateWidth(),
+        )
+        Button(Icons.Filled.Call.toRemoteImageVector(), RemoteModifier.weight(1f.rf).animateWidth())
+    }
+}
+
+@WearPreviewDevices
+@Composable
+private fun RemoteButtonGroupThreeButtonsAnimatedPreview() =
+    RemoteContentPreview(profile = RemoteProfile.AndroidX) {
+        Container { RemoteButtonGroupThreeButtonsAnimated() }
+    }
+
+@Composable
+@RemoteComposable
+private fun Button(imageVector: RemoteImageVector, modifier: RemoteModifier) {
+    RemoteIconButton(
+        testAction,
+        modifier = modifier,
+        enabled = true.rb,
+        colors = tonalColors,
+        shapes = RemoteIconButtonDefaults.shapes(RemoteButtonDefaults.shape),
+    ) {
+        RemoteIcon(imageVector = imageVector, contentDescription = null)
+    }
 }
 
 @Composable
@@ -103,7 +139,7 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }
 
 private val tonalColors
@@ -118,4 +154,4 @@ private val tonalColors
                 disabledContentColor = RemoteMaterialTheme.colorScheme.primary.copy(0.38f.rf),
             )
 
-private val testAction = HostAction("testAction".rs, 1.rf)
+private val testAction = hostAction("testAction".rs, 1.rf)

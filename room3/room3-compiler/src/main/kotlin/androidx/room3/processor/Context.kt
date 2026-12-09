@@ -20,6 +20,7 @@ import androidx.room3.RewriteQueriesToDropUnusedColumns
 import androidx.room3.compiler.codegen.CodeLanguage
 import androidx.room3.compiler.processing.XElement
 import androidx.room3.compiler.processing.XProcessingEnv
+import androidx.room3.compiler.processing.XTypeElement
 import androidx.room3.ext.RoomTypeNames
 import androidx.room3.log.RLog
 import androidx.room3.parser.optimization.RemoveUnusedColumnQueryRewriter
@@ -34,7 +35,7 @@ class Context
 private constructor(
     val processingEnv: XProcessingEnv,
     val logger: RLog,
-    private val typeConverters: CustomConverterProcessor.ProcessResult,
+    private val columnTypeConverters: CustomColumnConverterProcessor.ProcessResult,
     private val daoReturnTypeConverters: DaoReturnTypeConverterProcessor.ProcessResult,
     private val inheritedAdapterStore: TypeAdapterStore?,
     val cache: Cache,
@@ -48,8 +49,8 @@ private constructor(
         } else {
             TypeAdapterStore.create(
                 this,
-                typeConverters.builtInConverterFlags,
-                typeConverters.converters,
+                columnTypeConverters.builtInConverterFlags,
+                columnTypeConverters.converters,
                 daoReturnTypeConverters.converters,
             )
         }
@@ -87,7 +88,7 @@ private constructor(
     ) : this(
         processingEnv = processingEnv,
         logger = RLog(processingEnv.messager, emptySet(), null),
-        typeConverters = CustomConverterProcessor.ProcessResult.EMPTY,
+        columnTypeConverters = CustomColumnConverterProcessor.ProcessResult.EMPTY,
         daoReturnTypeConverters = DaoReturnTypeConverterProcessor.ProcessResult.EMPTY,
         inheritedAdapterStore = null,
         cache =
@@ -145,7 +146,7 @@ private constructor(
             Context(
                 processingEnv = processingEnv,
                 logger = RLog(collector, logger.suppressedWarnings, logger.defaultElement),
-                typeConverters = this.typeConverters,
+                columnTypeConverters = this.columnTypeConverters,
                 daoReturnTypeConverters = this.daoReturnTypeConverters,
                 inheritedAdapterStore = typeAdapterStore,
                 cache = cache,
@@ -173,7 +174,7 @@ private constructor(
     ): Context {
         val suppressedWarnings = SuppressWarningProcessor.getSuppressedWarnings(element)
         val processConvertersResult =
-            CustomConverterProcessor.findConverters(this, element).let { result ->
+            CustomColumnConverterProcessor.findConverters(this, element).let { result ->
                 if (forceBuiltInConverters != null) {
                     result.copy(
                         builtInConverterFlags =
@@ -184,30 +185,28 @@ private constructor(
                 }
             }
         val processDaoReturnTypeConvertersResult =
-            this.daoReturnTypeConverters +
-                DaoReturnTypeConverterProcessor.findConverters(this, element)
+            DaoReturnTypeConverterProcessor.findConverters(this, element)
         val subBuiltInConverterFlags =
-            typeConverters.builtInConverterFlags.withNext(
+            columnTypeConverters.builtInConverterFlags.withNext(
                 processConvertersResult.builtInConverterFlags
             )
         val canReUseAdapterStore =
-            subBuiltInConverterFlags == typeConverters.builtInConverterFlags &&
+            subBuiltInConverterFlags == columnTypeConverters.builtInConverterFlags &&
                 processConvertersResult.classes.isEmpty() &&
                 processDaoReturnTypeConvertersResult.classes.isEmpty()
         // order here is important since the sub context should give priority to new converters.
         val subTypeConverters =
             if (canReUseAdapterStore) {
-                this.typeConverters
+                this.columnTypeConverters
             } else {
-                processConvertersResult + this.typeConverters
+                processConvertersResult + this.columnTypeConverters
             }
         val subSuppressedWarnings =
             forceSuppressedWarnings + suppressedWarnings + logger.suppressedWarnings
         val subCache =
             Cache(
                 parent = cache,
-                converters =
-                    subTypeConverters.classes + processDaoReturnTypeConvertersResult.classes,
+                converters = subTypeConverters.classes,
                 suppressedWarnings = subSuppressedWarnings,
                 builtInConverterFlags = subBuiltInConverterFlags,
             )
@@ -218,8 +217,9 @@ private constructor(
             Context(
                 processingEnv = processingEnv,
                 logger = RLog(logger.messager, subSuppressedWarnings, element),
-                typeConverters = subTypeConverters,
-                daoReturnTypeConverters = processDaoReturnTypeConvertersResult,
+                columnTypeConverters = subTypeConverters,
+                daoReturnTypeConverters =
+                    processDaoReturnTypeConvertersResult + this.daoReturnTypeConverters,
                 inheritedAdapterStore = if (canReUseAdapterStore) typeAdapterStore else null,
                 cache = subCache,
                 canRewriteQueriesToDropUnusedColumns = subCanRemoveUnusedColumns,
@@ -237,6 +237,28 @@ private constructor(
             "${RLog.MISSING_TYPE_PREFIX}: Element '$containerName' references a type that is " +
                 "not present"
         )
+    }
+
+    fun validateTypeElement(element: XTypeElement): Boolean {
+        val hasInvalidProps =
+            element
+                .getAllPropertiesIncludingPrivateSupers()
+                .filterNot { it.validate() }
+                .onEach { prop ->
+                    logger.e(
+                        prop,
+                        "${RLog.MISSING_TYPE_PREFIX}: Element '${prop.name}' references a type that is not present",
+                    )
+                }
+                .count() > 0
+        return when {
+            hasInvalidProps -> false
+            !element.validate() -> {
+                reportMissingTypeReference(element.qualifiedName)
+                false
+            }
+            else -> true
+        }
     }
 
     enum class ProcessorOptions(val argName: String) {

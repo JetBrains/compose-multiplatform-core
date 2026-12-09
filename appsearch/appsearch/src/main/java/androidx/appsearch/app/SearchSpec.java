@@ -17,6 +17,7 @@
 package androidx.appsearch.app;
 
 import android.annotation.SuppressLint;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.Parcelable;
@@ -30,6 +31,8 @@ import androidx.annotation.RequiresFeature;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
 import androidx.appsearch.annotation.Document;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.exceptions.AppSearchException;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
@@ -60,6 +63,7 @@ import java.util.Set;
 // TODO(b/384721898): Switching to JSpecify annotations changes APIs once synced to platform.
 //  Do not switch unless you've checked that no APIs are affected.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class SearchSpec extends AbstractSafeParcelable {
 
     /**  Creator class for {@link SearchSpec}. */
@@ -175,12 +179,24 @@ public final class SearchSpec extends AbstractSafeParcelable {
     private final boolean mRetrieveEmbeddingMatchInfos;
 
     /**
-     * Default number of documents per page.
-     *
-     * @exportToFramework:hide
+     * The embedding query probe count.
      */
+    @Field(id = 26, getter = "getEmbeddingQueryProbeCount")
+    private final int mEmbeddingQueryProbeCount;
+
+    /**
+     * Default number of documents per page.
+     */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int DEFAULT_NUM_PER_PAGE = 10;
+
+    /**
+     * Default number of clusters to search for Approximate Nearest Neighbor (ANN) search.
+     */
+    @HideInPlatform
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static final int DEFAULT_EMBEDDING_QUERY_PROBE_COUNT = 10;
 
     // TODO(b/170371356): In framework, we may want these limits to be flag controlled.
     //  If that happens, the @IntRange() directives in this class may have to change.
@@ -191,9 +207,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
 
     /**
      * Term Match Type for the query.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     // NOTE: The integer values of these constants must match the proto enum constants in
     // {@link com.google.android.icing.proto.SearchSpecProto.termMatchType}
     @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -220,9 +235,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
 
     /**
      * Ranking Strategy for query result.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     // NOTE: The integer values of these constants must match the proto enum constants in
     // {@link ScoringSpecProto.RankingStrategy.Code}
     @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -273,9 +287,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
 
     /**
      * Order for query result.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     // NOTE: The integer values of these constants must match the proto enum constants in
     // {@link ScoringSpecProto.Order.Code}
     @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -294,9 +307,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
 
     /**
      * Grouping type for result limits.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @IntDef(flag = true, value = {
             GROUPING_TYPE_PER_PACKAGE,
             GROUPING_TYPE_PER_NAMESPACE,
@@ -329,9 +341,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
     /**
      * Type of scoring used to calculate similarity for embedding vectors. For details of each, see
      * comments above each value.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     // NOTE: The integer values of these constants must match the proto enum constants in
     // {@link SearchSpecProto.EmbeddingQueryMetricType.Code}
     @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -349,25 +360,20 @@ public final class SearchSpec extends AbstractSafeParcelable {
      * Use the default metric set in {@link SearchSpec#getDefaultEmbeddingSearchMetricType()} for
      * embedding search and ranking.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public static final int EMBEDDING_SEARCH_METRIC_TYPE_DEFAULT = 0;
 
     /**
      * Cosine similarity as metric for embedding search and ranking.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public static final int EMBEDDING_SEARCH_METRIC_TYPE_COSINE = 1;
     /**
      * Dot product similarity as metric for embedding search and ranking.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public static final int EMBEDDING_SEARCH_METRIC_TYPE_DOT_PRODUCT = 2;
     /**
      * Euclidean distance as metric for embedding search and ranking.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public static final int EMBEDDING_SEARCH_METRIC_TYPE_EUCLIDEAN = 3;
-
 
     @Constructor
     SearchSpec(
@@ -395,7 +401,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
             @Param(id = 22) @Nullable List<String> informationalRankingExpressions,
             @Param(id = 23) @Nullable List<String> searchStringParameters,
             @Param(id = 24) @Nullable List<String> filterDocumentIds,
-            @Param(id = 25) boolean retrieveEmbeddingMatchInfos) {
+            @Param(id = 25) boolean retrieveEmbeddingMatchInfos,
+            @Param(id = 26) int embeddingQueryProbeCount) {
         mTermMatchType = termMatchType;
         mSchemas = Collections.unmodifiableList(Preconditions.checkNotNull(schemas));
         mNamespaces = Collections.unmodifiableList(Preconditions.checkNotNull(namespaces));
@@ -437,8 +444,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
                         ? Collections.unmodifiableList(filterDocumentIds)
                         : Collections.emptyList();
         mRetrieveEmbeddingMatchInfos = retrieveEmbeddingMatchInfos;
+        mEmbeddingQueryProbeCount = embeddingQueryProbeCount;
     }
-
 
     /** Returns how the query terms should match terms in the index. */
     @TermMatch
@@ -508,7 +515,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
      *
      * <p>If empty, the query will search over all documents.
      */
-    @ExperimentalAppSearchApi
     @FlaggedApi(Flags.FLAG_ENABLE_SEARCH_SPEC_FILTER_DOCUMENT_IDS)
     public @NonNull List<String> getFilterDocumentIds() {
         return mFilterDocumentIds;
@@ -552,7 +558,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
      * Returns whether to retrieve embedding match infos as a part of
      * {@link SearchResult#getMatchInfos()}
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_EMBEDDING_MATCH_INFO)
     @ExperimentalAppSearchApi
     public boolean shouldRetrieveEmbeddingMatchInfos() {
         return mRetrieveEmbeddingMatchInfos;
@@ -699,7 +704,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         return mAdvancedRankingExpression;
     }
 
-
     /**
      * Gets a tag to indicate the source of this search, or {@code null} if
      * {@link Builder#setSearchSourceLogTag(String)} was not called.
@@ -725,7 +729,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
      *
      * @see AppSearchSession#search
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public @NonNull List<EmbeddingVector> getEmbeddingParameters() {
         return mEmbeddingParameters;
     }
@@ -736,7 +739,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
      * (see {@link SearchSpec.Builder#setRankingStrategy(String)}).
      */
     @EmbeddingSearchMetricType
-    @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
     public int getDefaultEmbeddingSearchMetricType() {
         return mDefaultEmbeddingSearchMetricType;
     }
@@ -760,6 +762,26 @@ public final class SearchSpec extends AbstractSafeParcelable {
     @FlaggedApi(Flags.FLAG_ENABLE_SEARCH_SPEC_SEARCH_STRING_PARAMETERS)
     public @NonNull List<String> getSearchStringParameters() {
         return mSearchStringParameters;
+    }
+
+    /**
+     * Returns the number of clusters to search for Approximate Nearest Neighbor (ANN) search.
+     *
+     * <p>This is used globally across all semanticSearch calls in the query expression.
+     * If this value is <= 0, embeddings in properties marked with
+     * {@link AppSearchSchema.EmbeddingPropertyConfig#INDEXING_TYPE_APPROXIMATE_NEAREST_NEIGHBOR}
+     * will be skipped. Embeddings in properties marked with
+     * {@link AppSearchSchema.EmbeddingPropertyConfig#INDEXING_TYPE_SIMILARITY} will still be
+     * searched regardless of this value.
+     *
+     * <p>A larger value increases recall at the expense of higher search latency. A smaller
+     * value reduces latency but may negatively impact recall. A value of 10 is generally
+     * a good default choice.
+     */
+    @FlaggedApi(Flags.FLAG_ENABLE_EMBEDDING_APPROXIMATE_NEAREST_NEIGHBOR)
+    @ExperimentalAppSearchApi
+    public int getEmbeddingQueryProbeCount() {
+        return mEmbeddingQueryProbeCount;
     }
 
     /**
@@ -804,7 +826,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
      * Returns whether the LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION feature is enabled.
      */
     @ExperimentalAppSearchApi
-    @FlaggedApi(Flags.FLAG_ENABLE_LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION)
     public boolean isListFilterMatchScoreExpressionFunctionEnabled() {
         return mEnabledFeatures.contains(
                 FeatureConstants.LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION);
@@ -814,8 +835,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
      * Get the list of enabled features that the caller is intending to use in this search call.
      *
      * @return the set of {@link Features} enabled in this {@link SearchSpec} Entry.
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public @NonNull List<String> getEnabledFeatures() {
         return mEnabledFeatures;
@@ -857,6 +878,7 @@ public final class SearchSpec extends AbstractSafeParcelable {
         private List<String> mInformationalRankingExpressions = new ArrayList<>();
         private @Nullable String mSearchSourceLogTag;
         private boolean mRetrieveEmbeddingMatchInfos = false;
+        private int mEmbeddingQueryProbeCount = DEFAULT_EMBEDDING_QUERY_PROBE_COUNT;
         private boolean mBuilt = false;
 
         /** Constructs a new {@link Builder} for {@link SearchSpec} objects. */
@@ -903,6 +925,7 @@ public final class SearchSpec extends AbstractSafeParcelable {
             mSearchSourceLogTag = searchSpec.getSearchSourceLogTag();
             mFilterDocumentIds = new ArrayList<>(searchSpec.getFilterDocumentIds());
             mRetrieveEmbeddingMatchInfos = searchSpec.shouldRetrieveEmbeddingMatchInfos();
+            mEmbeddingQueryProbeCount = searchSpec.getEmbeddingQueryProbeCount();
         }
 
         /**
@@ -1079,7 +1102,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
             return addFilterProperties(schema, propertyPathsArrayList);
         }
 
-
 // @exportToFramework:startStrip()
 
         /**
@@ -1231,7 +1253,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
          * <p>If unset, the query will search over all documents.
          */
         @CanIgnoreReturnValue
-        @ExperimentalAppSearchApi
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SEARCH_SPEC_ADD_FILTER_DOCUMENT_IDS)
@@ -1249,7 +1270,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
          * <p>If unset, the query will search over all documents.
          */
         @CanIgnoreReturnValue
-        @ExperimentalAppSearchApi
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SEARCH_SPEC_ADD_FILTER_DOCUMENT_IDS)
@@ -1262,7 +1282,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         }
 
         /** Clears the document id filters. */
-        @ExperimentalAppSearchApi
         @FlaggedApi(Flags.FLAG_ENABLE_ADDITIONAL_BUILDER_COPY_CONSTRUCTORS)
         @CanIgnoreReturnValue
         public @NonNull Builder clearFilterDocumentIds() {
@@ -1431,24 +1450,30 @@ public final class SearchSpec extends AbstractSafeParcelable {
          *     <p>Example: "minOrDefault(this.matchedSemanticScores(getEmbeddingParameter(0)), 10)"
          *     will return the minimum matched semantic scores or 10 if there is no matched score
          *     for the current document.
+         *     <!--@exportToFramework:ifJetpack()-->
          *     <p>This function requires the feature
          *     {@link Features#SEARCH_SPEC_RANKING_FUNCTION_MAX_MIN_OR_DEFAULT}.
+         *     <!--@exportToFramework:else()-->
          *   <li>maxOrDefault(V, default_score)
          *     <p>Returns the maximum value in the input list V or the default_score if the list is
          *     empty.
          *     <p>Example: "maxOrDefault(this.matchedSemanticScores(getEmbeddingParameter(0)), -10)"
          *     will return the maximum matched semantic scores or -10 if there is no matched score
          *     for the current document.
+         *     <!--@exportToFramework:ifJetpack()-->
          *     <p>This function requires the feature
          *     {@link Features#SEARCH_SPEC_RANKING_FUNCTION_MAX_MIN_OR_DEFAULT}.
+         *     <!--@exportToFramework:else()-->
          *   <li>filterByRange(V, low, high)
          *     <p>Returns a sublist of V that only contains the elements that fall within the
          *     specified range [low, high].
          *     <p>Example: "filterByRange(this.matchedSemanticScores(getEmbeddingParameter(0)),
          *     0, 1)" will return a list of matched semantic scores that are between 0 and 1,
          *     inclusive.
+         *     <!--@exportToFramework:ifJetpack()-->
          *     <p>This function requires the feature
          *     {@link Features#SEARCH_SPEC_RANKING_FUNCTION_FILTER_BY_RANGE}.
+         *     <!--@exportToFramework:else()-->
          * </ul>
          *
          * <p>Some errors may occur when using advanced ranking.
@@ -1694,7 +1719,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SEARCH_EMBEDDING_MATCH_INFO)
-        @FlaggedApi(Flags.FLAG_ENABLE_EMBEDDING_MATCH_INFO)
         @ExperimentalAppSearchApi
         @SuppressLint("MissingGetterMatchingBuilder")
         public @NonNull Builder setRetrieveEmbeddingMatchInfos(
@@ -2151,7 +2175,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SCHEMA_EMBEDDING_PROPERTY_CONFIG)
-        @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
         public @NonNull Builder addEmbeddingParameters(
                 @NonNull EmbeddingVector... searchEmbeddings) {
             Preconditions.checkNotNull(searchEmbeddings);
@@ -2170,7 +2193,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SCHEMA_EMBEDDING_PROPERTY_CONFIG)
-        @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
         public @NonNull Builder addEmbeddingParameters(
                 @NonNull Collection<EmbeddingVector> searchEmbeddings) {
             Preconditions.checkNotNull(searchEmbeddings);
@@ -2203,7 +2225,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SCHEMA_EMBEDDING_PROPERTY_CONFIG)
-        @FlaggedApi(Flags.FLAG_ENABLE_SCHEMA_EMBEDDING_PROPERTY_CONFIG)
         public @NonNull Builder setDefaultEmbeddingSearchMetricType(
                 @EmbeddingSearchMetricType int defaultEmbeddingSearchMetricType) {
             Preconditions.checkArgumentInRange(defaultEmbeddingSearchMetricType,
@@ -2261,6 +2282,34 @@ public final class SearchSpec extends AbstractSafeParcelable {
         public @NonNull Builder clearSearchStringParameters() {
             resetIfBuilt();
             mSearchStringParameters.clear();
+            return this;
+        }
+
+        /**
+         * Sets the number of clusters to search for Approximate Nearest Neighbor (ANN) search.
+         *
+         * <p>This is used globally across all semanticSearch calls in the query expression.
+         * If this value is <= 0, embeddings in properties marked with
+         * {@link AppSearchSchema.EmbeddingPropertyConfig#INDEXING_TYPE_APPROXIMATE_NEAREST_NEIGHBOR}
+         * will be skipped. Embeddings in properties marked with
+         * {@link AppSearchSchema.EmbeddingPropertyConfig#INDEXING_TYPE_SIMILARITY} will still be
+         * searched regardless of this value.
+         *
+         * <p>A larger value increases recall at the expense of higher search latency. A smaller
+         * value reduces latency but may negatively impact recall. A value of 10 is generally
+         * a good default choice.
+         *
+         * <p>If this method is not called, the default value is 10.
+         */
+        @CanIgnoreReturnValue
+        @RequiresFeature(
+                enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+                name = Features.SCHEMA_EMBEDDING_APPROXIMATE_NEAREST_NEIGHBOR)
+        @FlaggedApi(Flags.FLAG_ENABLE_EMBEDDING_APPROXIMATE_NEAREST_NEIGHBOR)
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setEmbeddingQueryProbeCount(int embeddingQueryProbeCount) {
+            resetIfBuilt();
+            mEmbeddingQueryProbeCount = embeddingQueryProbeCount;
             return this;
         }
 
@@ -2375,7 +2424,6 @@ public final class SearchSpec extends AbstractSafeParcelable {
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION)
         @ExperimentalAppSearchApi
-        @FlaggedApi(Flags.FLAG_ENABLE_LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION)
         public @NonNull Builder setListFilterMatchScoreExpressionFunctionEnabled(boolean enabled) {
             modifyEnabledFeature(
                     FeatureConstants.LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION, enabled);
@@ -2444,7 +2492,8 @@ public final class SearchSpec extends AbstractSafeParcelable {
                     mGroupingLimit, mTypePropertyWeights, mJoinSpec, mAdvancedRankingExpression,
                     new ArrayList<>(mEnabledFeatures), mSearchSourceLogTag, mEmbeddingParameters,
                     mDefaultEmbeddingSearchMetricType, mInformationalRankingExpressions,
-                    mSearchStringParameters, mFilterDocumentIds, mRetrieveEmbeddingMatchInfos);
+                    mSearchStringParameters, mFilterDocumentIds, mRetrieveEmbeddingMatchInfos,
+                    mEmbeddingQueryProbeCount);
         }
 
         private void resetIfBuilt() {

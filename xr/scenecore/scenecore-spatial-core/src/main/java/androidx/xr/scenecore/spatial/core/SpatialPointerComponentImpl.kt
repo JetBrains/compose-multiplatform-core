@@ -15,7 +15,6 @@
  */
 package androidx.xr.scenecore.spatial.core
 
-import android.util.Log
 import androidx.xr.scenecore.runtime.Entity
 import androidx.xr.scenecore.runtime.SpatialPointerComponent
 import androidx.xr.scenecore.runtime.SpatialPointerIcon
@@ -29,36 +28,41 @@ internal class SpatialPointerComponentImpl(private val xrExtensions: XrExtension
 
     override fun onAttach(entity: Entity): Boolean {
         if (xrEntity != null) {
-            Log.e(TAG, "Already attached to entity $xrEntity")
             return false
         }
         if (entity !is AndroidXrEntity) {
-            Log.e(TAG, "Entity is not an AndroidXrEntity.")
             return false
         }
+        applySpatialPointerIcon(entity, spatialPointerIcon)
         xrEntity = entity
-        spatialPointerIcon = SpatialPointerIcon.TYPE_DEFAULT
         return true
     }
 
     override fun onDetach(entity: Entity) {
-        spatialPointerIcon = SpatialPointerIcon.TYPE_DEFAULT
-        xrEntity = null
+        if (xrEntity == entity) {
+            try {
+                spatialPointerIcon = SpatialPointerIcon.TYPE_DEFAULT
+            } finally {
+                xrEntity = null
+            }
+        }
     }
 
     @SpatialPointerIconType
-    override var spatialPointerIcon = SpatialPointerIcon.TYPE_DEFAULT
+    override var spatialPointerIcon: Int = SpatialPointerIcon.TYPE_DEFAULT
         set(value) {
             field = value
-
-            xrExtensions.createNodeTransaction().use { transaction ->
-                transaction
-                    .setPointerIcon(xrEntity!!.getNode(), convertSpatialPointerIconType(value))
-                    .apply()
-            }
+            xrEntity?.let { applySpatialPointerIcon(it, value) }
         }
 
-    companion object {
-        private const val TAG = "Runtime"
+    private fun applySpatialPointerIcon(
+        entity: AndroidXrEntity,
+        @SpatialPointerIconType icon: Int,
+    ) {
+        xrExtensions.createNodeTransaction().use { transaction ->
+            transaction
+                .setPointerIcon(entity.getNode(), convertSpatialPointerIconType(icon))
+                .apply()
+        }
     }
 }

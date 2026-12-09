@@ -24,6 +24,7 @@
 
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     id("AndroidXPlugin")
@@ -35,10 +36,6 @@ androidXMultiplatform {
         compileSdk { version = release(37) }
         namespace = "androidx.compose.ui.text"
         androidResources.enable = true
-        optimization {
-            it.consumerKeepRules.publish = true
-            it.consumerKeepRules.files.add(new File("proguard-rules.pro"))
-        }
     }
     jvmStubs()
     linuxX64Stubs()
@@ -58,20 +55,18 @@ androidXMultiplatform {
 
             implementation(project(":compose:ui:ui-util"))
 
-            // TODO: Pin androidx.collection when SieveCache is available
-            // implementation("androidx.collection:collection:1.4.2")
-            implementation("androidx.collection:collection:1.5.0")
+            implementation("androidx.collection:collection:1.7.0")
         }
 
         androidMain.dependencies {
             api("androidx.annotation:annotation:1.8.1")
             api("androidx.annotation:annotation-experimental:1.4.1")
             implementation("androidx.core:core:1.7.0")
-            implementation("androidx.emoji2:emoji2:1.4.0")
+            implementation("androidx.emoji2:emoji2:1.7.0")
         }
 
         androidDeviceTest.dependencies {
-            implementation("androidx.emoji2:emoji2-bundled:1.4.0")
+            implementation("androidx.emoji2:emoji2-bundled:1.7.0")
             implementation(project(":compose:ui:ui-test-junit4"))
             implementation(project(":internal-testutils-fonts"))
             implementation(project(":compose:foundation:foundation"))
@@ -112,6 +107,10 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2019"
     description = "Compose Text primitives and utilities"
-    legacyDisableKotlinStrictApiMode = true
     samples(project(":compose:ui:ui-text:ui-text-samples"))
+}
+
+// b/484004578
+tasks.withType(KotlinCompile).configureEach {
+    incremental = false
 }

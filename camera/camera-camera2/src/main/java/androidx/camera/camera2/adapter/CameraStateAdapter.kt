@@ -37,7 +37,9 @@ import java.util.concurrent.Executor
 import javax.inject.Inject
 
 @CameraScope
-public class CameraStateAdapter @Inject constructor() {
+public class CameraStateAdapter
+@Inject
+constructor(private val sessionLifecycleAdapter: CameraSessionLifecycleAdapter) {
     private val lock = Any()
 
     internal val cameraInternalState = LiveDataObservable<CameraInternal.State>()
@@ -103,19 +105,25 @@ public class CameraStateAdapter @Inject constructor() {
     public fun onGraphClosed(cameraGraph: CameraGraph): Unit =
         synchronized(lock) {
             if (currentGraph == cameraGraph) {
+                val wasClosed = currentCameraInternalState == CameraInternal.State.CLOSED
                 // If we are still in a non-closed state, force a transition to CLOSED.
-                if (currentCameraInternalState != CameraInternal.State.CLOSED) {
+                if (!wasClosed) {
                     // Transition to closing state and we will wait for CameraGraph to stop
                     // and then transition to CLOSED state.
                     postCameraState(CameraInternal.State.CLOSING)
                     postCameraState(CameraInternal.State.CLOSED)
                 }
-                closedGraph = cameraGraph
+                if (wasClosed) {
+                    currentGraph = null
+                    closedGraph = null
+                } else {
+                    closedGraph = cameraGraph
+                }
                 currentCameraInternalState = CameraInternal.State.CLOSED
             }
         }
 
-    public fun onGraphStateUpdated(cameraGraph: CameraGraph, graphState: GraphState): Unit =
+    public fun onGraphStateUpdated(cameraGraph: CameraGraph, graphState: GraphState) {
         synchronized(lock) {
             // Ignore any events if the camera has been marked as removed.
             if (isRemoved) {
@@ -125,7 +133,20 @@ public class CameraStateAdapter @Inject constructor() {
 
             Camera2Logger.debug { "$cameraGraph state updated to $graphState" }
             handleStateTransition(cameraGraph, graphState)
+            if (cameraGraph == currentGraph) {
+                sessionLifecycleAdapter.dispatchSessionLifecycle(graphState)
+            }
+            if (graphState == GraphStateStopped && cameraGraph == closedGraph) {
+                Camera2Logger.debug {
+                    "Graph $cameraGraph is stopped and closed, clearing references."
+                }
+                if (currentGraph == cameraGraph) {
+                    currentGraph = null
+                }
+                closedGraph = null
+            }
         }
+    }
 
     @GuardedBy("lock")
     private fun handleStateTransition(cameraGraph: CameraGraph, graphState: GraphState) {
@@ -196,8 +217,20 @@ public class CameraStateAdapter @Inject constructor() {
         graphState: GraphState,
         currentError: CameraState.StateError?,
         isGraphActive: Boolean,
-    ): CombinedCameraState? =
-        when (currentState) {
+    ): CombinedCameraState? {
+        if (
+            !isGraphActive &&
+                graphState is GraphStateError &&
+                graphState.cameraError == CameraError.ERROR_CAMERA_OPEN_TIMEOUT
+        ) {
+            // Swallow the timeout error if the graph is inactive (intentional abort).
+            // This prevents a benign cancellation from surfacing as a FATAL error to the app,
+            // while allowing the normal shutdown sequence (Stopping -> Stopped) to transition the
+            // state.
+            return CombinedCameraState(currentState, currentError)
+        }
+
+        return when (currentState) {
             CameraInternal.State.CLOSED ->
                 when (graphState) {
                     GraphStateStarting -> CombinedCameraState(CameraInternal.State.OPENING)
@@ -253,6 +286,7 @@ public class CameraStateAdapter @Inject constructor() {
                 }
             else -> null
         }
+    }
 
     internal fun addCameraStateListener(executor: Executor, listener: Consumer<CameraState>) {
         synchronized(lock) { cameraStateListeners[listener] = executor }

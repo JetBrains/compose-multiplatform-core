@@ -47,18 +47,21 @@ internal class ViewModelProviderImpl(
         return synchronized(lock) {
             val viewModel = store[key]
             if (modelClass.isInstance(viewModel)) {
-                if (factory is ViewModelProvider.OnRequeryFactory) {
-                    factory.onRequery(viewModel!!)
-                }
                 return@synchronized viewModel as T
             }
 
             val modelExtras = MutableCreationExtras(defaultExtras)
             modelExtras[ViewModelProvider.VIEW_MODEL_KEY] = key
 
-            return@synchronized createViewModel(factory, modelClass, modelExtras).also { vm ->
-                store.put(key, vm)
-            }
+            return@synchronized ViewModelTracer.trace(
+                    name = "ViewModelProvider#create",
+                    modelClass = modelClass,
+                    key = key,
+                    factory = factory,
+                ) {
+                    createViewModel(factory, modelClass, modelExtras)
+                }
+                .also { vm -> store.put(key, vm) }
         }
     }
 }
@@ -71,8 +74,8 @@ internal class ViewModelProviderImpl(
  * Android-specific implementation that first attempts all `ViewModelProvider.Factory.create` method
  * overloads before allowing the exception to propagate.
  *
- * @see <a href="https://b.corp.google.com/issues/230454566">b/230454566</a>
- * @see <a href="https://b.corp.google.com/issues/341792251">b/341792251</a>
+ * @see <a href="https://issuetracker.google.com/issues/230454566">b/230454566</a>
+ * @see <a href="https://issuetracker.google.com/issues/341792251">b/341792251</a>
  * @see <a href="https://github.com/square/leakcanary/issues/2314">leakcanary/issues/2314</a>
  * @see <a href="https://github.com/square/leakcanary/issues/2677">leakcanary/issues/2677</a>
  */

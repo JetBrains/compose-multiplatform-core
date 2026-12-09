@@ -1056,6 +1056,23 @@ class BinaryCompatibilityCheckerTest {
     }
 
     @Test
+    fun functionParamListToVararg() {
+        val beforeText =
+            """
+        final fun my.lib/myFun(kotlin/IntArray): kotlin/IntArray // my.lib/myFun|myFun(kotlin.IntArray){}[0]
+        """
+        val afterText =
+            """
+        final fun my.lib/myFun(kotlin/IntArray...): kotlin/IntArray // my.lib/myFun|myFun(kotlin.IntArray...){}[0]
+        """
+        val expectedErrorMessages =
+            listOf(
+                "isVararg changed from false to true for parameter 0: kotlin/IntArray of my.lib/myFun"
+            )
+        testBeforeAndAfterIsIncompatible(beforeText, afterText, expectedErrorMessages)
+    }
+
+    @Test
     fun addValueParam() {
         val beforeText =
             """
@@ -1900,7 +1917,8 @@ class BinaryCompatibilityCheckerTest {
                 baselines = emptySet(),
                 shouldFreeze = false,
                 validate = false,
-                dependencies = mapOf("iosX64" to setOf(stdlibKlib), "linuxX64" to setOf(stdlibKlib)),
+                dependencies =
+                    mapOf("iosX64" to setOf(stdlibKlib), "linuxX64" to setOf(stdlibKlib)),
             )
         assertThat(errors.map { it.toString() })
             .containsExactly(

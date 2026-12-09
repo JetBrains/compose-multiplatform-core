@@ -16,7 +16,6 @@
 
 package androidx.camera.video.internal.encoder;
 
-import static androidx.camera.core.impl.SessionConfig.SESSION_TYPE_HIGH_SPEED;
 import static androidx.camera.core.impl.utils.executor.CameraXExecutors.mainThreadExecutor;
 import static androidx.camera.video.internal.DebugUtils.getCsdHex;
 import static androidx.camera.video.internal.encoder.EncoderImpl.InternalState.CONFIGURED;
@@ -55,6 +54,7 @@ import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.Futures;
 import androidx.camera.video.internal.DebugUtils;
 import androidx.camera.video.internal.compat.quirk.AudioEncoderIgnoresInputTimestampQuirk;
+import androidx.camera.video.internal.compat.quirk.AudioEncoderPrimingDelayQuirk;
 import androidx.camera.video.internal.compat.quirk.CameraUseInconsistentTimebaseQuirk;
 import androidx.camera.video.internal.compat.quirk.CodecStuckOnFlushQuirk;
 import androidx.camera.video.internal.compat.quirk.DeviceQuirks;
@@ -63,7 +63,9 @@ import androidx.camera.video.internal.compat.quirk.PrematureEndOfStreamVideoQuir
 import androidx.camera.video.internal.compat.quirk.PreviewFreezeAfterHighSpeedRecordingQuirk;
 import androidx.camera.video.internal.compat.quirk.SignalEosOutputBufferNotComeQuirk;
 import androidx.camera.video.internal.compat.quirk.StopCodecAfterSurfaceRemovalCrashMediaServerQuirk;
+import androidx.camera.video.internal.compat.quirk.VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk;
 import androidx.camera.video.internal.compat.quirk.VideoEncoderSuspendDoesNotIncludeSuspendTimeQuirk;
+import androidx.camera.video.internal.workaround.AudioEncoderDelayCompensator;
 import androidx.camera.video.internal.workaround.VideoTimebaseConverter;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
 import androidx.concurrent.futures.CallbackToFutureAdapter.Completer;
@@ -89,6 +91,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -145,7 +148,7 @@ public class EncoderImpl implements Encoder {
          * Then state is when the encoder encounter error. Error state is a transitional state
          * where encoder user is supposed to wait for {@link EncoderCallback#onEncodeStop} or
          * {@link EncoderCallback#onEncodeError}. Any method call during this state should be
-         * ignore except {@link #release}.
+         * ignored except {@link #release}.
          */
         ERROR,
 
@@ -174,6 +177,7 @@ public class EncoderImpl implements Encoder {
     private final EncoderInfo mEncoderInfo;
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     final Executor mEncoderExecutor;
+    private final AtomicBoolean mHasLoggedEncoderExecutorRejection = new AtomicBoolean(false);
     private final ListenableFuture<Void> mReleasedFuture;
     private final Completer<Void> mReleasedCompleter;
     @SuppressWarnings("WeakerAccess") // synthetic accessor
@@ -199,7 +203,12 @@ public class EncoderImpl implements Encoder {
      */
     @NonNull
     private final Rational mCaptureToEncodeFrameRateRatio;
+    /** The name of the codec, see {@link MediaCodecInfo#getName()}. */
+    private final String mCodecName;
+    /** The config of an audio encoder, or {@code null} for a video encoder. */
+    private final @Nullable AudioEncoderConfig mAudioEncoderConfig;
     private final boolean mCodecStopAsFlushWorkaroundEnabled;
+    private final boolean mResumeInputSurfaceOnStart;
 
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     @GuardedBy("mLock")
@@ -212,8 +221,6 @@ public class EncoderImpl implements Encoder {
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     Range<Long> mStartStopTimeRangeUs = NO_RANGE;
     @SuppressWarnings("WeakerAccess") // synthetic accessor
-    long mTotalPausedDurationUs = 0L;
-    @SuppressWarnings("WeakerAccess") // synthetic accessor
     boolean mPendingCodecStop = false;
     // The data timestamp that an encoding stops at. If this timestamp is null, it means the
     // encoding hasn't receiving enough data to be stopped.
@@ -224,64 +231,103 @@ public class EncoderImpl implements Encoder {
     private MediaCodecCallback mMediaCodecCallback = null;
 
     private boolean mIsFlushedAfterEndOfStream = false;
+    private boolean mIsCodecConfigured = false;
     private boolean mSourceStoppedSignalled = false;
     boolean mMediaCodecEosSignalled = false;
     private @Nullable Future<?> mSignalEosTimeoutFuture;
+    /** Whether stopMediaCodec() is waiting for the dispatched buffers to be returned. */
+    private boolean mIsStoppingMediaCodec = false;
+    /** The error to notify once the codec is stopped. See handleStopped(). */
+    private @Nullable EncodeException mStopError = null;
 
     /**
      * Creates the encoder with a {@link EncoderConfig}
      *
      * @param executor      the executor suitable for background task
      * @param encoderConfig the encoder config
-     * @param sessionType   the session type
      * @throws InvalidConfigException when the encoder cannot be configured.
      */
-    public EncoderImpl(@NonNull Executor executor, @NonNull EncoderConfig encoderConfig,
-            int sessionType)
+    public EncoderImpl(@NonNull Executor executor, @NonNull EncoderConfig encoderConfig)
             throws InvalidConfigException {
         Preconditions.checkNotNull(executor);
 
         mMediaCodec = createCodec(encoderConfig);
-        MediaCodecInfo mediaCodecInfo = mMediaCodec.getCodecInfo();
-        mEncoderExecutor = CameraXExecutors.newSequentialExecutor(executor);
-        mMediaFormat = encoderConfig.toMediaFormat();
-        mInputTimebase = encoderConfig.getInputTimebase();
-        mTimeProvider = transformTimeProvider(new SystemTimeProvider(),
-                this::toPresentationTimeUsByCaptureEncodeRatio);
-        if (encoderConfig instanceof AudioEncoderConfig) {
-            AudioEncoderConfig audioEncoderConfig = (AudioEncoderConfig) encoderConfig;
-            mTag = "AudioEncoder";
-            mIsVideoEncoder = false;
-            mEncoderInput = new ByteBufferInput();
-            AudioEncoderInfo audioEncoderInfo = new AudioEncoderInfoImpl(mediaCodecInfo,
-                    encoderConfig.getMimeType());
-            clampBitrateIfNotSupported(audioEncoderInfo, mMediaFormat);
-            mEncoderInfo = audioEncoderInfo;
-            mCaptureToEncodeFrameRateRatio = new Rational(audioEncoderConfig.getCaptureSampleRate(),
-                    audioEncoderConfig.getEncodeSampleRate());
-        } else if (encoderConfig instanceof VideoEncoderConfig) {
-            VideoEncoderConfig videoEncoderConfig = (VideoEncoderConfig) encoderConfig;
-            mTag = "VideoEncoder";
-            mIsVideoEncoder = true;
-            mEncoderInput = new SurfaceInput();
-            VideoEncoderInfo videoEncoderInfo = new VideoEncoderInfoImpl(mediaCodecInfo,
-                    encoderConfig.getMimeType());
-            clampBitrateIfNotSupported(videoEncoderInfo, mMediaFormat);
-            mEncoderInfo = videoEncoderInfo;
-            mCaptureToEncodeFrameRateRatio = new Rational(videoEncoderConfig.getCaptureFrameRate(),
-                    videoEncoderConfig.getEncodeFrameRate());
-        } else {
-            throw new InvalidConfigException("Unknown encoder config type");
-        }
-
-        Logger.d(mTag, "mInputTimebase = " + mInputTimebase);
-        Logger.d(mTag, "mMediaFormat = " + mMediaFormat);
-        Logger.d(mTag, "mCaptureToEncodeFrameRateRatio = " + mCaptureToEncodeFrameRateRatio);
-
+        boolean initialized = false;
+        boolean isHighSpeedCapture = false;
+        EncoderInput encoderInput = null;
         try {
+            MediaCodecInfo mediaCodecInfo = mMediaCodec.getCodecInfo();
+            mCodecName = mediaCodecInfo.getName();
+            mEncoderExecutor = CameraXExecutors.newSequentialExecutor(executor);
+            mMediaFormat = encoderConfig.toMediaFormat();
+            mInputTimebase = encoderConfig.getInputTimebase();
+            mTimeProvider = transformTimeProvider(new SystemTimeProvider(),
+                    this::toPresentationTimeUsByCaptureEncodeRatio);
+            if (encoderConfig instanceof AudioEncoderConfig) {
+                AudioEncoderConfig audioEncoderConfig = (AudioEncoderConfig) encoderConfig;
+                mTag = "AudioEncoder";
+                mIsVideoEncoder = false;
+                encoderInput = new ByteBufferInput();
+                mEncoderInput = encoderInput;
+                AudioEncoderInfo audioEncoderInfo = new AudioEncoderInfoImpl(mediaCodecInfo,
+                        encoderConfig.getMimeType());
+                clampBitrateIfNotSupported(audioEncoderInfo, mMediaFormat);
+                mEncoderInfo = audioEncoderInfo;
+                mCaptureToEncodeFrameRateRatio = new Rational(
+                        audioEncoderConfig.getCaptureSampleRate(),
+                        audioEncoderConfig.getEncodeSampleRate());
+                mAudioEncoderConfig = audioEncoderConfig;
+                mResumeInputSurfaceOnStart = false;
+            } else if (encoderConfig instanceof VideoEncoderConfig) {
+                VideoEncoderConfig videoEncoderConfig = (VideoEncoderConfig) encoderConfig;
+                mTag = "VideoEncoder";
+                mIsVideoEncoder = true;
+                encoderInput = new SurfaceInput();
+                mEncoderInput = encoderInput;
+                VideoEncoderInfo videoEncoderInfo = new VideoEncoderInfoImpl(mediaCodecInfo,
+                        encoderConfig.getMimeType());
+                clampBitrateIfNotSupported(videoEncoderInfo, mMediaFormat);
+                mEncoderInfo = videoEncoderInfo;
+                mCaptureToEncodeFrameRateRatio = new Rational(
+                        videoEncoderConfig.getCaptureFrameRate(),
+                        videoEncoderConfig.getEncodeFrameRate());
+                mAudioEncoderConfig = null;
+                isHighSpeedCapture = videoEncoderConfig.isHighSpeedCapture();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    // Connect the persistent input surface suspended so frames rendered while the
+                    // encoder is configured are dropped instead of held and submitted during
+                    // MediaCodec.start() (b/579234725).
+                    mMediaFormat.setInteger(MediaFormat.KEY_CREATE_INPUT_SURFACE_SUSPENDED, 1);
+                    mResumeInputSurfaceOnStart = true;
+                } else {
+                    mResumeInputSurfaceOnStart = false;
+                }
+            } else {
+                throw new InvalidConfigException("Unknown encoder config type");
+            }
+
+            Logger.d(mTag, "mInputTimebase = " + mInputTimebase);
+            Logger.d(mTag, "mMediaFormat = " + mMediaFormat);
+            Logger.d(mTag, "mCaptureToEncodeFrameRateRatio = " + mCaptureToEncodeFrameRateRatio);
+
+            // Set state before reset() registers MediaCodecCallback so async callbacks never see
+            // null.
+            setState(CONFIGURED);
             reset();
-        } catch (MediaCodec.CodecException e) {
+            initialized = true;
+        } catch (IllegalStateException e) {
             throw new InvalidConfigException(e);
+        } finally {
+            if (!initialized) {
+                try {
+                    mMediaCodec.release();
+                } catch (RuntimeException e) {
+                    Logger.w("EncoderImpl", "Failed to release MediaCodec on init failure", e);
+                }
+                if (encoderInput instanceof SurfaceInput) {
+                    ((SurfaceInput) encoderInput).releaseSurface();
+                }
+            }
         }
 
         AtomicReference<Completer<Void>> releaseFutureRef = new AtomicReference<>();
@@ -292,9 +338,8 @@ public class EncoderImpl implements Encoder {
                 }));
         mReleasedCompleter = Preconditions.checkNotNull(releaseFutureRef.get());
 
-        mCodecStopAsFlushWorkaroundEnabled = shouldEnableCodecStopAsFlushWorkaround(sessionType);
-
-        setState(CONFIGURED);
+        mCodecStopAsFlushWorkaroundEnabled =
+                shouldEnableCodecStopAsFlushWorkaround(isHighSpeedCapture);
     }
 
     /**
@@ -325,33 +370,16 @@ public class EncoderImpl implements Encoder {
     @ExecutedBy("mEncoderExecutor")
     private void reset() {
         mStartStopTimeRangeUs = NO_RANGE;
-        mTotalPausedDurationUs = 0L;
         mActivePauseResumeTimeRanges.clear();
-        mFreeInputBufferIndexQueue.clear();
+        stopDispatchingBuffers();
 
-        // Cancel incomplete acquisitions if exists.
-        for (Completer<InputBuffer> completer : mAcquisitionQueue) {
-            completer.setCancelled();
-        }
-        mAcquisitionQueue.clear();
-
-        Logger.d(mTag, "mMediaCodec.reset()");
-        mMediaCodec.reset();
         mIsFlushedAfterEndOfStream = false;
         mSourceStoppedSignalled = false;
         mMediaCodecEosSignalled = false;
-        mPendingCodecStop = false;
-        if (mStopTimeoutFuture != null) {
-            mStopTimeoutFuture.cancel(true);
-            mStopTimeoutFuture = null;
-        }
-        if (mSignalEosTimeoutFuture != null) {
-            mSignalEosTimeoutFuture.cancel(false);
-            mSignalEosTimeoutFuture = null;
-        }
-        if (mMediaCodecCallback != null) {
-            mMediaCodecCallback.stop();
-        }
+
+        mIsCodecConfigured = false;
+        Logger.d(mTag, "mMediaCodec.reset()");
+        mMediaCodec.reset();
         mMediaCodecCallback = new MediaCodecCallback();
         Logger.d(mTag, "mMediaCodec.setCallback()");
         mMediaCodec.setCallback(mMediaCodecCallback);
@@ -362,6 +390,7 @@ public class EncoderImpl implements Encoder {
         if (mEncoderInput instanceof SurfaceInput) {
             ((SurfaceInput) mEncoderInput).resetSurface();
         }
+        mIsCodecConfigured = true;
     }
 
     /** Gets the {@link EncoderInput} of the encoder */
@@ -384,19 +413,13 @@ public class EncoderImpl implements Encoder {
         return configuredBitrate;
     }
 
-    /**
-     * Starts the encoder.
-     *
-     * <p>If the encoder is not started yet, it will first trigger
-     * {@link EncoderCallback#onEncodeStart}. Then continually invoke the
-     * {@link EncoderCallback#onEncodedData} callback until the encoder is paused, stopped or
-     * released. It can call {@link #pause} to pause the encoding after started. If the encoder is
-     * in paused state, then calling this method will resume the encoding.
-     */
     @SuppressWarnings("StatementWithEmptyBody") // to better organize the logic and comments
     @Override
-    public void start() {
-        final long startTriggerTimeUs = generatePresentationTimeUs();
+    public void start(long expectedStartTimeUs) {
+        final long startTriggerTimeUs =
+                expectedStartTimeUs != NO_TIMESTAMP
+                        ? expectedStartTimeUs
+                        : generatePresentationTimeUs();
         mEncoderExecutor.execute(() -> {
             switch (mState) {
                 case CONFIGURED:
@@ -404,16 +427,18 @@ public class EncoderImpl implements Encoder {
 
                     Logger.d(mTag, "Start on " + DebugUtils.readableUs(startTriggerTimeUs));
                     try {
-                        if (mIsFlushedAfterEndOfStream) {
-                            // If the codec is flushed after an end-of-stream, it was never
-                            // signalled that the source stopped, so we will reset the codec
-                            // before starting it again.
+                        if (mIsFlushedAfterEndOfStream || !mIsCodecConfigured) {
+                            // Reset before starting if the codec was left flushed after
+                            // end-of-stream or if a previous reset/configure attempt failed.
                             reset();
                         }
                         mStartStopTimeRangeUs = Range.create(startTriggerTimeUs, NO_LIMIT_LONG);
                         Logger.d(mTag, "mMediaCodec.start()");
                         mMediaCodec.start();
-                    } catch (MediaCodec.CodecException e) {
+                        if (mResumeInputSurfaceOnStart) {
+                            setMediaCodecPaused(false);
+                        }
+                    } catch (IllegalStateException e) {
                         handleEncodeError(e);
                         return;
                     }
@@ -423,6 +448,11 @@ public class EncoderImpl implements Encoder {
                     setState(STARTED);
                     break;
                 case PAUSED:
+                    if (mIsStoppingMediaCodec) {
+                        // The codec reached end of stream on its own and is stopping; the session
+                        // is ending and onEncodeStop() will follow, so ignore the resume.
+                        break;
+                    }
                     // Resume
 
                     // The Encoder has been resumed, so reset the stop timestamp flags.
@@ -443,25 +473,32 @@ public class EncoderImpl implements Encoder {
                             (startTriggerTimeUs - pauseTimeUs))
                     );
 
-                    if (!mIsVideoEncoder && DeviceQuirks.get(
-                            AudioEncoderIgnoresInputTimestampQuirk.class) != null) {
-                        // Do nothing. Since we keep handling audio data in the codec after
-                        // paused, we don't have to resume the codec and the input source.
-                    } else if (mIsVideoEncoder && DeviceQuirks.get(
-                            VideoEncoderSuspendDoesNotIncludeSuspendTimeQuirk.class) != null) {
-                        // Do nothing. Since we don't pause the codec when paused, we don't have
-                        // to resume the codec.
-                    } else {
-                        setMediaCodecPaused(false);
-                        if (mEncoderInput instanceof ByteBufferInput) {
-                            ((ByteBufferInput) mEncoderInput).setActive(true);
+                    boolean resumeByteBufferInput = false;
+                    try {
+                        if (!mIsVideoEncoder && DeviceQuirks.get(
+                                AudioEncoderIgnoresInputTimestampQuirk.class) != null) {
+                            // Do nothing. Since we keep handling audio data in the codec after
+                            // paused, we don't have to resume the codec and the input source.
+                        } else if (mIsVideoEncoder && DeviceQuirks.get(
+                                VideoEncoderSuspendDoesNotIncludeSuspendTimeQuirk.class) != null) {
+                            // Do nothing. Since we don't pause the codec when paused, we don't have
+                            // to resume the codec.
+                        } else {
+                            setMediaCodecPaused(false);
+                            resumeByteBufferInput = mEncoderInput instanceof ByteBufferInput;
                         }
+                        // If this is a video encoder, then request a key frame in order to complete
+                        // the resume process as soon as possible in MediaCodec.Callback
+                        // .onOutputBufferAvailable().
+                        if (mIsVideoEncoder) {
+                            requestKeyFrameToMediaCodec();
+                        }
+                    } catch (IllegalStateException e) {
+                        handleEncodeError(e);
+                        return;
                     }
-                    // If this is a video encoder, then request a key frame in order to complete
-                    // the resume process as soon as possible in MediaCodec.Callback
-                    // .onOutputBufferAvailable().
-                    if (mIsVideoEncoder) {
-                        requestKeyFrameToMediaCodec();
+                    if (resumeByteBufferInput) {
+                        ((ByteBufferInput) mEncoderInput).setActive(true);
                     }
                     setState(STARTED);
                     break;
@@ -483,18 +520,6 @@ public class EncoderImpl implements Encoder {
         });
     }
 
-    /**
-     * {@inheritDoc}
-     */
-    @Override
-    public void stop() {
-        stop(NO_TIMESTAMP);
-    }
-
-
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public void stop(long expectedStopTimeUs) {
         final long stopTriggerTimeUs = generatePresentationTimeUs();
@@ -534,6 +559,11 @@ public class EncoderImpl implements Encoder {
                     // that has a timestamp equal or greater than the stop time.
                     mStartStopTimeRangeUs = Range.create(startTimeUs, stopTimeUs);
                     Logger.d(mTag, "Stop on " + DebugUtils.readableUs(stopTimeUs));
+                    // If the codec is already stopping (e.g. unexpected EOS), wait for it to
+                    // finish without arming a new stop timeout or signalling EOS again.
+                    if (mIsStoppingMediaCodec) {
+                        break;
+                    }
                     // If the Encoder is paused and has received enough data, directly signal
                     // the codec to stop.
                     if (currentState == PAUSED && mLastDataStopTimestamp != null) {
@@ -545,7 +575,7 @@ public class EncoderImpl implements Encoder {
                         // Set mDataStopTimeStamp to be null in order to catch this issue in test.
                         mStopTimeoutFuture =
                                 mainThreadExecutor().schedule(
-                                        () -> mEncoderExecutor.execute(() -> {
+                                        () -> tryExecuteOnEncoderExecutor("stopTimeout", () -> {
                                             if (mPendingCodecStop) {
                                                 Logger.w(mTag,
                                                         "The data didn't reach the expected "
@@ -560,7 +590,11 @@ public class EncoderImpl implements Encoder {
                     break;
                 case PENDING_START:
                 case PENDING_START_PAUSED:
-                    setState(CONFIGURED);
+                    // The codec is still being stopped, so cancel the pending start but stay in
+                    // STOPPING until the stop is done. Otherwise, the encoder would appear
+                    // CONFIGURED while the codec is still executing, e.g. release() or start()
+                    // would then act on the codec before the stop is done.
+                    setState(STOPPING);
                     break;
                 case PENDING_RELEASE:
                 case RELEASED:
@@ -590,21 +624,18 @@ public class EncoderImpl implements Encoder {
                 Logger.d(mTag, "mMediaCodec.signalEndOfInputStream()");
                 mMediaCodec.signalEndOfInputStream();
                 mMediaCodecEosSignalled = true;
-            } catch (MediaCodec.CodecException e) {
+            } catch (IllegalStateException e) {
                 handleEncodeError(e);
             }
         }
     }
 
-    /**
-     * Pauses the encoder.
-     *
-     * <p>{@code pause} only work between {@link #start} and {@link #stop}. Once the encoder is
-     * paused, it will drop the input data until {@link #start} is invoked again.
-     */
     @Override
-    public void pause() {
-        final long pauseTriggerTimeUs = generatePresentationTimeUs();
+    public void pause(long expectedPauseTimeUs) {
+        final long pauseTriggerTimeUs =
+                expectedPauseTimeUs != NO_TIMESTAMP
+                        ? expectedPauseTimeUs
+                        : generatePresentationTimeUs();
         mEncoderExecutor.execute(() -> {
             switch (mState) {
                 case CONFIGURED:
@@ -618,6 +649,10 @@ public class EncoderImpl implements Encoder {
                     setState(PENDING_START_PAUSED);
                     break;
                 case STARTED:
+                    if (mIsStoppingMediaCodec) {
+                        // The codec is already stopping after an unexpected end of stream.
+                        break;
+                    }
                     // Create and insert a pause/resume range.
                     Logger.d(mTag, "Pause on " + DebugUtils.readableUs(pauseTriggerTimeUs));
                     mActivePauseResumeTimeRanges.addLast(
@@ -638,18 +673,42 @@ public class EncoderImpl implements Encoder {
      *
      * <p>Once the encoder is released, it cannot be used anymore. Any other method call after
      * the encoder is released will get {@link IllegalStateException}. If it is in encoding, make
-     * sure call {@link #stop} before {@code release} to normally end the stream, or it may get
-     * uncertain result if call {@code release} while encoding.
+     * sure call {@link #stop} before {@code release} to normally end the stream. Releasing the
+     * encoder while encoding aborts the encoding without notifying
+     * {@link EncoderCallback#onEncodeStop()} or {@link EncoderCallback#onEncodeError}.
      */
     @Override
     public void release() {
         mEncoderExecutor.execute(() -> {
+            if (!isStopRequested()) {
+                // Releasing the encoder without a requested stop aborts the encoding, e.g. the
+                // encoder of a persistent recording, so don't notify the stop or an error
+                // anymore. See Encoder#release().
+                setEncoderCallback(EncoderCallback.EMPTY, CameraXExecutors.directExecutor());
+            }
             switch (mState) {
                 case CONFIGURED:
+                    releaseInternal();
+                    break;
+                case ERROR:
+                    if (mIsStoppingMediaCodec) {
+                        // The codec is already being stopped after the error. Release the codec
+                        // once the dispatched buffers are returned. See handleStopped().
+                        setState(PENDING_RELEASE);
+                    } else {
+                        // No stop is in progress. No buffers are dispatched in ERROR, so release
+                        // it directly.
+                        releaseInternal();
+                    }
+                    break;
                 case STARTED:
                 case PAUSED:
-                case ERROR:
-                    releaseInternal();
+                    // The encoder is released without being stopped, e.g. the encoder of a
+                    // persistent recording. Stop dispatching new buffers via stopMediaCodec(), then
+                    // release the codec once the dispatched buffers are returned. See
+                    // handleStopped().
+                    setState(PENDING_RELEASE);
+                    stopMediaCodec();
                     break;
                 case STOPPING:
                 case PENDING_START:
@@ -664,6 +723,50 @@ public class EncoderImpl implements Encoder {
                     throw new IllegalStateException("Unknown state: " + mState);
             }
         });
+    }
+
+    /**
+     * Stops dispatching new {@link InputBuffer}s and {@link EncodedData}, and gives up the end of
+     * stream, so that {@link #stopMediaCodec()} waits for all the buffers dispatched before the
+     * codec is released.
+     */
+    @ExecutedBy("mEncoderExecutor")
+    private void stopDispatchingBuffers() {
+        if (mEncoderInput instanceof ByteBufferInput) {
+            ((ByteBufferInput) mEncoderInput).setActive(false);
+        }
+        if (mMediaCodecCallback != null) {
+            mMediaCodecCallback.stop();
+        }
+        // Don't provide the input buffers that are already available or being acquired, e.g. to
+        // signal the end of stream.
+        mFreeInputBufferIndexQueue.clear();
+        for (Completer<InputBuffer> completer : mAcquisitionQueue) {
+            completer.setCancelled();
+        }
+        mAcquisitionQueue.clear();
+        // The codec won't wait for the end of stream anymore.
+        cancelStopTimeouts();
+    }
+
+    /** Cancels the pending codec stop and the end of stream timeout. */
+    @ExecutedBy("mEncoderExecutor")
+    private void cancelStopTimeouts() {
+        mPendingCodecStop = false;
+        if (mStopTimeoutFuture != null) {
+            mStopTimeoutFuture.cancel(false);
+            mStopTimeoutFuture = null;
+        }
+        if (mSignalEosTimeoutFuture != null) {
+            mSignalEosTimeoutFuture.cancel(false);
+            mSignalEosTimeoutFuture = null;
+        }
+    }
+
+    /** Returns whether a stop is requested, i.e. {@link #stop} is called since the last start. */
+    @ExecutedBy("mEncoderExecutor")
+    private boolean isStopRequested() {
+        return mStartStopTimeRangeUs.getUpper() != NO_LIMIT_LONG;
     }
 
     /** {@inheritDoc} */
@@ -688,9 +791,17 @@ public class EncoderImpl implements Encoder {
                 // stop() should have been called before if workaround is enabled.
                 if (!mCodecStopAsFlushWorkaroundEnabled) {
                     Logger.d(mTag, "mMediaCodec.stop()");
-                    mMediaCodec.stop();
+                    try {
+                        mMediaCodec.stop();
+                    } catch (IllegalStateException e) {
+                        Logger.w(mTag, "Failed to stop MediaCodec on source stop", e);
+                    }
                 }
-                reset();
+                try {
+                    reset();
+                } catch (IllegalStateException e) {
+                    Logger.w(mTag, "Failed to reset MediaCodec on source stop", e);
+                }
             }
         });
     }
@@ -698,17 +809,42 @@ public class EncoderImpl implements Encoder {
     @ExecutedBy("mEncoderExecutor")
     private void releaseInternal() {
         Logger.d(mTag, "releaseInternal");
+        // The encoder may be released while it is stopping, so stop dispatching buffers,
+        // deactivate ByteBufferInput, and cancel stop timeouts before releasing the codec.
+        stopDispatchingBuffers();
+        // Must be evaluated before the flush handling below, which resets
+        // mIsFlushedAfterEndOfStream.
+        boolean startCodecBeforeRelease = shouldStartCodecBeforeRelease();
         if (mIsFlushedAfterEndOfStream) {
             // stop() should have been called before if workaround is enabled.
             if (!mCodecStopAsFlushWorkaroundEnabled) {
                 Logger.d(mTag, "mMediaCodec.stop()");
-                mMediaCodec.stop();
+                try {
+                    mMediaCodec.stop();
+                } catch (IllegalStateException e) {
+                    Logger.w(mTag, "Failed to stop MediaCodec before release", e);
+                }
             }
             mIsFlushedAfterEndOfStream = false;
         }
 
+        if (startCodecBeforeRelease) {
+            // See VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk. Releasing a surface-input
+            // codec that was never started leaks a native thread, so start it before release.
+            Logger.d(mTag, "mMediaCodec.start() before release to avoid thread leak");
+            try {
+                mMediaCodec.start();
+            } catch (RuntimeException e) {
+                Logger.w(mTag, "Failed to start MediaCodec before release", e);
+            }
+        }
+
         Logger.d(mTag, "mMediaCodec.release()");
-        mMediaCodec.release();
+        try {
+            mMediaCodec.release();
+        } catch (RuntimeException e) {
+            Logger.w(mTag, "Failed to release MediaCodec", e);
+        }
 
         if (mEncoderInput instanceof SurfaceInput) {
             ((SurfaceInput) mEncoderInput).releaseSurface();
@@ -717,6 +853,23 @@ public class EncoderImpl implements Encoder {
         setState(RELEASED);
 
         mReleasedCompleter.set(null);
+    }
+
+    /**
+     * Returns whether the codec should be started right before it is released.
+     *
+     * <p>This is only needed when the codec has a surface input and has been configured but not
+     * started since the last configuration. A codec that was flushed after end of stream has
+     * been started, so it is excluded.
+     */
+    @ExecutedBy("mEncoderExecutor")
+    private boolean shouldStartCodecBeforeRelease() {
+        return mState == CONFIGURED
+                && mIsCodecConfigured
+                && !mIsFlushedAfterEndOfStream
+                && mEncoderInput instanceof SurfaceInput
+                && DeviceQuirks.get(VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk.class)
+                != null;
     }
 
     /**
@@ -741,7 +894,15 @@ public class EncoderImpl implements Encoder {
         mEncoderExecutor.execute(() -> {
             switch (mState) {
                 case STARTED:
-                    requestKeyFrameToMediaCodec();
+                    if (mIsStoppingMediaCodec) {
+                        // The codec is already stopping after an unexpected end of stream.
+                        break;
+                    }
+                    try {
+                        requestKeyFrameToMediaCodec();
+                    } catch (IllegalStateException e) {
+                        handleEncodeError(e);
+                    }
                     break;
                 case CONFIGURED:
                 case PAUSED:
@@ -789,60 +950,81 @@ public class EncoderImpl implements Encoder {
     private void addSignalEosTimeoutIfNeeded() {
         if (DeviceQuirks.get(SignalEosOutputBufferNotComeQuirk.class) != null) {
             MediaCodecCallback codecCallback = mMediaCodecCallback;
-            Executor executor = mEncoderExecutor;
             if (mSignalEosTimeoutFuture != null) {
                 mSignalEosTimeoutFuture.cancel(false);
             }
             mSignalEosTimeoutFuture = mainThreadExecutor().schedule(
-                    () -> executor.execute(codecCallback::reachEndData),
+                    () -> tryExecuteOnEncoderExecutor("signalEosTimeout",
+                            codecCallback::reachEndData),
                     SIGNAL_EOS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
     }
 
     @ExecutedBy("mEncoderExecutor")
     private void signalEndOfInputStream() {
+        if (mIsStoppingMediaCodec || (mState != STOPPING && mState != PENDING_START
+                && mState != PENDING_START_PAUSED && mState != PENDING_RELEASE)) {
+            return;
+        }
         Logger.d(mTag, "signalEndOfInputStream");
         Futures.addCallback(acquireInputBuffer(),
-                new FutureCallback<InputBuffer>() {
+                new FutureCallback<>() {
                     @Override
                     public void onSuccess(InputBuffer inputBuffer) {
                         inputBuffer.setPresentationTimeUs(generatePresentationTimeUs());
                         inputBuffer.setEndOfStream(true);
                         inputBuffer.submit();
-
-                        Futures.addCallback(inputBuffer.getTerminationFuture(),
-                                new FutureCallback<Void>() {
-                                    @ExecutedBy("mEncoderExecutor")
-                                    @Override
-                                    public void onSuccess(@Nullable Void result) {
-                                        // Do nothing.
-                                    }
-
-                                    @ExecutedBy("mEncoderExecutor")
-                                    @Override
-                                    public void onFailure(@NonNull Throwable t) {
-                                        if (t instanceof MediaCodec.CodecException) {
-                                            handleEncodeError(
-                                                    (MediaCodec.CodecException) t);
-                                        } else {
-                                            handleEncodeError(EncodeException.ERROR_UNKNOWN,
-                                                    t.getMessage(), t);
-                                        }
-                                    }
-                                }, mEncoderExecutor);
                     }
 
                     @Override
                     public void onFailure(@NonNull Throwable t) {
+                        if (t instanceof IllegalStateException) {
+                            // Cancelled by stopDispatchingBuffers(), or already reported by
+                            // matchAcquisitionsAndFreeBufferIndexes().
+                            return;
+                        }
                         handleEncodeError(EncodeException.ERROR_UNKNOWN,
                                 "Unable to acquire InputBuffer.", t);
                     }
                 }, mEncoderExecutor);
     }
 
+    /**
+     * Posts a task to the encoder executor from a thread that must not throw, such as the
+     * MediaCodec callback looper or the main thread.
+     *
+     * <p>The encoder executor wraps the executor supplied by the app, e.g. via
+     * {@code Recorder.Builder#setExecutor(Executor)}, which rejects tasks if the app shuts it
+     * down while the encoder is still active. An uncaught exception on those threads (typically
+     * the main thread) would crash the app, so the rejection is logged and the task is dropped
+     * instead. Dropping is acceptable only because a rejecting executor is treated as terminal:
+     * the encoder can no longer make progress either way.
+     *
+     * @return {@code true} if the task was accepted, {@code false} if it was rejected.
+     */
+    @SuppressWarnings("WeakerAccess") // synthetic accessor
+    boolean tryExecuteOnEncoderExecutor(@NonNull String taskName, @NonNull Runnable task) {
+        try {
+            mEncoderExecutor.execute(task);
+            return true;
+        } catch (RejectedExecutionException e) {
+            // Log the first rejection with the stack trace to avoid flooding the log at frame
+            // rate, then log subsequent drops briefly.
+            if (mHasLoggedEncoderExecutorRejection.compareAndSet(false, true)) {
+                Logger.w(mTag, "Unable to post " + taskName + " to the encoder executor. The"
+                        + " supplied executor may have been shut down while the encoder is still"
+                        + " active.", e);
+            } else {
+                Logger.w(mTag, "Dropped " + taskName + ": encoder executor rejected the task.");
+            }
+            return false;
+        }
+    }
+
+    /** Handles an error from {@link MediaCodec}, including {@link MediaCodec.CodecException}. */
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     @ExecutedBy("mEncoderExecutor")
-    void handleEncodeError(MediaCodec.@NonNull CodecException e) {
+    void handleEncodeError(@NonNull IllegalStateException e) {
         handleEncodeError(EncodeException.ERROR_CODEC, e.getMessage(), e);
     }
 
@@ -852,18 +1034,34 @@ public class EncoderImpl implements Encoder {
             @Nullable Throwable throwable) {
         switch (mState) {
             case CONFIGURED:
-                // Unable to start MediaCodec. This is a fatal error. Try to reset the encoder.
-                notifyError(error, message, throwable);
-                reset();
+                // Unable to start MediaCodec. This is a fatal error. Try to reset the encoder if
+                // it was already configured.
+                notifyError(new EncodeException(error, message, throwable));
+                if (mIsCodecConfigured) {
+                    try {
+                        reset();
+                    } catch (IllegalStateException e) {
+                        Logger.w(mTag, "Failed to reset MediaCodec after start error", e);
+                    }
+                }
                 break;
             case STARTED:
             case PAUSED:
             case STOPPING:
             case PENDING_START_PAUSED:
             case PENDING_START:
-            case PENDING_RELEASE:
                 setState(ERROR);
-                stopMediaCodec(() -> notifyError(error, message, throwable));
+                mStopError = new EncodeException(error, message, throwable);
+                stopMediaCodec();
+                break;
+            case PENDING_RELEASE:
+                // Keep the PENDING_RELEASE state so that the encoder is released rather than
+                // reset once the codec is stopped. The release won't wait for the end of stream
+                // anymore, so stopMediaCodec() stops dispatching new buffers.
+                if (mStopError == null) {
+                    mStopError = new EncodeException(error, message, throwable);
+                }
+                stopMediaCodec();
                 break;
             case ERROR:
                 //noinspection ConstantConditions
@@ -876,9 +1074,7 @@ public class EncoderImpl implements Encoder {
         }
     }
 
-    @SuppressWarnings("WeakerAccess") // synthetic accessor
-    void notifyError(@EncodeException.ErrorType int error, @Nullable String message,
-            @Nullable Throwable throwable) {
+    private void notifyError(@NonNull EncodeException encodeException) {
         EncoderCallback callback;
         Executor executor;
         synchronized (mLock) {
@@ -886,17 +1082,31 @@ public class EncoderImpl implements Encoder {
             executor = mEncoderCallbackExecutor;
         }
         try {
-            executor.execute(
-                    () -> callback.onEncodeError(new EncodeException(error, message, throwable)));
+            executor.execute(() -> callback.onEncodeError(encodeException));
         } catch (RejectedExecutionException e) {
             Logger.e(mTag, "Unable to post to the supplied executor.", e);
         }
     }
 
+    /**
+     * Stops the codec once the dispatched {@link EncodedData} and {@link InputBuffer}s are
+     * returned, and then handles the result according to the state, see {@link #handleStopped()}.
+     *
+     * <p>Only one stop is in progress at a time. Calling this method while a stop is in progress
+     * has no effect, since the encoder doesn't dispatch new buffers once it starts stopping the
+     * codec, e.g. after the end of stream, an error, or while a release is pending.
+     */
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     @ExecutedBy("mEncoderExecutor")
-    void stopMediaCodec(@Nullable Runnable afterStop) {
+    void stopMediaCodec() {
         Logger.d(mTag, "stopMediaCodec");
+        if (mIsStoppingMediaCodec) {
+            Logger.d(mTag, "The codec is already being stopped.");
+            return;
+        }
+        mIsStoppingMediaCodec = true;
+        // Don't dispatch new buffers while waiting for the dispatched ones, see the Javadoc.
+        stopDispatchingBuffers();
         /*
          * MediaCodec#stop will free all its input/output ByteBuffers. Therefore, before calling
          * MediaCodec#stop, it must ensure all dispatched EncodedData(output ByteBuffers) and
@@ -910,105 +1120,178 @@ public class EncoderImpl implements Encoder {
         for (InputBuffer inputBuffer : mInputBufferSet) {
             futures.add(inputBuffer.getTerminationFuture());
         }
-        if (!futures.isEmpty()) {
+        boolean hasOutstandingBuffers = !futures.isEmpty();
+        if (hasOutstandingBuffers) {
             Logger.d(mTag, "Waiting for resources to return."
                     + " encoded data = " + mEncodedDataSet.size()
                     + ", input buffers = " + mInputBufferSet.size());
         }
         Futures.successfulAsList(futures).addListener(() -> {
-            // If the encoder is not in ERROR state, stop the codec first before resetting.
-            // Otherwise, reset directly.
-            if (mState != ERROR) {
-                if (!futures.isEmpty()) {
-                    Logger.d(mTag, "encoded data and input buffers are returned");
-                }
-                if (mEncoderInput instanceof SurfaceInput && !mSourceStoppedSignalled
-                        && !hasStopCodecAfterSurfaceRemovalCrashMediaServerQuirk()
-                ) {
-                    // For a SurfaceInput, the codec is in control of de-queuing buffers from the
-                    // underlying BufferQueue. If we stop the codec, then it will stop de-queuing
-                    // buffers and the BufferQueue may run out of input buffers, causing the camera
-                    // pipeline to stall. Instead of stopping, we will flush the codec. Since the
-                    // codec is operating in asynchronous mode, this will cause the codec to
-                    // continue to discard buffers. We should have already received the
-                    // end-of-stream signal on an output buffer at this point, so those buffers
-                    // are not needed anyways. We will defer resetting the codec until just
-                    // before starting the codec again.
-                    if (mCodecStopAsFlushWorkaroundEnabled) {
-                        Logger.d(mTag, "mMediaCodec.stop()");
-                        mMediaCodec.stop();
-                    } else {
-                        Logger.d(mTag, "mMediaCodec.flush()");
-                        mMediaCodec.flush();
-                    }
-                    mIsFlushedAfterEndOfStream = true;
-                } else {
-                    // Non-SurfaceInputs give us more control over input buffers. We can directly
-                    // stop the codec instead of flushing.
-                    // Additionally, if we already received a signal that the source is stopped,
-                    // then there shouldn't be new buffers being produced, and we don't need to
-                    // flush.
-                    Logger.d(mTag, "mMediaCodec.stop()");
-                    mMediaCodec.stop();
-                }
-            }
-            if (afterStop != null) {
-                afterStop.run();
+            mIsStoppingMediaCodec = false;
+            if (hasOutstandingBuffers) {
+                Logger.d(mTag, "encoded data and input buffers are returned");
             }
             handleStopped();
         }, mEncoderExecutor);
     }
 
+    /**
+     * Handles the codec once the dispatched buffers are returned, according to the state.
+     *
+     * <ul>
+     *   <li>{@link InternalState#ERROR}: notifies the error and resets the codec.
+     *   <li>{@link InternalState#STOPPING}, {@link InternalState#PENDING_START} and
+     *   {@link InternalState#PENDING_START_PAUSED}: stops the codec, notifies the stop, then
+     *   resets the codec and starts it again if a start is pending.
+     *   <li>{@link InternalState#STARTED} and {@link InternalState#PAUSED}: the codec reached the
+     *   end of stream on its own, so it is handled like {@link InternalState#STOPPING}.
+     *   <li>{@link InternalState#PENDING_RELEASE}: notifies the error or the stop, if any, then
+     *   releases the codec.
+     *   <li>{@link InternalState#RELEASED}: nothing to do.
+     * </ul>
+     */
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     @ExecutedBy("mEncoderExecutor")
     void handleStopped() {
-        if (mState == PENDING_RELEASE) {
-            releaseInternal();
-        } else {
-            InternalState oldState = mState;
-            if (!mIsFlushedAfterEndOfStream) {
-                // Only reset if the codec is stopped (not flushed). If the codec is flushed, we
-                // want it to continue to discard buffers. We will reset before starting the
-                // codec again.
-                reset();
-            }
-            setState(CONFIGURED);
-            if (oldState == PENDING_START || oldState == PENDING_START_PAUSED) {
+        EncodeException stopError = mStopError;
+        mStopError = null;
+        switch (mState) {
+            case ERROR:
+                // The codec may be broken, so reset it directly without stopping it.
+                notifyError(requireNonNull(stopError));
+                resetStoppedCodec();
+                break;
+            case STARTED:
+            case PAUSED:
+                // The encoder only signals the end of stream when it is stopped, so this is an
+                // end-of-stream buffer the codec sent on its own and isEndOfStream() doesn't
+                // skip. Stop the codec like a requested stop.
+                Logger.w(mTag, "The codec reached the end of stream unexpectedly in " + mState);
+                // Fall-through
+            case STOPPING:
+                finishCodecStop();
+                break;
+            case PENDING_START:
+            case PENDING_START_PAUSED: {
+                boolean startPaused = mState == PENDING_START_PAUSED;
+                finishCodecStop();
                 start();
-                if (oldState == PENDING_START_PAUSED) {
+                if (startPaused) {
                     pause();
                 }
+                break;
             }
+            case PENDING_RELEASE:
+                // The codec is released directly, without stopping it. Notify the result of the
+                // stop if there is one: the error, or the stop if the end of stream was reached.
+                // An encoder released without a requested stop, e.g. the encoder of a persistent
+                // recording, has no callback anymore, see release().
+                if (stopError != null) {
+                    notifyError(stopError);
+                } else if (mMediaCodecCallback != null && mMediaCodecCallback.mHasEndData) {
+                    notifyStopped();
+                }
+                releaseInternal();
+                break;
+            case RELEASED:
+                // The encoder was released while the codec was being stopped.
+                break;
+            case CONFIGURED:
+            default:
+                throw new IllegalStateException("Unexpected state after stopping: " + mState);
+        }
+    }
+
+    /** Stops or flushes the codec after end of stream, notifies the stop, and resets if needed. */
+    @ExecutedBy("mEncoderExecutor")
+    private void finishCodecStop() {
+        try {
+            stopOrFlushMediaCodec();
+        } catch (IllegalStateException e) {
+            // All data up to EOS has been delivered; reset() below recovers the codec from any
+            // state.
+            Logger.w(mTag, "Failed to stop/flush MediaCodec after end of stream", e);
+            mIsFlushedAfterEndOfStream = false;
+        }
+        notifyStopped();
+        resetStoppedCodec();
+    }
+
+    /** Resets the stopped codec, if needed, and transitions to {@link InternalState#CONFIGURED}. */
+    @ExecutedBy("mEncoderExecutor")
+    private void resetStoppedCodec() {
+        if (!mIsFlushedAfterEndOfStream) {
+            // Only reset if the codec is stopped (not flushed). If the codec is flushed, we
+            // want it to continue to discard buffers. We will reset before starting the
+            // codec again.
+            try {
+                reset();
+            } catch (IllegalStateException e) {
+                Logger.w(mTag, "Failed to reset MediaCodec in " + mState, e);
+            }
+        }
+        setState(CONFIGURED);
+    }
+
+    @ExecutedBy("mEncoderExecutor")
+    private void stopOrFlushMediaCodec() {
+        if (mEncoderInput instanceof SurfaceInput && !mSourceStoppedSignalled
+                && !hasStopCodecAfterSurfaceRemovalCrashMediaServerQuirk()
+        ) {
+            // For a SurfaceInput, the codec is in control of de-queuing buffers from the
+            // underlying BufferQueue. If we stop the codec, then it will stop de-queuing
+            // buffers and the BufferQueue may run out of input buffers, causing the camera
+            // pipeline to stall. Instead of stopping, we will flush the codec. Since the
+            // codec is operating in asynchronous mode, this will cause the codec to
+            // continue to discard buffers. We should have already received the
+            // end-of-stream signal on an output buffer at this point, so those buffers
+            // are not needed anyway. We will defer resetting the codec until just
+            // before starting the codec again.
+            if (mCodecStopAsFlushWorkaroundEnabled) {
+                Logger.d(mTag, "mMediaCodec.stop()");
+                mMediaCodec.stop();
+            } else {
+                Logger.d(mTag, "mMediaCodec.flush()");
+                mMediaCodec.flush();
+            }
+            mIsFlushedAfterEndOfStream = true;
+        } else {
+            // Non-SurfaceInputs give us more control over input buffers. We can directly
+            // stop the codec instead of flushing.
+            // Additionally, if we already received a signal that the source is stopped,
+            // then there shouldn't be new buffers being produced, and we don't need to
+            // flush.
+            Logger.d(mTag, "mMediaCodec.stop()");
+            mMediaCodec.stop();
+        }
+    }
+
+    @ExecutedBy("mEncoderExecutor")
+    private void notifyStopped() {
+        EncoderCallback callback;
+        Executor executor;
+        synchronized (mLock) {
+            callback = mEncoderCallback;
+            executor = mEncoderCallbackExecutor;
+        }
+        try {
+            executor.execute(callback::onEncodeStop);
+        } catch (RejectedExecutionException e) {
+            Logger.e(mTag, "Unable to post to the supplied executor.", e);
         }
     }
 
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     @ExecutedBy("mEncoderExecutor")
-    void updateTotalPausedDuration(long bufferPresentationTimeUs) {
+    void dropClosedPauseRanges(long bufferPresentationTimeUs) {
         while (!mActivePauseResumeTimeRanges.isEmpty()) {
             Range<Long> pauseRange = mActivePauseResumeTimeRanges.getFirst();
             if (bufferPresentationTimeUs > pauseRange.getUpper()) {
-                // Later than current pause, remove this pause and update total paused duration.
                 mActivePauseResumeTimeRanges.removeFirst();
-                mTotalPausedDurationUs += (pauseRange.getUpper() - pauseRange.getLower());
-                Logger.d(mTag,
-                        "Total paused duration = " + DebugUtils.readableUs(mTotalPausedDurationUs));
             } else {
                 break;
             }
         }
-    }
-
-    @SuppressWarnings("WeakerAccess") // synthetic accessor
-    @ExecutedBy("mEncoderExecutor")
-    long getAdjustedTimeUs(@NonNull BufferInfo bufferInfo) {
-        long adjustedTimeUs;
-        if (mTotalPausedDurationUs > 0L) {
-            adjustedTimeUs = bufferInfo.presentationTimeUs - mTotalPausedDurationUs;
-        } else {
-            adjustedTimeUs = bufferInfo.presentationTimeUs;
-        }
-        return adjustedTimeUs;
     }
 
     @SuppressWarnings("WeakerAccess") // synthetic accessor
@@ -1068,32 +1351,76 @@ public class EncoderImpl implements Encoder {
         while (!mAcquisitionQueue.isEmpty() && !mFreeInputBufferIndexQueue.isEmpty()) {
             Completer<InputBuffer> completer = requireNonNull(mAcquisitionQueue.poll());
             int bufferIndex = requireNonNull(mFreeInputBufferIndexQueue.poll());
+            AudioEncoderDelayCompensator audioDelayCompensator =
+                    mMediaCodecCallback != null ? mMediaCodecCallback.mAudioDelayCompensator : null;
 
             InputBufferImpl inputBuffer;
             try {
                 inputBuffer = new InputBufferImpl(mMediaCodec, bufferIndex) {
+                    private long mAudioPresentationTimeUs = NO_TIMESTAMP;
+
                     @Override
                     public void setPresentationTimeUs(long presentationTimeUs) {
                         // For slow-motion effect, audio timestamps are adjusted here. Video uses
                         // SurfaceInput and the timestamps are adjusted by MediaCodec by setting
                         // different KEY_CAPTURE_RATE and KEY_FRAME_RATE. BufferInput for video
                         // is currently unverified.
-                        super.setPresentationTimeUs(mIsVideoEncoder ? presentationTimeUs
-                                : toPresentationTimeUsByCaptureEncodeRatio(presentationTimeUs));
+                        long timeUs = mIsVideoEncoder ? presentationTimeUs
+                                : toPresentationTimeUsByCaptureEncodeRatio(presentationTimeUs);
+                        super.setPresentationTimeUs(timeUs);
+                        mAudioPresentationTimeUs = timeUs;
+                    }
+
+                    @Override
+                    public boolean submit() {
+                        // Record before queueing, so it's known when the output arrives.
+                        if (audioDelayCompensator != null
+                                && audioDelayCompensator.needsInputTimestamp()
+                                && mAudioPresentationTimeUs != NO_TIMESTAMP
+                                && !getTerminationFuture().isDone()
+                                && getByteBuffer().hasRemaining()) {
+                            audioDelayCompensator.recordInputTimestampUs(mAudioPresentationTimeUs);
+                        }
+                        return super.submit();
                     }
                 };
-            } catch (MediaCodec.CodecException e) {
+            } catch (IllegalStateException e) {
+                completer.setException(e);
                 handleEncodeError(e);
                 return;
             }
-            if (completer.set(inputBuffer)) {
-                mInputBufferSet.add(inputBuffer);
-                inputBuffer.getTerminationFuture().addListener(
-                        () -> mInputBufferSet.remove(inputBuffer), mEncoderExecutor);
-            } else {
+            trackDispatchedBuffer(mInputBufferSet, inputBuffer,
+                    inputBuffer.getTerminationFuture());
+            if (!completer.set(inputBuffer)) {
                 inputBuffer.cancel();
             }
         }
+    }
+
+    @SuppressWarnings("WeakerAccess") // synthetic accessor
+    @ExecutedBy("mEncoderExecutor")
+    <T> void trackDispatchedBuffer(@NonNull Set<T> bufferSet, @NonNull T buffer,
+            @NonNull ListenableFuture<Void> completionFuture) {
+        bufferSet.add(buffer);
+        Futures.addCallback(completionFuture, new FutureCallback<>() {
+            @Override
+            public void onSuccess(@Nullable Void result) {
+                bufferSet.remove(buffer);
+            }
+
+            @Override
+            public void onFailure(@NonNull Throwable t) {
+                bufferSet.remove(buffer);
+                if (t instanceof CancellationException) {
+                    return;
+                }
+                if (t instanceof IllegalStateException) {
+                    handleEncodeError((IllegalStateException) t);
+                } else {
+                    handleEncodeError(EncodeException.ERROR_UNKNOWN, t.getMessage(), t);
+                }
+            }
+        }, mEncoderExecutor);
     }
 
     @SuppressWarnings("WeakerAccess") // synthetic accessor
@@ -1115,9 +1442,9 @@ public class EncoderImpl implements Encoder {
         return DeviceQuirks.get(StopCodecAfterSurfaceRemovalCrashMediaServerQuirk.class) != null;
     }
 
-    private boolean shouldEnableCodecStopAsFlushWorkaround(int sessionType) {
+    private boolean shouldEnableCodecStopAsFlushWorkaround(boolean isHighSpeedCapture) {
         return mIsVideoEncoder
-                && ((sessionType == SESSION_TYPE_HIGH_SPEED
+                && ((isHighSpeedCapture
                 && DeviceQuirks.get(PreviewFreezeAfterHighSpeedRecordingQuirk.class) != null)
                 || DeviceQuirks.get(GLProcessingStuckOnCodecFlushQuirk.class) != null);
     }
@@ -1158,6 +1485,8 @@ public class EncoderImpl implements Encoder {
     @SuppressWarnings("WeakerAccess") // synthetic accessor
     class MediaCodecCallback extends MediaCodec.Callback {
         private final @Nullable VideoTimebaseConverter mVideoTimestampConverter;
+        /** See {@link AudioEncoderPrimingDelayQuirk}. {@code null} if not needed. */
+        final @Nullable AudioEncoderDelayCompensator mAudioDelayCompensator;
         // See b/255209101. On some devices, MediaCodec#signalEndOfInputStream() doesn't trigger
         // an end-of-stream buffer. This flag is used for a general workaround to take an output
         // buffer which reaches stop timestamp as an end-of-stream buffer. It should be true by
@@ -1169,11 +1498,8 @@ public class EncoderImpl implements Encoder {
         private boolean mHasEndData = false;
         /** The last presentation time of BufferInfo without modified. */
         private long mLastPresentationTimeUs = 0L;
-        /**
-         * The last sent presentation time of BufferInfo. The value could be adjusted by total
-         * pause duration.
-         */
-        private long mLastSentAdjustedTimeUs = 0L;
+        /** The last sent presentation time of BufferInfo. */
+        private long mLastSentPresentationTimeUs = 0L;
         private boolean mIsOutputBufferInPauseState = false;
         private boolean mIsKeyFrameRequired = false;
         private boolean mStopped = false;
@@ -1183,8 +1509,14 @@ public class EncoderImpl implements Encoder {
             if (mIsVideoEncoder) {
                 mVideoTimestampConverter = new VideoTimebaseConverter(mTimeProvider,
                         mInputTimebase, DeviceQuirks.get(CameraUseInconsistentTimebaseQuirk.class));
+                mAudioDelayCompensator = null;
             } else {
                 mVideoTimestampConverter = null;
+                AudioEncoderConfig audioConfig = requireNonNull(mAudioEncoderConfig);
+                mAudioDelayCompensator = AudioEncoderDelayCompensator.create(mCodecName,
+                        audioConfig.getMimeType(), audioConfig.getProfile(),
+                        audioConfig.getEncodeSampleRate(),
+                        DeviceQuirks.get(AudioEncoderPrimingDelayQuirk.class));
             }
 
             CodecStuckOnFlushQuirk codecStuckOnFlushQuirk = DeviceQuirks.get(
@@ -1197,7 +1529,7 @@ public class EncoderImpl implements Encoder {
 
         @Override
         public void onInputBufferAvailable(@NonNull MediaCodec mediaCodec, int index) {
-            mEncoderExecutor.execute(() -> {
+            tryExecuteOnEncoderExecutor("onInputBufferAvailable", () -> {
                 if (mStopped) {
                     Logger.w(mTag, "Receives input frame after codec is reset.");
                     return;
@@ -1226,7 +1558,7 @@ public class EncoderImpl implements Encoder {
         @Override
         public void onOutputBufferAvailable(@NonNull MediaCodec mediaCodec, int index,
                 @NonNull BufferInfo bufferInfo) {
-            mEncoderExecutor.execute(() -> {
+            boolean posted = tryExecuteOnEncoderExecutor("onOutputBufferAvailable", () -> {
                 if (mStopped) {
                     Logger.w(mTag, "Receives frame after codec is reset.");
                     return;
@@ -1284,23 +1616,24 @@ public class EncoderImpl implements Encoder {
                                                 + SystemClock.elapsedRealtime()
                                 );
                             }
-                            BufferInfo outBufferInfo = resolveOutputBufferInfo(bufferInfo);
-                            mLastSentAdjustedTimeUs = outBufferInfo.presentationTimeUs;
+                            mLastSentPresentationTimeUs = bufferInfo.presentationTimeUs;
+                            final EncodedDataImpl encodedData;
                             try {
-                                EncodedDataImpl encodedData = new EncodedDataImpl(mediaCodec, index,
-                                        outBufferInfo);
-                                sendEncodedData(encodedData, encoderCallback, executor);
-                            } catch (MediaCodec.CodecException e) {
+                                encodedData = new EncodedDataImpl(mediaCodec, index, bufferInfo);
+                            } catch (IllegalStateException e) {
+                                handleEncodeError(e);
+                                return;
+                            }
+                            sendEncodedData(encodedData, encoderCallback, executor);
+                        } else if (!mStopped) {
+                            try {
+                                mMediaCodec.releaseOutputBuffer(index, false);
+                            } catch (IllegalStateException e) {
                                 handleEncodeError(e);
                                 return;
                             }
                         } else {
-                            try {
-                                mMediaCodec.releaseOutputBuffer(index, false);
-                            } catch (MediaCodec.CodecException e) {
-                                handleEncodeError(e);
-                                return;
-                            }
+                            return;
                         }
 
                         // Handle end of stream
@@ -1322,6 +1655,19 @@ public class EncoderImpl implements Encoder {
                         throw new IllegalStateException("Unknown state: " + mState);
                 }
             });
+            if (!posted) {
+                // The task was dropped, so nothing else will return this buffer to the codec.
+                // Release it here to avoid the codec holding it indefinitely. Like
+                // EncodedDataImpl#close(), releasing an output buffer doesn't need to run on
+                // the encoder executor.
+                try {
+                    mediaCodec.releaseOutputBuffer(index, false);
+                } catch (IllegalStateException e) {
+                    // The codec may have been stopped or released already. Includes
+                    // MediaCodec.CodecException.
+                    Logger.w(mTag, "Unable to release output buffer " + index, e);
+                }
+            }
         }
 
         @ExecutedBy("mEncoderExecutor")
@@ -1331,71 +1677,13 @@ public class EncoderImpl implements Encoder {
                 return;
             }
             mHasEndData = true;
-            if (mSignalEosTimeoutFuture != null) {
-                mSignalEosTimeoutFuture.cancel(false);
-                mSignalEosTimeoutFuture = null;
-            }
-            EncoderCallback encoderCallback;
-            Executor executor;
-            synchronized (mLock) {
-                encoderCallback = mEncoderCallback;
-                executor = mEncoderCallbackExecutor;
-            }
-            stopMediaCodec(() -> {
-                if (mState == ERROR) {
-                    // Error occur during stopping.
-                    return;
-                }
-                try {
-                    executor.execute(encoderCallback::onEncodeStop);
-                } catch (RejectedExecutionException e) {
-                    Logger.e(mTag, "Unable to post to the supplied executor.", e);
-                }
-            });
-        }
-
-        @ExecutedBy("mEncoderExecutor")
-        private @NonNull BufferInfo resolveOutputBufferInfo(@NonNull BufferInfo bufferInfo) {
-            long adjustedTimeUs = getAdjustedTimeUs(bufferInfo);
-            if (bufferInfo.presentationTimeUs == adjustedTimeUs) {
-                return bufferInfo;
-            }
-
-            // If adjusted time <= last sent time, the buffer should have been detected and
-            // dropped in checkBufferInfo().
-            checkState(adjustedTimeUs > mLastSentAdjustedTimeUs);
-            if (DEBUG) {
-                Logger.d(mTag, "Adjust bufferInfo.presentationTimeUs to "
-                        + DebugUtils.readableUs(adjustedTimeUs));
-            }
-            BufferInfo newBufferInfo = new BufferInfo();
-            newBufferInfo.set(bufferInfo.offset, bufferInfo.size, adjustedTimeUs, bufferInfo.flags);
-            return newBufferInfo;
+            stopMediaCodec();
         }
 
         @ExecutedBy("mEncoderExecutor")
         private void sendEncodedData(@NonNull EncodedDataImpl encodedData,
                 @NonNull EncoderCallback callback, @NonNull Executor executor) {
-            mEncodedDataSet.add(encodedData);
-            Futures.addCallback(encodedData.getClosedFuture(),
-                    new FutureCallback<Void>() {
-                        @Override
-                        public void onSuccess(@Nullable Void result) {
-                            mEncodedDataSet.remove(encodedData);
-                        }
-
-                        @Override
-                        public void onFailure(@NonNull Throwable t) {
-                            mEncodedDataSet.remove(encodedData);
-                            if (t instanceof MediaCodec.CodecException) {
-                                handleEncodeError(
-                                        (MediaCodec.CodecException) t);
-                            } else {
-                                handleEncodeError(EncodeException.ERROR_UNKNOWN,
-                                        t.getMessage(), t);
-                            }
-                        }
-                    }, mEncoderExecutor);
+            trackDispatchedBuffer(mEncodedDataSet, encodedData, encodedData.getClosedFuture());
             try {
                 executor.execute(() -> callback.onEncodedData(encodedData));
             } catch (RejectedExecutionException e) {
@@ -1433,6 +1721,11 @@ public class EncoderImpl implements Encoder {
                         mVideoTimestampConverter.convertToUptimeUs(bufferInfo.presentationTimeUs);
             }
 
+            if (mAudioDelayCompensator != null) {
+                bufferInfo.presentationTimeUs =
+                        mAudioDelayCompensator.compensateTimestampUs(bufferInfo.presentationTimeUs);
+            }
+
             // MediaCodec may send out of order buffer
             if (bufferInfo.presentationTimeUs <= mLastPresentationTimeUs) {
                 Logger.d(mTag, "Drop buffer by out of order buffer from MediaCodec.");
@@ -1464,9 +1757,11 @@ public class EncoderImpl implements Encoder {
                 return false;
             }
 
-            // We should check if the adjusted time is valid. see b/189114207.
-            if (getAdjustedTimeUs(bufferInfo) <= mLastSentAdjustedTimeUs) {
-                Logger.d(mTag, "Drop buffer by adjusted time is less than the last sent time.");
+            // We should check if the presentation time is valid. see b/189114207.
+            if (bufferInfo.presentationTimeUs <= mLastSentPresentationTimeUs) {
+                Logger.d(mTag,
+                        "Drop buffer because presentation time is less than or equal to the last "
+                                + "sent time.");
                 if (mIsVideoEncoder && isKeyFrame(bufferInfo)) {
                     mIsKeyFrameRequired = true;
                 }
@@ -1480,7 +1775,11 @@ public class EncoderImpl implements Encoder {
             if (mIsKeyFrameRequired) {
                 if (!isKeyFrame(bufferInfo)) {
                     Logger.d(mTag, "Drop buffer by not a key frame.");
-                    requestKeyFrameToMediaCodec();
+                    try {
+                        requestKeyFrameToMediaCodec();
+                    } catch (IllegalStateException e) {
+                        handleEncodeError(e);
+                    }
                     return false;
                 }
                 mIsKeyFrameRequired = false;
@@ -1513,7 +1812,7 @@ public class EncoderImpl implements Encoder {
         @ExecutedBy("mEncoderExecutor")
         private boolean updatePauseRangeStateAndCheckIfBufferPaused(
                 @NonNull BufferInfo bufferInfo) {
-            updateTotalPausedDuration(bufferInfo.presentationTimeUs);
+            dropClosedPauseRanges(bufferInfo.presentationTimeUs);
             boolean isInPauseRange = isInPauseRange(bufferInfo.presentationTimeUs);
             if (!mIsOutputBufferInPauseState && isInPauseRange) {
                 Logger.d(mTag, "Switch to pause state");
@@ -1527,7 +1826,11 @@ public class EncoderImpl implements Encoder {
                     executor = mEncoderCallbackExecutor;
                     encoderCallback = mEncoderCallback;
                 }
-                executor.execute(encoderCallback::onEncodePaused);
+                try {
+                    executor.execute(encoderCallback::onEncodePaused);
+                } catch (RejectedExecutionException e) {
+                    Logger.e(mTag, "Unable to post to the supplied executor.", e);
+                }
 
                 // We must ensure that the current state is PAUSED before we stop the input
                 // source and pause the codec. This is because start() may be called before the
@@ -1543,11 +1846,16 @@ public class EncoderImpl implements Encoder {
                         if (mEncoderInput instanceof ByteBufferInput) {
                             ((ByteBufferInput) mEncoderInput).setActive(false);
                         }
-                        setMediaCodecPaused(true);
+                        try {
+                            setMediaCodecPaused(true);
+                        } catch (IllegalStateException e) {
+                            handleEncodeError(e);
+                            return true;
+                        }
                     }
                 }
 
-                // An encoding session could be pause/resume for multiple times. So a later pause
+                // An encoding session could be paused/resumed for multiple times. So a later pause
                 // should overwrite the previous data stop time.
                 mLastDataStopTimestamp = bufferInfo.presentationTimeUs;
                 // If the encoder has been stopped before the data enters pause period, stop the
@@ -1573,7 +1881,12 @@ public class EncoderImpl implements Encoder {
 
         @Override
         public void onError(@NonNull MediaCodec mediaCodec, MediaCodec.@NonNull CodecException e) {
-            mEncoderExecutor.execute(() -> {
+            tryExecuteOnEncoderExecutor("onError", () -> {
+                if (this != mMediaCodecCallback) {
+                    // Ignore stale error callbacks from a previous codec session after reset().
+                    Logger.w(mTag, "Receives onError after codec is reset.");
+                    return;
+                }
                 switch (mState) {
                     case STARTED:
                     case PAUSED:
@@ -1599,7 +1912,7 @@ public class EncoderImpl implements Encoder {
                 @NonNull MediaFormat mediaFormat) {
             Logger.d(mTag, "onOutputFormatChanged: mediaFormat = " + mediaFormat
                     + ", CSD data = " + getCsdHex(mediaFormat));
-            mEncoderExecutor.execute(() -> {
+            tryExecuteOnEncoderExecutor("onOutputFormatChanged", () -> {
                 if (mStopped) {
                     Logger.w(mTag, "Receives onOutputFormatChanged after codec is reset.");
                     return;
@@ -1611,6 +1924,10 @@ public class EncoderImpl implements Encoder {
                     case PENDING_START:
                     case PENDING_START_PAUSED:
                     case PENDING_RELEASE:
+                        if (mAudioDelayCompensator != null) {
+                            // Before the muxer gets the format.
+                            mAudioDelayCompensator.onOutputFormatChanged(mediaFormat);
+                        }
                         EncoderCallback encoderCallback;
                         Executor executor;
                         synchronized (mLock) {

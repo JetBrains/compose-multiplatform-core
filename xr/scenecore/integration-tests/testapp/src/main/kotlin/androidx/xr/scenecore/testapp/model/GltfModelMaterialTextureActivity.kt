@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:kotlin.OptIn(androidx.xr.scenecore.ExperimentalGltfAnimationApi::class)
+
 package androidx.xr.scenecore.testapp.model
 
 import android.annotation.SuppressLint
@@ -23,11 +25,11 @@ import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.Button
-import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.xr.runtime.Config
@@ -38,11 +40,12 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.AlphaMode
 import androidx.xr.scenecore.GltfAnimation
-import androidx.xr.scenecore.GltfAnimationStartOptions
 import androidx.xr.scenecore.GltfModel
 import androidx.xr.scenecore.GltfModelEntity
 import androidx.xr.scenecore.GltfModelNode
+import androidx.xr.scenecore.ImageBasedLightingAsset
 import androidx.xr.scenecore.KhronosPbrMaterial
+import androidx.xr.scenecore.SpatialEnvironment
 import androidx.xr.scenecore.Texture
 import androidx.xr.scenecore.TextureSampler
 import androidx.xr.scenecore.scene
@@ -70,11 +73,15 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
     private var dragonModelEntity: GltfModelEntity? = null
     private var khronosPbrMaterial: KhronosPbrMaterial? = null
     private var patternTexture: Texture? = null
+    // Optional image based light with a strong, structured highlight so that metallic/roughness
+    // changes are visible regardless of the system environment (b/445719973).
+    private var studioImageBasedLightingAsset: ImageBasedLightingAsset? = null
+    private var isStudioLightingEnabled = false
     private var selectedNode: GltfModelNode? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.enableEdgeToEdge(window)
         setContentView(R.layout.activity_gltf_model_material_texture)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -82,30 +89,36 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
             insets
         }
 
-        session = SessionManager(this).createSession()
-        if (session == null) this.finish()
-        session!!.configure(Config(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL))
-        session?.scene?.keyEntity = session?.scene?.mainPanelEntity
-
-        findViewById<Toolbar>(R.id.gltf_model_topAppBar).also {
-            setSupportActionBar(it)
-            it.setNavigationOnClickListener { this@GltfModelMaterialTextureActivity.finish() }
-            it.setTitle(getString(R.string.cuj_gltf_model_material_texture_test))
-        }
-
-        findViewById<FloatingActionButton>(R.id.bottomCenterFab).also {
-            it.tooltipText = getString(R.string.fab_recreate_activity_tooltip)
-            it.setOnClickListener { ActivityCompat.recreate(this@GltfModelMaterialTextureActivity) }
-        }
-
-        findViewById<Button>(R.id.gltf_model_toggle_hsm_fsm).also { button ->
-            button.text = getString(R.string.switch_to_hsm_button_text)
-            button.setOnClickListener { button.text = toggleMode() }
-        }
-
         lifecycleScope.launch {
-            loadResources()
-            setupButtons()
+            session = SessionManager(this@GltfModelMaterialTextureActivity).createSession()
+            if (session == null) this@GltfModelMaterialTextureActivity.finish()
+            session!!.configure(
+                Config.Builder().setPlaneTracking(PlaneTrackingMode.HORIZONTAL_AND_VERTICAL).build()
+            )
+            session?.scene?.keyEntity = session?.scene?.mainPanelEntity
+
+            findViewById<Toolbar>(R.id.gltf_model_topAppBar).also {
+                setSupportActionBar(it)
+                it.setNavigationOnClickListener { this@GltfModelMaterialTextureActivity.finish() }
+                it.setTitle(getString(R.string.cuj_gltf_model_material_texture_test))
+            }
+
+            findViewById<FloatingActionButton>(R.id.bottomCenterFab).also {
+                it.tooltipText = getString(R.string.fab_recreate_activity_tooltip)
+                it.setOnClickListener {
+                    ActivityCompat.recreate(this@GltfModelMaterialTextureActivity)
+                }
+            }
+
+            findViewById<Button>(R.id.gltf_model_toggle_hsm_fsm).also { button ->
+                button.text = getString(R.string.switch_to_hsm_button_text)
+                button.setOnClickListener { button.text = toggleMode() }
+            }
+
+            lifecycleScope.launch {
+                loadResources()
+                setupButtons()
+            }
         }
     }
 
@@ -138,8 +151,9 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
             }
         }
 
-        val sliderListener =
-            Slider.OnChangeListener { _, _, fromUser -> if (fromUser) updatePoseScaleFromSliders() }
+        val sliderListener = Slider.OnChangeListener { _, _, fromUser ->
+            if (fromUser) updatePoseScaleFromSliders()
+        }
 
         listOf(locX, locY, locZ, rotX, rotY, rotZ, rotW, scaleX, scaleY, scaleZ).forEach {
             it.addOnChangeListener(sliderListener)
@@ -160,6 +174,7 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
         // Dispose Texture explicitly
         findViewById<Button>(R.id.gltf_model_button1_3).setOnClickListener {
             patternTexture?.close()
+            patternTexture = null
         }
         // Create Khronos PBR Material
         findViewById<Button>(R.id.gltf_model_button2_1).setOnClickListener {
@@ -175,6 +190,7 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
         // Dispose Khronos PBR Material explicitly
         findViewById<Button>(R.id.gltf_model_button2_3).setOnClickListener {
             khronosPbrMaterial?.close()
+            khronosPbrMaterial = null
         }
         // Set Base Color Texture
         findViewById<Button>(R.id.gltf_model_button3_1).setOnClickListener {
@@ -182,16 +198,49 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
             val tex = patternTexture
             if (mat != null && tex != null) {
                 mat.setBaseColorTexture(tex, TextureSampler())
+                // Apply the slider values once the texture is assigned. The glTF defaults
+                // (metallic 1, roughness 1) make a fully rough metal that is visually
+                // indistinguishable from a dielectric, which hides the metallic slider's effect.
+                // Factors are intentionally applied after the first texture: setting them before
+                // it trips a Split Engine sampler-slot leak that aborts the app (b/493450239).
+                mat.setMetallicFactor(findViewById<Slider>(R.id.gltf_model_metallic_slider).value)
+                mat.setRoughnessFactor(findViewById<Slider>(R.id.gltf_model_roughness_slider).value)
             } else {
                 Log.w(TAG, "Material or Texture not created yet")
             }
         }
 
-        findViewById<Slider>(R.id.gltf_model_metallic_slider).addOnChangeListener {
-            slider,
-            value,
-            fromUser ->
+        findViewById<Slider>(R.id.gltf_model_metallic_slider).addOnChangeListener { _, value, _ ->
             khronosPbrMaterial?.setMetallicFactor(value)
+        }
+        findViewById<Slider>(R.id.gltf_model_roughness_slider).addOnChangeListener { _, value, _ ->
+            khronosPbrMaterial?.setRoughnessFactor(value)
+        }
+        // Toggle a bright studio IBL. Without a structured environment light (e.g. in passthrough
+        // or in the default emulator environment) a metallic surface has nothing to reflect, so
+        // the metallic and roughness sliders produce no visible change.
+        val studioLightingButton = findViewById<Button>(R.id.gltf_model_studio_ibl_button)
+        studioLightingButton.setOnClickListener {
+            lifecycleScope.launch {
+                val currentSession = session ?: return@launch
+                if (isStudioLightingEnabled) {
+                    currentSession.scene.spatialEnvironment.preferredSpatialEnvironment = null
+                    isStudioLightingEnabled = false
+                } else {
+                    val ibl =
+                        studioImageBasedLightingAsset
+                            ?: ImageBasedLightingAsset.createFromZip(
+                                    currentSession,
+                                    Paths.get("skyboxes", "BlueSkybox.zip"),
+                                )
+                                .also { studioImageBasedLightingAsset = it }
+                    currentSession.scene.spatialEnvironment.preferredSpatialEnvironment =
+                        SpatialEnvironment.SpatialEnvironmentPreference(ibl, null)
+                    isStudioLightingEnabled = true
+                }
+                studioLightingButton.text =
+                    if (isStudioLightingEnabled) "Studio Lighting: On" else "Studio Lighting: Off"
+            }
         }
 
         // Create GLTF Model Entity
@@ -229,17 +278,18 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
             matRow.visibility = View.GONE
             slidersRow.visibility = View.GONE
             selectedNode = null
-            nodeDropdown.setText("")
+            nodeDropdown.setText("Choose Model Node")
         }
         // Toggle Animation
         findViewById<Button>(R.id.gltf_model_button4_3).setOnClickListener {
             val entity = dragonModelEntity
             if (entity != null) {
-                val animation = entity.animations.find { it.name == ANIMATION_NAME }
+                val animation = entity.getAnimations().find { it.name == ANIMATION_NAME }
                 if (animation?.animationState == GltfAnimation.AnimationState.PLAYING) {
                     animation.stop()
                 } else {
-                    animation?.start(GltfAnimationStartOptions(shouldLoop = true))
+                    animation?.loop = true
+                    animation?.start()
                 }
             }
         }
@@ -262,9 +312,9 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
                 rotY.value = p.rotation.y.snap().coerceIn(-1f, 1f)
                 rotZ.value = p.rotation.z.snap().coerceIn(-1f, 1f)
                 rotW.value = p.rotation.w.snap().coerceIn(-1f, 1f)
-                scaleX.value = s.x.snap().coerceIn(0f, 10f)
-                scaleY.value = s.y.snap().coerceIn(0f, 10f)
-                scaleZ.value = s.z.snap().coerceIn(0f, 10f)
+                scaleX.value = s.x.snap().coerceIn(0.5f, 10f)
+                scaleY.value = s.y.snap().coerceIn(0.5f, 10f)
+                scaleZ.value = s.z.snap().coerceIn(0.5f, 10f)
             }
         }
         findViewById<Button>(R.id.gltf_model_button5_1).setOnClickListener {
@@ -307,13 +357,13 @@ class GltfModelMaterialTextureActivity : AppCompatActivity() {
     private fun toggleMode(): String {
         when (spatialMode) {
             SpatialMode.FSM -> {
-                session!!.scene.requestHomeSpaceMode()
+                session!!.scene.requestHomeSpace()
                 spatialMode = SpatialMode.HSM
                 return getString(R.string.switch_to_fsm_button_text)
             }
 
             SpatialMode.HSM -> {
-                session!!.scene.requestFullSpaceMode()
+                session!!.scene.requestFullSpace()
                 spatialMode = SpatialMode.FSM
                 return getString(R.string.switch_to_hsm_button_text)
             }

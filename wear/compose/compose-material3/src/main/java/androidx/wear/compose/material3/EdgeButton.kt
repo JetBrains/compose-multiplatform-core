@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,11 +120,10 @@ import kotlin.math.sqrt
  *
  * @sample androidx.wear.compose.material3.samples.ScaffoldWithTLCEdgeButtonSample
  *
- * Example of [EdgeButton] integrating with
- * [androidx.wear.compose.foundation.lazy.ScalingLazyColumn], where it is recommended to pass
- * autoCentering = null to achieve the correct spacing above the [EdgeButton]:
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_ScaffoldWithTLCEdgeButtonSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
  *
- * @sample androidx.wear.compose.material3.samples.ScaffoldWithSLCEdgeButtonSample
  * @param onClick Will be called when the user clicks the button
  * @param modifier Modifier to be applied to the button. When animating the button to appear/
  *   disappear from the screen, a Modifier.height can be used to change the height of the component,
@@ -140,7 +140,7 @@ import kotlin.math.sqrt
  *   preview the button in different states. Note that if `null` is provided, interactions will
  *   still happen internally.
  * @param content Slot for composable body content displayed on the Button. Either an Icon or Text.
- *   Note that when using an Icon is recommended to remove any extra spacing the icon may have,
+ *   Note that when using an Icon it is recommended to remove any extra spacing the icon may have,
  *   either processing the image or using something like the list sample.
  */
 // TODO(b/261838497) Add Material3 UX guidance links
@@ -179,112 +179,129 @@ public fun EdgeButton(
     val contentFadeStartPx = with(LocalDensity.current) { CONTENT_FADE_START_DP.toPx() }
     val contentFadeEndPx = with(LocalDensity.current) { CONTENT_FADE_END_DP.toPx() }
 
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        modifier =
-            modifier
-                .padding(vertical = EdgeButtonVerticalPadding)
-                .layout { measurable, constraints ->
-                    // Compute the actual size of the button, and save it for later.
-                    // We take the max width available, and the height is determined by the
-                    // buttonSize coerced to the constraints at this point.
-                    // We behave similar to .fillMaxWidth().height(buttonSize)
-                    val buttonWidthPx =
-                        if (constraints.hasBoundedWidth) {
-                            constraints.maxWidth
-                        } else {
-                            screenWidthDp.roundToPx()
-                        }
-                    val buttonHeightPx = with(density) { preferredHeight.roundToPx() }
-                    val size =
-                        IntSize(
-                            buttonWidthPx,
-                            buttonHeightPx.coerceIn(constraints.minHeight, constraints.maxHeight),
-                        )
+    val contentColor = colors.contentColor(enabled = enabled)
 
-                    val placeable =
-                        measurable.measure(
-                            Constraints(size.width, size.width, size.height, size.height)
-                        )
-                    layout(size.width, size.height) { placeable.place(0, 0) }
-                }
-                .graphicsLayer {
-                    // Container fades when button height goes from 18dp to 0dp
-                    alpha =
-                        easing
-                            .transform(
-                                (size.height - containerFadeEndPx) /
-                                    ((containerFadeStartPx - containerFadeEndPx))
-                            )
-                            .coerceIn(0f, 1f)
-                }
-                .then(
-                    // BorderModifier
-                    if (border != null) Modifier.border(border = border, shape = shape)
-                    else Modifier
-                )
-                .clip(shape = shape)
-                .paint(
-                    painter = ColorPainter(colors.containerColor(enabled = enabled)),
-                    contentScale = ContentScale.Crop,
-                )
-                .graphicsLayer {
-                    // Compose the content in an offscreen layer, so we can apply the gradient mask
-                    // to it.
-                    compositingStrategy = CompositingStrategy.Offscreen
-                }
-                .drawWithContent {
-                    val alpha =
-                        easing
-                            .transform(
-                                (size.height - contentFadeEndPx) /
-                                    ((contentFadeStartPx - contentFadeEndPx))
-                            )
-                            .coerceIn(0f, 1f)
+    val hasInsetFocusRing = LocalRippleThemeConfiguration.current.insetFocusRing != null
+    val actualInteractionSource =
+        if (hasInsetFocusRing) {
+            interactionSource ?: remember { MutableInteractionSource() }
+        } else {
+            interactionSource
+        }
 
-                    drawContent()
-                    // Draw the gradient.
-                    // We use the max dimension (width) as a proxy for screen size.
-                    val r = size.maxDimension / 2f
-                    val center = Offset(r, size.height - r)
-                    drawRect(
-                        Brush.radialGradient(
-                            0.875f to Color.White.copy(alpha),
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = r,
-                        ),
-                        blendMode = BlendMode.Modulate,
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            modifier =
+                modifier
+                    .padding(vertical = EdgeButtonVerticalPadding)
+                    .layout { measurable, constraints ->
+                        // Compute the actual size of the button, and save it for later.
+                        // We take the max width available, and the height is determined by the
+                        // buttonSize coerced to the constraints at this point.
+                        // We behave similar to .fillMaxWidth().height(buttonSize)
+                        val buttonWidthPx =
+                            if (constraints.hasBoundedWidth) {
+                                constraints.maxWidth
+                            } else {
+                                screenWidthDp.roundToPx()
+                            }
+                        val buttonHeightPx = with(density) { preferredHeight.roundToPx() }
+                        val size =
+                            IntSize(
+                                buttonWidthPx,
+                                buttonHeightPx.coerceIn(
+                                    constraints.minHeight,
+                                    constraints.maxHeight,
+                                ),
+                            )
+
+                        val placeable =
+                            measurable.measure(
+                                Constraints(size.width, size.width, size.height, size.height)
+                            )
+                        layout(size.width, size.height) { placeable.place(0, 0) }
+                    }
+                    .graphicsLayer {
+                        // Container fades when button height goes from 18dp to 0dp
+                        alpha =
+                            easing
+                                .transform(
+                                    (size.height - containerFadeEndPx) /
+                                        ((containerFadeStartPx - containerFadeEndPx))
+                                )
+                                .coerceIn(0f, 1f)
+                    }
+                    .insetFocusRing(interactionSource = actualInteractionSource, shape = shape)
+                    .then(
+                        // BorderModifier
+                        if (border != null) Modifier.border(border = border, shape = shape)
+                        else Modifier
                     )
-                }
-                .clickable(
-                    enabled = enabled,
-                    onClick = onClick,
-                    role = Role.Button,
-                    indication = ripple(),
-                    interactionSource = interactionSource,
-                )
-                .sizeAndOffset(containerShapeHelper)
-                .scaleAndAlignContent(buttonSize)
-                // Limit the content size to the expected width for the button size.
-                .requiredSizeIn(maxWidth = contentShapeHelper.contentWidthDp()),
-        content =
-            provideScopeContent(
-                colors.contentColor(enabled = enabled),
-                MaterialTheme.typography.labelMedium.copy(textMotion = TextMotion.Animated),
-                textConfiguration =
-                    TextConfiguration(
-                        TextAlign.Center,
-                        TextOverflow.Ellipsis,
-                        maxLines = buttonSize.maxLines(),
-                    ),
-                content,
-            ),
-    )
+                    .clip(shape = shape)
+                    .paint(
+                        painter = ColorPainter(colors.containerColor(enabled = enabled)),
+                        contentScale = ContentScale.Crop,
+                    )
+                    .graphicsLayer {
+                        // Compose the content in an offscreen layer, so we can apply the gradient
+                        // mask
+                        // to it.
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithContent {
+                        val alpha =
+                            easing
+                                .transform(
+                                    (size.height - contentFadeEndPx) /
+                                        ((contentFadeStartPx - contentFadeEndPx))
+                                )
+                                .coerceIn(0f, 1f)
+
+                        drawContent()
+                        // Draw the gradient.
+                        // We use the max dimension (width) as a proxy for screen size.
+                        val r = size.maxDimension / 2f
+                        val center = Offset(r, size.height - r)
+                        drawRect(
+                            Brush.radialGradient(
+                                0.875f to Color.White.copy(alpha),
+                                1.0f to Color.Transparent,
+                                center = center,
+                                radius = r,
+                            ),
+                            blendMode = BlendMode.Modulate,
+                        )
+                    }
+                    .clickable(
+                        enabled = enabled,
+                        onClick = onClick,
+                        role = Role.Button,
+                        indication = ripple(enableFocusIndication = !hasInsetFocusRing),
+                        interactionSource = actualInteractionSource,
+                    )
+                    .sizeAndOffset(containerShapeHelper)
+                    .scaleAndAlignContent(buttonSize)
+                    // Limit the content size to the expected width for the button size.
+                    .requiredSizeIn(maxWidth = contentShapeHelper.contentWidthDp()),
+            content =
+                provideScopeContent(
+                    contentColor,
+                    MaterialTheme.typography.labelMedium.copy(textMotion = TextMotion.Animated),
+                    textConfiguration =
+                        TextConfiguration(
+                            TextAlign.Center,
+                            TextOverflow.Ellipsis,
+                            maxLines = buttonSize.maxLines(),
+                        ),
+                    content,
+                ),
+        )
+    }
 }
 
 /**
- * Size of the [EdgeButton]. This in turns determines the full shape of the edge button, including
+ * Size of the [EdgeButton]. This in turn determines the full shape of the edge button, including
  * width, height, rounding radius for the top corners, the ellipsis size for the bottom part of the
  * shape and the space available for the content.
  */
@@ -312,13 +329,13 @@ public value class EdgeButtonSize internal constructor(internal val maximumHeigh
         /** The Size to be applied for an extra small [EdgeButton]. */
         public val ExtraSmall: EdgeButtonSize = EdgeButtonSize(46.dp)
 
-        /** The Size to be applied for an small [EdgeButton]. */
+        /** The Size to be applied for a small [EdgeButton]. */
         public val Small: EdgeButtonSize = EdgeButtonSize(56.dp)
 
-        /** The Size to be applied for an medium [EdgeButton]. */
+        /** The Size to be applied for a medium [EdgeButton]. */
         public val Medium: EdgeButtonSize = EdgeButtonSize(70.dp)
 
-        /** The Size to be applied for an large [EdgeButton]. */
+        /** The Size to be applied for a large [EdgeButton]. */
         public val Large: EdgeButtonSize = EdgeButtonSize(96.dp)
     }
 }
@@ -622,10 +639,10 @@ private class ScaleAndAlignContentNode(var buttonSize: EdgeButtonSize) :
     ): Int = buttonSize.maximumHeightPlusPadding().roundToPx()
 }
 
-// Padding around the Edge Button on it's top and bottom.
+// Padding around the Edge Button on its top and bottom.
 internal val EdgeButtonVerticalPadding = 3.dp
 
-// Syntactic sugar for Pair<Dp, Dp> when used to extra values for top and bottom vertical padding.
+// Syntactic sugar for Pair<Dp, Dp> when used to extract values for top and bottom vertical padding.
 private fun Pair<Dp, Dp>.top() = first
 
 private fun Pair<Dp, Dp>.bottom() = second
@@ -649,5 +666,5 @@ private const val BUTTON_TO_ELLIPSIS_RATIO = 1.42f
 // straight line parallel to the x axis.
 private val TARGET_SIDE_PADDING = 20.dp
 
-// Padding around the Edge Button on it's top and bottom.
+// Padding around the Edge Button on its top and bottom.
 private val VERTICAL_PADDING = 3.dp

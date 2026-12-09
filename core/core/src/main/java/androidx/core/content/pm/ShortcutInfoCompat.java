@@ -119,7 +119,7 @@ public class ShortcutInfoCompat {
     ShortcutInfoCompat() { }
 
     /**
-     * @return {@link ShortcutInfo} object from this compat object.
+     * Returns {@link ShortcutInfo} object from this compat object.
      */
     @RequiresApi(25)
     public ShortcutInfo toShortcutInfo() {
@@ -171,7 +171,6 @@ public class ShortcutInfoCompat {
 
     /**
      */
-    @RestrictTo(LIBRARY_GROUP_PREFIX)
     private PersistableBundle buildLegacyExtrasBundle() {
         if (mExtras == null) {
             mExtras = new PersistableBundle();
@@ -508,7 +507,6 @@ public class ShortcutInfoCompat {
     /**
      */
     @RequiresApi(25)
-    @RestrictTo(LIBRARY_GROUP_PREFIX)
     private static @Nullable LocusIdCompat getLocusIdFromExtra(@Nullable PersistableBundle bundle) {
         if (bundle == null) return null;
         final String locusId = bundle.getString(EXTRA_LOCUS_ID);
@@ -856,7 +854,10 @@ public class ShortcutInfoCompat {
          *
          * @param capability capability associated with the shortcut. e.g. actions.intent
          *                   .START_EXERCISE.
+         * @deprecated Legacy App Actions capability bindings are deprecated and no longer
+         * supported.
          */
+        @Deprecated
         @SuppressLint("MissingGetterMatchingBuilder")
         public @NonNull Builder addCapabilityBinding(@NonNull String capability) {
             if (mCapabilityBindings == null) {
@@ -880,7 +881,10 @@ public class ShortcutInfoCompat {
          *                        the primary name, while the rest will be alternative names. If
          *                        the values are empty, then the parameter will not be saved in
          *                        the shortcut.
+         * @deprecated Legacy App Actions capability bindings are deprecated and no longer
+         * supported.
          */
+        @Deprecated
         @SuppressLint("MissingGetterMatchingBuilder")
         public @NonNull Builder addCapabilityBinding(@NonNull String capability,
                 @NonNull String parameter, @NonNull List<String> parameterValues) {

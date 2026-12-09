@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -277,9 +278,9 @@ class RecomposerTests {
     }
 
     @Test // regression test for b/243862703
-    fun cancelWithPendingInvalidations() {
+    fun cancelWithPendingInvalidations(): TestResult {
         val dispatcher = StandardTestDispatcher()
-        runTest(dispatcher) {
+        return runTest(dispatcher) {
             val testClock = TestMonotonicFrameClock(this)
             withContext(testClock) {
                 val recomposer = Recomposer(coroutineContext)
@@ -358,8 +359,9 @@ class RecomposerTests {
 
         // Register the apply observer after changing state to invalidate composition, but
         // before actually allowing the recomposition to happen.
-        val observerHandle =
-            Snapshot.registerApplyObserver { applied, _ -> applications += applied }
+        val observerHandle = Snapshot.registerApplyObserver { applied, _ ->
+            applications += applied
+        }
 
         try {
             assertTrue(applications.isEmpty())
@@ -380,12 +382,17 @@ class RecomposerTests {
     @Test // b/329011032
     fun validatePotentialDeadlock() = compositionTest {
         var state by mutableIntStateOf(0)
+        var unreadState by mutableIntStateOf(0)
         compose {
-            repeat(200) { Text("This is some text: $state") }
+            Text("This is some text: $state")
             LaunchedEffect(Unit) {
                 while (true) {
                     withContext(Dispatchers.Default) {
-                        state++
+                        // The [Recomposer] only checks for frame clock
+                        // awaiters when it sees no pending
+                        // invalidations, so the background write must
+                        // not invalidate the composition.
+                        unreadState++
                         Snapshot.registerGlobalWriteObserver {}.dispose()
                     }
                 }
@@ -409,9 +416,9 @@ class RecomposerTests {
     }
 
     @Test
-    fun pausingTheFrameClockStopShouldBlockWithFrameNanos() {
+    fun pausingTheFrameClockStopShouldBlockWithFrameNanos(): TestResult {
         val dispatcher = StandardTestDispatcher()
-        runTest(dispatcher) {
+        return runTest(dispatcher) {
             val testClock = TestMonotonicFrameClock(this)
             withContext(testClock) {
                 val recomposer = Recomposer(coroutineContext)

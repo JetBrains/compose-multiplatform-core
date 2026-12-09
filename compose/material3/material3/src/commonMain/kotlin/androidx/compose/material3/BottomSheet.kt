@@ -114,9 +114,9 @@ import kotlinx.coroutines.launch
  */
 @Composable
 @ExperimentalMaterial3Api
-fun BottomSheet(
+public fun BottomSheet(
     modifier: Modifier = Modifier,
-    state: SheetState = rememberModalBottomSheetState(),
+    state: SheetState = rememberBottomSheetState(initialValue = Hidden),
     onDismissRequest: () -> Unit = {},
     maxWidth: Dp = BottomSheetDefaults.SheetMaxWidth,
     gesturesEnabled: Boolean = true,
@@ -188,7 +188,7 @@ fun BottomSheet(
 internal fun BottomSheetImpl(
     predictiveBackProgress: Float,
     modifier: Modifier = Modifier,
-    state: SheetState = rememberModalBottomSheetState(),
+    state: SheetState = rememberBottomSheetState(initialValue = Hidden),
     onDismissRequest: () -> Unit = {},
     maxWidth: Dp = BottomSheetDefaults.SheetMaxWidth,
     gesturesEnabled: Boolean = true,
@@ -235,7 +235,7 @@ internal fun BottomSheetImpl(
                             with(density) { BottomSheetDefaults.BoundaryDampeningZone.toPx() }
                         if (distanceToFloor < dampeningZone) {
                             val factor = distanceToFloor / dampeningZone
-                            safeVelocity *= factor
+                            safeVelocity *= (factor * factor)
 
                             // Ensure previously valid velocities (above velocityThresholdPx) shrink
                             // at most to velocityThresholdPx to maintain a valid fling.
@@ -247,7 +247,7 @@ internal fun BottomSheetImpl(
                         }
                     }
 
-                    var remainingVelocity = 0f
+                    val remainingVelocity: Float
                     try {
                         remainingVelocity =
                             with(anchoredDraggableFlingBehavior) { performFling(safeVelocity) }
@@ -294,15 +294,19 @@ internal fun BottomSheetImpl(
                     sheetSize,
                     constraints ->
                     val fullHeight = constraints.maxHeight.toFloat()
+                    val sheetHeight = sheetSize.height.toFloat()
+
                     val newAnchors = DraggableAnchors {
                         Hidden at fullHeight
-                        if (sheetSize.height > (fullHeight / 2) && !state.skipPartiallyExpanded) {
-                            PartiallyExpanded at fullHeight / 2f
+                        if (isPartiallyExpandedAnchorAvailable(state, fullHeight, sheetHeight)) {
+                            PartiallyExpanded at
+                                calculatePartiallyExpandedOffset(state, fullHeight, sheetHeight)
                         }
-                        if (sheetSize.height != 0) {
-                            Expanded at max(0f, fullHeight - sheetSize.height)
+                        if (sheetHeight != 0f) {
+                            Expanded at max(0f, fullHeight - sheetHeight)
                         }
                     }
+
                     val newTarget =
                         when (state.targetValue) {
                             Hidden -> Hidden
@@ -400,6 +404,42 @@ internal fun BottomSheetImpl(
     }
 }
 
+/**
+ * Determine if PartiallyExpanded should be an available anchor.
+ *
+ * When true (default), BottomSheet will always include [SheetValue.PartiallyExpanded] if provided
+ * in [SheetState.enabledValues] and the sheet has non-zero height.
+ *
+ * When false, the legacy auto-exclusion logic is enabled.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun isPartiallyExpandedAnchorAvailable(
+    state: SheetState,
+    fullHeight: Float,
+    sheetHeight: Float,
+): Boolean =
+    !state.skipPartiallyExpanded &&
+        sheetHeight != 0f &&
+        (state.isBottomSheetPartiallyExpandedDeterministicEnabled || sheetHeight > fullHeight / 2f)
+
+/** Calculate the offset of the sheet in the PartiallyExpanded state. */
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun calculatePartiallyExpandedOffset(
+    state: SheetState,
+    fullHeight: Float,
+    sheetHeight: Float,
+): Float {
+    val visibleHeight =
+        if (state.isBottomSheetPartiallyExpandedDeterministicEnabled) {
+            // New default: Half the content size, at most half the screen size.
+            min(fullHeight / 2f, sheetHeight / 2f)
+        } else {
+            // Legacy behavior: PartiallyExpanded is always at 50% screen.
+            fullHeight / 2f
+        }
+    return fullHeight - visibleHeight
+}
+
 internal fun GraphicsLayerScope.calculateSheetPredictiveBackScaleX(progress: Float): Float {
     val width = size.width
     return if (width.isNaN() || width == 0f) {
@@ -439,6 +479,9 @@ internal fun Modifier.contentPredictiveBackScaling(predictiveBackProgress: Float
     transformOrigin = PredictiveBackChildTransformOrigin
 }
 
-private val PredictiveBackMaxScaleXDistance = 48.dp
-private val PredictiveBackMaxScaleYDistance = 24.dp
-internal val PredictiveBackChildTransformOrigin = TransformOrigin(0.5f, 0f)
+private val PredictiveBackMaxScaleXDistance
+    get() = 48.dp
+private val PredictiveBackMaxScaleYDistance
+    get() = 24.dp
+internal val PredictiveBackChildTransformOrigin
+    get() = TransformOrigin(0.5f, 0f)

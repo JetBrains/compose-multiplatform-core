@@ -18,10 +18,12 @@ package androidx.compose.remote.integration.demos.modifier
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.remote.creation.compose.action.ValueChange
+import androidx.compose.remote.core.CoreDocument
+import androidx.compose.remote.creation.compose.action.valueChangeAction
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
+import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.layout.RemoteText
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
@@ -30,40 +32,50 @@ import androidx.compose.remote.creation.compose.modifier.clickable
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.MutableRemoteInt
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteDp
 import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
-import androidx.compose.remote.creation.compose.state.rememberMutableRemoteInt
+import androidx.compose.remote.creation.compose.state.ri
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.integration.demos.common.RemoteDemo
+import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to RemoteComponentPreview
 @Composable
-fun ClickableDemo() {
-    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        val clickCounter = rememberMutableRemoteInt(0)
+fun ClickableDemo(onDocument: (CoreDocument) -> Unit = {}) {
+    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp), onDocument = onDocument) {
+        ClickableDemoContent()
+    }
+}
 
-        val onClickAction = ValueChange(clickCounter, clickCounter + 1)
+@Suppress("RestrictedApiAndroidX") // Referring to plus
+@RemoteComponentPreview
+@Composable
+@RemoteComposable
+private fun ClickableDemoContent() {
+    val clickCounter = remember { MutableRemoteInt(0) }
+    val onClickAction = valueChangeAction(clickCounter, clickCounter + 1.ri)
 
-        RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
-            RemoteRow {
-                RemoteText("Clicks: ".rs + clickCounter.toRemoteString(), color = Color.Black.rc)
-            }
-            RemoteBox(
-                modifier =
-                    RemoteModifier.size(width = 200.rdp, height = 100.rdp)
-                        .background(RemoteColor(Color.LightGray))
-                        .clickable(onClickAction)
-                        .padding(RemoteDp(16.dp)),
-                contentAlignment = RemoteAlignment.Center,
-            ) {
-                RemoteText("Tap me!")
-            }
+    RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
+        RemoteRow {
+            RemoteText("Clicks: ".rs + clickCounter.toRemoteString(), color = Color.Black.rc)
+        }
+        RemoteBox(
+            modifier =
+                RemoteModifier.size(width = 200.rdp, height = 100.rdp)
+                    .background(RemoteColor(Color.LightGray))
+                    .clickable(onClickAction)
+                    .padding(RemoteDp(16.dp)),
+            contentAlignment = RemoteAlignment.Center,
+        ) {
+            RemoteText("Tap me!".rs)
         }
     }
 }

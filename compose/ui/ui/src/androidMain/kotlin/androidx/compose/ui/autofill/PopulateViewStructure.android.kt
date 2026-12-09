@@ -25,13 +25,18 @@ import android.view.ViewStructure
 import android.view.autofill.AutofillId
 import android.view.inputmethod.EditorInfo
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
+import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.TextClassName
 import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat.Companion.TextFieldClassName
+import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.platform.toLegacyClassName
+import androidx.compose.ui.semantics.CredentialRequestData
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsInfo
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertiesAndroid
 import androidx.compose.ui.semantics.mergedSemanticsConfiguration
 import androidx.compose.ui.spatial.RectManager
 import androidx.compose.ui.state.ToggleableState
@@ -40,6 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.util.fastForEach
 import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
 
+@OptIn(ExperimentalComposeUiHostApi::class)
 @RequiresApi(Build.VERSION_CODES.O)
 internal fun ViewStructure.populate(
     semanticsInfo: SemanticsInfo,
@@ -57,6 +63,7 @@ internal fun ViewStructure.populate(
     var editableTextProp: AnnotatedString? = null
     var isPasswordProp = false
     var fillableDataProp: AndroidFillableData? = null
+    var hintTextProp: String? = null
     // We will set the `isSensitiveData` prop to true by default; the only way this value is false
     // is if the developer explicitly marks `isSensitiveData = false` on a node. This mirrors
     // the `setDataIsSensitive` flag on `ViewStructure.java`, which states that "by default, all
@@ -66,6 +73,7 @@ internal fun ViewStructure.populate(
     var roleProp: Role? = null
     var selectedProp: Boolean? = null
     var toggleableStateProp: ToggleableState? = null
+    var credentialRequestProp: Any? = null
 
     // Semantics properties form merged configuration.
     var textMergedProp: List<AnnotatedString>? = null
@@ -85,6 +93,7 @@ internal fun ViewStructure.populate(
             properties.FillableData -> fillableDataProp = value as AndroidFillableData
             properties.EditableText -> editableTextProp = value as AnnotatedString
             properties.Focused -> autofillApi.setFocused(this, value as Boolean)
+            properties.HintText -> hintTextProp = value as String
             properties.MaxTextLength -> maxTextLengthProp = value as Int
             properties.Password -> isPasswordProp = true
             properties.IsSensitiveData -> isSensitiveDataProp = value as Boolean
@@ -96,6 +105,12 @@ internal fun ViewStructure.populate(
             actions.RequestFocus -> autofillApi.setFocusable(this, true)
             actions.SetText -> hasSetTextAction = true
         }
+
+        if (
+            Build.VERSION.SDK_INT >= 34 && property == SemanticsPropertiesAndroid.CredentialRequest
+        ) {
+            credentialRequestProp = value
+        }
     }
 
     semanticsInfo.mergedSemanticsConfiguration()?.props?.forEach { property, value ->
@@ -104,6 +119,9 @@ internal fun ViewStructure.populate(
             properties.Disabled -> autofillApi.setEnabled(this, false)
             properties.Text -> textMergedProp = value as List<AnnotatedString>
         }
+    }
+    if ((semanticsInfo as? LayoutNode)?.isInUserInteractionDisabledSubtree() == true) {
+        autofillApi.setEnabled(this, false)
     }
 
     // Id.
@@ -132,7 +150,10 @@ internal fun ViewStructure.populate(
     }
 
     // Autofill Hints.
-    contentTypeProp?.contentHints?.let { autofillApi.setAutofillHints(this, it) }
+    contentTypeProp?.contentHints?.let { autofillApi.setAutofillHints(this, it.toTypedArray()) }
+
+    // Hint Text.
+    hintTextProp?.let { autofillApi.setHint(this, it) }
 
     // Dimensions.
     rectManager.withRect(semanticsInfo.semanticsId) { left, top, right, bottom ->
@@ -195,6 +216,18 @@ internal fun ViewStructure.populate(
             autofillApi.setInputType(
                 this,
                 InputType.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_VARIATION_PASSWORD,
+            )
+        }
+    }
+
+    // Credential Request.
+    if (Build.VERSION.SDK_INT >= 35) {
+        credentialRequestProp?.let {
+            val requestData = it as CredentialRequestData
+            AutofillApi35Helper.setPendingCredentialRequest(
+                this,
+                requestData.request,
+                requestData.callback,
             )
         }
     }

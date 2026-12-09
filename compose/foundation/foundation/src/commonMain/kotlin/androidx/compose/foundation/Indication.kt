@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.DrawModifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -51,7 +53,7 @@ import kotlinx.coroutines.launch
  * components such as [clickable].
  */
 @Stable
-interface Indication {
+public interface Indication {
 
     /**
      * [remember]s a new [IndicationInstance], and updates its state based on [Interaction]s emitted
@@ -71,7 +73,7 @@ interface Indication {
     @Suppress("DEPRECATION_ERROR")
     @Deprecated(RememberUpdatedInstanceDeprecationMessage, level = DeprecationLevel.ERROR)
     @Composable
-    fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance =
+    public fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance =
         NoIndicationInstance
 }
 
@@ -93,7 +95,7 @@ interface Indication {
  * components such as [clickable].
  */
 @Stable
-interface IndicationNodeFactory : Indication {
+public interface IndicationNodeFactory : Indication {
     /**
      * Creates a node that will be applied to a specific component and render indication for the
      * provided [interactionSource]. This method will be re-invoked for a given layout node if a new
@@ -114,7 +116,7 @@ interface IndicationNodeFactory : Indication {
      * @return a [DelegatableNode] that renders visual effects for the provided [interactionSource]
      *   by also implementing / delegating to a [DrawModifierNode]
      */
-    fun create(interactionSource: InteractionSource): DelegatableNode
+    public fun create(interactionSource: InteractionSource): DelegatableNode
 
     /**
      * Require hashCode() to be implemented. Using a data class is sufficient. Singletons and
@@ -139,7 +141,7 @@ interface IndicationNodeFactory : Indication {
  * different [indication] modifiers.
  */
 @Deprecated(IndicationInstanceDeprecationMessage, level = DeprecationLevel.ERROR)
-interface IndicationInstance {
+public interface IndicationInstance {
 
     /**
      * Draws visual effects for the current interactions present on this component.
@@ -152,7 +154,7 @@ interface IndicationInstance {
      * component itself underneath any indication. Typically this is called at the beginning, so
      * that indication can be drawn as an overlay on top.
      */
-    fun ContentDrawScope.drawIndication()
+    public fun ContentDrawScope.drawIndication()
 }
 
 /**
@@ -164,8 +166,15 @@ interface IndicationInstance {
  * @param indication [Indication] used to draw visual effects. If `null`, no visual effects will be
  *   shown for this component.
  */
-fun Modifier.indication(interactionSource: InteractionSource, indication: Indication?): Modifier {
+public fun Modifier.indication(
+    interactionSource: InteractionSource,
+    indication: Indication?,
+): Modifier {
     if (indication == null) return this
+
+    val indication =
+        if (isPlatformIndicationRequired) platformIndication(indication) else indication
+
     // Fast path - ideally we should never break into the composed path below.
     if (indication is IndicationNodeFactory) {
         return this.then(IndicationModifierElement(interactionSource, indication))
@@ -194,7 +203,8 @@ fun Modifier.indication(interactionSource: InteractionSource, indication: Indica
  *
  * By default this will provide a debug indication, this should always be replaced.
  */
-val LocalIndication = compositionLocalOf<Indication> { DefaultDebugIndication }
+public val LocalIndication: ProvidableCompositionLocal<Indication> =
+    compositionLocalOf<Indication> { DefaultDebugIndication }
 
 /** Empty [IndicationInstance] for backwards compatibility - this is not expected to be used. */
 @Suppress("DEPRECATION_ERROR")
@@ -345,3 +355,24 @@ private const val IndicationInstanceDeprecationMessage =
         "instead use Modifier.Node APIs, and should be returned from " +
         "IndicationNodeFactory#create. For a migration guide and background information, " +
         "please visit developer.android.com"
+
+/**
+ * Whether indications should be wrapped in [platformIndication].
+ *
+ * This is a separate flag just to emphasize that it should not be done on Android.
+ */
+internal expect val isPlatformIndicationRequired: Boolean
+
+/**
+ * Some platforms add additional logic to the indication. For example, desktop/web in Compose
+ * Multiplatform hide focus indication depending on [InputMode].
+ */
+internal expect fun platformIndication(indication: Indication): Indication
+
+/**
+ * Some platforms add additional logic to the indication. For example, desktop/web in Compose
+ * Multiplatform hide focus indication depending on [InputMode].
+ */
+internal expect fun platformIndication(
+    indicationNodeFactory: IndicationNodeFactory
+): IndicationNodeFactory

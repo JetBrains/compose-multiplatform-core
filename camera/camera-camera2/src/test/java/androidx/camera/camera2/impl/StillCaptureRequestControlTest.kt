@@ -16,6 +16,10 @@
 
 package androidx.camera.camera2.impl
 
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CaptureRequest
+import android.util.Range
+import androidx.camera.camera2.adapter.CameraSessionLifecycleAdapter
 import androidx.camera.camera2.adapter.CameraStateAdapter
 import androidx.camera.camera2.adapter.CaptureConfigAdapter
 import androidx.camera.camera2.adapter.GraphStateToCameraStateAdapter
@@ -25,7 +29,7 @@ import androidx.camera.camera2.compat.workaround.NoOpTemplateParamsOverride
 import androidx.camera.camera2.compat.workaround.NotUseFlashModeTorchFor3aUpdate
 import androidx.camera.camera2.compat.workaround.NotUseTorchAsFlash
 import androidx.camera.camera2.config.UseCaseCameraContext
-import androidx.camera.camera2.pipe.FrameNumber
+import androidx.camera.camera2.pipe.GraphState
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.testing.FakeFrameInfo
 import androidx.camera.camera2.pipe.testing.FakeRequestFailure
@@ -37,11 +41,14 @@ import androidx.camera.camera2.testing.FakeState3AControlCreator
 import androidx.camera.camera2.testing.FakeSurface
 import androidx.camera.camera2.testing.FakeUseCaseCameraRequestControl
 import androidx.camera.camera2.testing.FakeUseCaseSurfaceManager
+import androidx.camera.common.CameraFrameNumber
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
 import androidx.camera.core.ImageCapture.FLASH_MODE_OFF
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.impl.CaptureConfig
+import androidx.camera.core.impl.SessionConfig
+import androidx.camera.testing.impl.fakes.FakeUseCase
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.ExecutionException
@@ -77,7 +84,8 @@ class StillCaptureRequestControlTest {
     }
     private val fakeCameraProperties = FakeCameraProperties()
     private val fakeSurface = FakeSurface()
-    private val cameraStateAdapter = CameraStateAdapter()
+    private val cameraSessionLifecycleAdapter = CameraSessionLifecycleAdapter()
+    private val cameraStateAdapter = CameraStateAdapter(cameraSessionLifecycleAdapter)
 
     private lateinit var fakeCameraGraphSession: FakeCameraGraphSession
     private lateinit var fakeCameraGraph: FakeCameraGraph
@@ -86,25 +94,27 @@ class StillCaptureRequestControlTest {
     private lateinit var fakeConfigAdapter: CaptureConfigAdapter
     private lateinit var fakeUseCaseCameraState: UseCaseCameraState
 
+    private val fakeState3ARequestControl = FakeUseCaseCameraRequestControl()
+
     private val fakeState3AControl: State3AControl =
         FakeState3AControlCreator.createState3AControl(
-            requestControl = FakeUseCaseCameraRequestControl(),
+            requestControl = fakeState3ARequestControl,
             threads = fakeUseCaseThreads,
         )
 
-    private lateinit var useCaseCameraRequestControl: UseCaseCameraRequestControl
+    private lateinit var useCaseCameraRequestControl: UseCaseCameraRequestControlImpl
+
+    private val flashControl =
+        FlashControl(
+            fakeCameraProperties,
+            fakeState3AControl,
+            fakeUseCaseThreads,
+            TorchControl(fakeCameraProperties, fakeState3AControl, fakeUseCaseThreads),
+            NotUseFlashModeTorchFor3aUpdate,
+        )
 
     private val stillCaptureRequestControl =
-        StillCaptureRequestControl(
-            FlashControl(
-                fakeCameraProperties,
-                fakeState3AControl,
-                fakeUseCaseThreads,
-                TorchControl(fakeCameraProperties, fakeState3AControl, fakeUseCaseThreads),
-                NotUseFlashModeTorchFor3aUpdate,
-            ),
-            fakeUseCaseThreads,
-        )
+        StillCaptureRequestControl(flashControl, fakeUseCaseThreads, cameraSessionLifecycleAdapter)
 
     private val captureConfigList =
         listOf(
@@ -194,6 +204,54 @@ class StillCaptureRequestControlTest {
         }
 
     @Test
+    fun pendingCaptureRequestsSubmittedAfterRepeatingRequest_whenNewDeferredCameraIsSet() =
+        runTest(testDispatcher) {
+            stillCaptureRequestControl.requestControl = null
+            stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+
+            initUseCaseCameraScopeObjects(CompletableDeferred(true))
+            val deferredRequestControl =
+                DeferredUseCaseCameraRequestControl(
+                    { useCaseCameraRequestControl },
+                    fakeUseCaseThreads,
+                )
+
+            // Simulate UseCaseManager.beginComponentCreation order:
+            // 1. A prior control queues work that initializes DeferredUseCaseCameraRequestControl
+            fakeState3AControl.requestControl = deferredRequestControl
+            // 2. StillCaptureRequestControl is attached and queues trySubmitPendingRequests()
+            stillCaptureRequestControl.requestControl = deferredRequestControl
+            // 3. updateRunningUseCases queues updateRepeatingRequestAsync() with SessionConfig
+            val expectedFpsRange = Range(15, 15)
+            val fakeUseCase =
+                FakeUseCase().apply {
+                    updateSessionConfigForTesting(
+                        SessionConfig.Builder()
+                            .setTemplateType(CameraDevice.TEMPLATE_PREVIEW)
+                            .addSurface(fakeSurface)
+                            .setExpectedFrameRateRange(expectedFpsRange)
+                            .build()
+                    )
+                }
+            deferredRequestControl.updateRepeatingRequestAsync(
+                isPrimary = true,
+                runningUseCases = listOf(fakeUseCase),
+            )
+
+            advanceUntilIdle()
+
+            // Verify repeating request ran and populated SESSION_CONFIG before capture submission
+            assertThat(fakeCameraGraphSession.repeatingRequests).isNotEmpty()
+            assertThat(fakeCameraGraphSession.submittedRequests).hasSize(captureConfigList.size)
+            assertThat(
+                    fakeCameraGraphSession.submittedRequests
+                        .first()[CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE]
+                )
+                .isEqualTo(expectedFpsRange)
+        }
+
+    @Test
     fun captureRequestsComplete_onTotalCaptureOfAllRequests(): Unit =
         runTest(testDispatcher) {
             val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
@@ -205,7 +263,7 @@ class StillCaptureRequestControlTest {
                 request.listeners.forEach { listener ->
                     listener.onTotalCaptureResult(
                         FakeRequestMetadata(),
-                        FrameNumber(0),
+                        CameraFrameNumber(0),
                         FakeFrameInfo(),
                     )
                 }
@@ -227,7 +285,7 @@ class StillCaptureRequestControlTest {
                 request.listeners.forEach { listener ->
                     listener.onTotalCaptureResult(
                         FakeRequestMetadata(),
-                        FrameNumber(0),
+                        CameraFrameNumber(0),
                         FakeFrameInfo(),
                     )
                 }
@@ -242,7 +300,7 @@ class StillCaptureRequestControlTest {
         runTest(testDispatcher) {
             val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
             val fakeRequestMetadata = FakeRequestMetadata()
-            val frameNumber = FrameNumber(0)
+            val frameNumber = CameraFrameNumber(0)
 
             advanceUntilIdle()
             assumeTrue(fakeCameraGraphSession.submittedRequests.size == captureConfigList.size)
@@ -305,6 +363,97 @@ class StillCaptureRequestControlTest {
             // since new camera has not been set, no other request should have been submitted
             advanceUntilIdle()
             assertThat(fakeCameraGraphSession.submittedRequests.size).isEqualTo(0)
+        }
+
+    @Test
+    fun captureRequestsSubmittedToSameCamera_onAbortedAndSessionRestarted(): Unit =
+        runTest(testDispatcher) {
+            stillCaptureRequestControl.issueCaptureRequests()
+
+            // waits for requests to be submitted before camera session is aborted
+            advanceUntilIdle()
+            assumeTrue(fakeCameraGraphSession.submittedRequests.size == captureConfigList.size)
+            val submittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+
+            // clear previous request submission info
+            fakeCameraGraphSession.submittedRequests.clear()
+
+            // simulates onAborted being invoked due to in-place session disconnect (e.g.
+            // ERROR_CAMERA_DEVICE recovery)
+            submittedRequests.first().let { request ->
+                request.listeners.forEach { listener -> listener.onAborted(request) }
+            }
+
+            // before session restarts, no request should have been resubmitted
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests.size).isEqualTo(0)
+
+            // simulates the same CameraGraph restarting and entering GraphStateStarted
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+
+            // the pending request should now be resubmitted to the same camera
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests.size)
+                .isEqualTo(captureConfigList.size)
+        }
+
+    @Test
+    fun captureRequestsSubmittedToSameCamera_whenSessionRestartedBeforeOnAbortedDispatched(): Unit =
+        runTest(testDispatcher) {
+            stillCaptureRequestControl.issueCaptureRequests()
+
+            // waits for requests to be submitted before camera session is aborted
+            advanceUntilIdle()
+            assumeTrue(fakeCameraGraphSession.submittedRequests.size == captureConfigList.size)
+            val submittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+            fakeCameraGraphSession.submittedRequests.clear()
+
+            // Simulate a fast in-place session restart where GraphStateStarted (onSessionStarted)
+            // fires before or concurrently with onAborted (without draining the sequential
+            // executor in between).
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+            submittedRequests.first().let { request ->
+                request.listeners.forEach { listener -> listener.onAborted(request) }
+            }
+
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests.size)
+                .isEqualTo(captureConfigList.size)
+        }
+
+    @Test
+    fun captureRequestsNotImmediatelyRetriedWhenSessionStopped_afterInitialSessionStart(): Unit =
+        runTest(testDispatcher) {
+            // Capture is submitted right after surface setup (during GraphStateStarting, before
+            // the initial GraphStateStarted increments sessionStartCount from 0 to 1).
+            stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+            assumeTrue(fakeCameraGraphSession.submittedRequests.size == captureConfigList.size)
+            val submittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+            fakeCameraGraphSession.submittedRequests.clear()
+
+            // Initial session finishes starting (sessionStartCount becomes 1, isSessionStarted =
+            // true).
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+            advanceUntilIdle()
+
+            // The session later stops and aborts the capture with ERROR_CAMERA_CLOSED.
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStopped)
+            submittedRequests.first().let { request ->
+                request.listeners.forEach { listener -> listener.onAborted(request) }
+            }
+
+            // Even though submittedSessionStartCount (0) != sessionStartCount (1), the session is
+            // currently stopped, so it must wait in pendingRequests instead of retrying
+            // immediately.
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests.size).isEqualTo(0)
+
+            // When the session starts again, the pending request is retried.
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests.size)
+                .isEqualTo(captureConfigList.size)
         }
 
     @Test
@@ -403,6 +552,148 @@ class StillCaptureRequestControlTest {
             requestFutures.forEach { it.failsWithCameraClosedError() }
         }
 
+    @Test
+    fun cancelledInFlightRequest_onSessionStopThenRestart_notResubmitted() =
+        runTest(testDispatcher) {
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+            val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests).hasSize(captureConfigList.size)
+            val submittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+            fakeCameraGraphSession.submittedRequests.clear()
+
+            // Simulate ImageCapture.onSessionStop() -> RequestWithCallback.abort() cancelling the
+            // capture request future before the HAL reports ERROR_CAMERA_CLOSED.
+            requestFuture.cancel(true)
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStopped)
+            submittedRequests.first().let { request ->
+                request.listeners.forEach { listener -> listener.onAborted(request) }
+            }
+            advanceUntilIdle()
+
+            // Simulate ON_START restarting the session (and also attaching a new camera).
+            cameraStateAdapter.onGraphStateUpdated(fakeCameraGraph, GraphState.GraphStateStarted)
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+
+            stillCaptureRequestControl.setNewRequestControl()
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
+    @Test
+    fun cancelledInFlightRequest_preservesCapturePipelinePostCaptureRestoration() =
+        runTest(testDispatcher) {
+            val preCaptureGate = CompletableDeferred<Unit>()
+            fakeCameraGraphSession.lock3ASuspendGate = preCaptureGate
+
+            // MAXIMIZE_QUALITY + USE_TORCH_AS_FLASH with FLASH_MODE_OFF routes through
+            // CapturePipelineImpl.defaultNoFlashCapture(lock3ARequired = true), locking AF in
+            // PRE_CAPTURE and unlocking AF in NonCancellable POST_CAPTURE.
+            val requestFuture =
+                stillCaptureRequestControl.issueCaptureRequests(
+                    captureConfigList,
+                    ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                    ImageCapture.FLASH_TYPE_USE_TORCH_AS_FLASH,
+                )
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.lock3ACallCount).isEqualTo(1)
+            assertThat(fakeCameraGraphSession.unlock3ACallCount).isEqualTo(0)
+
+            // Cancel while CapturePipeline is suspended in PRE_CAPTURE.
+            requestFuture.cancel(true)
+            preCaptureGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(fakeCameraGraphSession.submittedRequests).hasSize(captureConfigList.size)
+            val submittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+            fakeCameraGraphSession.submittedRequests.clear()
+
+            submittedRequests.forEach { request ->
+                request.listeners.forEach { listener ->
+                    listener.onTotalCaptureResult(
+                        FakeRequestMetadata(),
+                        CameraFrameNumber(0),
+                        FakeFrameInfo(),
+                    )
+                }
+            }
+            advanceUntilIdle()
+
+            assertThat(requestFuture.isCancelled).isTrue()
+            assertThat(fakeCameraGraphSession.unlock3ACallCount).isEqualTo(1)
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
+    @Test
+    fun cancelledInFlightRequest_withNewCameraBeforeOnAborted_notImmediatelyRetried() =
+        runTest(testDispatcher) {
+            val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests).hasSize(captureConfigList.size)
+            val oldSubmittedRequests = fakeCameraGraphSession.submittedRequests.toList()
+
+            // Simulate partial unbind of ImageCapture while Preview stays bound: requestFuture is
+            // cancelled and a new UseCaseCamera is attached before old HAL reports onAborted.
+            requestFuture.cancel(true)
+            stillCaptureRequestControl.setNewRequestControl()
+            oldSubmittedRequests.first().let { request ->
+                request.listeners.forEach { listener -> listener.onAborted(request) }
+            }
+            advanceUntilIdle()
+
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
+    @Test
+    fun cancelledPendingRequest_whenCameraIsNull_notSubmittedWhenCameraAttached() =
+        runTest(testDispatcher) {
+            stillCaptureRequestControl.requestControl = null
+            val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+
+            requestFuture.cancel(true)
+            stillCaptureRequestControl.setNewRequestControl()
+            advanceUntilIdle()
+
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
+    @Test
+    fun cancelledRequest_whileAwaitingSurfaceSetup_notSubmittedWhenSurfaceSetupCompletes() =
+        runTest(testDispatcher) {
+            val isSurfaceSetupSuccessful = CompletableDeferred<Boolean>()
+            stillCaptureRequestControl.setNewRequestControl(isSurfaceSetupSuccessful)
+
+            val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+
+            requestFuture.cancel(true)
+            isSurfaceSetupSuccessful.complete(true)
+            advanceUntilIdle()
+
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
+    @Test
+    fun cancelledRequest_whileAwaitingFlashModeUpdate_notSubmittedWhenFlashUpdateCompletes() =
+        runTest(testDispatcher) {
+            val flashUpdateGate = CompletableDeferred<Unit>()
+            fakeState3ARequestControl.addParameterResult = flashUpdateGate
+            flashControl.requestControl = fakeState3ARequestControl
+            flashControl.setFlashAsync(FLASH_MODE_OFF)
+
+            val requestFuture = stillCaptureRequestControl.issueCaptureRequests()
+            advanceUntilIdle()
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+
+            requestFuture.cancel(true)
+            flashUpdateGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertThat(fakeCameraGraphSession.submittedRequests).isEmpty()
+        }
+
     private fun StillCaptureRequestControl.issueCaptureRequests() =
         issueCaptureRequests(captureConfigList, CAPTURE_MODE_MINIMIZE_LATENCY, FLASH_MODE_OFF)
 
@@ -437,12 +728,14 @@ class StillCaptureRequestControlTest {
         fakeCameraGraph = FakeCameraGraph(fakeCameraGraphSession = fakeCameraGraphSession)
         fakeUseCaseCameraContext =
             UseCaseCameraContext(
-                cameraGraphProvider = { fakeCameraGraph },
-                cameraStateAdapter = cameraStateAdapter,
-                graphStateToCameraStateAdapter = GraphStateToCameraStateAdapter(cameraStateAdapter),
-                streamConfigMapProvider = { emptyMap() },
-                defaultSurfaceToStreamMap = mapOf(fakeSurface to StreamId(0)),
-            )
+                    cameraGraphProvider = { fakeCameraGraph },
+                    cameraStateAdapter = cameraStateAdapter,
+                    graphStateToCameraStateAdapter =
+                        GraphStateToCameraStateAdapter(cameraStateAdapter),
+                    streamConfigMapProvider = { emptyMap() },
+                    defaultSurfaceToStreamMap = mapOf(fakeSurface to StreamId(0)),
+                )
+                .apply { configureCameraStateListener() }
         fakeConfigAdapter =
             CaptureConfigAdapter(
                 useCaseCameraContext = fakeUseCaseCameraContext,

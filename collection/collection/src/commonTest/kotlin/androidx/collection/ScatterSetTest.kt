@@ -548,6 +548,22 @@ class ScatterSetTest {
     }
 
     @Test
+    fun forEachWithDeletedEntries() {
+        val set = MutableScatterSet<Int>()
+        for (i in 0 until 100) {
+            set += i
+        }
+        for (i in 0 until 100 step 2) {
+            set.remove(i)
+        }
+        val visited = mutableListOf<Int>()
+        set.forEach { element ->
+            visited.add(element)
+        }
+        assertEquals((1 until 100 step 2).toList(), visited.sorted())
+    }
+
+    @Test
     fun clear() {
         val set = MutableScatterSet<String>()
 
@@ -812,6 +828,12 @@ class ScatterSetTest {
         set2 += "Hello"
         assertEquals(set.asSet(), set2.asSet())
         assertEquals(set.asMutableSet(), set2.asMutableSet())
+
+        val set3 = setOf("Hello", null, "Bonjour")
+        assertEquals(set3, set.asSet())
+
+        val set4 = mutableSetOf("Hello", null, "Bonjour")
+        assertEquals(set4, set.asMutableSet())
     }
 
     @Test
@@ -1058,7 +1080,7 @@ class ScatterSetTest {
 
         val iterator = set.asMutableSet().iterator()
         while (iterator.hasNext()) {
-            iterator.next()
+            val _ = iterator.next()
             iterator.remove()
         }
 

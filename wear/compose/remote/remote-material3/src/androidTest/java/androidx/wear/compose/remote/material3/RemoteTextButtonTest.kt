@@ -18,131 +18,112 @@ package androidx.wear.compose.remote.material3
 
 import android.content.Context
 import androidx.collection.buildObjectIntMap
-import androidx.compose.remote.creation.compose.action.HostAction
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
-import androidx.compose.remote.creation.compose.layout.RemoteAlignment
-import androidx.compose.remote.creation.compose.layout.RemoteBox
-import androidx.compose.remote.creation.compose.layout.RemoteComposable
-import androidx.compose.remote.creation.compose.modifier.RemoteModifier
-import androidx.compose.remote.creation.compose.modifier.fillMaxSize
-import androidx.compose.remote.creation.compose.state.RemoteColor
+import androidx.compose.remote.creation.compose.action.hostAction
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.state.rb
-import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
-import androidx.compose.remote.player.compose.test.utils.screenshot.rule.RemoteComposeScreenshotTestRule
-import androidx.compose.runtime.Composable
+import androidx.compose.remote.player.compose.test.utils.ComposableWrappers
+import androidx.compose.remote.player.compose.test.utils.RemoteScreenshotTestRule
+import androidx.compose.remote.player.view.RemoteComposePlayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
+import androidx.wear.compose.remote.material3.previews.RemoteTextButtonDisabled
 import androidx.wear.compose.remote.material3.previews.RemoteTextButtonEnabled
 import androidx.wear.compose.remote.material3.previews.RemoteTextButtonOutline
+import androidx.wear.compose.remote.material3.previews.RemoteTextButtonOutlineDisabled
 import androidx.wear.compose.remote.material3.previews.RemoteTextButtonTonal
+import androidx.wear.compose.remote.material3.previews.RemoteTextButtonTonalDisabled
+import androidx.wear.compose.remote.material3.util.ComponentContainer
+import androidx.wear.compose.remote.material3.util.PathClip
+import androidx.wear.compose.remote.material3.util.SCREENSHOT_GOLDEN_DIRECTORY
+import androidx.wear.compose.remote.material3.util.TestProfiles
+import androidx.wear.compose.remote.material3.util.withPathClip
+import com.google.testing.junit.testparameterinjector.TestParameter
+import com.google.testing.junit.testparameterinjector.TestParameterInjector
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.runners.JUnit4
 
 @MediumTest
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
-@RunWith(JUnit4::class)
+@RunWith(TestParameterInjector::class)
 class RemoteTextButtonTest {
     @get:Rule
     val remoteComposeTestRule =
-        RemoteComposeScreenshotTestRule(moduleDirectory = SCREENSHOT_GOLDEN_DIRECTORY)
+        RemoteScreenshotTestRule(
+            moduleDirectory = SCREENSHOT_GOLDEN_DIRECTORY,
+            context = ApplicationProvider.getApplicationContext(),
+        )
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private val creationDisplayInfo = createCreationDisplayInfo(context, Size(500f, 500f))
+    private val creationDisplayInfo = createRemoteCreationDisplayInfo(context, Size(180f, 180f))
 
     @Test
     fun remote_text_button_enabled() {
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonEnabled() }
+        }
+    }
+
+    @Test
+    fun remote_text_button_enabled_ab(@TestParameter pathClip: PathClip) {
         remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
+            profile = TestProfiles.wearWidgets.withPathClip(pathClip),
+            remoteCreationDisplayInfo = creationDisplayInfo,
         ) {
-            Center(RemoteModifier.fillMaxSize()) { RemoteTextButtonEnabled() }
+            ComponentContainer { RemoteTextButtonEnabled() }
         }
     }
 
     @Test
     fun remote_text_button_rtl() {
         remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-            layoutDirection = LayoutDirection.Rtl,
+            remoteCreationDisplayInfo = creationDisplayInfo,
+            creationComposableWrapper = ComposableWrappers.rtl,
         ) {
-            Center(RemoteModifier.fillMaxSize()) { RemoteTextButtonEnabled() }
+            ComponentContainer { RemoteTextButtonEnabled() }
         }
     }
 
     @Test
     fun remote_text_button_disabled() {
-        remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-        ) {
-            Center(RemoteModifier.fillMaxSize()) {
-                RemoteTextButton(testAction, enabled = false.rb) { RemoteText("ABC".rs) }
-            }
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonDisabled() }
         }
     }
 
     @Test
     fun remote_text_button_tonal_enabled() {
-        remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-        ) {
-            Center(RemoteModifier.fillMaxSize()) { RemoteTextButtonTonal() }
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonTonal() }
         }
     }
 
     @Test
     fun remote_text_button_tonal_disabled() {
-        remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-        ) {
-            Center(RemoteModifier.fillMaxSize()) {
-                RemoteTextButton(testAction, enabled = false.rb, colors = FILLED_TONAL_COLOR) {
-                    RemoteText("ABC".rs)
-                }
-            }
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonTonalDisabled() }
         }
     }
 
     @Test
     fun remote_text_button_outline_enabled() {
-        remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-        ) {
-            Center(RemoteModifier.fillMaxSize()) { RemoteTextButtonOutline() }
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonOutline() }
         }
     }
 
     @Test
     fun remote_text_button_outline_disabled() {
-        remoteComposeTestRule.runScreenshotTest(
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-        ) {
-            Center(RemoteModifier.fillMaxSize()) {
-                RemoteTextButton(
-                    testAction,
-                    border = 1.rdp,
-                    borderColor = RemoteMaterialTheme.colorScheme.outline,
-                    enabled = false.rb,
-                    colors = OUTLINE_COLOR,
-                ) {
-                    RemoteText("ABC".rs)
-                }
-            }
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteTextButtonOutlineDisabled() }
         }
     }
 
@@ -155,47 +136,50 @@ class RemoteTextButtonTest {
             put("WearM3.onSurface", Color(0xFFE2E3DC).toArgb())
         }
         remoteComposeTestRule.runScreenshotTest(
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
-            backgroundColor = Color.Black,
-            creationDisplayInfo = creationDisplayInfo,
-            colorOverrides = colorOverrides,
+            profile = TestProfiles.wearWidgets,
+            remoteCreationDisplayInfo = creationDisplayInfo,
+            update = { player ->
+                colorOverrides.forEach { name, colorInt ->
+                    player.setUserLocalColor(name, colorInt)
+                }
+            },
         ) {
-            Center(RemoteModifier.fillMaxSize()) { RemoteTextButtonEnabled() }
+            ComponentContainer { RemoteTextButtonEnabled() }
         }
     }
 
-    private companion object {
-        private val testAction = HostAction("testAction".rs, 1.rf)
-
-        val FILLED_TONAL_COLOR
-            @Composable
-            get() =
-                RemoteTextButtonDefaults.textButtonColors()
-                    .copy(
-                        containerColor = RemoteMaterialTheme.colorScheme.primary,
-                        contentColor = RemoteMaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor =
-                            RemoteMaterialTheme.colorScheme.primary.copy(alpha = 0.12f.rf),
-                        disabledContentColor =
-                            RemoteMaterialTheme.colorScheme.primary.copy(0.38f.rf),
-                    )
-
-        val OUTLINE_COLOR
-            @Composable
-            get() =
-                RemoteTextButtonDefaults.textButtonColors()
-                    .copy(
-                        containerColor = RemoteColor(Color.Transparent),
-                        contentColor = RemoteMaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = RemoteColor(Color.Transparent),
-                        disabledContentColor =
-                            RemoteMaterialTheme.colorScheme.primary.copy(0.38f.rf),
-                    )
+    @Test
+    fun remote_text_button_animated_shapes_pressed() {
+        lateinit var player: RemoteComposePlayer
+        remoteComposeTestRule.setContent(
+            remoteCreationDisplayInfo = creationDisplayInfo,
+            update = { player = it },
+        ) {
+            ComponentContainer {
+                RemoteTextButton(
+                    testAction,
+                    enabled = true.rb,
+                    shapes = RemoteTextButtonDefaults.animatedShapes(),
+                    colors = RemoteTextButtonDefaults.filledTonalTextButtonColors(),
+                ) {
+                    RemoteText("ABC".rs)
+                }
+            }
+        }
+        val root =
+            remoteComposeTestRule.composeTestRule.onNodeWithTag(
+                RemoteScreenshotTestRule.ROOT_TEST_TAG
+            )
+        root.performTouchInput { down(center) }
+        remoteComposeTestRule.composeTestRule.waitUntil(PressAnimationTimeoutMillis) {
+            player.document.document.needsRepaint() < 0
+        }
+        remoteComposeTestRule.verifyScreenshot()
+        root.performTouchInput { up() }
     }
-}
 
-@Composable
-@RemoteComposable
-private fun Center(modifier: RemoteModifier, content: @Composable @RemoteComposable () -> Unit) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    private companion object {
+        const val PressAnimationTimeoutMillis = 5_000L
+        private val testAction = hostAction("testAction".rs, 1.rf)
+    }
 }

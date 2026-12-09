@@ -18,75 +18,69 @@
 
 package androidx.tracing.wire
 
-import android.content.ComponentCallbacks2
 import android.content.Context
-import android.content.res.Configuration
 import java.io.File
 import java.io.OutputStream
 import kotlin.coroutines.CoroutineContext
-import okio.BufferedSink
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import okio.appendingSink
 import okio.buffer
 import okio.sink
 
+/**
+ * Creates a [androidx.tracing.wire.TraceSink] that writes trace events to the provided
+ * [outputStream].
+ *
+ * @see [androidx.tracing.wire.TraceSink]
+ */
+@JvmOverloads
 public fun TraceSink(
-    context: Context,
-    sequenceId: Int,
-    coroutineContext: CoroutineContext,
-    outputStream: OutputStream,
+    outputProvider: () -> OutputStream,
+    sequenceId: Int = 1,
+    coroutineContext: CoroutineContext = Dispatchers.IO + NonCancellable,
 ): TraceSink =
     TraceSink(
-        context = context,
         sequenceId = sequenceId,
         coroutineContext = coroutineContext,
-        bufferedSink = outputStream.sink().buffer(),
+        sinkProvider = { outputProvider().sink().buffer() },
     )
 
+/**
+ * Creates a [androidx.tracing.wire.TraceSink] that writes trace events to the provided
+ * [fileProvider].
+ *
+ * @see [androidx.tracing.wire.TraceSink]
+ */
 @JvmOverloads
 public fun TraceSink(
     context: Context,
-    sequenceId: Int,
-    coroutineContext: CoroutineContext,
-    traceFile: File = context.filesDir.createPerfettoFile(),
+    sequenceId: Int = 1,
+    coroutineContext: CoroutineContext = Dispatchers.IO + NonCancellable,
+    fileProvider: () -> File = { context.createPerfettoFile() },
 ): TraceSink {
     val sink =
         TraceSink(
-            context = context,
             sequenceId = sequenceId,
-            bufferedSink = traceFile.appendingSink().buffer(),
+            sinkProvider = { fileProvider().appendingSink().buffer() },
             coroutineContext = coroutineContext,
         )
     return sink
 }
 
-@JvmInline
-private value class FlushCallback(private val sink: TraceSink) : ComponentCallbacks2 {
-    override fun onTrimMemory(level: Int) {
-        sink.flush()
-    }
+// The designated directory for all traces on Android.
+// Makes it easy for Profilers to pull the traces.
+private const val TRACES_DIRECTORY = "perfetto_traces"
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        // Nothing to do.
+internal fun Context.getOrCreateTracesDirectory(): File {
+    val directory = File(noBackupFilesDir, TRACES_DIRECTORY)
+    if (!directory.exists()) {
+        directory.mkdirs()
     }
-
-    override fun onLowMemory() {
-        sink.flush()
-    }
+    return directory
 }
 
-private fun TraceSink(
-    context: Context,
-    sequenceId: Int,
-    coroutineContext: CoroutineContext,
-    bufferedSink: BufferedSink,
-): TraceSink {
-    val sink =
-        TraceSink(
-            sequenceId = sequenceId,
-            bufferedSink = bufferedSink,
-            coroutineContext = coroutineContext,
-        )
-    val callback = FlushCallback(sink)
-    context.applicationContext.registerComponentCallbacks(callback)
-    return sink
+private fun Context.createPerfettoFile(): File {
+    val directory = getOrCreateTracesDirectory()
+    return directory.createPerfettoFile()
 }

@@ -879,6 +879,13 @@ object OpcodeRegistry {
         )
         reg(
             OpSpec(
+                Operations.MODIFIER_CLIP_PATH,
+                "MODIFIER_CLIP_PATH",
+                FieldSpec("pathId", FieldType.INT),
+            )
+        )
+        reg(
+            OpSpec(
                 Operations.MODIFIER_ALIGN_BY,
                 "MODIFIER_ALIGN_BY",
                 FieldSpec("line", FieldType.FLOAT),
@@ -1108,8 +1115,8 @@ object OpcodeRegistry {
 
     /** Get OpSpec for a given opcode. */
     @JvmStatic
-    fun get(opcode: Int): OpSpec {
-        return all.get(opcode)!!
+    fun get(opcode: Int): OpSpec? {
+        return all.get(opcode)
     }
 
     enum class FieldType {

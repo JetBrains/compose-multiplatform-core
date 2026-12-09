@@ -19,28 +19,36 @@ package androidx.camera.camera2.pipe.media
 import android.hardware.camera2.CameraCharacteristics
 import android.media.ImageReader
 import android.os.Build
+import android.os.Handler
 import android.view.Surface
 import androidx.camera.camera2.pipe.CameraMetadata
-import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.CameraStream
 import androidx.camera.camera2.pipe.ImageSourceConfig
+import androidx.camera.camera2.pipe.MemoryEstimator
 import androidx.camera.camera2.pipe.OutputId
+import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
+import androidx.camera.camera2.pipe.core.HandlerExecutor
 import androidx.camera.camera2.pipe.core.Log
 import androidx.camera.camera2.pipe.core.Threads
-import androidx.camera.camera2.pipe.media.OutputImage.Companion.toLogString
+import androidx.camera.common.ImageWrapper
+import java.lang.Class
+import java.util.concurrent.Executor
 import javax.inject.Inject
-import kotlin.reflect.KClass
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 
 internal class ImageReaderImageSources
 @Inject
 constructor(
     private val threads: Threads,
-    cameraPipeConfig: CameraPipe.Config,
     cameraMetadata: CameraMetadata,
+    private val memoryEstimator: MemoryEstimator,
 ) : ImageSources {
-    private val platformApiCompat = cameraPipeConfig.platformApiCompat
 
     // See: b/172464059
     //
@@ -65,6 +73,8 @@ constructor(
             imageSourceConfig.defaultDataSpace,
             imageSourceConfig.defaultHardwareBufferFormat,
             imageSourceConfig.enableConcurrentOutputs,
+            @Suppress("DEPRECATION") imageSourceConfig.handler,
+            @Suppress("DEPRECATION") imageSourceConfig.executor,
         )
     }
 
@@ -75,6 +85,8 @@ constructor(
         defaultDataSpace: Int?,
         defaultHardwareBufferFormat: Int?,
         enableConcurrentOutputs: Boolean,
+        handler: Handler? = null,
+        executor: Executor? = null,
     ): ImageSource {
         require(cameraStream.outputs.isNotEmpty()) { "$cameraStream must have outputs." }
         require(capacity > 0) { "Capacity ($capacity) must be > 0" }
@@ -84,14 +96,25 @@ constructor(
             }
         }
 
-        val handlerProvider = { threads.camera2Handler }
-        val executorProvider = { threads.lightweightExecutor }
+        val handlerProvider = { handler ?: threads.camera2Handler }
+        val executorProvider = {
+            executor ?: handler?.let { HandlerExecutor(it) } ?: threads.lightweightExecutor
+        }
 
         val imageReaderCapacity = clampImageReaderCapacity(capacity, maxImageReaderCapacity)
 
+        cameraStream.outputs.associate {
+            it.id to StreamFormat.bytesPerImage(it.format, it.size.width, it.size.height)
+        }
+
         if (cameraStream.outputs.size == 1) {
+            if (executor != null) {
+                Log.warn {
+                    "Ignoring executor ($executor) for $cameraStream. Single-output ImageReader " +
+                        "only supports setting a Handler."
+                }
+            }
             val output = cameraStream.outputs.single()
-            val handler = handlerProvider()
             val imageReader =
                 AndroidImageReader.create(
                     output.size.width,
@@ -103,24 +126,12 @@ constructor(
                     defaultHardwareBufferFormat,
                     cameraStream.id,
                     output.id,
-                    handler,
+                    handlerProvider(),
                 )
-            return ImageReaderImageSource.create(imageReader)
+            return ImageReaderImageSource.create(imageReader, memoryEstimator)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val usage =
-                if (usageFlags != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                    usageFlags
-                } else {
-                    Log.warn {
-                        "Ignoring usageFlags ($usageFlags) " +
-                            "for $cameraStream. MultiResolutionImageReader does not support " +
-                            "setting usage flags."
-                    }
-                    null
-                }
-
             if (defaultDataSpace != null) {
                 Log.warn {
                     "Ignoring DataSpace ($defaultDataSpace) " +
@@ -135,19 +146,25 @@ constructor(
                         "setting the default HardwareBufferFormat."
                 }
             }
+            if (executor != null && handler != null) {
+                Log.warn {
+                    "Both handler ($handler) and executor ($executor) were provided for " +
+                        "$cameraStream. MultiResolutionImageReader will use executor and ignore " +
+                        "handler."
+                }
+            }
             val imageReader =
                 AndroidMultiResolutionImageReader.create(
                     cameraStream,
                     imageReaderCapacity,
                     executorProvider(),
-                    usage,
+                    usageFlags,
                     enableConcurrentOutputs,
-                    platformApiCompat,
                 )
-            return ImageReaderImageSource.create(imageReader)
+            return ImageReaderImageSource.create(imageReader, memoryEstimator)
         }
 
-        // If we reach this point, it's likely the user asked for MultiResolutionImageReader
+        // If we reach this point, it's likely the user asked for MultiResolutionImageReader,
         // but it was not possible to create it due to the SDK the code is running on.
         throw IllegalStateException("Failed to create an ImageSource for $cameraStream!")
     }
@@ -174,47 +191,76 @@ public class ImageReaderImageSource(
     private val imageReader: ImageReaderWrapper,
     internal val maxImages: Int,
     internal val usageFlags: Long? = imageReader.usageFlags,
+    private val memoryEstimator: MemoryEstimator,
 ) : ImageSource {
     public companion object {
         public const val BUFFER_QUEUE_MAX_CAPACITY: Int = 64
         public const val DEFAULT_PIPELINE_MAX_DEPTH: Byte = 10
         public const val IMAGE_SOURCE_CAPACITY_MARGIN: Int = 2
 
-        public fun create(imageReader: ImageReaderWrapper): ImageSource {
+        public fun create(
+            imageReader: ImageReaderWrapper,
+            memoryEstimator: MemoryEstimator,
+        ): ImageSource {
             // Reduce the maxImages of the ImageSource relative to the ImageReader to ensure there
             // is enough headroom to avoid acquiring too many images that could otherwise stall the
             // camera or trigger IllegalStateExceptions from the underlying ImageReader.
             val maxImages = imageReader.capacity - IMAGE_SOURCE_CAPACITY_MARGIN
-            return ImageReaderImageSource(imageReader, maxImages)
+            return ImageReaderImageSource(imageReader, maxImages, memoryEstimator = memoryEstimator)
         }
     }
 
     private val state = atomic(State.ACTIVE)
-    private val imageCount = atomic(0)
+
+    private val _imageCountFlow = MutableStateFlow(0)
+    override val openImages: StateFlow<Int> = _imageCountFlow.asStateFlow()
+
+    private val _nonEvictableImages = MutableStateFlow(0)
+
+    /**
+     * Flow of the count of open images that are currently held externally and cannot be evicted.
+     */
+    internal val nonEvictableImages: StateFlow<Int> = _nonEvictableImages.asStateFlow()
+
+    private val _primaryOutputIdFlow = MutableStateFlow<OutputId?>(null)
+
+    /**
+     * Flow of the primary OutputId for this ImageSource. It is chosen by picking the first output
+     * in the list of outputs of the associated Stream. As the expected set of outputs change this
+     * value may change if the new expected outputs list doesn't contain the current default output.
+     */
+    internal val primaryOutputIdFlow: StateFlow<OutputId?> = _primaryOutputIdFlow.asStateFlow()
+
+    private val ImageWrapper.estimatedBytes: Long
+        get() = StreamFormat.bytesPerImage(StreamFormat(format), width, height)
 
     override val surface: Surface = imageReader.surface
 
     override var imageListener: ImageListener? by atomic(null)
     override var expectedOutputsListener: ExpectedOutputsListener? by atomic(null)
+    internal var onOverCapacity: (() -> Boolean)? by atomic(null)
 
     init {
         imageReader.onImageListener =
             ImageReaderWrapper.OnImageListener { streamId, outputId, image ->
                 onImage(streamId, outputId, image)
             }
+
         imageReader.onExpectedOutputsListener =
             ImageReaderWrapper.OnExpectedOutputsListener { timestamp, outputIds ->
+                if (!outputIds.contains(_primaryOutputIdFlow.value)) {
+                    _primaryOutputIdFlow.value = outputIds.firstOrNull()
+                }
                 expectedOutputsListener?.onExpectedOutputs(timestamp, outputIds)
             }
     }
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T : Any> unwrapAs(type: KClass<T>): T? {
-        return when (type) {
-            ImageReaderImageSource::class -> this as T?
+    override fun <T : Any> unwrapAs(type: Class<T>): T? =
+        when (type) {
+            ImageReaderImageSource::class.java -> this as T?
             else -> imageReader.unwrapAs(type)
         }
-    }
 
     override fun close() {
         // If this is the first time this is invoked, update the state from ACTIVE to CLOSING and
@@ -243,9 +289,21 @@ public class ImageReaderImageSource(
         imageReader.flush()
     }
 
+    internal fun incrementNonEvictableImages() = _nonEvictableImages.update { it + 1 }
+
+    internal fun decrementNonEvictableImages() = _nonEvictableImages.update { it - 1 }
+
+    /**
+     * Returns true if at least one image delivered from this source is open and not held
+     * externally. Only call this from [onImage]: the open image count then includes the arriving
+     * image, which has not been delivered yet and so is excluded here.
+     */
+    private fun hasEvictableImages(): Boolean =
+        _imageCountFlow.value - 1 > _nonEvictableImages.value
+
     private fun onImage(streamId: StreamId, outputId: OutputId, image: ImageWrapper) {
         // Always increment the imageCount before acquireNextImage
-        val currentImageCount = imageCount.incrementAndGet()
+        val currentImageCount = _imageCountFlow.updateAndGet { it + 1 }
 
         val outputListener = imageListener
         if (outputListener == null) {
@@ -254,14 +312,46 @@ public class ImageReaderImageSource(
             return
         }
 
-        if (currentImageCount > maxImages || state.value != State.ACTIVE) {
-            // If there are too many images that are currently being held or the ImageSource is in
-            // a CLOSING or CLOSED state: close the image, decrement the imageCount, and let the
-            // outputListener know that an image was received but that it was dropped (by passing
-            // null for the image).
+        val isInactive = state.value != State.ACTIVE
+        val isLowMemory = !memoryEstimator.canAllocateNow(image.estimatedBytes)
+        var isOverCapacity = currentImageCount > maxImages
+        if (isOverCapacity && !isInactive && !isLowMemory) {
+            val evict = onOverCapacity
+            while (
+                evict != null &&
+                    _imageCountFlow.value > maxImages &&
+                    hasEvictableImages() &&
+                    evict()
+            ) {
+                // Evicted a buffered frame; re-check count.
+            }
+            isOverCapacity = _imageCountFlow.value > maxImages
+        }
+        // If there are too many images that are currently being held or the ImageSource is in
+        // a CLOSING or CLOSED state, or we are low on memory budget: close the image, decrement the
+        // imageCount, and let the outputListener know that an image was received but that it was
+        // dropped (by passing null for the image).
+        if (isOverCapacity || isInactive || isLowMemory) {
+            when {
+                isLowMemory ->
+                    Log.warn {
+                        "Dropping image from $streamId at ${image.timestamp} due to low memory budget. " +
+                            "Usage: ${memoryEstimator.memoryUsage.value} bytes, requested: ${image.estimatedBytes} bytes."
+                    }
+                isInactive ->
+                    Log.warn {
+                        "Dropping image from $streamId at ${image.timestamp} because ImageSource is not active. " +
+                            "State: ${state.value}."
+                    }
+
+                else ->
+                    Log.warn {
+                        "Dropping $image from $streamId, ${_imageCountFlow.value - 1} / $maxImages acquired."
+                    }
+            }
             val outputTimestamp = image.timestamp
             closeAndDecrementImageCount(image)
-            outputListener.onImage(streamId, outputId, outputTimestamp, null)
+            outputListener.onImage(streamId, outputId, outputTimestamp, image = null)
             return
         }
 
@@ -271,14 +361,14 @@ public class ImageReaderImageSource(
             streamId,
             outputId,
             image.timestamp,
-            TrackedOutputImage(image, streamId, outputId),
+            TrackedOutputImage(this, image, streamId, outputId, memoryEstimator),
         )
     }
 
     internal fun closeAndDecrementImageCount(image: ImageWrapper) {
-        // This must called *exactly* once for each image that is closed.
+        // This must be called *exactly* once for each image that is closed.
         image.close()
-        imageCount.decrementAndGet()
+        _imageCountFlow.updateAndGet { it - 1 }
         if (state.value != State.ACTIVE) {
             flushOrCloseIfEmpty()
         }
@@ -292,7 +382,7 @@ public class ImageReaderImageSource(
 
         // If the imageCount is zero, or has just reached zero, update the state to CLOSED and call
         // close on the imageReader exactly once.
-        if (imageCount.value == 0) {
+        if (_imageCountFlow.value == 0) {
             if (state.compareAndSet(State.CLOSING, State.CLOSED)) {
                 imageReader.close()
             }
@@ -302,30 +392,6 @@ public class ImageReaderImageSource(
         // If we reach this point, this ImageSource is CLOSING. Actively flush and discard free
         // buffers to reduce memory usage as individual images are closed.
         imageReader.flush()
-    }
-
-    private inner class TrackedOutputImage(
-        private val image: ImageWrapper,
-        override val streamId: StreamId,
-        override val outputId: OutputId,
-    ) : ImageWrapper by image, OutputImage {
-        private val closed = atomic(false)
-
-        override fun close() {
-            if (closed.compareAndSet(expect = false, update = true)) {
-                // Close underlying image exactly once, and close it *before* decrementImageCount
-                // to ensure the imageCount does not get out of sync.
-                closeAndDecrementImageCount(image)
-            }
-        }
-
-        protected fun finalize() {
-            // https://kotlinlang.org/docs/java-interop.html#finalize
-            // Wrapper images that are no longer reachable should be closed to avoid memory leaks.
-            close()
-        }
-
-        override fun toString(): String = this.toLogString()
     }
 
     private enum class State {

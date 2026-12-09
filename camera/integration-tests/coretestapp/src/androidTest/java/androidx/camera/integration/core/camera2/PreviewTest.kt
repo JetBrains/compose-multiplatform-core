@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
+
 package androidx.camera.integration.core.camera2
 
 import android.content.Context
@@ -60,6 +62,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector.PREFER_HIGHER_
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.integration.core.util.CameraInfoUtil
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.testing.impl.AndroidUtil
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.ExtensionsUtil
@@ -84,6 +87,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
@@ -99,6 +103,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
@@ -106,12 +112,13 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class PreviewTest(private val implName: String, private val cameraConfig: CameraXConfig) {
     @get:Rule
-    val cameraRule =
-        CameraUtil.grantCameraPermissionAndPreTestAndPostTest(PreTestCameraIdList(cameraConfig))
-
-    // Launch activity when testing in Vivo devices to prevent testing process from being killed.
-    @get:Rule
-    val wakelockEmptyActivityRule = WakelockEmptyActivityRule(brandsToEnable = listOf("vivo"))
+    val cameraRule: TestRule =
+        RuleChain.outerRule(WakelockEmptyActivityRule())
+            .around(
+                CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
+                    PreTestCameraIdList(cameraConfig)
+                )
+            )
 
     companion object {
         private const val ANY_THREAD_NAME = "any-thread-name"
@@ -884,9 +891,10 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
                     .setTargetRotation(Surface.ROTATION_90)
                     .setTargetResolution(DEFAULT_RESOLUTION)
                     .build()
-            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+            val camera = cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
             assertThat(preview.resolutionInfo!!.resolution).isEqualTo(DEFAULT_RESOLUTION)
-            assertThat(preview.resolutionInfo!!.rotationDegrees).isEqualTo(0)
+            assertThat(preview.resolutionInfo!!.rotationDegrees)
+                .isEqualTo(camera.cameraInfo.getSensorRotationDegrees(Surface.ROTATION_90))
         }
 
     @Test
@@ -900,30 +908,33 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
             val surfaceProvidedDeferred = CompletableDeferred<SurfaceRequest>()
 
             val preview = Preview.Builder().setTargetRotation(Surface.ROTATION_0).build()
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { request ->
-                    request.setTransformationInfoListener(CameraXExecutors.directExecutor()) {
-                        transformationInfoDeferred.complete(it)
-                    }
-                    val surface = Surface(SurfaceTexture(0))
-                    request.provideSurface(surface, CameraXExecutors.directExecutor()) {
-                        surface.release()
-                    }
-                    surfaceProvidedDeferred.complete(request)
+            preview.surfaceProvider = Preview.SurfaceProvider { request ->
+                request.setTransformationInfoListener(CameraXExecutors.directExecutor()) {
+                    transformationInfoDeferred.complete(it)
                 }
+                val surfaceTexture = SurfaceTexture(0)
+                val surface = Surface(surfaceTexture)
+                request.provideSurface(surface, CameraXExecutors.directExecutor()) {
+                    surface.release()
+                    surfaceTexture.release()
+                }
+                surfaceProvidedDeferred.complete(request)
+            }
 
-            cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+            val camera = cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
             surfaceProvidedDeferred.await()
             var transformationInfo = withTimeoutOrNull(5000) { transformationInfoDeferred.await() }
             assertThat(transformationInfo).isNotNull()
-            assertThat(transformationInfo!!.rotationDegrees).isEqualTo(90)
+            assertThat(transformationInfo!!.rotationDegrees)
+                .isEqualTo(camera.cameraInfo.getSensorRotationDegrees(Surface.ROTATION_0))
 
             transformationInfoDeferred = CompletableDeferred()
             preview.targetRotation = Surface.ROTATION_90
 
             transformationInfo = withTimeoutOrNull(5000) { transformationInfoDeferred.await() }
             assertThat(transformationInfo).isNotNull()
-            assertThat(transformationInfo!!.rotationDegrees).isEqualTo(0)
+            assertThat(transformationInfo!!.rotationDegrees)
+                .isEqualTo(camera.cameraInfo.getSensorRotationDegrees(Surface.ROTATION_90))
         }
 
     @Test
@@ -1344,6 +1355,56 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
     }
 
     @Test
+    fun previewStabilizationOn_reusedSurfaceAcrossStopAndResume_continuesDeliveringFrames(): Unit =
+        runBlocking {
+            val selectors =
+                CameraUtil.getAvailableCameraSelectors().filter { selector ->
+                    Preview.getPreviewCapabilities(cameraProvider.getCameraInfo(selector))
+                        .isStabilizationSupported
+                }
+            assumeTrue(selectors.isNotEmpty())
+
+            for (selector in selectors) {
+                val localLifecycle = FakeLifecycleOwner().apply { startAndResume() }
+                val localFrameSemaphore = Semaphore(0)
+                val surfaceRequestCount = AtomicInteger(0)
+                val preview = Preview.Builder().setPreviewStabilizationEnabled(true).build()
+                try {
+                    withContext(Dispatchers.Main) {
+                        preview.surfaceProvider =
+                            getSurfaceProvider(
+                                threadNameConsumer = { surfaceRequestCount.incrementAndGet() },
+                                frameAvailableListener = { localFrameSemaphore.release() },
+                            )
+                        cameraProvider.bindToLifecycle(localLifecycle, selector, preview)
+                    }
+                    localFrameSemaphore.verifyFramesReceived(
+                        frameCount = FRAMES_TO_VERIFY,
+                        timeoutInSeconds = 10,
+                    )
+
+                    // Exercise bound ON_STOP -> ON_RESUME reusing the same Preview Surface across
+                    // both immediate and brief-pause lifecycle transitions (b/590283340).
+                    for (pauseMs in listOf(0L, 100L)) {
+                        withContext(Dispatchers.Main) { localLifecycle.pauseAndStop() }
+                        if (pauseMs > 0) {
+                            delay(pauseMs)
+                        }
+                        withContext(Dispatchers.Main) { localLifecycle.startAndResume() }
+                        localFrameSemaphore.drainPermits()
+                        localFrameSemaphore.verifyFramesReceived(
+                            frameCount = FRAMES_TO_VERIFY,
+                            timeoutInSeconds = 10,
+                        )
+                    }
+                    assertThat(surfaceRequestCount.get()).isEqualTo(1)
+                } finally {
+                    withContext(Dispatchers.Main) { cameraProvider.unbindAll() }
+                }
+            }
+        }
+
+    @Test
     fun previewStabilizationOnAndVideoOff_videoStabilizationModeIsOff(): Unit = runBlocking {
         val previewCapabilities =
             Preview.getPreviewCapabilities(cameraProvider.getCameraInfo(cameraSelector))
@@ -1658,6 +1719,12 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
                 .querySupportedDynamicRanges(setOf(DynamicRange.HLG_10_BIT))
                 .contains(DynamicRange.HLG_10_BIT)
         )
+        // Skip for b/569835725: The emulator camera HAL advertises HLG10 but stalls when
+        // streaming 10-bit output, which hangs the flush and triggers a cameraserver abort.
+        assumeFalse(
+            "Emulator camera HAL can not reliably stream HLG10 frames",
+            AndroidUtil.isEmulator(),
+        )
 
         val preview = Preview.Builder().setDynamicRange(DynamicRange.HLG_10_BIT).build()
         withContext(Dispatchers.Main) {
@@ -1682,10 +1749,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
         val preview = Preview.Builder().setDynamicRange(DynamicRange.HLG_10_BIT).build()
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
 
@@ -1698,10 +1764,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
         val preview = Preview.Builder().build()
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
 
@@ -1740,10 +1805,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
 
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
         assertThat(withTimeoutOrNull(3000) { surfaceRequestDeferred.await() }!!.expectedFrameRate)

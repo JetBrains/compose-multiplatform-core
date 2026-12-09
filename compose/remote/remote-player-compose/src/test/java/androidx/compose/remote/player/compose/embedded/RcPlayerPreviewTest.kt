@@ -1,0 +1,519 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.remote.player.compose.embedded
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.remote.core.CoreDocument
+import androidx.compose.remote.core.RemoteClock
+import androidx.compose.remote.core.RemoteComposeBuffer
+import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
+import androidx.compose.remote.player.compose.RemoteDocumentPlayer
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.wear.compose.remote.material3.previews.RemoteAppCardDefault
+import androidx.wear.compose.remote.material3.previews.RemoteButtonEnabled
+import androidx.wear.compose.remote.material3.previews.RemoteButtonGroupThreeButtons
+import androidx.wear.compose.remote.material3.previews.RemoteCardDefault
+import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressEnabled
+import androidx.wear.compose.remote.material3.previews.RemoteCompactButtonWithIcon
+import androidx.wear.compose.remote.material3.previews.RemoteIconButtonEnabled
+import androidx.wear.compose.remote.material3.previews.RemoteIconDefault
+import androidx.wear.compose.remote.material3.previews.RemoteTextButtonEnabled
+import androidx.wear.compose.remote.material3.previews.RemoteTitleCardDefault
+import java.io.ByteArrayInputStream
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+// sdk = [35]: Robolectric's max supported SDK is 36 and the module compiles against 37, so pin the
+// sandbox to 35 (as the other embedded tests do) to avoid "targetSdkVersion=37 > maxSdkVersion=36".
+@Config(qualifiers = "w640dp-h480dp", sdk = [35])
+@RunWith(RobolectricTestRunner::class)
+class RcPlayerPreviewTest {
+
+    @get:Rule val rule = RcPlayerTestRule()
+
+    @Test
+    fun testRemoteAppCardPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+
+            val documentBytes =
+                captureSingleRemoteDocument(context = context, content = { RemoteAppCardDefault() })
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.mainClock.autoAdvance = true
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+
+            val textNodes = rule.onAllNodesWithText("Card Title", useUnmergedTree = true)
+            val titleBounds = textNodes[0].getUnclippedBoundsInRoot()
+
+            // TODO: padding assertion (titleBounds.left >= 20.dp) disabled pending the
+            // container-padding fix.
+            val contentNodes = rule.onAllNodesWithText("Card Content", useUnmergedTree = true)
+            val contentBounds = contentNodes[0].getUnclippedBoundsInRoot()
+
+            val gap = contentBounds.top - titleBounds.bottom
+
+            // Assert the gap is 2.dp (as measured in logs)
+            assert(gap == 2.0.dp)
+        }
+    }
+
+    @Test
+    fun testRemoteButtonEnabledPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(context = context, content = { RemoteButtonEnabled() })
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+            rule.onNodeWithTag("javaPlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteCardDefaultPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(context = context, content = { RemoteCardDefault() })
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteCompactButtonWithIconPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteCompactButtonWithIcon() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteButtonGroupThreeButtonsPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteButtonGroupThreeButtons() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteTitleCardDefaultPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteTitleCardDefault() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteCircularProgressEnabledPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteCircularProgressEnabled() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteTextButtonEnabledPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteTextButtonEnabled() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteIconDefaultPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(context = context, content = { RemoteIconDefault() })
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun testRemoteIconButtonEnabledPreview() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val documentBytes =
+                captureSingleRemoteDocument(
+                        context = context,
+                        content = { RemoteIconButtonEnabled() },
+                    )
+                    .bytes
+
+            val document =
+                CoreDocument(RemoteClock.SYSTEM).apply {
+                    ByteArrayInputStream(documentBytes).use {
+                        initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
+                    }
+                }
+
+            rule.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(1.0f)) {
+                    Row(modifier = Modifier.size(640.dp, 200.dp)) {
+                        Box(modifier = Modifier.weight(1f).testTag("composeParent")) {
+                            RcPlayer(
+                                document = document,
+                                modifier = Modifier.fillMaxSize().testTag("composePlayer"),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).testTag("javaParent")) {
+                            RemoteDocumentPlayer(
+                                document = document,
+                                documentWidth = document.width,
+                                documentHeight = document.height,
+                                modifier = Modifier.fillMaxSize().testTag("javaPlayer"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            rule.mainClock.advanceTimeBy(100)
+
+            rule.onNodeWithTag("composePlayer").assertIsDisplayed()
+        }
+    }
+}

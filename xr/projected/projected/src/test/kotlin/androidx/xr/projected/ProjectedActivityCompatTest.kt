@@ -18,9 +18,16 @@ package androidx.xr.projected
 
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
+import android.companion.virtual.VirtualDeviceManager
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
+import android.os.DeadObjectException
+import android.os.ResultReceiver
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SdkSuppress
@@ -29,10 +36,13 @@ import androidx.xr.projected.experimental.ExperimentalProjectedApi
 import androidx.xr.projected.testing.ProjectedTestRule
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -46,27 +56,11 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalProjectedApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Config.TARGET_SDK])
-@SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+@SdkSuppress(minSdkVersion = Build.VERSION_CODES.VANILLA_ICE_CREAM)
 class ProjectedActivityCompatTest {
 
     @get:Rule() val projectedTestRule = ProjectedTestRule()
     private val context: Application = ApplicationProvider.getApplicationContext()
-
-    @Test
-    fun create_withContext_returnsProjectedActivityCompatInstance() = runBlocking {
-        val projectedActivityCompat = ProjectedActivityCompat.create(context)
-
-        assertThat(projectedActivityCompat).isNotNull()
-    }
-
-    @Test
-    fun create_withContext_throwsIllegalStateException() {
-        projectedTestRule.shouldThrowIllegalStateExceptionWhenCreatingControllers = true
-
-        assertFailsWith<IllegalStateException> {
-            runBlocking { ProjectedActivityCompat.create(context) }
-        }
-    }
 
     @Test
     fun create_withProjectedActivity_returnsProjectedActivityCompatInstance() =
@@ -98,25 +92,30 @@ class ProjectedActivityCompatTest {
 
     @Test
     fun projectedInputEvents_emitsProjectedInputEvent() =
-        runTest(UnconfinedTestDispatcher()) {
-            val projectedActivityCompat = ProjectedActivityCompat.create(context)
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runTest(UnconfinedTestDispatcher()) {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    launch {
+                        val receivedInputEvent =
+                            projectedActivityCompat.projectedInputEvents.first()
+                        assertThat(receivedInputEvent.inputAction)
+                            .isEqualTo(ProjectedInputAction.TOGGLE_APP_CAMERA)
+                    }
 
-            launch {
-                val receivedInputEvent = projectedActivityCompat.projectedInputEvents.first()
-                assertThat(receivedInputEvent.inputAction)
-                    .isEqualTo(ProjectedInputAction.TOGGLE_APP_CAMERA)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+                }
             }
-
-            projectedTestRule.sendProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA)
         }
 
     @Test
     fun projectedInputEvents_flowIsClosed_afterCloseCalled() =
-        runTest(UnconfinedTestDispatcher()) {
-            val projectedActivityCompat = ProjectedActivityCompat.create(context)
-            var isFlowClosed = false
-            val job =
-                backgroundScope.launch {
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runTest(UnconfinedTestDispatcher()) {
+                val projectedActivityCompat = ProjectedActivityCompat.create(activity)
+                var isFlowClosed = false
+                val job = backgroundScope.launch {
                     try {
                         projectedActivityCompat.projectedInputEvents.collect { /* Do nothing */ }
                     } finally {
@@ -124,10 +123,266 @@ class ProjectedActivityCompatTest {
                     }
                 }
 
-            projectedActivityCompat.close()
-            job.join()
+                projectedActivityCompat.close()
+                job.join()
 
-            assertThat(isFlowClosed).isTrue()
+                assertThat(isFlowClosed).isTrue()
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_invokesListenerOnCoroutineContextDispatcher() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            val dispatcher = StandardTestDispatcher()
+            runBlocking {
+                ProjectedActivityCompat.create(activity, dispatcher).use { projectedActivityCompat
+                    ->
+                    var receivedInputEvent: ProjectedInputEvent? = null
+
+                    projectedActivityCompat.addProjectedInputEventListener { inputEvent ->
+                        receivedInputEvent = inputEvent
+                    }
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+                    check(receivedInputEvent == null)
+                    dispatcher.scheduler.advanceUntilIdle()
+
+                    assertThat(receivedInputEvent)
+                        .isEqualTo(ProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA))
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_noDispatcher_invokesListenerDirectly() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    var receivedInputEvent: ProjectedInputEvent? = null
+
+                    projectedActivityCompat.addProjectedInputEventListener { inputEvent ->
+                        receivedInputEvent = inputEvent
+                    }
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(receivedInputEvent)
+                        .isEqualTo(ProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA))
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_contextJobCancelled_stillInvokesListener() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                val cancelledJob = Job().apply { cancel() }
+                ProjectedActivityCompat.create(activity, cancelledJob).use { projectedActivityCompat
+                    ->
+                    var receivedInputEvent: ProjectedInputEvent? = null
+
+                    projectedActivityCompat.addProjectedInputEventListener { inputEvent ->
+                        receivedInputEvent = inputEvent
+                    }
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(receivedInputEvent)
+                        .isEqualTo(ProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA))
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_listenerThrows_stillReceivesEvents() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                val exceptions = mutableListOf<Throwable>()
+                val exceptionHandler = CoroutineExceptionHandler { _, e -> exceptions.add(e) }
+                ProjectedActivityCompat.create(activity, exceptionHandler).use {
+                    projectedActivityCompat ->
+                    var callCount = 0
+                    projectedActivityCompat.addProjectedInputEventListener {
+                        callCount++
+                        throw IllegalStateException("Listener failed")
+                    }
+
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(callCount).isEqualTo(2)
+                    assertThat(exceptions).hasSize(2)
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_sameListenerAddedTwice_receivesProjectedInputEventOnce() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    var callCount = 0
+                    val listener: (ProjectedInputEvent) -> Unit = { callCount++ }
+
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(callCount).isEqualTo(1)
+                    assertThat(projectedTestRule.registeredInputEventListenerCount).isEqualTo(1)
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_serviceNotRunning_throwsIllegalStateException() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    val listener: (ProjectedInputEvent) -> Unit = {}
+                    projectedTestRule.throwOnNextInputEventListenerRegistration(
+                        DeadObjectException()
+                    )
+
+                    assertFailsWith<IllegalStateException> {
+                        projectedActivityCompat.addProjectedInputEventListener(listener)
+                    }
+                    // The listener wasn't retained, so it can be added afterward.
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+
+                    assertThat(projectedTestRule.registeredInputEventListenerCount).isEqualTo(1)
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_registrationThrows_canBeAddedAgain() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    var receivedInputEvent: ProjectedInputEvent? = null
+                    val listener: (ProjectedInputEvent) -> Unit = { event ->
+                        receivedInputEvent = event
+                    }
+                    projectedTestRule.throwOnNextInputEventListenerRegistration(SecurityException())
+                    assertFailsWith<SecurityException> {
+                        projectedActivityCompat.addProjectedInputEventListener(listener)
+                    }
+
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(projectedTestRule.registeredInputEventListenerCount).isEqualTo(1)
+                    assertThat(receivedInputEvent)
+                        .isEqualTo(ProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA))
+                }
+            }
+        }
+
+    @Test
+    fun removeProjectedInputEventListener_stopsReceivingProjectedInputEvents() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    var callCount1 = 0
+                    var callCount2 = 0
+                    val listener1: (ProjectedInputEvent) -> Unit = { callCount1++ }
+                    val listener2: (ProjectedInputEvent) -> Unit = { callCount2++ }
+                    projectedActivityCompat.addProjectedInputEventListener(listener1)
+                    projectedActivityCompat.addProjectedInputEventListener(listener2)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+                    check(callCount1 == 1 && callCount2 == 1)
+
+                    projectedActivityCompat.removeProjectedInputEventListener(listener2)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(callCount1).isEqualTo(2)
+                    assertThat(callCount2).isEqualTo(1)
+                }
+            }
+        }
+
+    @Test
+    fun removeProjectedInputEventListener_eventAlreadyQueued_doesNotInvokeListener() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            val dispatcher = StandardTestDispatcher()
+            runBlocking {
+                ProjectedActivityCompat.create(activity, dispatcher).use { projectedActivityCompat
+                    ->
+                    var callCount = 0
+                    val listener: (ProjectedInputEvent) -> Unit = { callCount++ }
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    projectedActivityCompat.removeProjectedInputEventListener(listener)
+                    dispatcher.scheduler.advanceUntilIdle()
+
+                    assertThat(callCount).isEqualTo(0)
+                }
+            }
+        }
+
+    @Test
+    fun addProjectedInputEventListener_listenerRemovesItselfDuringRegistration_staysRemoved() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                ProjectedActivityCompat.create(activity).use { projectedActivityCompat ->
+                    // Send an event while the listener is being registered.
+                    projectedTestRule.sendProjectedInputEventOnNextRegistration(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+                    var callCount = 0
+                    lateinit var listener: (ProjectedInputEvent) -> Unit
+                    listener = {
+                        callCount++
+                        projectedActivityCompat.removeProjectedInputEventListener(listener)
+                    }
+
+                    projectedActivityCompat.addProjectedInputEventListener(listener)
+                    // A later event from the service doesn't reach the removed listener.
+                    projectedTestRule.sendProjectedInputEvent(
+                        ProjectedInputAction.TOGGLE_APP_CAMERA
+                    )
+
+                    assertThat(callCount).isEqualTo(1)
+                    assertThat(projectedTestRule.registeredInputEventListenerCount).isEqualTo(0)
+                }
+            }
+        }
+
+    @Test
+    fun close_removesProjectedInputEventListeners() =
+        projectedTestRule.launchTestProjectedDeviceActivity { activity ->
+            runBlocking {
+                val projectedActivityCompat = ProjectedActivityCompat.create(activity)
+                var callCount = 0
+                projectedActivityCompat.addProjectedInputEventListener { callCount++ }
+                projectedTestRule.sendProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA)
+                check(callCount == 1)
+
+                projectedActivityCompat.close()
+                projectedTestRule.sendProjectedInputEvent(ProjectedInputAction.TOGGLE_APP_CAMERA)
+
+                assertThat(callCount).isEqualTo(1)
+                assertThat(projectedTestRule.registeredInputEventListenerCount).isEqualTo(0)
+            }
         }
 
     @Test
@@ -144,6 +399,125 @@ class ProjectedActivityCompatTest {
         }
     }
 
+    @Test
+    fun requestPermissions_launchesProjectedPermissionRequest() =
+        launchTestProjectedPermissionActivity { activity ->
+            val permissions = arrayOf("android.permission.CAMERA")
+            val requestCode = 123
+
+            ProjectedActivityCompat.requestPermissions(activity, permissions, requestCode)
+
+            assertThat(projectedTestRule.launchPermissionRequestCount).isEqualTo(1)
+        }
+
+    @Test
+    fun requestPermissions_withNonProjectedActivity_throwsIllegalArgumentException() =
+        launchTestActivity { activity ->
+            assertFailsWith<IllegalArgumentException> {
+                ProjectedActivityCompat.requestPermissions(activity, emptyArray(), 0)
+            }
+        }
+
+    @Test
+    fun requestPermissions_onDenied_callsOnRequestPermissionsResult() =
+        launchTestProjectedPermissionActivity { activity ->
+            val permissions = arrayOf("android.permission.CAMERA")
+            val requestCode = 123
+            projectedTestRule.isPermissionRequestAllowed = false
+
+            ProjectedActivityCompat.requestPermissions(activity, permissions, requestCode)
+
+            assertThat(activity.onRequestPermissionsResultCalled).isTrue()
+            assertThat(activity.lastRequestCode).isEqualTo(requestCode)
+            assertThat(activity.lastPermissions).isEqualTo(permissions)
+            assertThat(activity.lastGrantResults)
+                .isEqualTo(intArrayOf(PackageManager.PERMISSION_DENIED))
+            assertThat(activity.lastDeviceId).isEqualTo(activity.deviceId)
+        }
+
+    @Test
+    fun requestPermissions_onAllowed_startsIntentSenderAndActivity() =
+        launchTestProjectedPermissionActivity { activity ->
+            val permissions = arrayOf("android.permission.CAMERA")
+            val requestCode = 123
+
+            ProjectedActivityCompat.requestPermissions(activity, permissions, requestCode)
+
+            assertThat(activity.startIntentSenderForResultCalled).isTrue()
+
+            val startedIntent = shadowOf(activity).nextStartedActivity
+            assertThat(startedIntent).isNotNull()
+            assertThat(startedIntent.hasExtra(ProjectedPermissionsConstants.EXTRA_RESULT_RECEIVER))
+                .isTrue()
+            assertThat(
+                    startedIntent.getStringArrayExtra(
+                        ProjectedPermissionsConstants.EXTRA_PERMISSIONS
+                    )
+                )
+                .isEqualTo(permissions)
+        }
+
+    @Test
+    fun requestPermissions_onReceiveResult_callsOnRequestPermissionsResult() =
+        launchTestProjectedPermissionActivity { activity ->
+            val permissions = arrayOf("android.permission.CAMERA")
+            val grantResults = intArrayOf(PackageManager.PERMISSION_GRANTED)
+            val requestCode = 123
+
+            ProjectedActivityCompat.requestPermissions(activity, permissions, requestCode)
+
+            val startedIntent = shadowOf(activity).nextStartedActivity
+            val resultReceiver =
+                startedIntent.getParcelableExtra<ResultReceiver>(
+                    ProjectedPermissionsConstants.EXTRA_RESULT_RECEIVER
+                )
+            assertThat(resultReceiver).isNotNull()
+
+            val resultData =
+                Bundle().apply {
+                    putStringArray(
+                        ProjectedPermissionsConstants.RESULT_DATA_PERMISSIONS,
+                        permissions,
+                    )
+                    putIntArray(
+                        ProjectedPermissionsConstants.RESULT_DATA_GRANT_RESULTS,
+                        grantResults,
+                    )
+                }
+            resultReceiver!!.send(Activity.RESULT_OK, resultData)
+
+            assertThat(activity.onRequestPermissionsResultCalled).isTrue()
+            assertThat(activity.lastRequestCode).isEqualTo(requestCode)
+            assertThat(activity.lastPermissions).isEqualTo(permissions)
+            assertThat(activity.lastGrantResults).isEqualTo(grantResults)
+        }
+
+    @Test
+    fun setActivityAsInputReceiver_updatesRegisteredInputReceiver() =
+        launchTestProjectedPermissionActivity { activity ->
+            val pendingIntent =
+                PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+            val controller = runBlocking { ProjectedActivityCompat.create(activity) }
+
+            controller.setActivityAsInputReceiver(pendingIntent)
+
+            assertThat(projectedTestRule.registeredInputReceiver).isEqualTo(pendingIntent)
+        }
+
+    @Test
+    fun clearActivityAsInputReceiver_clearsRegisteredInputReceiver() =
+        launchTestProjectedPermissionActivity { activity ->
+            val pendingIntent =
+                PendingIntent.getActivity(context, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+            val controller = runBlocking { ProjectedActivityCompat.create(activity) }
+            controller.setActivityAsInputReceiver(pendingIntent)
+            check(projectedTestRule.registeredInputReceiver == pendingIntent)
+
+            controller.clearActivityAsInputReceiver()
+
+            assertThat(projectedTestRule.registeredInputReceiver).isNull()
+        }
+
     private fun launchTestActivity(block: (Activity) -> Unit) {
         shadowOf(context.packageManager)
             .addOrUpdateActivity(
@@ -152,9 +526,26 @@ class ProjectedActivityCompatTest {
                     packageName = context.packageName
                 }
             )
-        val activityScenario: ActivityScenario<TestActivity> =
-            ActivityScenario.launch(Intent(context, TestActivity::class.java))
-        activityScenario.onActivity { activity -> block(activity) }
+        ActivityScenario.launch<TestActivity>(Intent(context, TestActivity::class.java)).use {
+            activityScenario ->
+            activityScenario.onActivity { activity -> block(activity) }
+        }
+    }
+
+    private fun launchTestProjectedPermissionActivity(block: (TestProjectedActivity) -> Unit) {
+        shadowOf(context.packageManager)
+            .addOrUpdateActivity(
+                ActivityInfo().apply {
+                    name = TestProjectedActivity::class.java.name
+                    packageName = context.packageName
+                }
+            )
+        ActivityScenario.launch<TestProjectedActivity>(
+                Intent(context, TestProjectedActivity::class.java)
+            )
+            .use { activityScenario ->
+                activityScenario.onActivity { activity -> block(activity) }
+            }
     }
 
     companion object {
@@ -162,4 +553,52 @@ class ProjectedActivityCompatTest {
     }
 
     private class TestActivity : Activity()
+
+    private class TestProjectedActivity : Activity() {
+        var onRequestPermissionsResultCalled = false
+        var lastRequestCode = -1
+        var lastPermissions: Array<String>? = null
+        var lastGrantResults: IntArray? = null
+        var lastDeviceId = -1
+        var startIntentSenderForResultCalled = false
+        var lastIntentSender: IntentSender? = null
+
+        override fun onRequestPermissionsResult(
+            requestCode: Int,
+            permissions: Array<String>,
+            grantResults: IntArray,
+            deviceId: Int,
+        ) {
+            onRequestPermissionsResultCalled = true
+            lastRequestCode = requestCode
+            lastPermissions = permissions
+            lastGrantResults = grantResults
+            lastDeviceId = deviceId
+        }
+
+        override fun startIntentSenderForResult(
+            intent: IntentSender,
+            requestCode: Int,
+            fillInIntent: Intent?,
+            flagsMask: Int,
+            flagsValues: Int,
+            extraFlags: Int,
+            options: Bundle?,
+        ) {
+            startIntentSenderForResultCalled = true
+            lastIntentSender = intent
+        }
+
+        private val virtualDeviceManager by lazy {
+            getSystemService(VIRTUAL_DEVICE_SERVICE) as VirtualDeviceManager
+        }
+
+        override fun getDeviceId(): Int {
+            return try {
+                virtualDeviceManager.virtualDevices.firstOrNull()?.deviceId ?: super.getDeviceId()
+            } catch (e: Exception) {
+                super.getDeviceId()
+            }
+        }
+    }
 }

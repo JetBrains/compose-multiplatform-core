@@ -16,6 +16,7 @@
 
 package androidx.text.vertical
 
+import android.annotation.SuppressLint
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Paint.FontMetrics
@@ -46,7 +47,6 @@ private const val VERTICAL = true
  * @param paint The TextPaint object used to measure and draw the text.
  * @param orientation The resolved orientation mode.
  */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun createLayoutRun(
     text: CharSequence,
     start: Int,
@@ -129,13 +129,7 @@ internal sealed class LayoutRun(val text: CharSequence, val start: Int, val end:
         height: Float,
         @ColorInt bgColor: Int,
     ) {
-        if (bgColor == 0) {
-            return
-        }
-        tempPaint { bgPaint ->
-            bgPaint.color = bgColor
-            drawRect(left, top, left + width, top + height, bgPaint)
-        }
+        drawSpanBackground(left, top, left + width, top + height, bgColor)
     }
 }
 
@@ -147,7 +141,6 @@ internal sealed class LayoutRun(val text: CharSequence, val start: Int, val end:
  * @param end The ending exclusive index of the text.
  * @param paint The paint used for text rendering.
  */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class TateChuYokoLayoutRun(text: CharSequence, start: Int, end: Int, paint: TextPaint) :
     LayoutRun(text, start, end) {
     override val height: Float
@@ -182,22 +175,21 @@ internal class TateChuYokoLayoutRun(text: CharSequence, start: Int, end: Int, pa
         val fontMetrics = FontMetricsInt()
 
         var textWidth = 0f
-        text.forStyleRuns(start, end, paint, HORIZONTAL) {
-            rStart,
-            rEnd,
-            rPaint,
-            _,
-            _,
-            _,
-            emphasisScale ->
-            val emphasisWidth = rPaint.textSize * emphasisScale
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, _, _, emphasis ->
+            val emphasisWidth = rPaint.textSize * (emphasis?.scale ?: 0f)
 
             val rCount = rEnd - rStart
 
-            leftSide = min(leftSide, -rPaint.textSize * 0.5f)
-            rightSide = max(rightSide, rPaint.textSize * 0.5f + emphasisWidth)
+            // `Unknown` and `Before` both put the mark on the right side, as ruby does.
+            if (emphasis?.position != AnnotationPosition.After) {
+                leftSide = min(leftSide, -rPaint.textSize * 0.5f)
+                rightSide = max(rightSide, rPaint.textSize * 0.5f + emphasisWidth)
+            } else {
+                leftSide = min(leftSide, -rPaint.textSize * 0.5f - emphasisWidth)
+                rightSide = max(rightSide, rPaint.textSize * 0.5f)
+            }
 
-            rPaint.getFontMetricsInt(text, rStart, rCount, rStart, rCount, false, fontMetrics)
+            rPaint.getFontMetricsIntCompat(text, rStart, rCount, rStart, rCount, false, fontMetrics)
             maxAscent = min(maxAscent, fontMetrics.ascent)
             maxDescent = max(maxDescent, fontMetrics.descent)
 
@@ -232,14 +224,7 @@ internal class TateChuYokoLayoutRun(text: CharSequence, start: Int, end: Int, pa
     override fun draw(canvas: Canvas, originX: Float, originY: Float, paint: TextPaint) {
         var x = originX + leftSideOffset + (width - textWidth) / 2 // centering
         val y = originY - ascent
-        text.forStyleRuns(start, end, paint, HORIZONTAL) {
-            rStart,
-            rEnd,
-            rPaint,
-            bgColor,
-            fontShear,
-            _,
-            _ ->
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, bgColor, fontShear, _ ->
             rPaint.withTextScaleX(scaleX) {
                 val w = measureText(text, rStart, rEnd)
                 val h = descent - ascent
@@ -261,17 +246,19 @@ internal class TateChuYokoLayoutRun(text: CharSequence, start: Int, end: Int, pa
                 x += w
             }
         }
+        // TODO(b/571931500): Draw vertical underline and strikethrough for tate-chu-yoko text.
 
         val emphasisSpans = text.getSpans<EmphasisSpan>(start, end)
         if (emphasisSpans.isNotEmpty()) {
             val span = emphasisSpans.last() // The last span wins
-            val xOffset = paint.textSize * (1f + span.scale) / 2
+            // `magnitude` is the center of the mark. A sign flip mirrors it onto the reserved
+            // bound on the opposite side.
+            val magnitude = paint.textSize * (1f + span.scale) / 2
+            val xOffset = if (span.position != AnnotationPosition.After) magnitude else -magnitude
             paint.withTextScale(span.scale) {
-                withVerticalFlag(VERTICAL) {
-                    val letterWidth = measureText(span.letter)
-                    val yOffset = (letterWidth - height) / 2f
-                    canvas.drawText(span.letter, originX + xOffset, originY - yOffset, this)
-                }
+                val letterWidth = measureTextVertical(span.letter)
+                val yOffset = (letterWidth - height) / 2f
+                canvas.drawTextVertical(span.letter, originX + xOffset, originY - yOffset, this)
             }
         }
     }
@@ -309,7 +296,7 @@ internal class RotateLayoutRun(text: CharSequence, start: Int, end: Int, paint: 
         var descent = 0f
 
         val metrics = FontMetrics()
-        text.forStyleRuns(start, end, paint, HORIZONTAL) { rStart, rEnd, rPaint, _, _, _, _ ->
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, _, _, _ ->
             height += rPaint.measureText(text, rStart, rEnd)
             leftSide = min(leftSide, -rPaint.textSize * 0.5f)
             rightSide = max(rightSide, rPaint.textSize * 0.5f)
@@ -332,14 +319,7 @@ internal class RotateLayoutRun(text: CharSequence, start: Int, end: Int, paint: 
             rotate(90f, 0f, 0f)
 
             var x = 0f
-            text.forStyleRuns(start, end, paint, HORIZONTAL) {
-                rStart,
-                rEnd,
-                rPaint,
-                bgColor,
-                fontShear,
-                _,
-                _ ->
+            text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, bgColor, fontShear, _ ->
                 val width = rPaint.measureText(text, rStart, rEnd)
                 drawBackground(x, ascent, width, descent - ascent, bgColor)
 
@@ -354,16 +334,16 @@ internal class RotateLayoutRun(text: CharSequence, start: Int, end: Int, paint: 
                 }
 
                 // TODO: Draw Emphasis for rotated text.
+                // TODO(b/571931500): Draw vertical underline and strikethrough for rotated text.
 
                 x += width
             }
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     override fun getCharAdvances(out: FloatArray, paint: TextPaint) {
-        text.forStyleRuns(start, end, paint, HORIZONTAL) { rStart, rEnd, rPaint, _, _, _, _ ->
-            rPaint.getRunCharacterAdvance(
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, _, _, _ ->
+            rPaint.getRunCharacterAdvanceCompat(
                 text,
                 rStart,
                 rEnd, // target range
@@ -392,113 +372,182 @@ internal class UprightLayoutRun(text: CharSequence, start: Int, end: Int, paint:
     override val height: Float
     override val leftSideOffset: Float
     override val rightSideOffset: Float
+    private val baseLeftSideOffset: Float
+    private val baseRightSideOffset: Float
 
     init {
         var height = 0f
         var left = 0f
         var right = 0f
+        var baseLeft = 0f
+        var baseRight = 0f
 
-        text.forStyleRuns(start, end, paint, VERTICAL) {
-            rStart,
-            rEnd,
-            rPaint,
-            _,
-            _,
-            _,
-            emphasisScale ->
-            val emphasisWidth = rPaint.textSize * emphasisScale
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, _, _, emphasis ->
+            val halfCharWidth = rPaint.textSize * 0.5f
+            val emphasisWidth = rPaint.textSize * (emphasis?.scale ?: 0f)
 
-            height += rPaint.measureText(text, rStart, rEnd)
-            left = min(left, -rPaint.textSize * 0.5f)
-            right = max(right, rPaint.textSize * 0.5f + emphasisWidth)
+            height += rPaint.measureTextVertical(text, rStart, rEnd)
+            baseLeft = min(baseLeft, -halfCharWidth)
+            baseRight = max(baseRight, halfCharWidth)
+            // `Unknown` and `Before` both put the mark on the right side, as ruby does.
+            if (emphasis?.position != AnnotationPosition.After) {
+                left = min(left, -halfCharWidth)
+                right = max(right, halfCharWidth + emphasisWidth)
+            } else {
+                left = min(left, -halfCharWidth - emphasisWidth)
+                right = max(right, halfCharWidth)
+            }
         }
         this.height = height
         this.leftSideOffset = left
         this.rightSideOffset = right
+        this.baseLeftSideOffset = baseLeft
+        this.baseRightSideOffset = baseRight
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     override fun draw(canvas: Canvas, originX: Float, originY: Float, paint: TextPaint) {
         var y = originY
-        text.forStyleRuns(start, end, paint, VERTICAL) {
-            rStart,
-            rEnd,
-            rPaint,
-            bgColor,
-            fontShear,
-            emphasisLetter,
-            emphasisScale ->
-            if (bgColor != 0) {
-                tempPaint { bgWorkPaint ->
-                    bgWorkPaint.color = bgColor
-                    canvas.drawRect(
-                        originX + leftSideOffset,
-                        y,
-                        originX + rightSideOffset,
-                        y + height,
-                        bgWorkPaint,
-                    )
-                }
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, bgColor, fontShear, emphasis ->
+            val runHeight = rPaint.measureTextVertical(text, rStart, rEnd)
+            val hasUnderline = rPaint.isUnderlineText
+            val hasStrikeThru = rPaint.isStrikeThruText
+            val hasDecoration = hasUnderline || hasStrikeThru
+            if (hasDecoration) {
+                rPaint.isUnderlineText = false
+                rPaint.isStrikeThruText = false
             }
+            try {
+                // Share `baseLeftSideOffset..baseRightSideOffset` across mixed font sizes in the
+                // column, and expand only on the side where this style run draws emphasis marks.
+                val emphasisWidth = rPaint.textSize * (emphasis?.scale ?: 0f)
+                val bgLeft =
+                    if (emphasis?.position == AnnotationPosition.After) {
+                        min(baseLeftSideOffset, -rPaint.textSize * 0.5f - emphasisWidth)
+                    } else {
+                        baseLeftSideOffset
+                    }
+                val bgRight =
+                    if (emphasis != null && emphasis.position != AnnotationPosition.After) {
+                        max(baseRightSideOffset, rPaint.textSize * 0.5f + emphasisWidth)
+                    } else {
+                        baseRightSideOffset
+                    }
+                canvas.drawBackground(originX + bgLeft, y, bgRight - bgLeft, runHeight, bgColor)
 
-            if (fontShear == 0f) {
-                canvas.drawText(text, rStart, rEnd, originX, y, rPaint)
-            } else {
-                canvas.withSave {
-                    translate(originX, y)
-                    skew(0f, -fontShear)
-                    drawText(text, rStart, rEnd, 0f, 0f, rPaint)
+                if (fontShear == 0f) {
+                    canvas.drawTextVertical(text, rStart, rEnd, originX, y, rPaint)
+                } else {
+                    canvas.withSave {
+                        translate(originX, y)
+                        skew(0f, -fontShear)
+                        drawTextVertical(text, rStart, rEnd, 0f, 0f, rPaint)
+                    }
                 }
-            }
 
-            if (emphasisLetter != null) {
-                var eY = y
-                val xOffset = rPaint.textSize * (1f + emphasisScale) / 2
+                if (emphasis != null) {
+                    var eY = y
+                    // `magnitude` is the center of the mark. A sign flip mirrors it onto the
+                    // reserved bound on the opposite side.
+                    val magnitude = rPaint.textSize * (1f + emphasis.scale) / 2
+                    val xOffset =
+                        if (emphasis.position != AnnotationPosition.After) magnitude else -magnitude
 
-                val letterWidth =
-                    rPaint.withTextScale(emphasisScale) { measureText(emphasisLetter) }
+                    val letterWidth =
+                        rPaint.withTextScale(emphasis.scale) {
+                            measureTextVertical(emphasis.letter)
+                        }
 
-                text.forEachGrapheme(rStart, rEnd, rPaint.textLocale) { gStart, gEnd ->
-                    val positions = FloatArray(gEnd - gStart)
-                    rPaint.getRunCharacterAdvance(
-                        text,
-                        gStart,
-                        gEnd,
-                        gStart,
-                        gEnd,
-                        false,
-                        gEnd,
-                        positions,
-                        0,
-                    )
-                    rPaint.withTextScale(emphasisScale) {
-                        positions.forEach {
-                            if (it == 0f) {
-                                return@forEach // Skip the surrogate pair or combining character.
+                    text.forEachGrapheme(rStart, rEnd, rPaint.textLocale) { gStart, gEnd ->
+                        val positions = FloatArray(gEnd - gStart)
+                        rPaint.getRunCharacterAdvanceVertical(
+                            text,
+                            gStart,
+                            gEnd,
+                            gStart,
+                            gEnd,
+                            false,
+                            gEnd,
+                            positions,
+                            0,
+                        )
+                        rPaint.withTextScale(emphasis.scale) {
+                            positions.forEach {
+                                if (it == 0f) {
+                                    // Skip the surrogate pair or combining character.
+                                    return@forEach
+                                }
+                                val yOffset = (letterWidth - it) / 2f
+                                if (isEmphasisTarget(Character.codePointAt(text, gStart))) {
+                                    canvas.drawTextVertical(
+                                        emphasis.letter,
+                                        originX + xOffset,
+                                        eY - yOffset,
+                                        this,
+                                    )
+                                }
+                                eY += it
                             }
-                            val yOffset = (letterWidth - it) / 2f
-                            if (isEmphasisTarget(Character.codePointAt(text, gStart))) {
-                                canvas.drawText(
-                                    emphasisLetter,
-                                    originX + xOffset,
-                                    eY - yOffset,
-                                    this,
-                                )
-                            }
-                            eY += it
                         }
                     }
                 }
+
+                if (hasDecoration && runHeight > 0f) {
+                    drawLineDecorations(
+                        canvas,
+                        rPaint,
+                        originX,
+                        y,
+                        runHeight,
+                        hasUnderline,
+                        hasStrikeThru,
+                    )
+                }
+            } finally {
+                if (hasDecoration) {
+                    rPaint.isUnderlineText = hasUnderline
+                    rPaint.isStrikeThruText = hasStrikeThru
+                }
             }
 
-            y += rPaint.measureText(text, rStart, rEnd)
+            y += runHeight
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun drawLineDecorations(
+        canvas: Canvas,
+        rPaint: Paint,
+        originX: Float,
+        y: Float,
+        runHeight: Float,
+        hasUnderline: Boolean,
+        hasStrikeThru: Boolean,
+    ) {
+        val thickness = max(1f, rPaint.textSize / 18f)
+        val prevStyle = rPaint.style
+        rPaint.style = Paint.Style.FILL
+        try {
+            if (hasUnderline) {
+                val rightEdge = originX + rPaint.textSize * 0.5f
+                canvas.drawRect(rightEdge - thickness, y, rightEdge, y + runHeight, rPaint)
+            }
+            if (hasStrikeThru) {
+                val halfThickness = thickness * 0.5f
+                canvas.drawRect(
+                    originX - halfThickness,
+                    y,
+                    originX + halfThickness,
+                    y + runHeight,
+                    rPaint,
+                )
+            }
+        } finally {
+            rPaint.style = prevStyle
+        }
+    }
+
     override fun getCharAdvances(out: FloatArray, paint: TextPaint) {
-        text.forStyleRuns(start, end, paint, VERTICAL) { rStart, rEnd, rPaint, _, _, _, _ ->
-            rPaint.getRunCharacterAdvance(
+        text.forStyleRuns(start, end, paint) { rStart, rEnd, rPaint, _, _, _ ->
+            rPaint.getRunCharacterAdvanceVertical(
                 text,
                 rStart,
                 rEnd, // target range
@@ -520,29 +569,20 @@ internal class UprightLayoutRun(text: CharSequence, start: Int, end: Int, paint:
  * @param start The inclusive start index of the range to process.
  * @param end The exclusive end index of the range to process.
  * @param basePaint The base paint to use for drawing.
- * @param isVertical If true, sets the vertical text flag; otherwise, clears it.
+ * @param block The callback for one style run. It receives the run start, the run end, the paint of
+ *   the run, the background color, the font shear and the [EmphasisSpan] of the run. The span is
+ *   `null` when the run has no emphasis.
  */
 internal inline fun CharSequence.forStyleRuns(
     start: Int,
     end: Int,
     basePaint: TextPaint,
-    isVertical: Boolean,
-    crossinline block: (Int, Int, Paint, Int, Float, String?, Float) -> Unit,
+    crossinline block: (Int, Int, Paint, Int, Float, EmphasisSpan?) -> Unit,
 ) {
     // Easy case: if the text is a non-styled text, just call back entire text with applying
     // vertical flag.
     if (this !is Spanned) {
-        basePaint.withVerticalFlag(isVertical) {
-            block(
-                start,
-                end,
-                this,
-                0 /* bgColor */,
-                0f /* fontShear */,
-                null /* letter */,
-                0f, /* scale */
-            )
-        }
+        block(start, end, basePaint, basePaint.bgColor, 0f /* fontShear */, null /* emphasis */)
         return
     }
 
@@ -553,21 +593,17 @@ internal inline fun CharSequence.forStyleRuns(
             val styles = getSpans(current, rEnd, CharacterStyle::class.java)
 
             var fontShear = 0f
-            var emphasisLetter: String? = null
-            var emphasisScale = 0f
+            var emphasis: EmphasisSpan? = null
             workPaint.set(basePaint)
             styles.forEach {
                 it.updateDrawState(workPaint)
                 if (it is FontShearSpan) {
                     fontShear = it.fontShear // last wins
                 } else if (it is EmphasisSpan) {
-                    emphasisLetter = it.letter
-                    emphasisScale = it.scale
+                    emphasis = it // last wins
                 }
             }
-            workPaint.withVerticalFlag(isVertical) {
-                block(current, rEnd, this, bgColor, fontShear, emphasisLetter, emphasisScale)
-            }
+            block(current, rEnd, workPaint, workPaint.bgColor, fontShear, emphasis)
             current = rEnd
         }
     }
@@ -576,22 +612,15 @@ internal inline fun CharSequence.forStyleRuns(
 /**
  * Executes a block of code with a temporary [Paint.VERTICAL_TEXT_FLAG] flag.
  *
- * @param isVertical True to add the flag, false to remove it.
  * @param block A lambda to execute with the modified paint.
  */
-internal inline fun <T : Paint> T.withVerticalFlag(
-    isVertical: Boolean,
-    crossinline block: T.() -> Unit,
-) {
+@SuppressLint("WrongConstant")
+@RequiresApi(Build.VERSION_CODES.BAKLAVA)
+internal inline fun <T : Paint, U> T.withVerticalFlag(crossinline block: T.() -> U): U {
     val originalFlags = flags
-    flags =
-        if (isVertical) {
-            flags or Paint.VERTICAL_TEXT_FLAG
-        } else {
-            flags and Paint.VERTICAL_TEXT_FLAG.inv()
-        }
+    flags = flags or Paint.VERTICAL_TEXT_FLAG
     try {
-        block()
+        return block()
     } finally {
         flags = originalFlags
     }
@@ -599,7 +628,7 @@ internal inline fun <T : Paint> T.withVerticalFlag(
 
 private val paintPool = ThreadLocal<LinkedList<TextPaint>>()
 
-private inline fun tempPaint(crossinline block: (TextPaint) -> Unit) {
+internal inline fun tempPaint(crossinline block: (TextPaint) -> Unit) {
     val pool = paintPool.getOrSet { LinkedList<TextPaint>() }
     val paint = if (pool.isNotEmpty()) pool.remove() else TextPaint()
     try {
@@ -619,10 +648,6 @@ private inline fun <reified T> CharSequence.getSpans(start: Int, end: Int): Arra
     }
 
 internal fun isEmphasisTarget(cp: Int): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-        // Treat all letters as an emphasis target on API25 or below.
-        return true
-    }
     val type = UCharacter.getType(cp).toByte()
     return !(type == UCharacterCategory.CONTROL ||
         type == UCharacterCategory.FORMAT ||

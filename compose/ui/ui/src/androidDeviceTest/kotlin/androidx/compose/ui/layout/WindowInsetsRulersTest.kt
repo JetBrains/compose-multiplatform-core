@@ -17,7 +17,6 @@ package androidx.compose.ui.layout
 
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
-import androidx.activity.enableEdgeToEdge
 import androidx.collection.mutableObjectListOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,12 +44,9 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.requestRemeasure
 import androidx.compose.ui.platform.AndroidComposeView
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.areWindowInsetsRulersEnabled
-import androidx.compose.ui.platform.disableWindowInsetsRulers
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
@@ -60,27 +56,27 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.Insets
 import androidx.core.view.DisplayCutoutCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsAnimationCompat.BoundsCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsCompat.Type
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlin.math.roundToInt
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.runners.JUnit4
 
 @OptIn(ExperimentalComposeUiApi::class)
 @SdkSuppress(minSdkVersion = 30)
-@RunWith(JUnit4::class)
+@RunWith(AndroidJUnit4::class)
 class WindowInsetsRulersTest {
-    @get:Rule val rule = createAndroidComposeRule<ActivityWithInsets>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<ActivityWithInsets>()
 
     private lateinit var composeView: AndroidComposeView
     private var insetsRect: IntRect? = null
@@ -98,7 +94,7 @@ class WindowInsetsRulersTest {
 
     @Before
     fun setup() {
-        rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
+        rule.runOnUiThread { WindowCompat.enableEdgeToEdge(rule.activity.window) }
         // Don't let the normal rulers through. We only want the sendOnApplyWindowInsets() to have
         // an effect.
         val contentView = rule.activity.findViewById<View>(android.R.id.content)
@@ -162,7 +158,7 @@ class WindowInsetsRulersTest {
 
     private fun sendOnApplyWindowInsets(insets: WindowInsetsCompat) {
         val view = composeView.parent as View
-        rule.runOnIdle { composeView.insetsListener.onApplyWindowInsets(view, insets) }
+        rule.runOnIdle { composeView.insetsWatcher.onApplyWindowInsets(view, insets) }
     }
 
     private fun startAnimation(
@@ -174,10 +170,10 @@ class WindowInsetsRulersTest {
     ) {
         val view = composeView.parent as View
         rule.runOnIdle {
-            val insetsListener = composeView.insetsListener
-            insetsListener.onPrepare(animation)
-            insetsListener.onApplyWindowInsets(view, createInsets(type to target))
-            insetsListener.onStart(animation, BoundsCompat(low, high))
+            val watcher = composeView.insetsWatcher
+            watcher.onPrepare(animation)
+            watcher.onApplyWindowInsets(view, createInsets(type to target))
+            watcher.onStart(animation, BoundsCompat(low, high))
         }
     }
 
@@ -187,18 +183,18 @@ class WindowInsetsRulersTest {
     ) {
         val view = composeView.parent as View
         rule.runOnIdle {
-            val insetsListener = composeView.insetsListener
-            insetsListener.onProgress(insets, mutableListOf(animation))
-            insetsListener.onApplyWindowInsets(view, insets)
+            val watcher = composeView.insetsWatcher
+            watcher.onProgress(insets, mutableListOf(animation))
+            watcher.onApplyWindowInsets(view, insets)
         }
     }
 
     private fun endAnimation(animation: WindowInsetsAnimationCompat, insets: WindowInsetsCompat) {
         val view = composeView.parent as View
         rule.runOnIdle {
-            val insetsListener = composeView.insetsListener
-            insetsListener.onEnd(animation)
-            insetsListener.onApplyWindowInsets(view, insets)
+            val watcher = composeView.insetsWatcher
+            watcher.onEnd(animation)
+            watcher.onApplyWindowInsets(view, insets)
         }
     }
 
@@ -404,6 +400,67 @@ class WindowInsetsRulersTest {
                     IntRect(contentWidth - 3, 0, contentWidth, contentHeight),
                     IntRect(0, contentHeight - 5, contentWidth, contentHeight),
                 )
+        }
+    }
+
+    @Test
+    fun singleSideDisplayCutoutRulers() {
+        setSimpleRulerContent(mutableStateOf(DisplayCutout))
+
+        val insets = createInsets(Type.displayCutout() to Insets.of(0, 15, 0, 0))
+        sendOnApplyWindowInsets(insets)
+        rule.runOnIdle {
+            assertThat(displayCutoutRects.size).isEqualTo(1)
+            assertThat(displayCutoutRects.any { it == null }).isFalse()
+            assertThat(displayCutoutRects.asList()).containsExactly(IntRect(0, 0, contentWidth, 15))
+        }
+    }
+
+    @Test
+    fun isRulerProvided_beforeInsets_returnsFalse() {
+        var left = -100f
+        var top = -100f
+        setContent {
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                        left = StatusBars.current.left.current(Float.NaN)
+                        top = StatusBars.current.top.current(Float.NaN)
+                    }
+                }
+            )
+        }
+        rule.waitForIdle()
+
+        assertThat(left).isNaN()
+        assertThat(top).isNaN()
+    }
+
+    @Test
+    fun onlyWaterfallInsets_initializesRulers() {
+        val rulerState = mutableStateOf(Waterfall)
+        setSimpleRulerContent(rulerState)
+        rule.waitForIdle()
+
+        sendOnApplyWindowInsets(createInsets(WaterfallType to Insets.of(1, 2, 3, 5)))
+        rule.runOnIdle {
+            assertThat(insetsRect).isEqualTo(IntRect(1, 2, contentWidth - 3, contentHeight - 5))
+            assertThat(maximumRect).isEqualTo(IntRect(1, 2, contentWidth - 3, contentHeight - 5))
+            assertThat(isVisible).isTrue()
+        }
+    }
+
+    @Test
+    fun onlyDisplayCutoutBoundingRects_initializesRulers() {
+        setSimpleRulerContent(mutableStateOf(DisplayCutout))
+        rule.waitForIdle()
+
+        sendOnApplyWindowInsets(createInsets(Type.displayCutout() to Insets.of(0, 20, 0, 0)))
+        rule.runOnIdle {
+            assertThat(displayCutoutRects.size).isEqualTo(1)
+            assertThat(displayCutoutRects[0]).isEqualTo(IntRect(0, 0, contentWidth, 20))
         }
     }
 
@@ -773,9 +830,9 @@ class WindowInsetsRulersTest {
                     Type.tappableElement() to Insets.of(0, 0, 0, 13),
                 )
             val view = composeView.parent as View
-            composeView.insetsListener.onApplyWindowInsets(view, insets)
+            composeView.insetsWatcher.onApplyWindowInsets(view, insets)
             val dialogView = dialogComposeView.parent as View
-            dialogComposeView.insetsListener.onApplyWindowInsets(dialogView, createInsets())
+            dialogComposeView.insetsWatcher.onApplyWindowInsets(dialogView, createInsets())
         }
 
         rule.runOnIdle {
@@ -823,9 +880,9 @@ class WindowInsetsRulersTest {
                     Type.tappableElement() to Insets.of(0, 0, 0, 13),
                 )
             val view = composeView.parent as View
-            composeView.insetsListener.onApplyWindowInsets(view, insets)
+            composeView.insetsWatcher.onApplyWindowInsets(view, insets)
             val dialogView = dialogComposeView.parent as View
-            dialogComposeView.insetsListener.onApplyWindowInsets(dialogView, insets)
+            dialogComposeView.insetsWatcher.onApplyWindowInsets(dialogView, insets)
         }
 
         rule.runOnIdle {
@@ -970,8 +1027,158 @@ class WindowInsetsRulersTest {
     }
 
     @Test
+    fun animateIme_predictiveBack_negativeDuration() {
+        val rulerState = mutableStateOf(Ime)
+        setSimpleRulerContent(rulerState)
+        rule.waitForIdle()
+
+        val type = Type.ime()
+        val sourceInsets = Insets.of(0, 0, 0, 100)
+        sendOnApplyWindowInsets(createInsets(type to sourceInsets))
+
+        rule.runOnIdle {
+            assertThat(isAnimating).isFalse()
+            assertThat(isVisible).isTrue()
+        }
+
+        val animationInterpolator = AccelerateDecelerateInterpolator()
+        val animation = WindowInsetsAnimationCompat(type, animationInterpolator, -1L)
+        val targetInsets = Insets.of(0, 0, 0, 0)
+
+        startAnimation(animation, type, targetInsets, sourceInsets, targetInsets)
+        rule.runOnIdle {
+            assertWithMessage("isAnimating should be true for duration -1")
+                .that(isAnimating)
+                .isTrue()
+            val expectedSourceRect = IntRect(0, 0, contentWidth, contentHeight - 100)
+            val expectedTargetRect = IntRect(0, 0, contentWidth, contentHeight)
+            assertWithMessage("sourceRect").that(sourceRect).isEqualTo(expectedSourceRect)
+            assertWithMessage("targetRect").that(targetRect).isEqualTo(expectedTargetRect)
+            assertWithMessage("durationMillis").that(durationMillis).isEqualTo(-1L)
+        }
+
+        animation.fraction = 0.5f
+        progressAnimation(animation, createInsets(type to lerp(sourceInsets, targetInsets, 0.5f)))
+        rule.runOnIdle {
+            assertWithMessage("isAnimating during progress").that(isAnimating).isTrue()
+            assertWithMessage("fraction").that(fraction).isEqualTo(0.5f)
+        }
+
+        endAnimation(animation, createInsets(type to targetInsets))
+        rule.runOnIdle {
+            assertNotAnimating(Ime)
+            assertThat(isVisible).isFalse()
+            assertThat(insetsRect).isEqualTo(IntRect(0, 0, contentWidth, contentHeight))
+        }
+    }
+
+    @Test
+    fun animateIme_zeroDuration_doesNotAnimate() {
+        val rulerState = mutableStateOf(Ime)
+        setSimpleRulerContent(rulerState)
+        rule.waitForIdle()
+
+        val type = Type.ime()
+        val sourceInsets = Insets.of(0, 0, 0, 100)
+        sendOnApplyWindowInsets(createInsets(type to sourceInsets))
+
+        rule.runOnIdle {
+            assertThat(isAnimating).isFalse()
+            assertThat(isVisible).isTrue()
+        }
+
+        val animationInterpolator = AccelerateDecelerateInterpolator()
+        val animation = WindowInsetsAnimationCompat(type, animationInterpolator, 0L)
+        val targetInsets = Insets.of(0, 0, 0, 0)
+
+        startAnimation(animation, type, targetInsets, sourceInsets, targetInsets)
+        rule.runOnIdle {
+            assertWithMessage("isAnimating should be false for duration 0")
+                .that(isAnimating)
+                .isFalse()
+        }
+
+        endAnimation(animation, createInsets(type to targetInsets))
+        rule.runOnIdle {
+            assertNotAnimating(Ime)
+            assertThat(isVisible).isFalse()
+            assertThat(insetsRect).isEqualTo(IntRect(0, 0, contentWidth, contentHeight))
+        }
+    }
+
+    @Test
+    fun animateMergedRulers_predictiveBack_negativeDuration() {
+        val rulerState = mutableStateOf(SafeDrawing)
+        setSimpleRulerContent(rulerState)
+        rule.waitForIdle()
+
+        val type = Type.ime()
+        val sourceInsets = Insets.of(0, 0, 0, 100)
+        sendOnApplyWindowInsets(createInsets(type to sourceInsets))
+
+        rule.runOnIdle {
+            assertThat(isAnimating).isFalse()
+            assertThat(isVisible).isTrue()
+        }
+
+        val animationInterpolator = AccelerateDecelerateInterpolator()
+        val animation = WindowInsetsAnimationCompat(type, animationInterpolator, -1L)
+        val targetInsets = Insets.of(0, 0, 0, 0)
+
+        startAnimation(animation, type, targetInsets, sourceInsets, targetInsets)
+        rule.runOnIdle {
+            assertWithMessage("SafeDrawing isAnimating should be true for IME duration -1")
+                .that(isAnimating)
+                .isTrue()
+            assertWithMessage("SafeDrawing isVisible should be true").that(isVisible).isTrue()
+        }
+
+        animation.fraction = 0.5f
+        progressAnimation(animation, createInsets(type to lerp(sourceInsets, targetInsets, 0.5f)))
+        rule.runOnIdle {
+            assertWithMessage("SafeDrawing isAnimating during progress").that(isAnimating).isTrue()
+        }
+
+        endAnimation(animation, createInsets(type to targetInsets))
+        rule.runOnIdle {
+            assertNotAnimating(SafeDrawing)
+            assertThat(isVisible).isFalse()
+            assertThat(insetsRect).isEqualTo(IntRect(0, 0, contentWidth, contentHeight))
+        }
+    }
+
+    @Test
+    fun animateIme_sameTargetAsCurrent_doesNotAnimate() {
+        val rulerState = mutableStateOf(Ime)
+        setSimpleRulerContent(rulerState)
+        rule.waitForIdle()
+
+        val type = Type.ime()
+        val sourceInsets = Insets.of(0, 0, 0, 100)
+        sendOnApplyWindowInsets(createInsets(type to sourceInsets))
+
+        val animationInterpolator = AccelerateDecelerateInterpolator()
+        val animation = WindowInsetsAnimationCompat(type, animationInterpolator, -1L)
+        val targetInsets = Insets.of(0, 0, 0, 100)
+
+        startAnimation(animation, type, targetInsets, sourceInsets, targetInsets)
+        rule.runOnIdle {
+            assertWithMessage("isAnimating should be false when target == current")
+                .that(isAnimating)
+                .isFalse()
+        }
+
+        endAnimation(animation, createInsets(type to targetInsets))
+        rule.runOnIdle {
+            assertNotAnimating(Ime)
+            assertThat(isVisible).isTrue()
+            assertThat(insetsRect).isEqualTo(IntRect(0, 0, contentWidth, contentHeight - 100))
+        }
+    }
+
+    @Test
     fun disableWindowInsetsRulers() {
-        ComposeView.disableWindowInsetsRulers()
+        WindowInsetsRulers.disable()
         var left = 0f
         var top = 0f
         var right = 0f
@@ -996,6 +1203,46 @@ class WindowInsetsRulersTest {
         assertThat(top).isNaN()
         assertThat(right).isNaN()
         assertThat(bottom).isNaN()
+    }
+
+    @Test
+    fun disableWindowInsetsRulers_withAppliedInsets() {
+        var left = 0f
+        var top = 0f
+        var cutoutCount = -1
+        setContent {
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                        left = StatusBars.current.left.current(Float.NaN)
+                        top = StatusBars.current.top.current(Float.NaN)
+                        cutoutCount = getDisplayCutoutBounds().size
+                    }
+                }
+            )
+        }
+        val insets =
+            createInsets(
+                Type.statusBars() to Insets.of(0, 50, 0, 0),
+                Type.displayCutout() to Insets.of(0, 20, 0, 0),
+            )
+        sendOnApplyWindowInsets(insets)
+        rule.waitForIdle()
+
+        // Disable window insets rulers directly after applying insets
+        WindowInsetsRulers.disable()
+        rule.runOnIdle {
+            composeView.root.requestRemeasure(forceRequest = true)
+            composeView.root.requestRelayout(forceRequest = true)
+            composeView.requestLayout()
+        }
+        rule.waitForIdle()
+
+        assertThat(left).isNaN()
+        assertThat(top).isNaN()
+        assertThat(cutoutCount).isEqualTo(0)
     }
 
     private fun createInsetsIgnoringVisibility(

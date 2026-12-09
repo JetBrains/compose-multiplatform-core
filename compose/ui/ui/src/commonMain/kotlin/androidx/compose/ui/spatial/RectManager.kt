@@ -18,6 +18,7 @@ package androidx.compose.ui.spatial
 
 import androidx.annotation.VisibleForTesting
 import androidx.collection.IntObjectMap
+import androidx.collection.MutableObjectList
 import androidx.collection.intObjectMapOf
 import androidx.collection.mutableObjectListOf
 import androidx.compose.ui.currentTimeMillis
@@ -26,6 +27,7 @@ import androidx.compose.ui.geometry.MutableRect
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.isIdentity
 import androidx.compose.ui.internal.requirePrecondition
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatableNode.RegistrationHandle
 import androidx.compose.ui.node.LayoutNode
@@ -51,12 +53,17 @@ internal class RectManager(
     val rects: RectList = RectList()
 
     @VisibleForTesting internal val throttledCallbacks = ThrottledCallbacks()
-    private val callbacks = mutableObjectListOf<() -> Unit>()
+    // Only used by the RectListDebugger, so it is only allocated when a callback is registered.
+    private var callbacks: MutableObjectList<() -> Unit>? = null
     private var isDirty = false
     private var isScreenOrWindowDirty = false
     private var isFragmented = false
     private var dispatchToken: Any? = null
     private var scheduledDispatchDeadline: Long = -1
+    // Whether a dispatch was already requested since the last dispatchCallbacks() or
+    // removeScheduledCallback(). Many nodes get invalidated per frame, and only the first one
+    // needs to schedule the dispatch.
+    private var isDispatchRequested = false
     private val dispatchLambda = {
         dispatchToken = null
         trace("OnPositionedDispatch") { dispatchCallbacks() }
@@ -107,18 +114,37 @@ internal class RectManager(
         // change
         val isDispatchGlobalCallbacks = isDirty || isScreenOrWindowDirty
 
-        // TODO: we need to move this to avoid double-firing
         if (isDirty) {
             isDirty = false
-            callbacks.forEach { it() }
-            rects.forEachUpdatedRect { id, topLeft, bottomRight ->
-                throttledCallbacks.fireOnUpdatedRect(id, topLeft, bottomRight, currentTime)
+            callbacks?.forEach { it() }
+            // If isScreenOrWindowDirty is also true, skip firing updated rects here; the
+            // isScreenOrWindowDirty block below will iterate all rects with callbacks in a single
+            // RectList pass (updating their stored rect coordinates and firing with the new
+            // screen/window offsets), avoiding a second pass over RectList and preventing
+            // double-firing in the same dispatchCallbacks() call.
+            if (isScreenOrWindowDirty) {
+                rects.clearUpdated()
+            } else {
+                rects.consumeUpdatedRects { id, topLeft, bottomRight ->
+                    throttledCallbacks.fireOnUpdatedRect(id, topLeft, bottomRight, currentTime)
+                }
             }
-            rects.clearUpdated()
         }
         if (isScreenOrWindowDirty) {
             isScreenOrWindowDirty = false
-            throttledCallbacks.fireOnRectChangedEntries(currentTime)
+            // Iterate via RectList (rather than rectChangedMap) so callbacks always fire in
+            // deterministic hierarchy/placement order, and pass each rect's current topLeft and
+            // bottomRight from RectList so any rect changes from this pass are included.
+            rects.forEachRectWithCallbacks { id, topLeft, bottomRight ->
+                throttledCallbacks.fireOnUpdatedRect(id, topLeft, bottomRight, currentTime)
+            }
+        }
+        // rects updated by the callbacks, or not consumed because this is a re-entrant dispatch,
+        // are dispatched next time. a re-entrant dispatch removed the scheduled dispatch, so
+        // schedule it again.
+        if (rects.hasPendingUpdates) {
+            isDirty = true
+            requestDispatch()
         }
         if (isDispatchGlobalCallbacks) {
             throttledCallbacks.fireGlobalChangeEntries(currentTime)
@@ -127,7 +153,7 @@ internal class RectManager(
         // This makes it a reasonable time to "defragment" the RectList data structure. This
         // will keep operations on this data structure efficient over time. This is a fairly
         // cheap operation to run, so we just do it every time
-        if (isFragmented) {
+        if (isFragmented && !rects.isConsumingUpdates) {
             isFragmented = false
             // TODO: if we want to take advantage of the "generation", we will be motivated to
             //  call this less often. Alternatively we could track the number of remove() calls
@@ -163,13 +189,26 @@ internal class RectManager(
     }
 
     fun removeScheduledCallback() {
+        isDispatchRequested = false
         dispatchToken?.let {
             executeDelayed.removeDelayedExecution(it)
             dispatchToken = null
         }
     }
 
+    /**
+     * Makes sure a [dispatchCallbacks] is scheduled after a rect or callback got invalidated. Only
+     * the first call after a dispatch schedules it.
+     */
+    private fun requestDispatch() {
+        if (!isDispatchRequested) {
+            scheduleDebounceCallback(ensureSomethingScheduled = true)
+            isDispatchRequested = true
+        }
+    }
+
     fun registerOnChangedCallback(callback: () -> Unit): Any? {
+        val callbacks = callbacks ?: mutableObjectListOf<() -> Unit>().also { callbacks = it }
         callbacks.add(callback)
         return callback
     }
@@ -189,7 +228,7 @@ internal class RectManager(
                     rects.updateHasCallbacksAt(layoutNode.indexInRectList(), true)
                 }
                 invalidate()
-                scheduleDebounceCallback(true)
+                requestDispatch()
             }
     }
 
@@ -212,7 +251,7 @@ internal class RectManager(
     fun unregisterOnChangedCallback(token: Any?) {
         @Suppress("UNCHECKED_CAST")
         token as? (() -> Unit) ?: return
-        callbacks.remove(token)
+        callbacks?.remove(token)
     }
 
     fun invalidateCallbacksFor(layoutNode: LayoutNode) {
@@ -221,7 +260,7 @@ internal class RectManager(
             val index = layoutNode.indexInRectList()
             rects.markUpdatedAt(index)
         }
-        scheduleDebounceCallback(ensureSomethingScheduled = true)
+        requestDispatch()
     }
 
     fun updateFlagsFor(layoutNode: LayoutNode, focusable: Boolean, gesturable: Boolean) {
@@ -347,7 +386,7 @@ internal class RectManager(
         }
         layoutNode.rectInParentDirty = false
         invalidate()
-        scheduleDebounceCallback(ensureSomethingScheduled = true)
+        requestDispatch()
     }
 
     fun getOffsetFromRectListFor(layoutNode: LayoutNode): IntOffset =
@@ -481,6 +520,7 @@ internal class RectManager(
             rects.removeAt(layoutNode.indexInRectList())
             layoutNode.rectListIndex = NotFound
             layoutNode.rectInParentDirty = true
+            layoutNode.outerToInnerOffsetDirty = true
             invalidate()
             isFragmented = true
         }
@@ -582,6 +622,7 @@ internal class RectManager(
         containerId: Int,
     ): FocusTargetModifierNode? {
         val container = layoutNodes[containerId] ?: return null
+        if (container.isInUserInteractionDisabledSubtree()) return null
         val currentlyFocusedId =
             container
                 .requireOwner()
@@ -601,7 +642,11 @@ internal class RectManager(
                 // We want to find the "highest" focusable node that intersects, which means the
                 // smallest depth. We also want to constrain the results to only those which are
                 // inside of the container.
-                if (node.depth < bestDepth && node.isDescendantOf(container)) {
+                if (
+                    node.depth < bestDepth &&
+                        node.isDescendantOf(container) &&
+                        !node.isInUserInteractionDisabledSubtree()
+                ) {
                     val target = node.nodes.head(Nodes.FocusTarget)
                     if (target != null && target.intersects(left, top, right, bottom)) {
                         bestTarget = target

@@ -64,6 +64,7 @@ import androidx.compose.remote.core.operations.HapticFeedback;
 import androidx.compose.remote.core.operations.IdLookup;
 import androidx.compose.remote.core.operations.ImageAttribute;
 import androidx.compose.remote.core.operations.IntegerExpression;
+import androidx.compose.remote.core.operations.MapRcDocVariables;
 import androidx.compose.remote.core.operations.MatrixFromPath;
 import androidx.compose.remote.core.operations.MatrixRestore;
 import androidx.compose.remote.core.operations.MatrixRotate;
@@ -125,13 +126,16 @@ import androidx.compose.remote.core.operations.layout.managers.ColumnLayout;
 import androidx.compose.remote.core.operations.layout.managers.CoreText;
 import androidx.compose.remote.core.operations.layout.managers.FitBoxLayout;
 import androidx.compose.remote.core.operations.layout.managers.ImageLayout;
+import androidx.compose.remote.core.operations.layout.managers.RcDocLayout;
 import androidx.compose.remote.core.operations.layout.managers.RowLayout;
 import androidx.compose.remote.core.operations.layout.managers.StateLayout;
+import androidx.compose.remote.core.operations.layout.managers.TextInputLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextStyle;
 import androidx.compose.remote.core.operations.layout.modifiers.AlignByModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BackgroundModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BorderModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.ClipPathModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ClipRectModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.CollapsiblePriorityModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ComponentVisibilityOperation;
@@ -996,7 +1000,7 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
         float a = (color >> 24 & 0xff) / 255.0f;
         addOperation(
                 new BorderModifierOperation(
-                        0, 0, 0, 0, borderWidth, borderRoundedCorner, r, g, b, a, shape));
+                        0, 0, 1, 0, borderWidth, borderRoundedCorner, r, g, b, a, shape));
     }
 
     @Override
@@ -1060,6 +1064,11 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
     }
 
     @Override
+    public void addClipPathModifier(int pathId) {
+        addOperation(new ClipPathModifierOperation(pathId));
+    }
+
+    @Override
     public void addLoopStart(int indexId, float from, float step, float until) {
         addOperation(new LoopOperation(indexId, from, step, until));
     }
@@ -1083,6 +1092,34 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
     }
 
     @Override
+    public void addTextInputLayoutStart(
+            int componentId,
+            int animationId,
+            int textId,
+            int keyboardType,
+            int imeAction,
+            int inputFlags,
+            int maxLength,
+            int filter,
+            int hintId,
+            int contentType) {
+        mLastComponentId = getComponentId(componentId);
+        addOperation(
+                new TextInputLayout(
+                        null,
+                        mLastComponentId,
+                        animationId,
+                        textId,
+                        keyboardType,
+                        imeAction,
+                        inputFlags,
+                        maxLength,
+                        filter,
+                        hintId,
+                        contentType));
+    }
+
+    @Override
     public void addFitBoxStart(int componentId, int animationId, int horizontal, int vertical) {
         mLastComponentId = getComponentId(componentId);
         addOperation(new FitBoxLayout(null, mLastComponentId, animationId, horizontal, vertical));
@@ -1093,6 +1130,18 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
             int componentId, int animationId, int bitmapId, int scaleType, float alpha) {
         mLastComponentId = getComponentId(componentId);
         addOperation(new ImageLayout(null, componentId, animationId, bitmapId, scaleType, alpha));
+    }
+
+    @Override
+    public int addRcDoc(int componentId, int animationId, int urlId) {
+        mLastComponentId = getComponentId(componentId);
+        addOperation(new RcDocLayout(null, mLastComponentId, animationId, urlId));
+        return mLastComponentId;
+    }
+
+    @Override
+    public void mapRcDocVariables(int docId, int mode, int localId, int remoteTarget) {
+        addOperation(new MapRcDocVariables(docId, mode, localId, remoteTarget));
     }
 
     @Override
@@ -1559,16 +1608,19 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
     }
 
     @Override
-    public void setVersion(int documentApiLevel, int profiles) {
-        throw new UnsupportedOperationException("setVersion is not supported");
+    public void setVersion(
+            int documentApiLevel,
+            int operationsProfiles,
+            @Nullable Set<@NonNull Integer> supportedOperations) {
+        super.setVersion(documentApiLevel, operationsProfiles, supportedOperations);
     }
 
     @Override
     public void setVersion(
             int documentApiLevel,
             int operationsProfiles,
-            @NonNull Set<Integer> supportedOperations) {
-        throw new UnsupportedOperationException("setVersion is not supported");
+            Operations.@NonNull UniqueIntMap<CompanionOperation> customMap) {
+        super.setVersion(documentApiLevel, operationsProfiles, customMap);
     }
 
     @Override
@@ -1721,6 +1773,29 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
             int visibilityEasingType,
             int enterAnimation,
             int exitAnimation) {
+        addAnimationSpecModifier(
+                animationId,
+                motionDuration,
+                motionEasingType,
+                visibilityDuration,
+                visibilityEasingType,
+                enterAnimation,
+                exitAnimation,
+                -1,
+                -1);
+    }
+
+    @Override
+    public void addAnimationSpecModifier(
+            int animationId,
+            float motionDuration,
+            int motionEasingType,
+            float visibilityDuration,
+            int visibilityEasingType,
+            int enterAnimation,
+            int exitAnimation,
+            int enterFunctionId,
+            int exitFunctionId) {
         addOperation(
                 new AnimationSpec(
                         animationId,
@@ -1729,7 +1804,11 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
                         visibilityDuration,
                         visibilityEasingType,
                         AnimationSpec.intToAnimation(enterAnimation),
-                        AnimationSpec.intToAnimation(exitAnimation)));
+                        AnimationSpec.intToAnimation(exitAnimation),
+                        enterFunctionId,
+                        exitFunctionId,
+                        AnimationSpec.intToSequence(enterAnimation >> 8),
+                        AnimationSpec.intToSequence(exitAnimation >> 8)));
     }
 
     @Override
@@ -1895,6 +1974,16 @@ public class RecordingRemoteComposeBuffer extends RemoteComposeBuffer {
 
         @Override
         public void hapticEffect(int type) {
+            throw new UnsupportedOperationException("Not yet implemented");
+        }
+
+        @Override
+        public void loadSound(int soundId, byte @NonNull [] data) {
+            throw new UnsupportedOperationException("Not yet implemented");
+        }
+
+        @Override
+        public void playSound(int soundId) {
             throw new UnsupportedOperationException("Not yet implemented");
         }
 

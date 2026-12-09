@@ -41,9 +41,9 @@ dependencies {
     implementation("com.squareup:kotlinpoet:2.0.0")
 
     testImplementationAarAsJar(project(":appfunctions:appfunctions"))
-    testImplementationAarAsJar(project(":appfunctions:appfunctions-service"))
-    // TODO(b/438455972): Use ToT of compiler-processing-testing
-    testImplementation("androidx.room:room-compiler-processing-testing:2.8.0")
+    testImplementationAarAsJar(project(":appfunctions:appfunctions-stubs"))
+
+    testImplementation(project(":room3:room3-compiler-processing-testing"))
     testImplementation(libs.junit)
     testImplementation(libs.truth)
 

@@ -15,6 +15,7 @@
  */
 
 @file:OptIn(ExperimentalMaterial3Api::class)
+@file:Suppress("DEPRECATION") // b/552879150
 
 package androidx.compose.material3.samples
 
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -34,7 +36,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.insert
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.then
 import androidx.compose.material.icons.Icons
@@ -47,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.PlainTooltip
@@ -67,15 +70,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.hintText
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.maxTextLength
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -119,7 +130,7 @@ fun TextFieldWithTransformations() {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         // Input transformation to limit user input to 10 digits
         inputTransformation =
-            InputTransformation.maxLength(10).then {
+            InputTransformation.maxLengthTrim(10).then {
                 if (!this.asCharSequence().isDigitsOnly()) {
                     revertAllChanges()
                 }
@@ -148,7 +159,19 @@ fun TextFieldWithIcons() {
             TooltipBox(
                 positionProvider =
                     TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text("Clear text") } },
+                tooltip = {
+                    PlainTooltip(
+                        modifier =
+                            Modifier.semantics {
+                                // TODO(b/496338253): Remove this modifier once bug where tooltip
+                                //  text is not announced by a11y screen readers is resolved.
+                                liveRegion = LiveRegionMode.Assertive
+                                paneTitle = "Clear text"
+                            }
+                    ) {
+                        Text("Clear text")
+                    }
+                },
                 state = rememberTooltipState(),
             ) {
                 IconButton(onClick = { state.clearText() }) {
@@ -174,7 +197,7 @@ fun TextFieldWithPlaceholder() {
             state = rememberTextFieldState(),
             lineLimits = TextFieldLineLimits.SingleLine,
             label = { Text("Email") },
-            labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = alwaysMinimizeLabel),
+            labelPosition = TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel),
             placeholder = { Text("example@gmail.com") },
         )
     }
@@ -195,7 +218,7 @@ fun TextFieldWithPrefixAndSuffix() {
             state = rememberTextFieldState(),
             lineLimits = TextFieldLineLimits.SingleLine,
             label = { Text("Label") },
-            labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = alwaysMinimizeLabel),
+            labelPosition = TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel),
             prefix = { Text("www.") },
             suffix = { Text(".com") },
             placeholder = { Text("google") },
@@ -226,8 +249,7 @@ fun TextFieldWithErrorState() {
         label = { Text(if (isError) "Username*" else "Username") },
         supportingText = {
             Row {
-                Text(if (isError) errorMessage else "", Modifier.clearAndSetSemantics {})
-                Spacer(Modifier.weight(1f))
+                Text(if (isError) errorMessage else "", Modifier.weight(1f).clearAndSetSemantics {})
                 Text("Limit: ${state.text.length}/$charLimit")
             }
         },
@@ -264,16 +286,33 @@ fun PasswordTextField() {
     SecureTextField(
         state = rememberTextFieldState(),
         label = { Text("Enter password") },
+        keyboardOptions =
+            KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType =
+                    if (passwordHidden) KeyboardType.Password else KeyboardType.PasswordVisible,
+            ),
         textObfuscationMode =
-            if (passwordHidden) TextObfuscationMode.RevealLastTyped
-            else TextObfuscationMode.Visible,
+            if (passwordHidden) TextObfuscationMode.System else TextObfuscationMode.Visible,
         trailingIcon = {
             // Provide localized description for accessibility services
             val description = if (passwordHidden) "Show password" else "Hide password"
             TooltipBox(
                 positionProvider =
                     TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(description) } },
+                tooltip = {
+                    PlainTooltip(
+                        modifier =
+                            Modifier.semantics {
+                                // TODO(b/496338253): Remove this modifier once bug where tooltip
+                                //  text is not announced by a11y screen readers is resolved.
+                                liveRegion = LiveRegionMode.Assertive
+                                paneTitle = description
+                            }
+                    ) {
+                        Text(description)
+                    }
+                },
                 state = rememberTooltipState(),
             ) {
                 IconButton(onClick = { passwordHidden = !passwordHidden }) {
@@ -330,6 +369,39 @@ fun TextFieldWithHideKeyboardOnImeAction() {
         label = { Text("Label") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         onKeyboardAction = { keyboardController?.hide() },
+    )
+}
+
+@Preview
+@Sampled
+@Composable
+fun TextFieldWithContentType() {
+    TextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Email") },
+        // Tell autofill services that this field holds an email address. Accessibility services
+        // still announce the label as usual.
+        modifier = Modifier.contentType(ContentType.EmailAddress),
+    )
+}
+
+@Preview
+@Sampled
+@Composable
+fun OutlinedTextFieldWithHintText() {
+    // In an application, this label would typically be a localized string.
+    val labelText = "Departure city"
+    OutlinedTextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = {
+            // Hide the visual label from accessibility services to prevent duplicate
+            // announcements, as the text field already provides the hint text.
+            Text(labelText, Modifier.semantics { hideFromAccessibility() })
+        },
+        // Provide the label to autofill and accessibility services as the text field's hint.
+        modifier = Modifier.semantics { hintText = labelText },
     )
 }
 
@@ -589,4 +661,389 @@ fun CustomOutlinedTextFieldBasedOnDecorationBox() {
             )
         },
     )
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldSample() {
+    TextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldSample() {
+    OutlinedTextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        shape = OutlinedTextFieldDefaults.roundedShape,
+        colors = OutlinedTextFieldDefaults.tonalColors(),
+        labelPosition = TextFieldLabelPosition.Inside(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldWithIcons() {
+    val state = rememberTextFieldState()
+    TextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        leadingIcon = { Icon(Icons.Filled.Favorite, contentDescription = "Favorite") },
+        trailingIcon = {
+            IconButton(onClick = { state.clearText() }) {
+                Icon(Icons.Filled.Clear, contentDescription = "Clear text")
+            }
+        },
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldWithIcons() {
+    val state = rememberTextFieldState()
+    OutlinedTextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        leadingIcon = { Icon(Icons.Filled.Favorite, contentDescription = "Favorite") },
+        trailingIcon = {
+            IconButton(onClick = { state.clearText() }) {
+                Icon(Icons.Filled.Clear, contentDescription = "Clear text")
+            }
+        },
+        shape = OutlinedTextFieldDefaults.roundedShape,
+        colors = OutlinedTextFieldDefaults.tonalColors(),
+        labelPosition = TextFieldLabelPosition.Inside(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldWithPlaceholder() {
+    var alwaysMinimizeLabel by remember { mutableStateOf(false) }
+    Column {
+        Row {
+            Checkbox(checked = alwaysMinimizeLabel, onCheckedChange = { alwaysMinimizeLabel = it })
+            Text("Show placeholder even when unfocused")
+        }
+        Spacer(Modifier.height(16.dp))
+        TextField(
+            state = rememberTextFieldState(),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text("Email") },
+            labelPosition = TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel),
+            placeholder = { Text("example@gmail.com") },
+            shape = TextFieldDefaults.roundedShape,
+            colors = TextFieldDefaults.tonalColors(),
+        )
+    }
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldWithPlaceholder() {
+    var alwaysMinimizeLabel by remember { mutableStateOf(false) }
+    Column {
+        Row {
+            Checkbox(checked = alwaysMinimizeLabel, onCheckedChange = { alwaysMinimizeLabel = it })
+            Text("Show placeholder even when unfocused")
+        }
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            state = rememberTextFieldState(),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text("Email") },
+            labelPosition =
+                remember(alwaysMinimizeLabel) {
+                    TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel)
+                },
+            placeholder = { Text("example@gmail.com") },
+            shape = OutlinedTextFieldDefaults.roundedShape,
+            colors = OutlinedTextFieldDefaults.tonalColors(),
+        )
+    }
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldWithPrefixAndSuffix() {
+    var alwaysMinimizeLabel by remember { mutableStateOf(false) }
+    Column {
+        Row {
+            Checkbox(checked = alwaysMinimizeLabel, onCheckedChange = { alwaysMinimizeLabel = it })
+            Text("Show placeholder even when unfocused")
+        }
+        Spacer(Modifier.height(16.dp))
+        TextField(
+            state = rememberTextFieldState(),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text("Label") },
+            labelPosition = TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel),
+            prefix = { Text("www.") },
+            suffix = { Text(".com") },
+            placeholder = { Text("google") },
+            shape = TextFieldDefaults.roundedShape,
+            colors = TextFieldDefaults.tonalColors(),
+        )
+    }
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldWithPrefixAndSuffix() {
+    var alwaysMinimizeLabel by remember { mutableStateOf(false) }
+    Column {
+        Row {
+            Checkbox(checked = alwaysMinimizeLabel, onCheckedChange = { alwaysMinimizeLabel = it })
+            Text("Show placeholder even when unfocused")
+        }
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            state = rememberTextFieldState(),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text("Label") },
+            labelPosition =
+                remember(alwaysMinimizeLabel) {
+                    TextFieldLabelPosition.Inside(isAlwaysMinimized = alwaysMinimizeLabel)
+                },
+            prefix = { Text("www.") },
+            suffix = { Text(".com") },
+            placeholder = { Text("google") },
+            shape = OutlinedTextFieldDefaults.roundedShape,
+            colors = OutlinedTextFieldDefaults.tonalColors(),
+        )
+    }
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldWithSupportingText() {
+    TextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        supportingText = {
+            Text("Supporting text that is long and perhaps goes onto another line.")
+        },
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldWithSupportingText() {
+    OutlinedTextField(
+        state = rememberTextFieldState(),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text("Label") },
+        supportingText = {
+            Text("Supporting text that is long and perhaps goes onto another line.")
+        },
+        shape = OutlinedTextFieldDefaults.roundedShape,
+        colors = OutlinedTextFieldDefaults.tonalColors(),
+        labelPosition = TextFieldLabelPosition.Inside(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveTextFieldWithErrorState() {
+    // NOTE: Hardcoded strings are used here for simplicity. In a real app, use string resources.
+    val errorMessage = "Text input too long"
+    val state = rememberTextFieldState()
+    var isError by rememberSaveable { mutableStateOf(false) }
+    val charLimit = 10
+
+    fun validate(text: CharSequence) {
+        isError = text.length > charLimit
+    }
+
+    LaunchedEffect(Unit) { snapshotFlow { state.text }.collect { validate(it) } }
+    TextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text(if (isError) "Username*" else "Username") },
+        supportingText = {
+            Row {
+                Text(if (isError) errorMessage else "", Modifier.weight(1f).clearAndSetSemantics {})
+                Text("Limit: ${state.text.length}/$charLimit")
+            }
+        },
+        isError = isError,
+        onKeyboardAction = { validate(state.text) },
+        modifier =
+            Modifier.semantics {
+                maxTextLength = charLimit
+                if (isError) error(errorMessage)
+            },
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedTextFieldWithErrorState() {
+    // NOTE: Hardcoded strings are used here for simplicity. In a real app, use string resources.
+    val errorMessage = "Text input too long"
+    val state = rememberTextFieldState()
+    var isError by rememberSaveable { mutableStateOf(false) }
+    val charLimit = 10
+
+    fun validate(text: CharSequence) {
+        isError = text.length > charLimit
+    }
+
+    LaunchedEffect(Unit) { snapshotFlow { state.text }.collect { validate(it) } }
+    OutlinedTextField(
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        label = { Text(if (isError) "Username*" else "Username") },
+        supportingText = {
+            Row {
+                Text(if (isError) errorMessage else "", Modifier.weight(1f).clearAndSetSemantics {})
+                Text("Limit: ${state.text.length}/$charLimit")
+            }
+        },
+        isError = isError,
+        onKeyboardAction = { validate(state.text) },
+        modifier =
+            Modifier.semantics {
+                maxTextLength = charLimit
+                if (isError) error(errorMessage)
+            },
+        shape = OutlinedTextFieldDefaults.roundedShape,
+        colors = OutlinedTextFieldDefaults.tonalColors(),
+        labelPosition = TextFieldLabelPosition.Inside(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressivePasswordTextField() {
+    var passwordHidden by rememberSaveable { mutableStateOf(true) }
+    SecureTextField(
+        state = rememberTextFieldState(),
+        label = { Text("Enter password") },
+        textObfuscationMode =
+            if (passwordHidden) TextObfuscationMode.System else TextObfuscationMode.Visible,
+        trailingIcon = {
+            val description = if (passwordHidden) "Show password" else "Hide password"
+            IconButton(onClick = { passwordHidden = !passwordHidden }) {
+                val visibilityIcon =
+                    if (passwordHidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+                Icon(imageVector = visibilityIcon, contentDescription = description)
+            }
+        },
+        shape = TextFieldDefaults.roundedShape,
+        colors = TextFieldDefaults.tonalColors(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveOutlinedPasswordTextField() {
+    var passwordHidden by rememberSaveable { mutableStateOf(true) }
+    OutlinedSecureTextField(
+        state = rememberTextFieldState(),
+        label = { Text("Enter password") },
+        textObfuscationMode =
+            if (passwordHidden) TextObfuscationMode.System else TextObfuscationMode.Visible,
+        trailingIcon = {
+            val description = if (passwordHidden) "Show password" else "Hide password"
+            IconButton(onClick = { passwordHidden = !passwordHidden }) {
+                val visibilityIcon =
+                    if (passwordHidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+                Icon(imageVector = visibilityIcon, contentDescription = description)
+            }
+        },
+        shape = OutlinedTextFieldDefaults.roundedShape,
+        colors = OutlinedTextFieldDefaults.tonalColors(),
+        labelPosition = TextFieldLabelPosition.Inside(),
+    )
+}
+
+@Preview
+@Composable
+fun ExpressiveConnectedTextFieldsSample() {
+    // NOTE: Hardcoded strings are used here for simplicity. In a real app, use string resources.
+    val errorMessage = "Text is invalid"
+    val firstNameState = rememberTextFieldState()
+    var isFirstNameError by rememberSaveable { mutableStateOf(false) }
+    val lastNameState = rememberTextFieldState()
+    var isLastNameError by rememberSaveable { mutableStateOf(false) }
+
+    Column {
+        TextField(
+            state = firstNameState,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text(if (isFirstNameError) "First name*" else "First name") },
+            supportingText =
+                if (isFirstNameError) {
+                    { Text(errorMessage, Modifier.clearAndSetSemantics {}) }
+                } else {
+                    null
+                },
+            isError = isFirstNameError,
+            modifier = Modifier.semantics { if (isFirstNameError) error(errorMessage) },
+            shape =
+                if (isFirstNameError) {
+                    RoundedCornerShape(12.dp)
+                } else {
+                    RoundedCornerShape(
+                        topStart = 12.dp,
+                        topEnd = 12.dp,
+                        bottomEnd = 4.dp,
+                        bottomStart = 4.dp,
+                    )
+                },
+            colors = TextFieldDefaults.tonalColors(),
+        )
+        Spacer(Modifier.height(2.dp))
+        TextField(
+            state = lastNameState,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text(if (isLastNameError) "Last name*" else "Last name") },
+            supportingText =
+                if (isLastNameError) {
+                    { Text(errorMessage, Modifier.clearAndSetSemantics {}) }
+                } else {
+                    null
+                },
+            isError = isLastNameError,
+            modifier = Modifier.semantics { if (isLastNameError) error(errorMessage) },
+            shape =
+                if (isFirstNameError) {
+                    RoundedCornerShape(12.dp)
+                } else {
+                    RoundedCornerShape(
+                        topStart = 4.dp,
+                        topEnd = 4.dp,
+                        bottomEnd = 12.dp,
+                        bottomStart = 12.dp,
+                    )
+                },
+            colors = TextFieldDefaults.tonalColors(),
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = isFirstNameError, onCheckedChange = { isFirstNameError = it })
+            Text("Show first name error")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = isLastNameError, onCheckedChange = { isLastNameError = it })
+            Text("Show last name error")
+        }
+    }
 }

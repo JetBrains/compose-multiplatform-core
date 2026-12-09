@@ -16,6 +16,8 @@
 
 package androidx.xr.arcore.testing.internal
 
+import android.os.Binder
+import android.os.IBinder
 import androidx.xr.arcore.runtime.Anchor as RuntimeAnchor
 import androidx.xr.arcore.runtime.AnchorNotTrackingException
 import androidx.xr.arcore.runtime.AnchorResourcesExhaustedException
@@ -23,10 +25,11 @@ import androidx.xr.arcore.runtime.TrackingState
 import androidx.xr.runtime.math.Pose
 import java.util.UUID
 
-internal class FakeRuntimeAnchor(
+internal open class FakeRuntimeAnchor(
     override var pose: Pose,
     var anchorHolder: AnchorHolder? = null,
     isTrackingAvailable: Boolean = true,
+    override val anchorToken: IBinder = Binder(),
 ) : RuntimeAnchor {
     init {
         if (!isTrackingAvailable) {

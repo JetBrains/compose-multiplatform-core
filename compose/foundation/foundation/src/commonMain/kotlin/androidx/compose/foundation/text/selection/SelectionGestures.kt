@@ -100,16 +100,21 @@ internal fun Modifier.updateSelectionTouchMode(updateTouchMode: (Boolean) -> Uni
 /**
  * Gesture handler for mouse and touch. Determines whether this is mouse or touch based on the first
  * down, then uses the gesture handler for that input type, delegating to the appropriate observer.
+ *
  * This handler is used by all text selection surfaces; SelectionContainer, BTF1, and BTF2.
+ *
+ * [textDragObserver] can be `null` if detection of touch selection gestures is not needed. This is
+ * currently the case for [SelectionManager] implementing selection (via mouse only) in the empty
+ * spaces between Text selectables.
  */
 internal suspend fun PointerInputScope.awaitSelectionGestures(
     mouseSelectionObserver: MouseSelectionObserver,
-    textDragObserver: TextDragObserver,
+    textDragObserver: TextDragObserver?,
 ) {
     val clicksCounter = ClicksCounter(viewConfiguration)
     awaitEachGesture {
         val downEvent = awaitDown()
-        clicksCounter.update(downEvent)
+        clicksCounter.update(downEvent.changes[0])
         val isPrecise = downEvent.isMouseOrTouchPad()
         if (
             isPrecise &&
@@ -117,7 +122,7 @@ internal suspend fun PointerInputScope.awaitSelectionGestures(
                 downEvent.changes.fastAll { !it.isConsumed }
         ) {
             mouseSelection(mouseSelectionObserver, clicksCounter, downEvent)
-        } else if (!isPrecise) {
+        } else if (!isPrecise && (textDragObserver != null)) {
             when (clicksCounter.clicks) {
                 1 -> touchSelectionFirstPress(textDragObserver, downEvent)
                 else ->
@@ -310,11 +315,13 @@ internal suspend fun AwaitPointerEventScope.mouseSelection(
 
 internal class ClicksCounter(private val viewConfiguration: ViewConfiguration) {
     var clicks = 0
-    var prevClick: PointerInputChange? = null
+        private set
 
-    fun update(event: PointerEvent) {
+    private var prevClick: PointerInputChange? = null
+
+    // CMP uses this where `PointerEvent` is not available; only `PointerInputChange`
+    fun update(newClick: PointerInputChange) {
         val currentPrevClick = prevClick
-        val newClick = event.changes[0]
         if (
             currentPrevClick != null &&
                 timeIsTolerable(currentPrevClick, newClick) &&

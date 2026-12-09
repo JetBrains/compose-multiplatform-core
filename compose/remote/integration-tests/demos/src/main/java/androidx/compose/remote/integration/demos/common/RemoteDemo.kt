@@ -18,19 +18,28 @@ package androidx.compose.remote.integration.demos.common
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.rememberRemoteCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.toRemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
+import androidx.compose.remote.integration.demos.settings.LocalPlayerType
+import androidx.compose.remote.integration.demos.settings.PLAYER_TYPE_COMPOSE
+import androidx.compose.remote.player.compose.ExperimentalRemotePlayerApi
+import androidx.compose.remote.player.compose.RemoteComposePlayerFlags
 import androidx.compose.remote.player.compose.RemoteDocumentPlayer
+import androidx.compose.remote.player.compose.embedded.RcPlayer
 import androidx.compose.remote.player.core.RemoteDocument
+import androidx.compose.remote.player.core.platform.AndroidCustomContext
 import androidx.compose.remote.player.core.platform.BitmapLoader
 import androidx.compose.remote.player.core.state.StateUpdater
 import androidx.compose.remote.player.view.RemoteComposePlayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 
+@OptIn(ExperimentalRemotePlayerApi::class)
 @Composable
 @Suppress("RestrictedApiAndroidX")
 fun RemoteDemo(
@@ -47,38 +57,57 @@ fun RemoteDemo(
     update: (RemoteComposePlayer) -> Unit = {},
     onNamedAction: (String, Any?, StateUpdater) -> Unit = { _, _, _ -> },
     bitmapLoader: BitmapLoader? = null,
+    customSupport: AndroidCustomContext? = null,
+    onDocument: (CoreDocument) -> Unit = {},
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    var documentState by remember { mutableStateOf<RemoteDocument?>(null) }
+    var capturedBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val context = LocalContext.current
-        val creationDisplayInfo = createCreationDisplayInfo()
-        // TODO(b/495316956): pass LayoutDirection to captureSingleRemoteDocumentV2
-        LaunchedEffect(Unit) {
+        val creationDisplayInfo = rememberRemoteCreationDisplayInfo()
+        LaunchedEffect(profile, content) {
             val captured =
                 captureSingleRemoteDocument(
                     creationDisplayInfo = creationDisplayInfo,
                     context = context,
-                    profile = profile,
+                    profile = profile.toRemoteProfile(),
                     content = content,
                 )
-            documentState = RemoteDocument(captured.bytes)
+            capturedBytes = captured.bytes
         }
 
-        if (documentState != null) {
-            val windowInfo = LocalWindowInfo.current
-            RemoteDocumentPlayer(
-                document = documentState!!.document,
-                documentWidth = windowInfo.containerSize.width,
-                documentHeight = windowInfo.containerSize.height,
-                modifier = modifier.fillMaxSize(),
-                debugMode = 0,
-                init = init,
-                update = update,
-                onNamedAction = onNamedAction,
-                bitmapLoader = bitmapLoader,
-            )
+        val playerType = LocalPlayerType.current
+
+        val currentBytes = capturedBytes
+        if (currentBytes != null) {
+            key(playerType, currentBytes) {
+                val remoteDoc = remember(playerType, currentBytes) { RemoteDocument(currentBytes) }
+                val doc = remoteDoc.document
+                LaunchedEffect(doc, onDocument) { onDocument(doc) }
+                if (playerType == PLAYER_TYPE_COMPOSE) {
+                    RemoteComposePlayerFlags.isEmbeddedPlayerEnabled = true
+                    RcPlayer(
+                        document = doc,
+                        modifier = modifier.fillMaxSize(),
+                        onNamedAction = onNamedAction,
+                    )
+                } else {
+                    val windowInfo = LocalWindowInfo.current
+                    RemoteDocumentPlayer(
+                        document = doc,
+                        documentWidth = windowInfo.containerSize.width,
+                        documentHeight = windowInfo.containerSize.height,
+                        modifier = modifier.fillMaxSize(),
+                        debugMode = 0,
+                        init = init,
+                        update = update,
+                        onNamedAction = onNamedAction,
+                        bitmapLoader = bitmapLoader,
+                        customSupport = customSupport,
+                    )
+                }
+            }
         }
     }
 }

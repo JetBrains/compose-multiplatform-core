@@ -18,10 +18,14 @@ package androidx.xr.scenecore.spatial.core
 
 import android.content.Context
 import androidx.xr.runtime.math.Matrix4
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Entity
+import androidx.xr.scenecore.runtime.GeometryAffordanceState
 import androidx.xr.scenecore.runtime.MaterialResource
 import androidx.xr.scenecore.runtime.MeshEntity
 import androidx.xr.scenecore.runtime.MeshFeature
+import androidx.xr.scenecore.runtime.ReformAffordanceFlag
 import com.android.extensions.xr.XrExtensions
 import java.util.concurrent.ScheduledExecutorService
 
@@ -40,6 +44,22 @@ internal class MeshEntityImpl(
     override val meshBoundingBox: androidx.xr.runtime.math.BoundingBox
         get() = meshFeature.meshBoundingBox
 
+    @Volatile override var affordanceState: GeometryAffordanceState = GeometryAffordanceState.NONE
+
+    @Volatile override var recommendedAffordanceScale: Vector3 = getScale()
+
+    @Volatile override var recommendedAffordanceRotation: Quaternion = Quaternion.Identity
+
+    override fun applyGeometryAffordanceSnapshot(
+        affordanceState: GeometryAffordanceState,
+        recommendedScale: Vector3,
+        recommendedRotation: Quaternion,
+    ) {
+        this.affordanceState = affordanceState
+        recommendedAffordanceScale = recommendedScale
+        recommendedAffordanceRotation = recommendedRotation
+    }
+
     override fun setMaterial(material: MaterialResource, subsetIndex: Int) {
         meshFeature.setMaterial(material, subsetIndex)
     }
@@ -48,7 +68,14 @@ internal class MeshEntityImpl(
         meshFeature.setBoneTransforms(transforms)
     }
 
-    override fun setReformAffordanceEnabled(enabled: Boolean, systemMovable: Boolean) {
-        meshFeature.setReformAffordanceEnabled(this, enabled, scheduledExecutor, systemMovable)
+    override fun setReformAffordanceEnabled(
+        enabled: Boolean,
+        reformAffordanceFlag: ReformAffordanceFlag,
+    ) {
+        meshFeature.setReformAffordanceEnabled(this, enabled, reformAffordanceFlag)
+    }
+
+    override fun setColliderEnabled(enabled: Boolean) {
+        meshFeature.setColliderEnabled(enabled)
     }
 }

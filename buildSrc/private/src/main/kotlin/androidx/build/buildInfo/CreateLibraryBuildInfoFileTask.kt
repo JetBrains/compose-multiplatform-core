@@ -18,16 +18,17 @@ package androidx.build.buildInfo
 
 import androidx.build.AndroidXExtension
 import androidx.build.AndroidXMultiplatformExtension
-import androidx.build.LibraryGroup
 import androidx.build.PlatformGroup
 import androidx.build.PlatformIdentifier
 import androidx.build.addToBuildOnServer
 import androidx.build.buildInfo.CreateLibraryBuildInfoFileTask.Companion.TASK_NAME
+import androidx.build.coordinatesOf
 import androidx.build.docs.CheckTipOfTreeDocsTask.Companion.requiresDocs
 import androidx.build.getBuildInfoDirectory
 import androidx.build.getProjectZipPath
 import androidx.build.getSupportRootFolder
 import androidx.build.gitclient.getHeadShaProvider
+import androidx.build.isKlibCrossCompilationEnabled
 import androidx.build.jetpad.LibraryBuildInfoFile
 import androidx.build.kotlinExtensionOrNull
 import com.android.build.api.variant.AndroidComponentsExtension
@@ -36,14 +37,14 @@ import com.google.gson.GsonBuilder
 import java.io.File
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
-import org.gradle.api.Task
-import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencyConstraint
 import org.gradle.api.artifacts.ModuleVersionIdentifier
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.component.ComponentWithCoordinates
 import org.gradle.api.component.ComponentWithVariants
 import org.gradle.api.file.RegularFileProperty
@@ -114,8 +115,7 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
     @get:[Input Optional]
     abstract val dependencyList: ListProperty<LibraryBuildInfoFile.Dependency>
 
-    @get:[Input Optional]
-    abstract val allDependencies: ListProperty<LibraryBuildInfoFile.Dependency>
+    @get:Input abstract val runtimeClasspaths: ListProperty<ResolvedComponentResult>
 
     @get:[Input Optional]
     abstract val dependencyConstraintList: ListProperty<LibraryBuildInfoFile.Dependency>
@@ -179,7 +179,12 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
         libraryBuildInfoFile.dependencies =
             if (dependencyList.isPresent) ArrayList(dependencyList.get()) else ArrayList()
         libraryBuildInfoFile.allDependencies =
-            if (allDependencies.isPresent) ArrayList(allDependencies.get()) else ArrayList()
+            ArrayList(
+                runtimeClasspaths
+                    .get()
+                    .flatMapTo(LinkedHashSet()) { collectResolvedModules(it) }
+                    .sortedWith(compareBy({ it.groupId }, { it.artifactId }, { it.version }))
+            )
         libraryBuildInfoFile.dependencyConstraints =
             if (dependencyConstraintList.isPresent) ArrayList(dependencyConstraintList.get())
             else ArrayList()
@@ -212,13 +217,13 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
 
         fun setup(
             project: Project,
-            mavenGroup: LibraryGroup?,
+            groupIdRequiresSameVersion: Provider<Boolean>,
             variant: VariantPublishPlan,
             shaProvider: Provider<String>,
             shouldPublishDocs: Provider<Boolean>,
             isKmp: Boolean,
-            target: String,
-            kmpChildren: Set<String>,
+            target: Provider<String>,
+            kmpChildren: Provider<Set<String>>,
             testModuleNames: Provider<Set<String>>,
             gradlePluginIds: Set<String>,
         ): TaskProvider<CreateLibraryBuildInfoFileTask> {
@@ -243,7 +248,7 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
                     )
                 )
                 task.commit.set(shaProvider)
-                task.groupIdRequiresSameVersion.set(mavenGroup?.requireSameVersion ?: false)
+                task.groupIdRequiresSameVersion.set(groupIdRequiresSameVersion)
                 task.projectZipPath.set(project.getProjectZipPath())
 
                 // Note:
@@ -257,23 +262,19 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
                 )
 
                 // lazily compute the task dependency list based on the variant dependencies.
-                task.dependencyList.set(variant.dependencies.map { it.asBuildInfoDependencies() })
+                task.dependencyList.set(
+                    variant.dependencies.map { it.asBuildInfoDependencies(project) }
+                )
                 task.dependencyConstraintList.set(
-                    variant.dependencyConstraints.map { it.asBuildInfoDependencies() }
+                    variant.dependencyConstraints.map { it.asBuildInfoDependencies(project) }
                 )
-                task.allDependencies.set(
-                    variant.runtimeConfigurationNames.map { configList ->
-                        val deps = LinkedHashSet<LibraryBuildInfoFile.Dependency>()
-                        configList.forEach { config ->
-                            project.configurations.named(config).configure {
-                                deps += collectResolvedModules(it)
-                            }
+                project.resolveRuntimeConfigurationNames(variant.name).forEach { name ->
+                    task.runtimeClasspaths.add(
+                        project.configurations.named(name).flatMap {
+                            it.incoming.resolutionResult.rootComponent
                         }
-                        deps.sortedWith(
-                            compareBy({ it.groupId }, { it.artifactId }, { it.version })
-                        )
-                    }
-                )
+                    )
+                }
                 task.shouldPublishDocs.set(shouldPublishDocs)
                 task.kmp.set(isKmp)
                 task.target.set(target)
@@ -288,33 +289,48 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
             }
         }
 
-        fun List<Dependency>.asBuildInfoDependencies() =
-            filter { it.group.isAndroidXDependency() }
-                .map {
-                    LibraryBuildInfoFile.Dependency().apply {
-                        this.artifactId = it.name
-                        this.groupId = it.group!!
-                        this.version = it.version!!
-                        this.isTipOfTree =
-                            it is ProjectDependency || it is BuildInfoVariantDependency
+        fun List<Dependency>.asBuildInfoDependencies(project: Project) = mapNotNull {
+            val (group, version) =
+                if (it is ProjectDependency) {
+                    project.coordinatesOf(it.path).let { coordinates ->
+                        coordinates.group to coordinates.versionString
                     }
+                } else {
+                    it.group to it.version
                 }
-                .toHashSet()
-                .sortedWith(compareBy({ it.groupId }, { it.artifactId }, { it.version }))
+            if (!group.isAndroidXDependency()) return@mapNotNull null
+            LibraryBuildInfoFile.Dependency().apply {
+                this.artifactId = it.name
+                this.groupId = group!!
+                this.version = version!!
+                this.isTipOfTree = it is ProjectDependency || it is BuildInfoVariantDependency
+            }
+        }
+            .toHashSet()
+            .sortedWith(compareBy({ it.groupId }, { it.artifactId }, { it.version }))
 
         @JvmName("dependencyConstraintsasBuildInfoDependencies")
-        fun List<DependencyConstraint>.asBuildInfoDependencies() =
-            filter { it.group.isAndroidXDependency() }
-                .map {
-                    LibraryBuildInfoFile.Dependency().apply {
-                        this.artifactId = it.name
-                        this.groupId = it.group
-                        this.version = it.version!!
-                        this.isTipOfTree = it is DefaultProjectDependencyConstraint
+        fun List<DependencyConstraint>.asBuildInfoDependencies(project: Project) = mapNotNull {
+            val (group, version) =
+                if (it is DefaultProjectDependencyConstraint) {
+                    // Gradle has no public API for the project of a constraint:
+                    // https://github.com/gradle/gradle/issues/40060
+                    project.coordinatesOf(it.projectDependency.path).let { coordinates ->
+                        coordinates.group to coordinates.versionString
                     }
+                } else {
+                    it.group to it.version
                 }
-                .toHashSet()
-                .sortedWith(compareBy({ it.groupId }, { it.artifactId }, { it.version }))
+            if (!group.isAndroidXDependency()) return@mapNotNull null
+            LibraryBuildInfoFile.Dependency().apply {
+                this.artifactId = it.name
+                this.groupId = group
+                this.version = version!!
+                this.isTipOfTree = it is DefaultProjectDependencyConstraint
+            }
+        }
+            .toHashSet()
+            .sortedWith(compareBy({ it.groupId }, { it.artifactId }, { it.version }))
 
         private fun String?.isAndroidXDependency() =
             this != null &&
@@ -327,11 +343,10 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
                 !startsWith("androidx.media3")
 
         private fun collectResolvedModules(
-            conf: Configuration
+            rootComponent: ResolvedComponentResult
         ): Set<LibraryBuildInfoFile.Dependency> {
             val deps = LinkedHashSet<LibraryBuildInfoFile.Dependency>()
-            val rootComponent = conf.incoming.resolutionResult.root
-            conf.incoming.resolutionResult.allComponents.forEach { comp ->
+            rootComponent.allComponents().forEach { comp ->
                 // Skip the current project itself
                 if (comp == rootComponent) return@forEach
                 when (val id = comp.id) {
@@ -359,113 +374,128 @@ abstract class CreateLibraryBuildInfoFileTask : DefaultTask() {
             }
             return deps
         }
+
+        private fun ResolvedComponentResult.allComponents(): Set<ResolvedComponentResult> {
+            val seen = linkedSetOf(this)
+            val queue = ArrayDeque(seen)
+            while (queue.isNotEmpty()) {
+                queue
+                    .removeFirst()
+                    .dependencies
+                    .filterIsInstance<ResolvedDependencyResult>()
+                    .forEach {
+                        if (seen.add(it.selected)) queue.addLast(it.selected)
+                    }
+            }
+            return seen
+        }
     }
 }
+
+private fun createBuildTargetProvider(
+    hasApplePlatform: Provider<Boolean>,
+    crossCompilationEnabled: Provider<Boolean>,
+): Provider<String> = hasApplePlatform.zip(crossCompilationEnabled, ::computeBuildTarget)
+
+/**
+ * Selects the build target for a project based on whether it targets an Apple platform and whether
+ * its Apple targets can be cross-compiled on a non-Mac host.
+ */
+@VisibleForTesting
+fun computeBuildTarget(hasApplePlatform: Boolean, crossCompilationEnabled: Boolean): String =
+    if (hasApplePlatform && !crossCompilationEnabled) {
+        "androidx_multiplatform_mac"
+    } else {
+        "androidx"
+    }
 
 // Tasks that create a json files of a project's variant's dependencies
 fun Project.addCreateLibraryBuildInfoFileTasks(
     androidXExtension: AndroidXExtension,
     androidXKmpExtension: AndroidXMultiplatformExtension,
 ) {
-    androidXExtension.ifReleasing {
-        val anchorTask = tasks.register("${TASK_NAME}Anchor")
-        addToBuildOnServer(anchorTask)
-        configure<PublishingExtension> {
+    val releasedBuildInfoTasks =
+        androidXExtension.shouldRelease.map { released ->
+            if (released) tasks.withType(CreateLibraryBuildInfoFileTask::class.java) else emptySet()
+        }
+    addToBuildOnServer(
+        tasks.register("${TASK_NAME}Anchor") { it.dependsOn(releasedBuildInfoTasks) }
+    )
+    configure<PublishingExtension> {
 
-            /**
-             * Select the appropriate target based on if the project targets any Apple platforms
-             *
-             * If the project targets any Apple platform then the project can only be built on the
-             * 'androidx_multiplatform_mac' target. Otherwise the 'androidx' build target is used.
-             */
-            val buildTarget =
-                if (hasApplePlatform(androidXKmpExtension.supportedPlatforms)) {
-                    "androidx_multiplatform_mac"
-                } else {
-                    "androidx"
-                }
+        /**
+         * Select the appropriate target based on whether the project targets any Apple platform and
+         * whether its Apple targets can be cross-compiled on a non-Mac host.
+         *
+         * A project targeting an Apple platform can only be built on the 'androidx' target when it
+         * and all its dependencies do not use C-interop. For projects using C-interop, KLIB
+         * cross-compilation is disabled for it via
+         * `kotlin.native.enableKlibsCrossCompilation=false`
+         */
+        val buildTarget =
+            createBuildTargetProvider(
+                hasApplePlatform = androidXKmpExtension.supportedPlatforms.map(::hasApplePlatform),
+                crossCompilationEnabled = project.isKlibCrossCompilationEnabled(),
+            )
 
-            // Unfortunately, dependency information is only available through internal API
-            // (See https://github.com/gradle/gradle/issues/21345).
-            publications.withType(MavenPublicationInternal::class.java).configureEach { mavenPub ->
-                // java-gradle-plugin creates marker publications that are aliases of the
-                // main publication.  We do not track these aliases.
-                if (!mavenPub.isAlias) {
-                    createTaskForComponent(
-                        anchorTask = anchorTask,
+        // Unfortunately, dependency information is only available through internal API
+        // (See https://github.com/gradle/gradle/issues/21345).
+        publications.withType(MavenPublicationInternal::class.java).configureEach { mavenPub ->
+            // java-gradle-plugin creates marker publications that are aliases of the
+            // main publication. We do not track these aliases. It sets isAlias only after adding
+            // the publication, so match the name it gives them instead
+            // (See https://github.com/gradle/gradle/issues/40091).
+            if (!mavenPub.name.endsWith("PluginMarkerMaven")) {
+                val task =
+                    createBuildInfoTask(
                         pub = mavenPub,
-                        libraryGroup = androidXExtension.mavenGroup,
+                        groupIdRequiresSameVersion =
+                            androidXExtension.mavenVersion
+                                .map { false }
+                                .orElse(androidXExtension.mavenGroup?.requireSameVersion ?: false),
                         // `mavenPub.artifactId` is a var annotated @ToBeReplacedByLazyProperty
-                        // It may not yet be set to the right value at configuration time, so wrap
-                        // it in a provider.
+                        // It may not yet be set to the right value at configuration time, so
+                        // wrap it in a provider.
                         artifactId = project.provider { mavenPub.artifactId },
+                        shaProvider = getHeadShaProvider(),
                         shouldPublishDocs = androidXExtension.requiresDocs(),
-                        isKmp = androidXKmpExtension.supportedPlatforms.isNotEmpty(),
+                        isKmp = kotlinExtensionOrNull is KotlinMultiplatformExtension,
                         buildTarget = buildTarget,
-                        kmpChildren = androidXKmpExtension.supportedPlatforms.map { it.id }.toSet(),
+                        kmpChildren =
+                            androidXKmpExtension.supportedPlatforms.map { platforms ->
+                                platforms.map { it.id }.toSet()
+                            },
                         testModuleNames = androidXExtension.testModuleNames,
-                        isolatedProjectEnabled = androidXExtension.isIsolatedProjectsEnabled(),
                         variantName = mavenPub.name,
                     )
+                if (!androidXExtension.isIsolatedProjectsEnabled()) {
+                    addTaskToAggregateBuildInfoFileTask(task, androidXExtension.shouldRelease)
                 }
             }
         }
     }
 }
 
-private fun Project.createTaskForComponent(
-    anchorTask: TaskProvider<Task>,
-    pub: ProjectComponentPublication,
-    libraryGroup: LibraryGroup?,
-    artifactId: Provider<String>,
-    shouldPublishDocs: Provider<Boolean>,
-    isKmp: Boolean,
-    buildTarget: String,
-    kmpChildren: Set<String>,
-    testModuleNames: Provider<Set<String>>,
-    isolatedProjectEnabled: Boolean,
-    variantName: String,
-) {
-    val task =
-        createBuildInfoTask(
-            pub = pub,
-            libraryGroup = libraryGroup,
-            artifactId = artifactId,
-            shaProvider = getHeadShaProvider(),
-            shouldPublishDocs = shouldPublishDocs,
-            isKmp = isKmp,
-            buildTarget = buildTarget,
-            kmpChildren = kmpChildren,
-            testModuleNames = testModuleNames,
-            variantName = variantName,
-        )
-    anchorTask.configure { it.dependsOn(task) }
-    if (!isolatedProjectEnabled) {
-        addTaskToAggregateBuildInfoFileTask(task)
-    }
-}
-
 private fun Project.createBuildInfoTask(
     pub: ProjectComponentPublication,
-    libraryGroup: LibraryGroup?,
+    groupIdRequiresSameVersion: Provider<Boolean>,
     artifactId: Provider<String>,
     shaProvider: Provider<String>,
     shouldPublishDocs: Provider<Boolean>,
     isKmp: Boolean,
-    buildTarget: String,
-    kmpChildren: Set<String>,
+    buildTarget: Provider<String>,
+    kmpChildren: Provider<Set<String>>,
     testModuleNames: Provider<Set<String>>,
     variantName: String,
 ): TaskProvider<CreateLibraryBuildInfoFileTask> {
     val kmpTaskSuffix = computeTaskSuffix(variantName, isKmp)
 
-    val runtimeConfigs = resolveRuntimeConfigurationNames(variantName)
-
     return CreateLibraryBuildInfoFileTask.setup(
         project = project,
-        mavenGroup = libraryGroup,
+        groupIdRequiresSameVersion = groupIdRequiresSameVersion,
         variant =
             VariantPublishPlan(
+                name = variantName,
                 artifactId = artifactId,
                 taskSuffix = kmpTaskSuffix,
                 dependencies =
@@ -478,8 +508,6 @@ private fun Project.createBuildInfoTask(
                     pub.component.map { component ->
                         component.usages.orEmpty().flatMap { it.dependencyConstraints }
                     },
-                runtimeConfigurationNames =
-                    objects.listProperty(String::class.java).value(runtimeConfigs),
             ),
         shaProvider = shaProvider,
         // There's a build_info file for each KMP platform, but only the artifact without a platform
@@ -487,7 +515,8 @@ private fun Project.createBuildInfoTask(
         shouldPublishDocs = shouldPublishDocs.map { it && kmpTaskSuffix == "" },
         isKmp = isKmp,
         target = buildTarget,
-        kmpChildren = kmpChildren.map { modifyKmpChildrenForBuildInfo(it) }.toSet(),
+        kmpChildren =
+            kmpChildren.map { children -> children.map(::modifyKmpChildrenForBuildInfo).toSet() },
         testModuleNames = testModuleNames,
         gradlePluginIds =
             project.extensions
@@ -529,7 +558,9 @@ private fun Project.resolveRuntimeConfigurationNames(variantName: String): List<
 private fun Iterable<KotlinCompilation<*>>.classpathConfigs(): List<String> =
     asSequence()
         .filterNot { it.name.contains("test", ignoreCase = true) }
-        .mapNotNull { it.runtimeDependencyConfigurationName }
+        .mapNotNull {
+            it.runtimeDependencyConfigurationName ?: it.compileDependencyConfigurationName
+        }
         .toList()
 
 private fun modifyKmpChildrenForBuildInfo(kmpChild: String): String {
@@ -578,5 +609,6 @@ fun computeTaskSuffix(variantName: String, isKmp: Boolean) =
  * @return true if any [PlatformIdentifier]s targets an Apple platform, false otherwise
  */
 @VisibleForTesting
-fun hasApplePlatform(supportedPlatforms: Set<PlatformIdentifier>) =
-    supportedPlatforms.any { it.group == PlatformGroup.MAC }
+fun hasApplePlatform(supportedPlatforms: Set<PlatformIdentifier>) = supportedPlatforms.any {
+    it.group == PlatformGroup.MAC
+}

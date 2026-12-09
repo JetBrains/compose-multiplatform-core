@@ -23,20 +23,20 @@ import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 
 /**
- * Represents an image in the test environment.
+ * Image in the test environment.
  *
- * @property index the index of the augmented image in the database
+ * @param index the index of the augmented image in the database
  * @property centerPose [Pose] at the center of the augmented image
  * @property extents the [FloatSize2d] extents used to determine the size of the image
  */
 public class TestAugmentedImage(index: Int) : TestTrackable() {
 
-    internal val fakeRuntimeTrackable = FakeRuntimeAugmentedImage(index = index)
+    override val fakeRuntimeTrackable = FakeRuntimeAugmentedImage(index = index)
 
     override var isVisible: Boolean = true
         set(value) {
             field = value
-            if (isConfigured()) {
+            if (canBeTracked) {
                 fakeRuntimeTrackable.trackingState =
                     if (value) {
                         TrackingState.TRACKING
@@ -47,10 +47,11 @@ public class TestAugmentedImage(index: Int) : TestTrackable() {
             FakePerceptionRuntime.allowOneMoreCallToUpdate()
         }
 
+    /** The index of the augmented image in the database. */
     public var index: Int = index
         set(value) {
             field = value
-            if (isConfigured()) {
+            if (canBeTracked) {
                 fakeRuntimeTrackable.index = value
             }
             FakePerceptionRuntime.allowOneMoreCallToUpdate()
@@ -59,7 +60,7 @@ public class TestAugmentedImage(index: Int) : TestTrackable() {
     public var centerPose: Pose = Pose()
         set(value) {
             field = value
-            if (isConfigured()) {
+            if (canBeTracked) {
                 fakeRuntimeTrackable.centerPose = value
             }
             FakePerceptionRuntime.allowOneMoreCallToUpdate()
@@ -68,13 +69,13 @@ public class TestAugmentedImage(index: Int) : TestTrackable() {
     public var extents: FloatSize2d = FloatSize2d()
         set(value) {
             field = value
-            if (isConfigured()) {
+            if (canBeTracked) {
                 fakeRuntimeTrackable.extents = value
             }
             FakePerceptionRuntime.allowOneMoreCallToUpdate()
         }
 
-    internal fun isConfigured(): Boolean =
+    override fun isTrackableConfigured(): Boolean =
         if (isAddedToTestRule)
             arCoreTestRule.runtime.config.augmentedImageDatabase?.entries?.getOrNull(index) != null
         else false

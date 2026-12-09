@@ -17,6 +17,7 @@
 package androidx.xr.compose.subspace.node
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.xr.compose.platform.AndroidComposeSpatialElement
@@ -25,19 +26,28 @@ import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SubspaceComposable
 import androidx.xr.compose.subspace.layout.CoreGroupEntity
 import androidx.xr.compose.subspace.layout.SubspaceLayout
+import androidx.xr.compose.subspace.layout.SubspaceLayoutCoordinates
 import androidx.xr.compose.subspace.layout.SubspaceMeasurable
 import androidx.xr.compose.subspace.layout.SubspaceMeasurePolicy
 import androidx.xr.compose.subspace.layout.SubspaceMeasureResult
 import androidx.xr.compose.subspace.layout.SubspaceMeasureScope
 import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.metersToPx
+import androidx.xr.compose.subspace.layout.onGloballyPositioned
 import androidx.xr.compose.subspace.semantics.testTag
 import androidx.xr.compose.testing.SubspaceTestingActivity
 import androidx.xr.compose.testing.TestLogger
 import androidx.xr.compose.testing.onSubspaceNodeWithTag
 import androidx.xr.compose.unit.IntVolumeSize
 import androidx.xr.compose.unit.VolumeConstraints
+import androidx.xr.runtime.Session
+import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.Space
+import androidx.xr.scenecore.scene
 import com.google.common.truth.Truth.assertThat
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -65,10 +75,11 @@ class SubspaceLayoutNodeTest {
         entity: Entity,
         content: @Composable @SubspaceComposable () -> Unit = {},
     ) {
+        val session = checkNotNull(LocalSession.current) { "session must be initialized" }
         SubspaceLayout(
             content = content,
             modifier = modifier,
-            coreEntity = CoreGroupEntity(entity),
+            coreEntity = CoreGroupEntity(session.scene.virtualPixelDensity, entity),
         ) { _, _ ->
             layout(0, 0, 0) {}
         }
@@ -264,5 +275,142 @@ class SubspaceLayoutNodeTest {
         node.measurableLayout.measure(constraints = VolumeConstraints())
 
         assertThat(remeasuredSize).isEqualTo(IntVolumeSize(10, 20, 30))
+    }
+
+    @Test
+    fun modifier_updateWithSameTag_preservesSemanticsCache() {
+        val owner = createOwner()
+        val node = SubspaceLayoutNode()
+        owner.root.insertAt(0, node)
+        node.modifier = SubspaceModifier.testTag("tagA")
+
+        val cachedConfig1 = assertNotNull(node.measurableLayout.semanticsConfiguration)
+
+        assertThat(cachedConfig1[SemanticsProperties.TestTag]).isEqualTo("tagA")
+
+        // Reassigning a new modifier element with the exact same tag value.
+        node.modifier = SubspaceModifier.testTag("tagA")
+        val cachedConfig2 = node.measurableLayout.semanticsConfiguration
+
+        assertThat(cachedConfig1).isEqualTo(cachedConfig2)
+    }
+
+    @Test
+    fun modifier_updateWithDifferentTag_invalidatesSemanticsCache() {
+        val owner = createOwner()
+        val node = SubspaceLayoutNode()
+        owner.root.insertAt(0, node)
+        node.modifier = SubspaceModifier.testTag("tagA")
+
+        val cachedConfig1 = assertNotNull(node.measurableLayout.semanticsConfiguration)
+
+        assertThat(cachedConfig1[SemanticsProperties.TestTag]).isEqualTo("tagA")
+
+        // Reassigning a new modifier element with a different tag value.
+        node.modifier = SubspaceModifier.testTag("tagB")
+        val cachedConfig2 = assertNotNull(node.measurableLayout.semanticsConfiguration)
+
+        assertThat(cachedConfig2[SemanticsProperties.TestTag]).isEqualTo("tagB")
+    }
+
+    @Test
+    fun poseInActivitySpace_withoutRootEntity_returnsPoseInRoot() {
+        val owner = createOwner()
+        val node = SubspaceLayoutNode()
+        owner.root.insertAt(0, node)
+
+        node.measurePolicy =
+            object : SubspaceMeasurePolicy {
+                override fun SubspaceMeasureScope.measure(
+                    measurables: List<SubspaceMeasurable>,
+                    constraints: VolumeConstraints,
+                ): SubspaceMeasureResult {
+                    return layout(10, 20, 30) {}
+                }
+            }
+
+        val expectedPose = Pose(Vector3(10f, 20f, 30f))
+        node.measurableLayout.measure(constraints = VolumeConstraints())
+        node.measurableLayout.placeAt(expectedPose)
+
+        assertThat(owner.root.measurableLayout.poseInActivitySpace).isEqualTo(Pose.Identity)
+        assertThat(node.measurableLayout.poseInActivitySpace).isEqualTo(expectedPose)
+    }
+
+    @Test
+    fun poseInActivitySpace_withRootEntity_composesRootActivityPoseWithPoseInRoot() {
+        var childCoordinates: SubspaceLayoutCoordinates? = null
+
+        composeTestRule.setContent {
+            Subspace {
+                SubspaceLayout(
+                    content = {
+                        SubspaceLayout(
+                            content = {},
+                            modifier =
+                                SubspaceModifier.onGloballyPositioned { coordinates ->
+                                    childCoordinates = coordinates
+                                },
+                        ) { _, _ ->
+                            layout(0, 0, 0) {}
+                        }
+                    }
+                ) { measurables, constraints ->
+                    val placeable = measurables.first().measure(constraints)
+                    layout(0, 0, 0) { placeable.place(Pose(Vector3(100f, 200f, 300f))) }
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        val coords = assertNotNull(childCoordinates)
+        val expectedPoseInRoot = Pose(Vector3(100f, 200f, 300f))
+        assertThat(coords.poseInRoot).isEqualTo(expectedPoseInRoot)
+        assertThat(coords.poseInActivitySpace).isEqualTo(expectedPoseInRoot)
+    }
+
+    @Test
+    fun poseInActivitySpace_withOffsetRootEntity_includesSubspaceRootPose() = runTest {
+        val testDispatcher = StandardTestDispatcher()
+        val owner = AndroidComposeSpatialElement(testDispatcher)
+        val node = SubspaceLayoutNode()
+        owner.root.insertAt(0, node)
+
+        var session: Session? = null
+        composeTestRule.setContent { session = LocalSession.current }
+        testDispatcher.scheduler.advanceUntilIdle()
+        composeTestRule.waitForIdle()
+
+        val activeSession = assertNotNull(session)
+        val rootOffsetPose = Pose(Vector3(1f, 2f, 3f))
+        val rootEntity =
+            Entity.create(
+                session = activeSession,
+                name = "root",
+                parent = activeSession.scene.activitySpace,
+            )
+        val pixelDensity = activeSession.scene.virtualPixelDensity
+        owner.root.coreEntity = CoreGroupEntity(pixelDensity, rootEntity)
+        rootEntity.setPose(relativeTo = Space.ACTIVITY, pose = rootOffsetPose)
+
+        node.measurePolicy =
+            object : SubspaceMeasurePolicy {
+                override fun SubspaceMeasureScope.measure(
+                    measurables: List<SubspaceMeasurable>,
+                    constraints: VolumeConstraints,
+                ): SubspaceMeasureResult {
+                    return layout(0, 0, 0) {}
+                }
+            }
+        node.measurableLayout.measure(constraints = VolumeConstraints())
+        node.measurableLayout.placeAt(Pose(Vector3(50f, 0f, 0f)))
+
+        val expectedPoseInRoot = Pose(Vector3(50f, 0f, 0f))
+        assertThat(node.measurableLayout.poseInRoot).isEqualTo(expectedPoseInRoot)
+
+        val expectedActivityPose =
+            rootOffsetPose.metersToPx(pixelDensity).compose(expectedPoseInRoot)
+        assertThat(node.measurableLayout.poseInActivitySpace).isEqualTo(expectedActivityPose)
     }
 }

@@ -26,12 +26,19 @@ public open class CounterTrack(
     public val name: String,
     /** The parent track the counter belongs to. */
     public val parent: Track,
-) : Track(context = parent.context, uuid = monotonicId()), Counter {
-    internal val packetLock = Any()
+    /** The initial packet array pool size for this track. */
+    initialPoolSize: Int = COUNTER_TRACK_POOL_SIZE,
+) :
+    Track(
+        context = parent.context,
+        uuid = monotonicId(),
+        initialPoolSize = initialPoolSize,
+    ),
+    Counter {
 
     init {
         if (context.isGloballyEnabled) {
-            synchronized(packetLock) {
+            synchronized(lock) {
                 val event = obtainTraceEvent()
                 if (event != null) {
                     event.setPreamble(
@@ -52,7 +59,7 @@ public open class CounterTrack(
 
     public override fun setValue(value: Long) {
         if (context.isGloballyEnabled) {
-            synchronized(packetLock) {
+            synchronized(lock) {
                 val event = obtainTraceEvent()
                 event?.setCounterLong(trackUuid = uuid, value = value)
                 dispatchTraceEvent(event)
@@ -62,7 +69,7 @@ public open class CounterTrack(
 
     public override fun setValue(value: Double) {
         if (context.isGloballyEnabled) {
-            synchronized(packetLock) {
+            synchronized(lock) {
                 val event = obtainTraceEvent()
                 event?.setCounterDouble(trackUuid = uuid, value = value)
                 dispatchTraceEvent(event)

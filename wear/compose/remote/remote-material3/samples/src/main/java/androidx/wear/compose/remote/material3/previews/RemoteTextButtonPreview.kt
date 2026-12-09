@@ -16,7 +16,8 @@
 
 package androidx.wear.compose.remote.material3.previews
 
-import androidx.compose.remote.creation.compose.action.HostAction
+import androidx.compose.remote.creation.compose.action.hostAction
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -27,15 +28,16 @@ import androidx.compose.remote.creation.compose.state.rb
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.Profile
-import androidx.compose.remote.tooling.preview.RemotePreview
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.wear.compose.remote.material3.RemoteBorderStroke
 import androidx.wear.compose.remote.material3.RemoteMaterialTheme
 import androidx.wear.compose.remote.material3.RemoteText
 import androidx.wear.compose.remote.material3.RemoteTextButton
 import androidx.wear.compose.remote.material3.RemoteTextButtonDefaults
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @Composable
@@ -47,8 +49,20 @@ fun RemoteTextButtonEnabled() {
 @WearPreviewDevices
 @Composable
 private fun RemoteTextButtonEnabledPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTextButtonEnabled() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonEnabled() } }
+
+@Composable
+@RemoteComposable
+fun RemoteTextButtonDisabled() {
+    RemoteTextButton(testAction, enabled = false.rb) { RemoteText("ABC".rs) }
+}
+
+@WearPreviewDevices
+@Composable
+private fun RemoteTextButtonDisabledPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonDisabled() } }
 
 @Composable
 @RemoteComposable
@@ -61,16 +75,29 @@ fun RemoteTextButtonTonal() {
 @WearPreviewDevices
 @Composable
 private fun RemoteTextButtonTonalPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTextButtonTonal() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonTonal() } }
+
+@Composable
+@RemoteComposable
+fun RemoteTextButtonTonalDisabled() {
+    RemoteTextButton(testAction, enabled = false.rb, colors = filledTonalColor()) {
+        RemoteText("ABC".rs)
+    }
+}
+
+@WearPreviewDevices
+@Composable
+private fun RemoteTextButtonTonalDisabledPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonTonalDisabled() } }
 
 @Composable
 @RemoteComposable
 fun RemoteTextButtonOutline() {
     RemoteTextButton(
         testAction,
-        border = 1.rdp,
-        borderColor = RemoteMaterialTheme.colorScheme.outline,
+        border = RemoteBorderStroke(width = 1.rdp, color = RemoteMaterialTheme.colorScheme.outline),
         enabled = true.rb,
         colors = outlineColor(),
     ) {
@@ -81,8 +108,27 @@ fun RemoteTextButtonOutline() {
 @WearPreviewDevices
 @Composable
 private fun RemoteTextButtonOutlinePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { RemoteTextButtonOutline() } }
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonOutline() } }
+
+@Composable
+@RemoteComposable
+fun RemoteTextButtonOutlineDisabled() {
+    RemoteTextButton(
+        testAction,
+        border = RemoteBorderStroke(width = 1.rdp, color = RemoteMaterialTheme.colorScheme.outline),
+        enabled = false.rb,
+        colors = outlineColor(),
+    ) {
+        RemoteText("ABC".rs)
+    }
+}
+
+@WearPreviewDevices
+@Composable
+private fun RemoteTextButtonOutlineDisabledPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) = RemoteContentPreview(profile = profile) { Container { RemoteTextButtonOutlineDisabled() } }
 
 @Composable
 private fun filledTonalColor() =
@@ -110,7 +156,7 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }
 
-private val testAction = HostAction("testAction".rs, 1.rf)
+private val testAction = hostAction("testAction".rs, 1.rf)

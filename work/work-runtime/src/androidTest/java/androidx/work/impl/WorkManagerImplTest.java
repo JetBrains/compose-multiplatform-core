@@ -51,7 +51,9 @@ import static org.hamcrest.Matchers.isIn;
 import static org.hamcrest.Matchers.isOneOf;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doNothing;
@@ -66,6 +68,7 @@ import static org.mockito.Mockito.when;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.MINUTES;
 
+import android.Manifest;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -75,6 +78,7 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Log;
 
+import androidx.annotation.OptIn;
 import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.arch.core.executor.TaskExecutor;
 import androidx.lifecycle.LiveData;
@@ -95,6 +99,7 @@ import androidx.work.Constraints;
 import androidx.work.Constraints.ContentUriTrigger;
 import androidx.work.Data;
 import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.ExperimentalConfigurationApi;
 import androidx.work.ListenableWorker;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
@@ -115,14 +120,17 @@ import androidx.work.impl.model.WorkSpecDao;
 import androidx.work.impl.model.WorkTag;
 import androidx.work.impl.model.WorkTagDao;
 import androidx.work.impl.testutils.TestOverrideClock;
+import androidx.work.impl.testutils.TrackingWorkerFactory;
 import androidx.work.impl.utils.CancelWorkRunnable;
 import androidx.work.impl.utils.ForceStopRunnable;
 import androidx.work.impl.utils.PreferenceUtils;
 import androidx.work.impl.utils.SynchronousExecutor;
 import androidx.work.impl.utils.taskexecutor.InstantWorkTaskExecutor;
+import androidx.work.impl.utils.taskexecutor.WorkManagerTaskExecutor;
 import androidx.work.impl.workers.ConstraintTrackingWorker;
 import androidx.work.impl.workers.ConstraintTrackingWorkerKt;
 import androidx.work.worker.InfiniteTestWorker;
+import androidx.work.worker.LatchWorker;
 import androidx.work.worker.StopAwareWorker;
 import androidx.work.worker.TestWorker;
 
@@ -137,6 +145,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -152,6 +161,10 @@ public class WorkManagerImplTest {
 
     private static final long SLEEP_DURATION_SMALL_MILLIS = 500L;
     private static final long LISTENER_TIMEOUT_MS = 500L;
+    // Quiet period for negative RescheduleReceiver checks (verifying no enable call occurs).
+    private static final long LISTENER_QUIET_PERIOD_MS = 500L;
+    // Upper bound for positive UnfinishedWorkListener emissions on the background Room coroutine.
+    private static final long UNFINISHED_WORK_LISTENER_TIMEOUT_MS = 5_000L;
 
     private Context mContext;
     private Configuration mConfiguration;
@@ -2345,6 +2358,193 @@ public class WorkManagerImplTest {
     }
 
     @Test
+    @LargeTest
+    @OptIn(markerClass = ExperimentalConfigurationApi.class)
+    public void testRescheduleReceiverDisabled_whenJobSchedulerPersistenceEnabled()
+            throws ExecutionException, InterruptedException {
+        PackageManager packageManager =
+                setUpWorkManagerWithPersistence(/* grantBootPermission= */ true);
+        try {
+            assertThat(
+                    mWorkManagerImpl
+                            .getConfiguration()
+                            .isJobSchedulerPersistenceEffective(mContext),
+                    is(true));
+            ComponentName componentName = new ComponentName(mContext, RescheduleReceiver.class);
+
+            OneTimeWorkRequest workRequest =
+                    new OneTimeWorkRequest.Builder(TestWorker.class).build();
+
+            mWorkManagerImpl.enqueue(Collections.singletonList(workRequest)).getResult().get();
+
+            // Enqueueing normal work should NOT enable RescheduleReceiver when persistence is
+            // enabled.
+            verify(packageManager, after(LISTENER_QUIET_PERIOD_MS).never())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_ENABLED),
+                            anyInt());
+
+            // Enqueueing work with Content URI triggers SHOULD enable RescheduleReceiver.
+            OneTimeWorkRequest contentUriWorkRequest =
+                    new OneTimeWorkRequest.Builder(TestWorker.class)
+                            .setConstraints(
+                                    new Constraints.Builder()
+                                            .addContentUriTrigger(
+                                                    Uri.parse("content://test"), false)
+                                            .build())
+                            .build();
+
+            mWorkManagerImpl
+                    .enqueue(Collections.singletonList(contentUriWorkRequest))
+                    .getResult()
+                    .get();
+
+            verify(packageManager, timeout(UNFINISHED_WORK_LISTENER_TIMEOUT_MS).atLeastOnce())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_ENABLED),
+                            eq(PackageManager.DONT_KILL_APP));
+
+            reset(packageManager);
+            when(packageManager.getComponentEnabledSetting(eq(componentName)))
+                    .thenReturn(PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+
+            mWorkManagerImpl.cancelWorkById(contentUriWorkRequest.getId()).getResult().get();
+
+            // workRequest is intentionally still enqueued: plain unfinished work must not keep
+            // RescheduleReceiver enabled when persistence is effective.
+            verify(packageManager, timeout(UNFINISHED_WORK_LISTENER_TIMEOUT_MS).atLeastOnce())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_DISABLED),
+                            eq(PackageManager.DONT_KILL_APP));
+        } finally {
+            mWorkManagerImpl.closeDatabase();
+        }
+    }
+
+    @Test
+    @LargeTest
+    @OptIn(markerClass = ExperimentalConfigurationApi.class)
+    public void testRescheduleReceiverEnabled_whenPersistenceEnabledWithoutBootPermission()
+            throws ExecutionException, InterruptedException {
+        PackageManager packageManager =
+                setUpWorkManagerWithPersistence(/* grantBootPermission= */ false);
+        try {
+            assertThat(
+                    mWorkManagerImpl
+                            .getConfiguration()
+                            .isJobSchedulerPersistenceEffective(mContext),
+                    is(false));
+            ComponentName componentName = new ComponentName(mContext, RescheduleReceiver.class);
+
+            OneTimeWorkRequest workRequest =
+                    new OneTimeWorkRequest.Builder(TestWorker.class).build();
+
+            mWorkManagerImpl.enqueue(Collections.singletonList(workRequest)).getResult().get();
+
+            // Without RECEIVE_BOOT_COMPLETED, WorkManager behaves as if persistence were disabled,
+            // so RescheduleReceiver tracks plain unfinished work.
+            verify(packageManager, timeout(UNFINISHED_WORK_LISTENER_TIMEOUT_MS).atLeastOnce())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_ENABLED),
+                            eq(PackageManager.DONT_KILL_APP));
+
+            reset(packageManager);
+            when(packageManager.getComponentEnabledSetting(eq(componentName)))
+                    .thenReturn(PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+
+            mWorkManagerImpl.cancelWorkById(workRequest.getId()).getResult().get();
+
+            verify(packageManager, timeout(UNFINISHED_WORK_LISTENER_TIMEOUT_MS).atLeastOnce())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_DISABLED),
+                            eq(PackageManager.DONT_KILL_APP));
+        } finally {
+            mWorkManagerImpl.closeDatabase();
+        }
+    }
+
+    @OptIn(markerClass = ExperimentalConfigurationApi.class)
+    private PackageManager setUpWorkManagerWithPersistence(boolean grantBootPermission) {
+        mWorkManagerImpl.closeDatabase();
+
+        final PackageManager packageManager = mock(PackageManager.class);
+        mContext = new ContextWrapper(ApplicationProvider.getApplicationContext()) {
+            @Override
+            public Context getApplicationContext() {
+                return this;
+            }
+
+            @Override
+            public PackageManager getPackageManager() {
+                return packageManager;
+            }
+
+            @Override
+            public int checkPermission(String permission, int pid, int uid) {
+                if (Manifest.permission.RECEIVE_BOOT_COMPLETED.equals(permission)) {
+                    return grantBootPermission
+                            ? PackageManager.PERMISSION_GRANTED
+                            : PackageManager.PERMISSION_DENIED;
+                }
+                return super.checkPermission(permission, pid, uid);
+            }
+        };
+        ComponentName componentName = new ComponentName(mContext, RescheduleReceiver.class);
+        when(packageManager.getComponentEnabledSetting(eq(componentName)))
+                .thenReturn(PackageManager.COMPONENT_ENABLED_STATE_ENABLED);
+
+        Configuration configuration = new Configuration.Builder(mConfiguration)
+                .setJobSchedulerPersistenceEnabled(true)
+                .build();
+        InstantWorkTaskExecutor workTaskExecutor = new InstantWorkTaskExecutor();
+        Trackers trackers = new Trackers(mContext, workTaskExecutor);
+        mDatabase =
+                WorkDatabase.create(
+                        mContext,
+                        workTaskExecutor.getSerialTaskExecutor(),
+                        configuration.getClock(),
+                        true);
+        Processor processor = new Processor(mContext, configuration, workTaskExecutor, mDatabase);
+        mWorkManagerImpl =
+                createWorkManager(
+                        mContext,
+                        configuration,
+                        workTaskExecutor,
+                        mDatabase,
+                        trackers,
+                        processor,
+                        schedulers());
+        try {
+            WorkManagerImpl.setDelegate(mWorkManagerImpl);
+
+            // Wait for initial UnfinishedWorkListener emission on the empty DB before resetting the
+            // mock and testing work enqueueing.
+            verify(packageManager, timeout(UNFINISHED_WORK_LISTENER_TIMEOUT_MS).atLeastOnce())
+                    .setComponentEnabledSetting(
+                            eq(componentName),
+                            eq(PackageManager.COMPONENT_ENABLED_STATE_DISABLED),
+                            eq(PackageManager.DONT_KILL_APP));
+
+            reset(packageManager);
+            when(packageManager.getComponentEnabledSetting(eq(componentName)))
+                    .thenReturn(PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
+            return packageManager;
+        } catch (Throwable t) {
+            try {
+                mWorkManagerImpl.closeDatabase();
+            } catch (Throwable closeError) {
+                t.addSuppressed(closeError);
+            }
+            throw t;
+        }
+    }
+
+    @Test
     @MediumTest
     @SdkSuppress(maxSdkVersion = 25)
     public void testEnqueueApi23To25_withBatteryNotLowConstraint_expectsConstraintTrackingWorker()
@@ -2476,6 +2676,56 @@ public class WorkManagerImplTest {
         mWorkManagerImpl.cancelWorkById(work.getId());
     }
     */
+
+    @Test
+    @LargeTest
+    public void testBlockingWorkers_taskExecutionStillWorks() throws Exception {
+        TrackingWorkerFactory factory = new TrackingWorkerFactory();
+        Configuration configuration = new Configuration.Builder()
+                .setWorkerFactory(factory)
+                .setMinimumLoggingLevel(Log.DEBUG)
+                .build();
+
+        WorkManagerTaskExecutor workTaskExecutor =
+                new WorkManagerTaskExecutor(configuration.getTaskExecutor());
+        WorkManagerImpl workManager = createWorkManager(mContext, configuration, workTaskExecutor);
+
+        try {
+            int numWorkers = Runtime.getRuntime().availableProcessors() + 2;
+            List<OneTimeWorkRequest> requests = new ArrayList<>();
+            for (int i = 0; i < numWorkers; i++) {
+                requests.add(new OneTimeWorkRequest.Builder(LatchWorker.class).build());
+            }
+
+            workManager.enqueue(requests).getResult().get();
+
+            // Wait until all poolSize workers have started and are blocked.
+            // This is safe because the default executor has capacity poolSize.
+            int poolSize = Configuration.calculateExecutorParallelismLimit();
+            for (int i = 0; i < poolSize; i++) {
+                UUID id = requests.get(i).getId();
+                LatchWorker worker = (LatchWorker) factory.awaitWorker(id);
+                worker.mEntrySignal.await();
+            }
+
+            UUID targetId = requests.get(0).getId();
+            // This will throw a TimeoutException if taskExecutor is starved/blocked
+            WorkInfo workInfo = workManager.getWorkInfoById(targetId).get(5, TimeUnit.SECONDS);
+            assertThat(workInfo, is(notNullValue()));
+            assertThat(workInfo.getId(), is(targetId));
+
+        } finally {
+            // Unblock any workers that were started so they can exit
+            java.util.Map<UUID, androidx.work.ListenableWorker> createdWorkers =
+                    factory.getCreatedWorkers().getValue();
+            for (androidx.work.ListenableWorker worker : createdWorkers.values()) {
+                if (worker instanceof LatchWorker) {
+                    ((LatchWorker) worker).mLatch.countDown();
+                }
+            }
+            workManager.closeDatabase();
+        }
+    }
 
     private void insertWorkSpecAndTags(WorkRequest work) {
         mDatabase.workSpecDao().insertWorkSpec(work.getWorkSpec());

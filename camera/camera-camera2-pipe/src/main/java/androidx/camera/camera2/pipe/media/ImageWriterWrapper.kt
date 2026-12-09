@@ -18,7 +18,8 @@ package androidx.camera.camera2.pipe.media
 
 import android.media.ImageWriter
 import androidx.camera.camera2.pipe.InputStreamId
-import androidx.camera.camera2.pipe.UnsafeWrapper
+import androidx.camera.common.ImageWrapper
+import androidx.camera.common.UnsafeWrapper
 
 /** Simplified wrapper for [ImageWriter]-like classes. */
 public interface ImageWriterWrapper : UnsafeWrapper, AutoCloseable {
@@ -39,6 +40,9 @@ public interface ImageWriterWrapper : UnsafeWrapper, AutoCloseable {
 
     /**
      * Queue an input Image back to ImageWriter for the downstream consumer to access.
+     *
+     * Ownership of [image] is transferred to this [ImageWriterWrapper]; [image] will always be
+     * closed before this method returns, regardless of whether queueing succeeds or fails.
      *
      * @see [ImageWriter.queueInputImage]
      */

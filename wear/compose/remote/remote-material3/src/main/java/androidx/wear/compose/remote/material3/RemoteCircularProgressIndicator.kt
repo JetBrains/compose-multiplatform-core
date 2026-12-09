@@ -15,56 +15,65 @@
  */
 package androidx.wear.compose.remote.material3
 
-import androidx.annotation.RestrictTo
 import androidx.compose.remote.creation.compose.layout.RemoteCanvas
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.layout.RemoteDrawScope
-import androidx.compose.remote.creation.compose.layout.RemoteOffset
-import androidx.compose.remote.creation.compose.layout.RemoteSize
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.size
 import androidx.compose.remote.creation.compose.shaders.RemoteBrush
-import androidx.compose.remote.creation.compose.shaders.solidColor
 import androidx.compose.remote.creation.compose.state.RemoteBoolean
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteDp
 import androidx.compose.remote.creation.compose.state.RemoteFloat
 import androidx.compose.remote.creation.compose.state.RemotePaint
-import androidx.compose.remote.creation.compose.state.asRemoteDp
-import androidx.compose.remote.creation.compose.state.cubicEasing
+import androidx.compose.remote.creation.compose.state.RemotePaintingStyle
+import androidx.compose.remote.creation.compose.state.RemoteStrokeCap
+import androidx.compose.remote.creation.compose.state.RemoteTimeVariables
+import androidx.compose.remote.creation.compose.state.clamp
 import androidx.compose.remote.creation.compose.state.lerp
 import androidx.compose.remote.creation.compose.state.max
 import androidx.compose.remote.creation.compose.state.min
 import androidx.compose.remote.creation.compose.state.rb
-import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
-import androidx.compose.remote.creation.compose.state.selectIfLt
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.PaintingStyle
-import androidx.compose.ui.graphics.StrokeCap
 
 /**
  * Material Design circular progress indicator.
  *
+ * The progress arc is always drawn clockwise from [startAngle] to [endAngle]. When [endAngle]
+ * equals [startAngle] (the default), a full 360-degree circle is drawn; when [endAngle] is less
+ * than [startAngle], the arc wraps clockwise past 0 degrees (3 o'clock).
+ *
+ * Animates changes to [progress] with the [RemoteMotionScheme.slowEffectsSpec] of
+ * [RemoteMaterialTheme.motionScheme].
+ *
+ * Example of a [RemoteCircularProgressIndicator] showing static progress:
+ *
  * @sample androidx.wear.compose.remote.material3.samples.RemoteCircularProgressIndicatorSample
  *
- * For an animated progress, see:
+ * Example that changes [progress] on click:
  *
  * @sample androidx.wear.compose.remote.material3.samples.RemoteCircularProgressIndicatorAnimatedSample
  * @param progress The progress of this progress indicator where 0.0 represents no progress and 1.0
- *   represents completion.
- * @param modifier Modifier to be applied to the CircularProgressIndicator.
+ *   represents completion. Values outside of this range are coerced into the range 0..1. Progress
+ *   changes are animated.
+ * @param modifier Modifier to be applied to the [RemoteCircularProgressIndicator].
  * @param enabled controls the enabled state. When enabled is `false`, this component will appear
- *   visually disabled. Note that only solid colors are when [enabled] is an expression, otherwise
- *   it must be a constant.
- * @param startAngle The starting position of the progress arc, measured clockwise in degrees. For
- *   example, 0 is 3 o'clock.
- * @param endAngle The ending position of the progress arc.
+ *   visually disabled. Note that only solid colors are supported when [enabled] is an expression,
+ *   otherwise it must be a constant.
+ * @param startAngle The starting position of the progress arc, measured clockwise in degrees from
+ *   the 3 o'clock position. Defaults to [RemoteProgressIndicatorDefaults.StartAngle] (12 o'clock).
+ * @param endAngle The ending position of the progress arc, measured clockwise in degrees from the 3
+ *   o'clock position. Defaults to [startAngle] (a full 360-degree circle). The arc is always drawn
+ *   clockwise from [startAngle] to [endAngle], wrapping past 0 degrees if [endAngle] is less than
+ *   [startAngle].
  * @param colors [RemoteProgressIndicatorColors] that will be used to resolve the indicator and
  *   track color.
- * @param strokeWidth The stroke width for the progress indicator.
- * @param gapSize The size (in RemoteDp) of the gap between the ends of the progress indicator and
+ * @param strokeWidth The stroke width for the progress indicator. Defaults to
+ *   [RemoteProgressIndicatorDefaults.DefaultStrokeWidth]. Negative values are coerced to 0; nothing
+ *   is drawn when [strokeWidth] is 0 or negative.
+ * @param gapSize The size (in [RemoteDp]) of the gap between the ends of the progress indicator and
  *   the track. The stroke endcaps are not included in this distance.
  */
 @RemoteComposable
@@ -73,16 +82,28 @@ public fun RemoteCircularProgressIndicator(
     progress: RemoteFloat,
     modifier: RemoteModifier = RemoteModifier,
     enabled: RemoteBoolean = true.rb,
-    startAngle: RemoteFloat = 270f.rf,
+    startAngle: RemoteFloat = RemoteProgressIndicatorDefaults.StartAngle,
     endAngle: RemoteFloat = startAngle,
     colors: RemoteProgressIndicatorColors = RemoteProgressIndicatorDefaults.colors(),
-    strokeWidth: RemoteDp = 8.rdp,
+    strokeWidth: RemoteDp = RemoteProgressIndicatorDefaults.DefaultStrokeWidth,
     gapSize: RemoteDp = RemoteProgressIndicatorDefaults.calculateRecommendedGapSize(strokeWidth),
 ) {
+    // Coerce before animating, as Wear Material3 does, so an out of range value animates from the
+    // end of the indicator instead of pausing there.
+    val animatedProgress = animateProgress(clamp(progress, 0f.rf, 1f.rf))
     RemoteCanvas(modifier = modifier.fillMaxSize()) {
-        val fullSweep = 360f.rf - ((startAngle - endAngle) % 360f.rf + 360f.rf) % 360f.rf
-        val sweepAngle = progress * fullSweep
-        drawIndicatorArcs(startAngle, sweepAngle, fullSweep, strokeWidth, gapSize, colors, enabled)
+        val fullSweep = circularFullSweep(startAngle, endAngle)
+        val sweepAngle = animatedProgress * fullSweep
+        drawIndicatorArcs(
+            startAngle = startAngle,
+            sweepAngle = sweepAngle,
+            fullSweep = fullSweep,
+            isFullCircle = fullSweep.isGreaterThanOrEqualTo(360f.rf),
+            strokeWidth = strokeWidth,
+            gapSize = gapSize,
+            colors = colors,
+            enabled = enabled,
+        )
     }
 }
 
@@ -94,17 +115,17 @@ public fun RemoteCircularProgressIndicator(
  * Example of indeterminate circular progress indicator:
  *
  * @sample androidx.wear.compose.remote.material3.samples.RemoteIndeterminateCircularProgressIndicatorSample
- * @param modifier Modifier to be applied to the CircularProgressIndicator.
+ * @param modifier Modifier to be applied to the [RemoteCircularProgressIndicator].
  * @param colors [RemoteProgressIndicatorColors] that will be used to resolve the indicator and
  *   track color.
- * @param strokeWidth The stroke width for the progress indicator.
- * @param gapSize The size (in RemoteDp) of the gap between the ends of the progress indicator and
+ * @param strokeWidth The stroke width for the progress indicator. Defaults to
+ *   [RemoteProgressIndicatorDefaults.IndeterminateStrokeWidth]. Negative values are coerced to 0;
+ *   nothing is drawn when [strokeWidth] is 0 or negative.
+ * @param gapSize The size (in [RemoteDp]) of the gap between the ends of the progress indicator and
  *   the track.
  */
 @RemoteComposable
 @Composable
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-@Suppress("RestrictedApiAndroidX") // cubicEasing, remote.time
 public fun RemoteCircularProgressIndicator(
     modifier: RemoteModifier = RemoteModifier,
     colors: RemoteProgressIndicatorColors = RemoteProgressIndicatorDefaults.colors(),
@@ -115,7 +136,7 @@ public fun RemoteCircularProgressIndicator(
         modifier =
             modifier.size(RemoteProgressIndicatorDefaults.IndeterminateCircularIndicatorDiameter)
     ) {
-        val time = remote.time.ContinuousSec()
+        val time = RemoteTimeVariables.continuousSeconds
         val durationSeconds = 5f.rf
         val timeProgress = (time % durationSeconds) / durationSeconds
 
@@ -124,7 +145,7 @@ public fun RemoteCircularProgressIndicator(
 
         val segmentProgress = (timeProgress % 0.25f.rf) * 4f.rf
 
-        val easedProgress = cubicEasing(0.4f.rf, 0f.rf, 0.2f.rf, 1f.rf, segmentProgress)
+        val easedProgress = RemoteMotionTokens.easeStandard(segmentProgress)
 
         val sweepConditions =
             listOf(
@@ -134,7 +155,7 @@ public fun RemoteCircularProgressIndicator(
             )
         val sweepAnimation =
             sweepConditions.foldRight(lerp(0.8f.rf, 0f.rf, easedProgress)) { pair, acc ->
-                selectIfLt(timeProgress, pair.first, pair.second, acc)
+                timeProgress.isLessThan(pair.first).select(pair.second, acc)
             }
 
         val rotationConditions =
@@ -145,233 +166,101 @@ public fun RemoteCircularProgressIndicator(
             )
         val additionalRotation =
             rotationConditions.foldRight(lerp(360f.rf, 720f.rf, easedProgress)) { pair, acc ->
-                selectIfLt(timeProgress, pair.first, pair.second, acc)
+                timeProgress.isLessThan(pair.first).select(pair.second, acc)
             }
 
         val totalRotation = 270f.rf + globalRotation + additionalRotation
 
         val sweepAngle = sweepAnimation * 360f.rf
 
-        rotate(degrees = totalRotation, pivot = center) {
-            drawIndicatorArcs(0f.rf, sweepAngle, 360f.rf, strokeWidth, gapSize, colors, true.rb)
-        }
+        drawIndicatorArcs(
+            startAngle = totalRotation,
+            sweepAngle = sweepAngle,
+            fullSweep = 360f.rf,
+            isFullCircle = false.rb,
+            strokeWidth = strokeWidth,
+            gapSize = gapSize,
+            colors = colors,
+            enabled = true.rb,
+        )
     }
 }
 
+/**
+ * Draws the track and the indicator of a circular progress indicator, with the indicator sweeping
+ * [sweepAngle] degrees clockwise from [startAngle], and the track the rest of [fullSweep].
+ */
 private fun RemoteDrawScope.drawIndicatorArcs(
     startAngle: RemoteFloat,
     sweepAngle: RemoteFloat,
     fullSweep: RemoteFloat,
+    isFullCircle: RemoteBoolean,
     strokeWidth: RemoteDp,
     gapSize: RemoteDp,
     colors: RemoteProgressIndicatorColors,
     enabled: RemoteBoolean,
 ) {
-    val strokePx = strokeWidth.toPx()
-    val diameter = min(width, height)
-    val diameterOffset = strokePx / 2f.rf
-    val arcDimen = diameter - (diameterOffset * 2f.rf)
+    val geometry = circularArcGeometry(strokeWidth, gapSize)
+    val gapSweep = geometry.gapSweep
+    val clampedSweep = clamp(sweepAngle, 0f.rf, fullSweep)
 
-    val left = diameterOffset + (width - diameter) / 2f.rf
-    val top = diameterOffset + (height - diameter) / 2f.rf
-    val right = left + arcDimen
-    val bottom = top + arcDimen
-
-    val gapSweep = ((strokePx + gapSize.toPx()) / (Math.PI.toFloat().rf * diameter)) * 360f.rf
-
-    val trackGapSweep = min(sweepAngle, gapSweep)
-
-    // Track
-    val trackPaint = RemotePaint {
-        style = PaintingStyle.Stroke
-        this.strokeWidth = strokePx
-        strokeCap = StrokeCap.Round
-        with(colors.trackBrush(enabled)) { applyTo(this@RemotePaint, size) }
-    }
-    drawArc(
-        paint = trackPaint,
-        startAngle = startAngle + sweepAngle + trackGapSweep / 2f.rf,
-        sweepAngle = max(0f.rf, fullSweep - sweepAngle - trackGapSweep),
-        useCenter = false,
-        topLeft = RemoteOffset(left, top),
-        size = RemoteSize(right - left, bottom - top),
+    // Track, from the end of the indicator to the end of the full sweep. Its gap grows with the
+    // indicator, so that at progress 0 the track is drawn as a whole, without a gap.
+    drawIndicatorSegment(
+        startAngle = startAngle + clampedSweep,
+        sweepAngle = fullSweep - clampedSweep,
+        gapSweep = min(clampedSweep, gapSweep),
+        brush = colors.trackBrush(enabled),
+        geometry = geometry,
     )
 
-    // Indicator
-    val indicatorPaint = RemotePaint {
-        style = PaintingStyle.Stroke
-        this.strokeWidth = strokePx
-        strokeCap = StrokeCap.Round
-        with(colors.indicatorBrush(enabled)) { applyTo(this@RemotePaint, size) }
-    }
-    drawArc(
-        paint = indicatorPaint,
-        startAngle = startAngle + gapSweep / 2f.rf,
-        sweepAngle = max(0f.rf, sweepAngle - gapSweep),
-        useCenter = false,
-        topLeft = RemoteOffset(left, top),
-        size = RemoteSize(right - left, bottom - top),
+    // Indicator. On a full circle, the gap shrinks with the rest of the track, so that at
+    // progress 1 the indicator closes into a full ring, without a notch at its start.
+    val closingGapSweep = min(gapSweep, fullSweep - clampedSweep)
+    drawIndicatorSegment(
+        startAngle = startAngle,
+        sweepAngle = clampedSweep,
+        gapSweep = isFullCircle.select(closingGapSweep, gapSweep),
+        brush = colors.indicatorBrush(enabled),
+        geometry = geometry,
     )
 }
 
-/** Contains defaults for Remote Progress Indicators. */
-public object RemoteProgressIndicatorDefaults {
-    /** Diameter of the indicator circle for indeterminate progress. */
-    internal val IndeterminateCircularIndicatorDiameter: RemoteDp = 24.rdp
-
-    /** Default stroke width for indeterminate [RemoteCircularProgressIndicator]. */
-    public val IndeterminateStrokeWidth: RemoteDp = 3.rdp
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) get
-
-    /** Creates a [RemoteProgressIndicatorColors] with the default colors. */
-    @Composable
-    @RemoteComposable
-    public fun colors(): RemoteProgressIndicatorColors = defaultProgressIndicatorColors()
-
-    /** Returns recommended size of the gap based on `strokeWidth`. */
-    public fun calculateRecommendedGapSize(strokeWidth: RemoteDp): RemoteDp =
-        (strokeWidth.value / 3f.rf).asRemoteDp()
-
-    /** Creates a [RemoteProgressIndicatorColors] with modified colors. */
-    @Composable
-    @RemoteComposable
-    public fun colors(
-        indicatorColor: RemoteColor? = null,
-        trackColor: RemoteColor? = null,
-        overflowTrackColor: RemoteColor? = null,
-        disabledIndicatorColor: RemoteColor? = null,
-        disabledTrackColor: RemoteColor? = null,
-        disabledOverflowTrackColor: RemoteColor? = null,
-    ): RemoteProgressIndicatorColors {
-        val defaults = defaultProgressIndicatorColors()
-        return RemoteProgressIndicatorColors(
-            indicatorBrush =
-                indicatorColor?.let { RemoteBrush.solidColor(it) } ?: defaults.indicatorBrush,
-            trackBrush = trackColor?.let { RemoteBrush.solidColor(it) } ?: defaults.trackBrush,
-            overflowTrackBrush =
-                overflowTrackColor?.let { RemoteBrush.solidColor(it) }
-                    ?: defaults.overflowTrackBrush,
-            disabledIndicatorBrush =
-                disabledIndicatorColor?.let { RemoteBrush.solidColor(it) }
-                    ?: defaults.disabledIndicatorBrush,
-            disabledTrackBrush =
-                disabledTrackColor?.let { RemoteBrush.solidColor(it) }
-                    ?: defaults.disabledTrackBrush,
-            disabledOverflowTrackBrush =
-                disabledOverflowTrackColor?.let { RemoteBrush.solidColor(it) }
-                    ?: defaults.disabledOverflowTrackBrush,
-        )
-    }
-
-    /** Creates a [RemoteProgressIndicatorColors] with modified brushes. */
-    @Composable
-    @RemoteComposable
-    public fun colors(
-        indicatorBrush: RemoteBrush? = null,
-        trackBrush: RemoteBrush? = null,
-        overflowTrackBrush: RemoteBrush? = null,
-        disabledIndicatorBrush: RemoteBrush? = null,
-        disabledTrackBrush: RemoteBrush? = null,
-        disabledOverflowTrackBrush: RemoteBrush? = null,
-    ): RemoteProgressIndicatorColors {
-        val defaults = defaultProgressIndicatorColors()
-        return RemoteProgressIndicatorColors(
-            indicatorBrush = indicatorBrush ?: defaults.indicatorBrush,
-            trackBrush = trackBrush ?: defaults.trackBrush,
-            overflowTrackBrush = overflowTrackBrush ?: defaults.overflowTrackBrush,
-            disabledIndicatorBrush = disabledIndicatorBrush ?: defaults.disabledIndicatorBrush,
-            disabledTrackBrush = disabledTrackBrush ?: defaults.disabledTrackBrush,
-            disabledOverflowTrackBrush =
-                disabledOverflowTrackBrush ?: defaults.disabledOverflowTrackBrush,
-        )
-    }
-
-    @Composable
-    @RemoteComposable
-    private fun defaultProgressIndicatorColors(): RemoteProgressIndicatorColors {
-        val colorScheme = RemoteMaterialTheme.colorScheme
-        return RemoteProgressIndicatorColors(
-            indicatorBrush = RemoteBrush.solidColor(colorScheme.primary),
-            trackBrush = RemoteBrush.solidColor(colorScheme.surfaceContainer),
-            overflowTrackBrush = RemoteBrush.solidColor(colorScheme.primary.copy(alpha = 0.6f.rf)),
-            disabledIndicatorBrush =
-                RemoteBrush.solidColor(colorScheme.onSurface.toDisabledColor(0.38f.rf)),
-            disabledTrackBrush =
-                RemoteBrush.solidColor(colorScheme.onSurface.toDisabledColor(0.12f.rf)),
-            disabledOverflowTrackBrush =
-                RemoteBrush.solidColor(
-                    colorScheme.primary.copy(alpha = 0.6f.rf).toDisabledColor(0.12f.rf)
-                ),
-        )
-    }
-}
-
-/** Represents the indicator and track colors used in progress indicator in a remote context. */
-public class RemoteProgressIndicatorColors(
-    public val indicatorBrush: RemoteBrush,
-    public val trackBrush: RemoteBrush,
-    public val overflowTrackBrush: RemoteBrush,
-    public val disabledIndicatorBrush: RemoteBrush,
-    public val disabledTrackBrush: RemoteBrush,
-    public val disabledOverflowTrackBrush: RemoteBrush,
+/**
+ * Draws a segment of the indicator or the track, sweeping [sweepAngle] degrees clockwise from
+ * [startAngle], with half of [gapSweep] left out at each end to make room for the round caps and
+ * the gap between segments.
+ *
+ * A segment that doesn't sweep more than [gapSweep] is drawn as a dot at its center instead, with a
+ * stroke width that scales with how much of the gap it sweeps, so that it shrinks smoothly to
+ * nothing rather than leaving a full size round cap. The draw operations are the same in every
+ * case, only the values change.
+ */
+private fun RemoteDrawScope.drawIndicatorSegment(
+    startAngle: RemoteFloat,
+    sweepAngle: RemoteFloat,
+    gapSweep: RemoteFloat,
+    brush: RemoteBrush,
+    geometry: CircularArcGeometry,
 ) {
-    /**
-     * Represents the indicator color, depending on [enabled].
-     *
-     * @param enabled whether the component is enabled.
-     */
-    internal fun indicatorBrush(enabled: RemoteBoolean): RemoteBrush =
-        resolveRemoteBrush(enabled, indicatorBrush, disabledIndicatorBrush)
-
-    /**
-     * Represents the track color, depending on [enabled].
-     *
-     * @param enabled whether the component is enabled.
-     */
-    internal fun trackBrush(enabled: RemoteBoolean): RemoteBrush =
-        resolveRemoteBrush(enabled, trackBrush, disabledTrackBrush)
-
-    /**
-     * Represents the animated overflow track color.
-     *
-     * @param enabled whether the component is enabled.
-     */
-    internal fun overflowTrackBrush(enabled: RemoteBoolean): RemoteBrush =
-        resolveRemoteBrush(enabled, overflowTrackBrush, disabledOverflowTrackBrush)
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || other !is RemoteProgressIndicatorColors) return false
-
-        if (indicatorBrush != other.indicatorBrush) return false
-        if (trackBrush != other.trackBrush) return false
-        if (overflowTrackBrush != other.overflowTrackBrush) return false
-        if (disabledIndicatorBrush != other.disabledIndicatorBrush) return false
-        if (disabledTrackBrush != other.disabledTrackBrush) return false
-        if (disabledOverflowTrackBrush != other.disabledOverflowTrackBrush) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = indicatorBrush.hashCode()
-        result = 31 * result + trackBrush.hashCode()
-        result = 31 * result + overflowTrackBrush.hashCode()
-        result = 31 * result + disabledIndicatorBrush.hashCode()
-        result = 31 * result + disabledTrackBrush.hashCode()
-        result = 31 * result + disabledOverflowTrackBrush.hashCode()
-        return result
-    }
-
-    /** Returns the resolved brush for the given [enabled] state. */
-    private fun resolveRemoteBrush(
-        enabled: RemoteBoolean,
-        enabledBrush: RemoteBrush,
-        disableBrush: RemoteBrush,
-    ): RemoteBrush {
-        // Always returns the enabled brush if enabled is not constant
-        return enabled.constantValueOrNull?.let { isEnabled ->
-            if (isEnabled) enabledBrush else disableBrush
-        } ?: enabledBrush
-    }
+    // From 0 to 1 while the segment is within the gap, then 1 once it is an arc.
+    val fill = min(1f.rf, sweepAngle / max(0.001f.rf, gapSweep))
+    val isVisible = geometry.isZeroStroke.select(false.rb, sweepAngle.isGreaterThan(0f.rf))
+    val paint = RemotePaint()
+    paint.style = RemotePaintingStyle.Stroke
+    paint.strokeCap = RemoteStrokeCap.Round
+    paint.strokeWidth = geometry.strokePx * fill
+    brush.applyTo(paint, size)
+    // A stroke width of 0 still draws a hairline, and an arc a dot, so hide them instead.
+    paint.color = isVisible.select(paint.color, RemoteColor.Transparent)
+    drawArc(
+        paint = paint,
+        // Within the gap, this is the center of the segment, where its dot is drawn.
+        startAngle = startAngle + min(sweepAngle, gapSweep) / 2f.rf,
+        // A tiny sweep with a round cap draws a dot.
+        sweepAngle = max(MinDotSweep, sweepAngle - gapSweep),
+        useCenter = false,
+        topLeft = geometry.topLeft,
+        size = geometry.arcSize,
+    )
 }

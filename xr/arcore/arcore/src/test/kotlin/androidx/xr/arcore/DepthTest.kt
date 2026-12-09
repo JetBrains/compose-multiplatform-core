@@ -20,7 +20,7 @@ import android.Manifest.permission.CAMERA
 import androidx.activity.ComponentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.xr.arcore.testing.ArCoreTestRule
-import androidx.xr.arcore.testing.TestDepth
+import androidx.xr.arcore.testing.DepthTester
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DepthEstimationMode
 import androidx.xr.runtime.Session
@@ -31,6 +31,7 @@ import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -44,7 +45,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class DepthTest {
+    companion object {
+        val RAW_ONLY_CONFIG =
+            Config.Builder().setDepthEstimation(DepthEstimationMode.RAW_ONLY).build()
+        val SMOOTH_ONLY_CONFIG =
+            Config.Builder().setDepthEstimation(DepthEstimationMode.SMOOTH_ONLY).build()
+        val SMOOTH_AND_RAW_CONFIG =
+            Config.Builder().setDepthEstimation(DepthEstimationMode.SMOOTH_AND_RAW).build()
+    }
+
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
     private lateinit var activityController: ActivityController<ComponentActivity>
@@ -66,7 +77,7 @@ class DepthTest {
         ByteBuffer.allocate(expectedWidth * expectedHeight).put(byteArrayOf(1, 1, 1, 1))
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
         activity = activityController.get()
@@ -75,46 +86,44 @@ class DepthTest {
 
         activityController.create().start().resume()
 
-        session = (Session.create(activity, testDispatcher) as SessionCreateSuccess).session
+        session =
+            (Session.create(context = activity, coroutineContext = testDispatcher)
+                    as SessionCreateSuccess)
+                .session
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_depthEstimationDisabled_throwsIllegalStateException() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.leftDepth)
+            applyExpectedValues(arCoreTestRule.leftDepthTester)
             advanceUntilIdle()
 
             assertFailsWith<IllegalStateException> { Depth.left(session) }
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_depthEstimationDisabled_throwsIllegalStateException() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.rightDepth)
+            applyExpectedValues(arCoreTestRule.rightDepthTester)
             advanceUntilIdle()
 
             assertFailsWith<IllegalStateException> { Depth.right(session) }
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun mono_depthEstimationDisabled_throwsIllegalStateException() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.monoDepth)
+            applyExpectedValues(arCoreTestRule.monoDepthTester)
             advanceUntilIdle()
 
             assertFailsWith<IllegalStateException> { Depth.mono(session) }
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun left_rawOnly_updatesRawDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.RAW_ONLY))
-
+    fun left_rawOnly_updatesRawDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.leftDepth)
+            session.configure(RAW_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.leftDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.left(session)
@@ -127,15 +136,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothDepthMap).isNull()
             assertThat(underTest.state.value.smoothConfidenceMap).isNull()
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun left_smoothOnly_updatesSmoothDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_ONLY))
-
+    fun left_smoothOnly_updatesSmoothDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.leftDepth)
+            session.configure(SMOOTH_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.leftDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.left(session)
@@ -148,15 +154,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun left_smoothAndRaw_updatesSmoothAndRawDepthMaps() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_AND_RAW))
-
+    fun left_smoothAndRaw_updatesSmoothAndRawDepthMaps() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.leftDepth)
+            session.configure(SMOOTH_AND_RAW_CONFIG)
+            applyExpectedValues(arCoreTestRule.leftDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.left(session)
@@ -170,15 +173,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun right_rawOnly_updatesRawDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.RAW_ONLY))
-
+    fun right_rawOnly_updatesRawDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.rightDepth)
+            session.configure(RAW_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.rightDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.right(session)
@@ -191,15 +191,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothDepthMap).isNull()
             assertThat(underTest.state.value.smoothConfidenceMap).isNull()
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun right_smoothOnly_updatesSmoothDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_ONLY))
-
+    fun right_smoothOnly_updatesSmoothDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.rightDepth)
+            session.configure(SMOOTH_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.rightDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.right(session)
@@ -212,15 +209,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun right_smoothAndRaw_updatesSmoothAndRawDepthMaps() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_AND_RAW))
-
+    fun right_smoothAndRaw_updatesSmoothAndRawDepthMaps() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.rightDepth)
+            session.configure(SMOOTH_AND_RAW_CONFIG)
+            applyExpectedValues(arCoreTestRule.rightDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.right(session)
@@ -234,15 +228,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun mono_rawOnly_updatesRawDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.RAW_ONLY))
-
+    fun mono_rawOnly_updatesRawDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.monoDepth)
+            session.configure(RAW_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.monoDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.mono(session)
@@ -255,15 +246,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothDepthMap).isNull()
             assertThat(underTest.state.value.smoothConfidenceMap).isNull()
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun mono_smoothOnly_updatesSmoothDepthMap() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_ONLY))
-
+    fun mono_smoothOnly_updatesSmoothDepthMap() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.monoDepth)
+            session.configure(SMOOTH_ONLY_CONFIG)
+            applyExpectedValues(arCoreTestRule.monoDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.mono(session)
@@ -276,15 +264,12 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun mono_smoothAndRaw_updatesSmoothAndRawDepthMaps() {
-        session.configure(Config(depthEstimation = DepthEstimationMode.SMOOTH_AND_RAW))
-
+    fun mono_smoothAndRaw_updatesSmoothAndRawDepthMaps() =
         runTest(testDispatcher) {
-            applyExpectedValues(arCoreTestRule.monoDepth)
+            session.configure(SMOOTH_AND_RAW_CONFIG)
+            applyExpectedValues(arCoreTestRule.monoDepthTester)
             advanceUntilIdle()
 
             val underTest = Depth.mono(session)
@@ -298,15 +283,13 @@ class DepthTest {
             assertThat(underTest.state.value.smoothConfidenceMap)
                 .isEqualTo(expectedSmoothConfidenceBuffer)
         }
-    }
 
-    private fun applyExpectedValues(testDepth: TestDepth) =
-        testDepth.apply {
-            width = expectedWidth
-            height = expectedHeight
-            rawDepthMap = expectedRawDepthBuffer
-            rawConfidenceMap = expectedRawConfidenceBuffer
-            smoothDepthMap = expectedSmoothDepthBuffer
-            smoothConfidenceMap = expectedSmoothConfidenceBuffer
-        }
+    private fun applyExpectedValues(depthTester: DepthTester) = depthTester.apply {
+        width = expectedWidth
+        height = expectedHeight
+        rawDepthMap = expectedRawDepthBuffer
+        rawConfidenceMap = expectedRawConfidenceBuffer
+        smoothDepthMap = expectedSmoothDepthBuffer
+        smoothConfidenceMap = expectedSmoothConfidenceBuffer
+    }
 }

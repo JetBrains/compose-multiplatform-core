@@ -31,14 +31,14 @@ import androidx.compose.ui.tooling.preview.Preview
 @Composable
 @Preview
 fun RcFlowPreview() {
-    RemoteDocPreview(RcFlow())
+    RemoteDocumentPreview(RcFlow())
 }
 
 @Suppress("RestrictedApiAndroidX")
 fun RcFlow(): RemoteComposeContext {
     return RemoteComposeContextAndroid(
         AndroidxRcPlatformServices(),
-        7,
+        CoreDocument.DOCUMENT_API_LEVEL,
         RemoteComposeWriter.HTag(
             Header.DOC_PROFILES,
             RcProfiles.PROFILE_ANDROIDX or RcProfiles.PROFILE_EXPERIMENTAL,

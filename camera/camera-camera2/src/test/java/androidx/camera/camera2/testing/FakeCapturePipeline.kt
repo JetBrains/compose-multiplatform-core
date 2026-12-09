@@ -30,14 +30,17 @@ import kotlinx.coroutines.Deferred
 class FakeCapturePipeline(override var template: Int = CameraDevice.TEMPLATE_PREVIEW) :
     CapturePipeline {
 
+    var submitStillCapturesCallCount = 0
+
     override suspend fun submitStillCaptures(
         configs: List<CaptureConfig>,
         requestTemplate: RequestTemplate,
-        sessionConfigOptions: Config,
+        sessionConfigOptions: () -> Config?,
         @ImageCapture.CaptureMode captureMode: Int,
         @ImageCapture.FlashType flashType: Int,
         @ImageCapture.FlashMode flashMode: Int,
     ): List<Deferred<Void?>> {
+        submitStillCapturesCallCount++
         return configs.map { CompletableDeferred<Void?>(null).apply { complete(null) } }
     }
 

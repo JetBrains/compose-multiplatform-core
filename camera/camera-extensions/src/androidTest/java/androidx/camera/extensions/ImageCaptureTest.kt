@@ -66,29 +66,25 @@ import org.mockito.Mockito
 @LargeTest
 @RunWith(Parameterized::class)
 class ImageCaptureTest(
-    @field:ExtensionMode.Mode @param:ExtensionMode.Mode private val extensionMode: Int,
+    private val extensionMode: Int,
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
 ) {
 
-    @get:Rule
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
+
+    @get:Rule(order = 1)
     val useCamera =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             PreTestCameraIdList(Camera2Config.defaultConfig())
         )
 
-    // Launch activity when testing in Vivo devices to prevent testing process from being killed.
-    @get:Rule
-    val wakelockEmptyActivityRule = WakelockEmptyActivityRule(brandsToEnable = listOf("vivo"))
-
-    @get:Rule val temporaryFolder = TemporaryFolder(context.cacheDir)
+    @get:Rule(order = 2) val temporaryFolder = TemporaryFolder(context.cacheDir)
 
     private lateinit var cameraProvider: ProcessCameraProvider
 
     private lateinit var extensionsManager: ExtensionsManager
 
     private lateinit var baseCameraSelector: CameraSelector
-
-    private lateinit var extensionsCameraSelector: CameraSelector
 
     private lateinit var fakeLifecycleOwner: FakeLifecycleOwner
 
@@ -107,26 +103,30 @@ class ImageCaptureTest(
             ExtensionsTestUtil.isExtensionAvailable(extensionsManager, lensFacing, extensionMode)
         )
 
-        extensionsCameraSelector =
-            extensionsManager.getExtensionEnabledCameraSelector(baseCameraSelector, extensionMode)
-
         withContext(Dispatchers.Main) {
             fakeLifecycleOwner = FakeLifecycleOwner().apply { startAndResume() }
         }
     }
 
     @After
-    fun teardown(): Unit = runBlocking {
-        if (::cameraProvider.isInitialized) {
-            cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
-        }
-
-        if (::extensionsManager.isInitialized) {
-            extensionsManager.shutdown()[10000, TimeUnit.MILLISECONDS]
+    fun teardown() {
+        try {
+            if (::cameraProvider.isInitialized) {
+                cameraProvider
+                    .shutdownAsync()[
+                        CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS,
+                    ]
+            }
+        } finally {
+            if (::extensionsManager.isInitialized) {
+                extensionsManager.shutdown()[10, TimeUnit.SECONDS]
+            }
         }
     }
 
     companion object {
+        private const val CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS = 30L
         val TAG = "ImageCaptureTest"
         val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -190,10 +190,7 @@ class ImageCaptureTest(
     // TODO(b/322416654): Enable test after it can pass on most devices
     fun canInterruptTakePictureAndResume_forLongCapture(): Unit = runBlocking {
         val latency =
-            extensionsManager.getEstimatedCaptureLatencyRange(
-                extensionsCameraSelector,
-                extensionMode,
-            )
+            extensionsManager.getEstimatedCaptureLatencyRange(baseCameraSelector, extensionMode)
         assumeTrue(latency != null && latency.lower >= 2000)
         canInterruptTakePictureAndResumeInternal(delayForStopLifecycle = latency!!.lower)
     }
@@ -258,7 +255,7 @@ class ImageCaptureTest(
 
         if (verifyPostview) {
             val bitmap = ArgumentCaptor.forClass(Bitmap::class.java)
-            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(10000))
+            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(15000))
                 .onPostviewBitmapAvailable(bitmap.capture())
             assertThat(bitmap).isNotNull()
         }
@@ -283,7 +280,8 @@ class ImageCaptureTest(
     }
 
     private fun isSupportedJpegUltraHdrStillImageCapture(): Boolean {
-        val cameraInfo = cameraProvider.getCameraInfo(extensionsCameraSelector)
+        val config = ExtensionSessionConfig(extensionMode, extensionsManager)
+        val cameraInfo = cameraProvider.getCameraInfo(baseCameraSelector, config)
         val imageCaptureCapabilities = ImageCapture.getImageCaptureCapabilities(cameraInfo)
         return imageCaptureCapabilities.supportedOutputFormats.contains(
             ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR
@@ -316,19 +314,18 @@ class ImageCaptureTest(
             .onError(ArgumentMatchers.any(ImageCaptureException::class.java))
     }
 
-    private fun isCaptureProcessProgressSupported(): Boolean = runBlocking {
-        val camera =
-            withContext(Dispatchers.Main) {
-                cameraProvider.bindToLifecycle(fakeLifecycleOwner, extensionsCameraSelector)
-            }
-
-        val capabilities = ImageCapture.getImageCaptureCapabilities(camera.cameraInfo)
-        capabilities.isCaptureProcessProgressSupported
+    private fun isCaptureProcessProgressSupported(): Boolean {
+        val config = ExtensionSessionConfig(extensionMode, extensionsManager)
+        return ImageCapture.getImageCaptureCapabilities(
+                cameraProvider.getCameraInfo(baseCameraSelector, config)
+            )
+            .isCaptureProcessProgressSupported
     }
 
     private fun isPostviewSupported(): Boolean {
+        val config = ExtensionSessionConfig(extensionMode, extensionsManager)
         return ImageCapture.getImageCaptureCapabilities(
-                cameraProvider.getCameraInfo(extensionsCameraSelector)
+                cameraProvider.getCameraInfo(baseCameraSelector, config)
             )
             .isPostviewSupported
     }
@@ -356,12 +353,19 @@ class ImageCaptureTest(
             preview.surfaceProvider =
                 SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider()
 
+            val extensionSessionConfig =
+                ExtensionSessionConfig(
+                    extensionMode,
+                    extensionsManager,
+                    preview,
+                    imageCaptureUsecase,
+                )
+
             val camera =
                 cameraProvider.bindToLifecycle(
                     fakeLifecycleOwner,
-                    extensionsCameraSelector,
-                    preview,
-                    imageCaptureUsecase,
+                    baseCameraSelector,
+                    extensionSessionConfig,
                 )
 
             imageCaptureUsecase.takePicture(
@@ -396,12 +400,19 @@ class ImageCaptureTest(
                 }
             )
 
+            val extensionSessionConfig =
+                ExtensionSessionConfig(
+                    extensionMode,
+                    extensionsManager,
+                    preview,
+                    imageCaptureUseCase,
+                )
+
             val camera =
                 cameraProvider.bindToLifecycle(
                     fakeLifecycleOwner,
-                    extensionsCameraSelector,
-                    preview,
-                    imageCaptureUseCase,
+                    baseCameraSelector,
+                    extensionSessionConfig,
                 )
 
             assertThat(withTimeoutOrNull(5000) { previewReady.await() }).isTrue()
@@ -430,12 +441,14 @@ class ImageCaptureTest(
             preview.surfaceProvider =
                 SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider()
 
+            val extensionSessionConfig =
+                ExtensionSessionConfig(extensionMode, extensionsManager, preview, imageCapture)
+
             val camera =
                 cameraProvider.bindToLifecycle(
                     fakeLifecycleOwner,
-                    extensionsCameraSelector,
-                    preview,
-                    imageCapture,
+                    baseCameraSelector,
+                    extensionSessionConfig,
                 )
 
             val saveLocation = temporaryFolder.newFile("test.jpg")
@@ -572,10 +585,13 @@ class ImageCaptureTest(
         val imageCapture = ImageCapture.Builder().build()
 
         withContext(Dispatchers.Main) {
+            val extensionSessionConfig =
+                ExtensionSessionConfig(extensionMode, extensionsManager, imageCapture)
+
             cameraProvider.bindToLifecycle(
                 fakeLifecycleOwner,
-                extensionsCameraSelector,
-                imageCapture,
+                baseCameraSelector,
+                extensionSessionConfig,
             )
         }
 
@@ -587,10 +603,13 @@ class ImageCaptureTest(
         val imageCapture = ImageCapture.Builder().build()
 
         withContext(Dispatchers.Main) {
+            val extensionSessionConfig =
+                ExtensionSessionConfig(extensionMode, extensionsManager, imageCapture)
+
             cameraProvider.bindToLifecycle(
                 fakeLifecycleOwner,
-                extensionsCameraSelector,
-                imageCapture,
+                baseCameraSelector,
+                extensionSessionConfig,
             )
         }
 

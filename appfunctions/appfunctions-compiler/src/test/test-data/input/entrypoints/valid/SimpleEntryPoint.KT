@@ -1,12 +1,19 @@
 package com.testdata
 
 import androidx.appfunctions.AppFunctionService
-import androidx.appfunctions.service.AppFunctionEntryPoint
-import androidx.appfunctions.service.AppFunction
+import androidx.appfunctions.AppFunctionServiceEntryPoint
+import androidx.appfunctions.AppFunctionDeclaration
 
-@AppFunctionEntryPoint("MySimpleService", "my_simple_service.xml")
+@AppFunctionServiceEntryPoint("MySimpleService", "my_simple_service")
 abstract class SimpleEntryPoint: AppFunctionService() {
-    @AppFunction
+    /**
+     * simple function.
+     *
+     * @param int Int param.
+     * @param string String param.
+     * @return Result.
+     */
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
     internal fun simpleFunction(int: Int, string: String): String {
         TODO("Not implemented")
     }

@@ -15,6 +15,8 @@
  */
 package androidx.compose.ui.text.font
 
+import androidx.compose.ui.text.internal.requirePrecondition
+
 /**
  * Defines whether the font is [Italic] or [Normal].
  *
@@ -22,14 +24,27 @@ package androidx.compose.ui.text.font
  * @see FontFamily
  */
 @kotlin.jvm.JvmInline
-value class FontStyle
+public value class FontStyle
+/**
+ * Constructs a [FontStyle] with the given integer [value].
+ *
+ * @param value the integer representation of the font style. Must be `0` ([Normal]) or `1`
+ *   ([Italic]).
+ * @throws IllegalArgumentException if [value] is outside `0..1`.
+ */
 @Deprecated(
     "Please use FontStyle.Normal or FontStyle.Italic",
     replaceWith = ReplaceWith("FontStyle."),
 )
-constructor(val value: Int) {
+public constructor(public val value: Int) {
 
-    override fun toString(): String {
+    init {
+        requirePrecondition(value in 0..MAX_FONT_STYLE_VALUE) {
+            "Invalid FontStyle value ($value). Must be Normal (0) or Italic (1)."
+        }
+    }
+
+    public override fun toString(): String {
         return when (this) {
             Normal -> "Normal"
             Italic -> "Italic"
@@ -37,14 +52,24 @@ constructor(val value: Int) {
         }
     }
 
-    companion object {
+    public companion object {
         /** Use the upright glyphs */
-        @Suppress("DEPRECATION") val Normal = FontStyle(0)
+        @Suppress("DEPRECATION")
+        public val Normal: FontStyle
+            get() = FontStyle(0)
 
         /** Use glyphs designed for slanting */
-        @Suppress("DEPRECATION") val Italic = FontStyle(1)
+        @Suppress("DEPRECATION")
+        public val Italic: FontStyle
+            get() = FontStyle(1)
+
+        /**
+         * Max valid [FontStyle.value] (`Italic = 1`). Update [androidx.compose.ui.text.SpanStyle]
+         * bit pack code if you add a new style.
+         */
+        internal const val MAX_FONT_STYLE_VALUE = 1
 
         /** Returns a list of possible values of [FontStyle]. */
-        fun values(): List<FontStyle> = listOf(Normal, Italic)
+        public fun values(): List<FontStyle> = listOf(Normal, Italic)
     }
 }

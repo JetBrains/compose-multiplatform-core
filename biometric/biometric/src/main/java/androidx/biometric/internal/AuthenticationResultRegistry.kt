@@ -20,6 +20,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RestrictTo
 import androidx.biometric.AuthenticationRequest
 import androidx.biometric.AuthenticationRequest.Biometric
@@ -42,16 +43,27 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
 import java.util.concurrent.Executor
 
+private const val TAG = "AuthResultRegistry"
+
 /**
  * A registry that stores [auth result callbacks][AuthenticationCallback] for
  * [registered calls][androidx.biometric.registerForAuthenticationResult].
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 public class AuthenticationResultRegistry {
+    private var onUnregister: (() -> Unit)? = null
+
+    /** Unregisters the launcher and removes its lifecycle observers. */
+    public fun unregister() {
+        onUnregister?.invoke()
+        onUnregister = null
+    }
+
     /**
      * Register a new callback with this registry. This is normally called by a higher level
      * convenience methods like [androidx.biometric.registerForAuthenticationResult].
      */
+    @JvmOverloads
     public fun register(
         context: Context,
         lifecycleOwner: LifecycleOwner,
@@ -59,41 +71,100 @@ public class AuthenticationResultRegistry {
         confirmCredentialActivityLauncher: Runnable,
         resultCallback: AuthenticationResultCallback,
         callbackExecutor: Executor? = null,
+        key: Int? = null,
+    ): AuthenticationResultLauncher =
+        register(
+            contextProvider = { context },
+            lifecycleOwner = lifecycleOwner,
+            viewModelStoreOwner = viewModelStoreOwner,
+            confirmCredentialActivityLauncher = confirmCredentialActivityLauncher,
+            resultCallback = resultCallback,
+            callbackExecutor = callbackExecutor,
+            key = key,
+        )
+
+    /**
+     * Register a new callback with this registry using a lazy [contextProvider]. This allows
+     * registration before a [androidx.fragment.app.Fragment] is attached to its host context.
+     */
+    @JvmOverloads
+    public fun register(
+        contextProvider: () -> Context,
+        lifecycleOwner: LifecycleOwner,
+        viewModelStoreOwner: ViewModelStoreOwner,
+        confirmCredentialActivityLauncher: Runnable,
+        resultCallback: AuthenticationResultCallback,
+        callbackExecutor: Executor? = null,
+        key: Int? = null,
     ): AuthenticationResultLauncher {
+        onUnregister?.invoke()
         val callback = createAuthenticationCallback(resultCallback)
         var biometricPrompt: BiometricPrompt? = null
+        var pendingRequest: AuthenticationRequest? = null
+        var isUnregistered = false
         val lifecycleContainer = LifecycleContainer(lifecycleOwner.lifecycle)
         val initPrompt = {
-            if (biometricPrompt == null) {
-                biometricPrompt =
-                    BiometricPrompt(
-                        context,
+            biometricPrompt
+                ?: BiometricPrompt(
+                        contextProvider(),
                         lifecycleOwner,
                         viewModelStoreOwner,
                         confirmCredentialActivityLauncher,
                         callbackExecutor,
                         callback,
+                        key,
                     )
-            }
+                    .also { biometricPrompt = it }
         }
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                initPrompt()
-                // The authentication should not be canceled in ON_DESTROY.
+                val prompt = initPrompt()
+                pendingRequest?.let { request ->
+                    pendingRequest = null
+                    prompt.onLaunch(contextProvider(), request)
+                }
+            } else if (event == Lifecycle.Event.ON_DESTROY) {
+                // The authentication itself should not be canceled in ON_DESTROY.
                 // Instead, rely on the app to manage cancellation through cancel() calls,
                 // ensuring the authentication survives configuration changes.
+                pendingRequest = null
                 lifecycleContainer.clearObservers()
+                biometricPrompt = null
             }
         }
         lifecycleContainer.addObserver(lifecycleObserver)
+        onUnregister = {
+            isUnregistered = true
+            pendingRequest = null
+            lifecycleContainer.clearObservers()
+            biometricPrompt?.destroy()
+            biometricPrompt = null
+        }
 
         return object : AuthenticationResultLauncher {
             override fun launch(input: AuthenticationRequest) {
-                biometricPrompt?.onLaunch(context, input)
+                if (isUnregistered) {
+                    Log.w(TAG, "Ignoring launch() on an unregistered AuthenticationResultLauncher.")
+                    return
+                }
+                val state = lifecycleOwner.lifecycle.currentState
+                if (state == Lifecycle.State.DESTROYED) {
+                    // ON_DESTROY has already cleared any pending request and observers, so a
+                    // queued request would never be dispatched. Drop it rather than leak it.
+                    Log.w(TAG, "Ignoring launch() on a destroyed LifecycleOwner.")
+                    return
+                }
+                if (state.isAtLeast(Lifecycle.State.STARTED)) {
+                    val context = contextProvider()
+                    initPrompt().onLaunch(context, input)
+                } else {
+                    pendingRequest = input
+                }
             }
 
             override fun cancel() {
+                pendingRequest = null
                 biometricPrompt?.cancelAuthentication()
             }
         }
@@ -183,12 +254,10 @@ private fun BiometricPrompt.authInternal(
                 }
 
             fallbacksToProcess.forEach { fallback ->
-                when (fallback) {
-                    is Biometric.Fallback.DeviceCredential -> {
-                        authType = authType or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                    }
-                    else -> addFallbackOption(fallback)
+                if (fallback is Biometric.Fallback.DeviceCredential) {
+                    authType = authType or BiometricManager.Authenticators.DEVICE_CREDENTIAL
                 }
+                addFallbackOption(fallback)
             }
         }
 
