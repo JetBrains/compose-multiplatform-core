@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.input.key.InternalKeyEvent
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.events.beforeInput
+import androidx.compose.ui.events.beforeInputWithDataTransfer
 import androidx.compose.ui.events.compositionEnd
 import androidx.compose.ui.events.compositionStart
 import androidx.compose.ui.events.keyEvent
@@ -317,6 +318,36 @@ class NativeInputEventsProcessorTest {
         assertEquals("replacement", commitCommand.text)
 
         assertEquals("test replacement", communicator.currentTextFieldValue().text)
+    }
+
+    @Test
+    fun testInsertReplacementTextWithDataTransfer() {
+        val receivedCommands = mutableListOf<EditCommand>()
+        val communicator = object : ComposeCommandCommunicator {
+            override fun sendEditCommand(commands: List<EditCommand>) {
+                receivedCommands.addAll(commands)
+            }
+
+            override fun sendKeyboardEvent(keyboardEvent: KeyEvent): Boolean = false
+        }
+
+        val processor = TestNativeInputEventsProcessor(communicator)
+
+        processor.registerEvent(
+            beforeInputWithDataTransfer("insertReplacementText", null, 5, 9, "hinting").asInputEventExt()
+        )
+
+        processor.manuallyRunCheckpoint(TextFieldValue("test text", selection = TextRange(9)))
+        assertEquals(2, receivedCommands.size)
+
+        val selectionCommand = receivedCommands[0]
+        assertTrue(selectionCommand is SetSelectionCommand)
+        assertEquals(5, selectionCommand.start)
+        assertEquals(9, selectionCommand.end)
+
+        val commitCommand = receivedCommands[1]
+        assertTrue(commitCommand is CommitTextCommand)
+        assertEquals("hinting", commitCommand.text)
     }
 
     @Test

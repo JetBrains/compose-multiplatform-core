@@ -42,10 +42,31 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import platform.UIKit.NSLayoutConstraint
 import platform.UIKit.UIColor
+import platform.UIKit.UISwitch
 import platform.UIKit.UIView
 
 @OptIn(ExperimentalForeignApi::class)
 class UIKitInteropSizingBasicTest {
+    @Test
+    fun testUISwitchIsNotClippedByInteropBounds() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val switch = UISwitch()
+
+        setContent {
+            UIKitView(
+                factory = { switch },
+                properties = UIKitInteropProperties(placedAsOverlay = overlay)
+            )
+        }
+
+        waitUntil("Interop view was not attached and laid out") { switch.window != null }
+        switch.superview?.layoutIfNeeded()
+
+        val switchSize = switch.frame.useContents { size.toDpSize() }
+        val clippingSize = switch.superview?.superview?.bounds?.useContents { size.toDpSize() }
+
+        assertEquals(switchSize, clippingSize)
+    }
+
     @Test
     fun testFixedSizeUIKitConstraintsAndNoComposeSize() = runUIKitInstrumentedTestWithInterop { overlay ->
         var rect = DpRectZero()
