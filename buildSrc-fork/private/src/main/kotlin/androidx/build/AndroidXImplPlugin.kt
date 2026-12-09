@@ -1665,8 +1665,15 @@ internal fun String.camelCase() = replaceFirstChar {
 }
 
 private fun AndroidXExtension.getKotlinVersionDependentArgProvider(): Provider<List<String>> {
-    return kotlinApiVersion.map {
-        if (it < KotlinVersion.KOTLIN_2_4) listOf("-Xannotation-default-target=param-property")
-        else emptyList()
+    val kotlin25 = KotlinVersion.fromVersion("2.5")
+    return kotlinApiVersion.map { version ->
+        buildList {
+            if (version < KotlinVersion.KOTLIN_2_4) {
+                add("-Xannotation-default-target=param-property")
+            }
+            if (version < kotlin25) {
+                add("-XXLanguage:+UnnamedLocalVariables")
+            }
+        }
     }
 }
