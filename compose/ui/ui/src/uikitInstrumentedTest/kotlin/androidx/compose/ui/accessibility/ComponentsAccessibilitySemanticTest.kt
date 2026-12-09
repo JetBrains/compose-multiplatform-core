@@ -50,6 +50,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -611,6 +612,36 @@ class ComponentsAccessibilitySemanticTest {
             accessibilityNotifications.map { it.notification }
         )
         assertEquals("Count: 1", accessibilityNotifications.last().message)
+    }
+
+    @Test
+    fun testActivationWithQueuedInvalidationPostsOneLayoutChange() = runUIKitInstrumentedTest {
+        var label by mutableStateOf("A")
+        setContent {
+            Column {
+                Button(onClick = {}, modifier = Modifier.testTag("Button")) {
+                    Text("Button")
+                }
+                Text("Label", modifier = Modifier.semantics { contentDescription = label })
+            }
+        }
+
+        val element = findNodeWithTag("Button").element!!
+        waitForIdle()
+        accessibilityNotifications.clear()
+
+        // Queues an invalidation that the main loop hasn't processed before the activation.
+        label = "B"
+        Snapshot.sendApplyNotifications()
+        element.accessibilityActivate()
+
+        UIKitInstrumentedTest.waitUntil { accessibilityNotifications.isNotEmpty() }
+        waitForIdle()
+
+        assertEquals(
+            listOf(UIAccessibilityLayoutChangedNotification),
+            accessibilityNotifications.map { it.notification }
+        )
     }
 
     @Test
