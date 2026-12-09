@@ -69,7 +69,7 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
      * The UIView to be embedded in the wrapping view.
      */
     protected abstract val userComponentView: UIView
-    private var currentWrapperRect: IntRect? = null
+    private var currentWrappingRect: IntRect? = null
     private var currentUserComponentRect: IntRect? = null
     private val screenDensity get() = container.root.density
     private val layout = InteropElementLayout(
@@ -111,8 +111,8 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
             ).roundToIntRect()
 
         val rootSize = rootCoordinates.size
-        val wrapperRect = if (placedAsOverlay) {
-            calculateOverlayWrapperRect(
+        val wrappingRect = if (placedAsOverlay) {
+            calculateOverlayWrappingRect(
                 rootSize = rootSize,
                 unclippedRect = unclippedRect,
                 clippedRect = clippedRect,
@@ -122,18 +122,18 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
         }
 
         // Offset the component inside the wrapping view to preserve its root-space frame while the
-        // wrapper supplies the only required rectangular clip.
+        // wrapping view supplies the only required rectangular clip.
         val userComponentRect = IntRect(
-            offset = unclippedRect.topLeft - wrapperRect.topLeft,
+            offset = unclippedRect.topLeft - wrappingRect.topLeft,
             size = unclippedRect.size,
         )
 
-        if (currentWrapperRect == wrapperRect && currentUserComponentRect == userComponentRect) {
+        if (currentWrappingRect == wrappingRect && currentUserComponentRect == userComponentRect) {
             return
         }
 
-        val groupFrame = if (wrapperRect != currentWrapperRect) {
-            wrapperRect
+        val groupFrame = if (wrappingRect != currentWrappingRect) {
+            wrappingRect
         } else {
             null
         }
@@ -160,15 +160,15 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
             }
         }
 
-        currentWrapperRect = wrapperRect
+        currentWrappingRect = wrappingRect
         currentUserComponentRect = userComponentRect
     }
 
     /**
-     * Creates the largest overlay wrapper rectangle that clips only sides crossed by a Compose
+     * Creates the largest overlay wrapping-view rectangle that clips only sides crossed by a Compose
      * clip. Sides without a clip extend to the root so native effects are not clipped unnecessarily.
      */
-    private fun calculateOverlayWrapperRect(
+    private fun calculateOverlayWrappingRect(
         rootSize: IntSize,
         unclippedRect: IntRect,
         clippedRect: IntRect,
