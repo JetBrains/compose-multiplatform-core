@@ -17,9 +17,12 @@
 package androidx.compose.material3.internal
 
 import androidx.compose.animation.animateColor
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.BorderRenderer
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -33,25 +36,24 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialTheme.LocalMaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TextFieldDefaults.normalize
 import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.material3.TextFieldLabelScope
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.outlineCutout
+import androidx.compose.material3.tokens.IconButtonSmallTokens
 import androidx.compose.material3.tokens.MotionSchemeKeyTokens
 import androidx.compose.material3.tokens.MotionTokens.EasingEmphasizedAccelerateCubicBezier
-import androidx.compose.material3.tokens.SmallIconButtonTokens
 import androidx.compose.material3.tokens.TypeScaleTokens
 import androidx.compose.material3.value
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -62,7 +64,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
@@ -74,10 +79,19 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireGraphicsContext
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.lerp
 import androidx.compose.ui.unit.Constraints
@@ -89,6 +103,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.offset
@@ -144,44 +159,52 @@ internal fun CommonDecorationBox(
             null
         }
 
-    val placeholderAlpha =
-        if (placeholder != null) {
-            transition.placeholderOpacity(showExpandedLabel)
-        } else {
-            null
-        }
-
-    val affixAlpha =
-        if (prefix != null || suffix != null) {
-            transition.affixOpacity(showExpandedLabel)
-        } else {
-            null
-        }
-
-    val decoratedLabel =
-        label?.let { label ->
-            @Composable {
-                DecoratedLabel(
-                    labelProgress = labelProgress,
-                    colors = colors,
-                    enabled = enabled,
-                    isError = isError,
-                    isFocused = isFocused,
-                    overrideLabelTextStyleColor = overrideLabelTextStyleColor,
-                    transition = transition,
-                    bodySmall = bodySmall,
-                    bodyLarge = bodyLarge,
-                    content = label,
-                )
-            }
-        }
-
     // Transparent components interfere with Talkback (b/261061240), so if any components below
     // have alpha == 0, we set the component to null instead.
-    val placeholderColor = colors.placeholderColor(enabled, isError, isFocused)
-    val showPlaceholder by remember {
-        derivedStateOf(structuralEqualityPolicy()) { (placeholderAlpha?.value ?: 0f) > 0f }
+    val placeholderAlpha: State<Float>?
+    val showPlaceholder: Boolean
+    if (placeholder != null) {
+        val alpha = transition.placeholderOpacity(showExpandedLabel)
+        placeholderAlpha = alpha
+        showPlaceholder =
+            remember(alpha) { derivedStateOf(structuralEqualityPolicy()) { alpha.value > 0f } }
+                .value
+    } else {
+        placeholderAlpha = null
+        showPlaceholder = false
     }
+
+    val affixAlpha: State<Float>?
+    val showAffix: Boolean
+    if (prefix != null || suffix != null) {
+        val alpha = transition.affixOpacity(showExpandedLabel)
+        affixAlpha = alpha
+        showAffix =
+            remember(alpha) { derivedStateOf(structuralEqualityPolicy()) { alpha.value > 0f } }
+                .value
+    } else {
+        affixAlpha = null
+        showAffix = false
+    }
+
+    val decoratedLabel = label?.let { label ->
+        @Composable {
+            DecoratedLabel(
+                labelProgress = labelProgress,
+                colors = colors,
+                enabled = enabled,
+                isError = isError,
+                isFocused = isFocused,
+                overrideLabelTextStyleColor = overrideLabelTextStyleColor,
+                transition = transition,
+                bodySmall = bodySmall,
+                bodyLarge = bodyLarge,
+                content = label,
+            )
+        }
+    }
+
+    val placeholderColor = colors.placeholderColor(enabled, isError, isFocused)
     val decoratedPlaceholder: @Composable ((Modifier) -> Unit)? =
         if (placeholder != null && visualText.isEmpty() && showPlaceholder) {
             @Composable { modifier ->
@@ -196,9 +219,6 @@ internal fun CommonDecorationBox(
         } else null
 
     val prefixColor = colors.prefixColor(enabled, isError, isFocused)
-    val showAffix by remember {
-        derivedStateOf(structuralEqualityPolicy()) { (affixAlpha?.value ?: 0f) > 0f }
-    }
     val decoratedPrefix: @Composable (() -> Unit)? =
         if (prefix != null && showAffix) {
             @Composable {
@@ -215,24 +235,21 @@ internal fun CommonDecorationBox(
         } else null
 
     val leadingIconColor = colors.leadingIconColor(enabled, isError, isFocused)
-    val decoratedLeading: @Composable (() -> Unit)? =
-        leadingIcon?.let {
-            @Composable { Decoration(contentColor = leadingIconColor, content = it) }
-        }
+    val decoratedLeading: @Composable (() -> Unit)? = leadingIcon?.let {
+        @Composable { Decoration(contentColor = leadingIconColor, content = it) }
+    }
 
     val trailingIconColor = colors.trailingIconColor(enabled, isError, isFocused)
-    val decoratedTrailing: @Composable (() -> Unit)? =
-        trailingIcon?.let {
-            @Composable { Decoration(contentColor = trailingIconColor, content = it) }
-        }
+    val decoratedTrailing: @Composable (() -> Unit)? = trailingIcon?.let {
+        @Composable { Decoration(contentColor = trailingIconColor, content = it) }
+    }
 
     val supportingTextColor = colors.supportingTextColor(enabled, isError, isFocused)
-    val decoratedSupporting: @Composable (() -> Unit)? =
-        supportingText?.let {
-            @Composable {
-                Decoration(contentColor = supportingTextColor, textStyle = bodySmall, content = it)
-            }
+    val decoratedSupporting: @Composable (() -> Unit)? = supportingText?.let {
+        @Composable {
+            Decoration(contentColor = supportingTextColor, textStyle = bodySmall, content = it)
         }
+    }
 
     val labelProgressProducer = { labelProgress?.value ?: 1f }
     val placeholderAlphaProducer = { placeholderAlpha?.value ?: 0f }
@@ -257,6 +274,7 @@ internal fun CommonDecorationBox(
         CutoutTextFieldLayout(
             modifier = Modifier,
             textField = innerTextField,
+            visualText = visualText,
             placeholder = decoratedPlaceholder,
             label = decoratedLabel,
             leading = decoratedLeading,
@@ -290,6 +308,7 @@ internal fun CommonDecorationBox(
         InsideTextFieldLayout(
             modifier = Modifier,
             textField = innerTextField,
+            visualText = visualText,
             placeholder = decoratedPlaceholder,
             label = decoratedLabel,
             leading = decoratedLeading,
@@ -316,6 +335,7 @@ internal fun CommonDecorationBox(
 internal fun InsideTextFieldLayout(
     modifier: Modifier,
     textField: @Composable () -> Unit,
+    visualText: CharSequence,
     label: @Composable (() -> Unit)?,
     placeholder: @Composable ((Modifier) -> Unit)?,
     leading: @Composable (() -> Unit)?,
@@ -451,7 +471,10 @@ internal fun InsideTextFieldLayout(
                 placeholder(Modifier.layoutId(PlaceholderId).then(textPadding))
             }
             Box(
-                modifier = Modifier.layoutId(TextFieldId).then(textPadding),
+                modifier =
+                    Modifier.layoutId(TextFieldId)
+                        .visualTextSemantics(visualText, prefix != null || suffix != null)
+                        .then(textPadding),
                 propagateMinConstraints = true,
             ) {
                 textField()
@@ -481,6 +504,7 @@ internal fun InsideTextFieldLayout(
 internal fun CutoutTextFieldLayout(
     modifier: Modifier,
     textField: @Composable () -> Unit,
+    visualText: CharSequence,
     placeholder: @Composable ((Modifier) -> Unit)?,
     label: @Composable (() -> Unit)?,
     leading: @Composable (() -> Unit)?,
@@ -593,7 +617,10 @@ internal fun CutoutTextFieldLayout(
             }
 
             Box(
-                modifier = Modifier.layoutId(TextFieldId).then(textPadding),
+                modifier =
+                    Modifier.layoutId(TextFieldId)
+                        .visualTextSemantics(visualText, prefix != null || suffix != null)
+                        .then(textPadding),
                 propagateMinConstraints = true,
             ) {
                 textField()
@@ -1912,12 +1939,13 @@ private fun DecoratedLabel(
     bodyLarge: TextStyle,
     content: @Composable (TextFieldLabelScope.() -> Unit),
 ) {
-    val labelScope = remember {
-        object : TextFieldLabelScope {
-            override val labelMinimizedProgress: Float
-                get() = labelProgress?.value ?: 1f
+    val labelScope =
+        remember(labelProgress) {
+            object : TextFieldLabelScope {
+                override val labelMinimizedProgress: Float
+                    get() = labelProgress?.value ?: 1f
+            }
         }
-    }
 
     val labelColor = colors.labelColor(enabled, isError, isFocused)
     val labelTextStyleColor =
@@ -2100,6 +2128,135 @@ private fun Transition<InputPhase>.labelContentColor(labelColor: Color): State<C
     )
 }
 
+/**
+ * Draws a text field container background and, if a border thickness is specified, a border. Unlike
+ * `animateColorAsState`, state changes are animated with a [NodeTransition], so they don't
+ * recompose and only allocate animations once the container appearance actually changes.
+ */
+internal fun Modifier.textFieldContainer(
+    enabled: Boolean,
+    isError: Boolean,
+    interactionSource: InteractionSource,
+    colors: TextFieldColors,
+    shape: Shape,
+    focusedBorderThickness: Dp = Dp.Unspecified,
+    unfocusedBorderThickness: Dp = Dp.Unspecified,
+): Modifier =
+    this then
+        TextFieldContainerElement(
+            enabled,
+            isError,
+            interactionSource,
+            colors,
+            shape,
+            focusedBorderThickness,
+            unfocusedBorderThickness,
+        )
+
+private data class TextFieldContainerElement(
+    val enabled: Boolean,
+    val isError: Boolean,
+    val interactionSource: InteractionSource,
+    val colors: TextFieldColors,
+    val shape: Shape,
+    val focusedBorderThickness: Dp,
+    val unfocusedBorderThickness: Dp,
+) : ModifierNodeElement<TextFieldContainerNode>() {
+    override fun create() = TextFieldContainerNode(this)
+
+    override fun update(node: TextFieldContainerNode) = node.update(this)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "textFieldContainer"
+        properties["enabled"] = enabled
+        properties["isError"] = isError
+        properties["interactionSource"] = interactionSource
+        properties["colors"] = colors
+        properties["shape"] = shape
+        properties["focusedBorderThickness"] = focusedBorderThickness
+        properties["unfocusedBorderThickness"] = unfocusedBorderThickness
+    }
+}
+
+private class TextFieldContainerNode(initialParams: TextFieldContainerElement) :
+    Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    override val shouldAutoInvalidate = false
+
+    private var params = initialParams
+
+    private val interactions =
+        object : InteractionTracker(this@TextFieldContainerNode, InteractionTracker.Focus) {
+            override fun onChanged() {
+                if (transition.update()) invalidateDraw()
+            }
+        }
+    private val focused
+        get() = interactions.isFocused
+
+    private val transition = NodeTransition(this)
+    private val containerColor =
+        transition.animateColor({ motionScheme.fastEffectsSpec() }) {
+            params.colors.containerColor(params.enabled, params.isError, focused)
+        }
+    private val borderColor =
+        transition.animateColor({ borderSpec(motionScheme.fastEffectsSpec()) }) {
+            params.colors.indicatorColor(params.enabled, params.isError, focused)
+        }
+    private val borderWidth =
+        transition.animateDp({ borderSpec(motionScheme.fastSpatialSpec()) }) {
+            if (focused && params.enabled) params.focusedBorderThickness
+            else params.unfocusedBorderThickness
+        }
+
+    private val motionScheme
+        get() = currentValueOf(LocalMaterialTheme).motionScheme
+
+    // As before, the border doesn't animate while the text field is disabled.
+    private fun <T> borderSpec(spec: AnimationSpec<T>): AnimationSpec<T> =
+        if (params.enabled) spec else snap()
+
+    private val hasBorder: Boolean
+        get() =
+            params.focusedBorderThickness.isSpecified || params.unfocusedBorderThickness.isSpecified
+
+    private var borderLayer: GraphicsLayer? = null
+    private val borderRenderer = BorderRenderer {
+        borderLayer ?: requireGraphicsContext().createGraphicsLayer().also { borderLayer = it }
+    }
+
+    override fun onAttach() {
+        interactions.track(params.interactionSource)
+    }
+
+    override fun onDetach() {
+        transition.reset()
+        borderLayer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
+        borderLayer = null
+    }
+
+    fun update(params: TextFieldContainerElement) {
+        this.params = params
+        if (!isAttached) return
+        interactions.track(params.interactionSource)
+        transition.update()
+        invalidateDraw()
+    }
+
+    override fun ContentDrawScope.draw() {
+        val outline = params.shape.createOutline(size, layoutDirection, this)
+        drawOutline(outline, color = containerColor.value)
+        drawContent()
+        if (hasBorder) {
+            borderRenderer.drawBorder(
+                this,
+                borderWidth.value,
+                SolidColor(borderColor.value),
+                outline,
+            )
+        }
+    }
+}
+
 /** An internal state used to animate a label and an indicator. */
 private enum class InputPhase {
     // Text field is focused
@@ -2128,7 +2285,7 @@ internal const val ContainerId = "Container"
 internal fun textFieldHorizontalIconPadding(): Dp {
     val interactiveSizeOrNaN = LocalMinimumInteractiveComponentSize.current
     val interactiveSize = if (interactiveSizeOrNaN.isUnspecified) 0.dp else interactiveSizeOrNaN
-    return ((interactiveSize - SmallIconButtonTokens.IconSize) / 2).coerceAtLeast(0.dp)
+    return ((interactiveSize - IconButtonSmallTokens.IconSize) / 2).coerceAtLeast(0.dp)
 }
 
 @Composable
@@ -2161,7 +2318,7 @@ private fun Modifier.topPaddingForLabelCutout(
     labelPosition: TextFieldLabelPosition,
 ): Modifier {
     return this.then(
-        if (hasLabel && labelPosition.normalize() is TextFieldLabelPosition.Cutout) {
+        if (hasLabel && labelPosition is TextFieldLabelPosition.Cutout) {
             Modifier
                 // Merge semantics at the beginning of the modifier chain to ensure padding is
                 // considered part of the text field.
@@ -2173,11 +2330,36 @@ private fun Modifier.topPaddingForLabelCutout(
     )
 }
 
-internal val TextFieldPadding = 16.dp
-internal val AboveLabelHorizontalPadding = 4.dp
-internal val AboveLabelBottomPadding = 4.dp
-internal val SupportingTopPadding = 4.dp
-internal val PrefixSuffixTextPadding = 2.dp
-internal val MinTextLineHeight = 24.dp
-internal val MinFocusedLabelLineHeight = 16.dp
-internal val MinSupportingTextLineHeight = 16.dp
+/**
+ * When prefix or suffix is present, BasicTextField's inner text is excluded from merged
+ * SemanticsProperties.Text due to isMergingSemanticsOfDescendants = true. We attach visualText
+ * semantics directly to this wrapper Box (which is explicitly placed between prefix and suffix) so
+ * TalkBack announces prefix, visualText, and suffix.
+ */
+private fun Modifier.visualTextSemantics(visualText: CharSequence, hasAffix: Boolean): Modifier =
+    this.then(
+        if (hasAffix && visualText.isNotEmpty()) {
+            Modifier.semantics {
+                this.text = visualText as? AnnotatedString ?: AnnotatedString(visualText.toString())
+            }
+        } else {
+            Modifier
+        }
+    )
+
+internal val TextFieldPadding
+    get() = 16.dp
+internal val AboveLabelHorizontalPadding
+    get() = 4.dp
+internal val AboveLabelBottomPadding
+    get() = 4.dp
+internal val SupportingTopPadding
+    get() = 4.dp
+internal val PrefixSuffixTextPadding
+    get() = 2.dp
+internal val MinTextLineHeight
+    get() = 24.dp
+internal val MinFocusedLabelLineHeight
+    get() = 16.dp
+internal val MinSupportingTextLineHeight
+    get() = 16.dp

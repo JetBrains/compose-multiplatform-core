@@ -90,7 +90,7 @@ internal object PowerQuery {
     ): Map<PowerCategory, CategoryMeasurement> {
         // gather all recorded rails
         val railMetrics: List<ComponentMeasurement> = getRailMetrics(session, slice)
-        railMetrics.ifEmpty {
+        val _ = railMetrics.ifEmpty {
             return emptyMap()
         }
 
@@ -105,8 +105,9 @@ internal object PowerQuery {
         return PowerCategory.values()
             .associateWith { category ->
                 // combine components under same category
-                val rails: List<ComponentMeasurement> =
-                    railMetrics.filter { rail -> railInCategory(category, rail.name) }
+                val rails: List<ComponentMeasurement> = railMetrics.filter { rail ->
+                    railInCategory(category, rail.name)
+                }
 
                 // combine components into category
                 rails.fold(

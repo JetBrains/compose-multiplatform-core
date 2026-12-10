@@ -22,34 +22,25 @@ import android.content.res.XmlResourceParser
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.annotation.RestrictTo
 import androidx.annotation.WorkerThread
+import androidx.appfunctions.internal.AppFunctionLibraryConfiguration.isLoggingEnabled
 import androidx.appfunctions.internal.Constants.APP_FUNCTIONS_TAG
+import androidx.appfunctions.internal.GenericDocumentUtils.fromPlatformToJetpackGenericDocument
+import androidx.appfunctions.internal.GenericDocumentUtils.safeCastToDocumentClass
+import androidx.appfunctions.internal.SchemaAppFunctionInventory
 import androidx.appfunctions.metadata.AppFunctionPackageMetadata.Companion.APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE
 import androidx.appfunctions.metadata.AppFunctionPackageMetadata.Companion.APP_METADATA_ATTRIBUTE_NAMESPACE
+import androidx.appsearch.app.GenericDocument
 import org.xmlpull.v1.XmlPullParser
 
-/** Represents metadata about a package providing app functions. */
+/** Contains metadata about a package providing app functions. */
 public class AppFunctionPackageMetadata
-// TODO(b/500667251): Replace this constructor with the secondary one once migrated all usages.
-@JvmOverloads
-constructor(
-    /** The name of the package */
+public constructor(
+    /** The name of the package providing app functions. */
     public val packageName: String,
-    /** The list of [AppFunctionMetadata] for each app function provided by the app. */
-    // TODO(b/500667251): remove this property after migrating to the new constructor.
-    //  This is a circular reference since we now reverse the relationship between package
-    //  and function metadata.
-    public val appFunctions: List<AppFunctionMetadata>,
-    /** Reusable components that could be shared within the function specification. */
-    internal val components: AppFunctionComponentsMetadata = AppFunctionComponentsMetadata(),
+    /** Reusable components that could be shared within the package's functions' specifications. */
+    public val components: AppFunctionComponentsMetadata,
 ) {
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public constructor(
-        packageName: String,
-        components: AppFunctionComponentsMetadata,
-    ) : this(packageName = packageName, appFunctions = listOf(), components = components)
-
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
@@ -57,7 +48,6 @@ constructor(
         other as AppFunctionPackageMetadata
 
         if (packageName != other.packageName) return false
-        if (appFunctions != other.appFunctions) return false
         if (components != other.components) return false
 
         return true
@@ -65,14 +55,12 @@ constructor(
 
     override fun hashCode(): Int {
         var result = packageName.hashCode()
-        result = 31 * result + appFunctions.hashCode()
         result = 31 * result + components.hashCode()
         return result
     }
 
     override fun toString(): String {
-        return "AppFunctionPackageMetadata(packageName='$packageName', " +
-            "appFunctions=$appFunctions, components=$components)"
+        return "AppFunctionPackageMetadata(packageName='$packageName', components=$components)"
     }
 
     /**
@@ -119,33 +107,9 @@ constructor(
             // TODO: b/429150483 - Index resId(s) and constant values from XML in AppSearch already.
             val xmlParser = targetAppResources.getXml(appMetadataXmlRes)
 
-            while (xmlParser.eventType != XmlPullParser.START_TAG) {
-                xmlParser.next()
-
-                if (xmlParser.eventType == XmlPullParser.END_DOCUMENT) {
-                    // Empty XML
-                    return null
-                }
-            }
-
-            val description = getXmlAttributeValue(xmlParser, DESCRIPTION_ATTRIBUTE_NAME)
-
-            val displayDescriptionResId =
-                getXmlAttributeResourceValue(xmlParser, DISPLAY_DESCRIPTION_ATTRIBUTE_NAME)
-
-            val displayDescription =
-                if (displayDescriptionResId != 0) {
-                    targetAppResources.getString(displayDescriptionResId)
-                } else {
-                    getXmlAttributeValue(xmlParser, DISPLAY_DESCRIPTION_ATTRIBUTE_NAME)
-                }
-
-            AppFunctionAppMetadata(
-                description = description ?: "",
-                displayDescription = displayDescription ?: "",
-            )
+            parseAppFunctionAppMetadata(xmlParser, targetAppResources)
         } catch (ex: Exception) {
-            if (Log.isLoggable(APP_FUNCTIONS_TAG, Log.DEBUG)) {
+            if (isLoggingEnabled && Log.isLoggable(APP_FUNCTIONS_TAG, Log.DEBUG)) {
                 Log.d(
                     APP_FUNCTIONS_TAG,
                     "Encountered an error while resolving app metadata for package: $packageName.",
@@ -156,58 +120,7 @@ constructor(
         }
     }
 
-    /**
-     * Retrieves the value of an attribute from an XML parser, checking both the generic and
-     * library-specific namespaces.
-     *
-     * This function attempts to get the attribute value using [APP_METADATA_ATTRIBUTE_NAMESPACE]
-     * first. If the attribute is not found, it then tries to get it using
-     * [APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE].
-     *
-     * @param xmlParser The [XmlResourceParser] to read the attribute from.
-     * @param attributeName The name of the attribute to retrieve.
-     * @return The attribute value as a [String], or `null` if the attribute is not found in either
-     *   namespace.
-     * @see APP_METADATA_ATTRIBUTE_NAMESPACE
-     * @see APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE
-     */
-    private fun getXmlAttributeValue(xmlParser: XmlResourceParser, attributeName: String): String? {
-        return xmlParser.getAttributeValue(APP_METADATA_ATTRIBUTE_NAMESPACE, attributeName)
-            ?: xmlParser.getAttributeValue(
-                APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE,
-                attributeName,
-            )
-    }
-
-    /**
-     * Retrieves the resource ID for the display description attribute from an XML parser.
-     *
-     * This function attempts to get the attribute resource value using
-     * [APP_METADATA_ATTRIBUTE_NAMESPACE] first. If the attribute is not found (returns 0), it then
-     * tries to get it using [APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE].
-     *
-     * @param xmlParser The [XmlResourceParser] to read the attribute from.
-     * @return The resource ID as an [Int], or 0 if the attribute is not found in either namespace.
-     * @see APP_METADATA_ATTRIBUTE_NAMESPACE
-     * @see APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE
-     */
-    private fun getXmlAttributeResourceValue(
-        xmlParser: XmlResourceParser,
-        attributeName: String,
-    ): Int {
-        val displayDescriptionResIdWithGenericNamespace =
-            xmlParser.getAttributeResourceValue(APP_METADATA_ATTRIBUTE_NAMESPACE, attributeName, 0)
-
-        return if (displayDescriptionResIdWithGenericNamespace == 0) {
-            xmlParser.getAttributeResourceValue(
-                APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE,
-                attributeName,
-                0,
-            )
-        } else displayDescriptionResIdWithGenericNamespace
-    }
-
-    private companion object {
+    internal companion object {
         private const val APP_METADATA_XML_PROPERTY = "android.app.appfunctions.app_metadata"
 
         /**
@@ -224,6 +137,183 @@ constructor(
         private const val APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE =
             "http://schemas.android.com/apk/androidx.appfunctions"
         private const val DISPLAY_DESCRIPTION_ATTRIBUTE_NAME = "displayDescription"
-        private const val DESCRIPTION_ATTRIBUTE_NAME = "description"
+        private const val INSTRUCTIONS_ATTRIBUTE_NAME = "instructions"
+
+        /**
+         * Legacy name of [INSTRUCTIONS_ATTRIBUTE_NAME]. Still read as a fallback so that apps built
+         * against older library versions keep working.
+         */
+        private const val LEGACY_DESCRIPTION_ATTRIBUTE_NAME = "description"
+
+        /**
+         * Parses [AppFunctionAppMetadata] from the root element of the given app metadata XML.
+         *
+         * @param xmlParser The [XmlResourceParser] of the app metadata XML.
+         * @param resources The target app's [Resources] used to resolve resource references.
+         * @return The parsed [AppFunctionAppMetadata], or `null` if the XML is empty.
+         */
+        internal fun parseAppFunctionAppMetadata(
+            xmlParser: XmlResourceParser,
+            resources: Resources,
+        ): AppFunctionAppMetadata? {
+            while (xmlParser.eventType != XmlPullParser.START_TAG) {
+                xmlParser.next()
+
+                if (xmlParser.eventType == XmlPullParser.END_DOCUMENT) {
+                    // Empty XML
+                    return null
+                }
+            }
+
+            val instructions =
+                getXmlAttributeValue(xmlParser, INSTRUCTIONS_ATTRIBUTE_NAME)
+                    ?: getXmlAttributeValue(xmlParser, LEGACY_DESCRIPTION_ATTRIBUTE_NAME)
+
+            val displayDescriptionResId =
+                getXmlAttributeResourceValue(xmlParser, DISPLAY_DESCRIPTION_ATTRIBUTE_NAME)
+
+            val displayDescription =
+                if (displayDescriptionResId != 0) {
+                    resources.getString(displayDescriptionResId)
+                } else {
+                    getXmlAttributeValue(xmlParser, DISPLAY_DESCRIPTION_ATTRIBUTE_NAME)
+                }
+
+            return AppFunctionAppMetadata(
+                instructions = instructions ?: "",
+                displayDescription = displayDescription ?: "",
+            )
+        }
+
+        /**
+         * Retrieves the value of an attribute from an XML parser, checking both the generic and
+         * library-specific namespaces.
+         *
+         * This function attempts to get the attribute value using
+         * [APP_METADATA_ATTRIBUTE_NAMESPACE] first. If the attribute is not found, it then tries to
+         * get it using [APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE].
+         *
+         * @param xmlParser The [XmlResourceParser] to read the attribute from.
+         * @param attributeName The name of the attribute to retrieve.
+         * @return The attribute value as a [String], or `null` if the attribute is not found in
+         *   either namespace.
+         * @see APP_METADATA_ATTRIBUTE_NAMESPACE
+         * @see APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE
+         */
+        private fun getXmlAttributeValue(
+            xmlParser: XmlResourceParser,
+            attributeName: String,
+        ): String? {
+            return xmlParser.getAttributeValue(APP_METADATA_ATTRIBUTE_NAMESPACE, attributeName)
+                ?: xmlParser.getAttributeValue(
+                    APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE,
+                    attributeName,
+                )
+        }
+
+        /**
+         * Retrieves the resource ID for the display description attribute from an XML parser.
+         *
+         * This function attempts to get the attribute resource value using
+         * [APP_METADATA_ATTRIBUTE_NAMESPACE] first. If the attribute is not found (returns 0), it
+         * then tries to get it using [APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE].
+         *
+         * @param xmlParser The [XmlResourceParser] to read the attribute from.
+         * @return The resource ID as an [Int], or 0 if the attribute is not found in either
+         *   namespace.
+         * @see APP_METADATA_ATTRIBUTE_NAMESPACE
+         * @see APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE
+         */
+        private fun getXmlAttributeResourceValue(
+            xmlParser: XmlResourceParser,
+            attributeName: String,
+        ): Int {
+            val displayDescriptionResIdWithGenericNamespace =
+                xmlParser.getAttributeResourceValue(
+                    APP_METADATA_ATTRIBUTE_NAMESPACE,
+                    attributeName,
+                    0,
+                )
+
+            return if (displayDescriptionResIdWithGenericNamespace == 0) {
+                xmlParser.getAttributeResourceValue(
+                    APP_METADATA_APPFUNCTIONS_LIBRARY_ATTRIBUTE_NAMESPACE,
+                    attributeName,
+                    0,
+                )
+            } else displayDescriptionResIdWithGenericNamespace
+        }
+
+        private const val PROPERTY_TOP_LEVEL_DOCUMENTS =
+            android.app.appfunctions.AppFunctionPackageMetadata.PROPERTY_TOP_LEVEL_DOCUMENTS
+
+        /**
+         * Converts [android.app.appfunctions.AppFunctionPackageMetadata] to
+         * [androidx.appfunctions.metadata.AppFunctionPackageMetadata].
+         */
+        @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+        internal fun fromPlatformAppFunctionPackageMetadata(
+            platformPackageMetadata: android.app.appfunctions.AppFunctionPackageMetadata,
+            schemaAppFunctionInventory: SchemaAppFunctionInventory? = null,
+            schemaMetadata: AppFunctionSchemaMetadata?,
+            isFromDynamicIndexer: Boolean,
+        ): AppFunctionPackageMetadata {
+            val componentsMetadata: AppFunctionComponentsMetadata? =
+                getAppFunctionComponentsMetadata(
+                    isFromDynamicIndexer,
+                    schemaMetadata,
+                    fromPlatformToJetpackGenericDocument(platformPackageMetadata.metadataDocument),
+                    schemaAppFunctionInventory,
+                )
+
+            return AppFunctionPackageMetadata(
+                packageName = platformPackageMetadata.packageName,
+                components = componentsMetadata ?: AppFunctionComponentsMetadata(),
+            )
+        }
+
+        private fun getAppFunctionComponentsMetadata(
+            isFromDynamicIndexer: Boolean,
+            schemaMetadata: AppFunctionSchemaMetadata?,
+            packageMetadataDocument: GenericDocument,
+            schemaAppFunctionInventory: SchemaAppFunctionInventory? = null,
+        ): AppFunctionComponentsMetadata? {
+            if (isFromDynamicIndexer) {
+                return extractComponentMetadataFromPackageMetadataDocument(packageMetadataDocument)
+            }
+
+            return if (schemaMetadata == null) {
+                null
+            } else {
+                schemaAppFunctionInventory?.componentsMetadata
+            }
+        }
+
+        private fun extractComponentMetadataFromPackageMetadataDocument(
+            packageMetadataDocument: GenericDocument
+        ): AppFunctionComponentsMetadata? {
+            val packageLevelDocuments =
+                packageMetadataDocument.getPropertyDocumentArray(PROPERTY_TOP_LEVEL_DOCUMENTS)
+                    ?: return AppFunctionComponentsMetadata()
+
+            val aggregatedDataTypes = buildMap {
+                for (document in packageLevelDocuments) {
+                    if (
+                        document.schemaType.startsWith(
+                            AppFunctionComponentsMetadataDocument.SCHEMA_TYPE
+                        )
+                    ) {
+                        val metadata =
+                            safeCastToDocumentClass<AppFunctionComponentsMetadataDocument>(document)
+                                ?.toAppFunctionComponentsMetadata()
+                        if (metadata != null) {
+                            putAll(metadata.dataTypes)
+                        }
+                    }
+                }
+            }
+
+            return AppFunctionComponentsMetadata(aggregatedDataTypes)
+        }
     }
 }

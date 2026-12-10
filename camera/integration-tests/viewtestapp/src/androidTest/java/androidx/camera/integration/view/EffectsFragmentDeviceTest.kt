@@ -20,24 +20,27 @@ import android.net.Uri
 import android.os.Build.MODEL
 import android.util.Log
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.integration.view.TestUtil.assertPreviewStreamingState
 import androidx.camera.integration.view.TestUtil.getFragment
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.testing.impl.AndroidUtil
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.RequireForegroundRule
 import androidx.camera.view.PreviewView
 import androidx.fragment.app.testing.FragmentScenario
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import org.junit.After
 import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
@@ -52,22 +55,30 @@ class EffectsFragmentDeviceTest(
     private val implName: String,
     private val cameraConfig: CameraXConfig,
 ) {
-    @get:Rule
+    @get:Rule(order = 0)
+    val postTestCameraAvailability =
+        CameraUtil.PostTestCameraAvailability(
+            listOf(CameraSelector.LENS_FACING_BACK, CameraSelector.LENS_FACING_FRONT)
+        )
+
+    @get:Rule(order = 1)
     val requireForegroundRule = RequireForegroundRule {
+        assumeFalse("Test fails on API 24 emulator (b/539514196)", AndroidUtil.isEmulator(24))
         assumeFalse(
             "Test fails on cuttlefish (b/465855844)",
             MODEL.contains("Cuttlefish", ignoreCase = true),
         )
     }
 
-    @get:Rule
+    @get:Rule(order = 2)
     val useCameraRule =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             CameraControllerFragmentTest.testCameraRule,
             CameraUtil.PreTestCameraIdList(cameraConfig),
+            /* postTestCameraAvailability= */ null,
         )
 
-    @get:Rule
+    @get:Rule(order = 3)
     val grantPermissionRule: GrantPermissionRule =
         GrantPermissionRule.grant(
             android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
@@ -84,6 +95,11 @@ class EffectsFragmentDeviceTest(
         cameraProvider =
             ProcessCameraProvider.getInstance(ApplicationProvider.getApplicationContext())[
                     10000, TimeUnit.MILLISECONDS]
+        requireForegroundRule.deferCleanup {
+            if (::cameraProvider.isInitialized) {
+                cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
+            }
+        }
         fragmentScenario =
             FragmentScenario.launchInContainer(
                 EffectsFragment::class.java,
@@ -92,17 +108,12 @@ class EffectsFragmentDeviceTest(
                 null,
             )
         fragment = fragmentScenario.getFragment()
+    }
 
-        requireForegroundRule.deferCleanup {
-            try {
-                if (::fragmentScenario.isInitialized) {
-                    fragmentScenario.moveToState(Lifecycle.State.DESTROYED)
-                }
-            } finally {
-                if (::cameraProvider.isInitialized) {
-                    cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
-                }
-            }
+    @After
+    fun tearDown() {
+        if (::fragmentScenario.isInitialized) {
+            fragmentScenario.close()
         }
     }
 
@@ -138,25 +149,29 @@ class EffectsFragmentDeviceTest(
 
     private fun EffectsFragment.assertCanTakePicture() {
         val imageCallbackSemaphore = Semaphore(0)
-        var uri: Uri? = null
+        var captureError: ImageCaptureException? = null
+        var savedUri: Uri? = null
         instrumentation.runOnMainSync {
             this.takePicture(
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                        uri = outputFileResults.savedUri
+                        savedUri = outputFileResults.savedUri
                         imageCallbackSemaphore.release()
                     }
 
                     override fun onError(exception: ImageCaptureException) {
-                        Log.d(TAG, "onError", exception)
+                        Log.e(TAG, "onError", exception)
+                        captureError = exception
                         imageCallbackSemaphore.release()
                     }
                 }
             )
         }
-        assertThat(imageCallbackSemaphore.tryAcquire(CAPTURE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        assertWithMessage("Timed out waiting for image capture callback")
+            .that(imageCallbackSemaphore.tryAcquire(CAPTURE_TIMEOUT_SECONDS, TimeUnit.SECONDS))
             .isTrue()
-        assertThat(uri).isNotNull()
+        captureError?.let { throw AssertionError("Image capture failed", it) }
+        assertThat(savedUri).isNotNull()
     }
 
     companion object {

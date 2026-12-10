@@ -19,19 +19,19 @@ package androidx.camera.camera2.impl
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CaptureRequest
 import androidx.annotation.GuardedBy
-import androidx.camera.camera2.adapter.SessionConfigAdapter
 import androidx.camera.camera2.compat.workaround.AutoFlashAEModeDisabler
 import androidx.camera.camera2.config.CameraScope
+import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.core.CameraControl
 import androidx.camera.core.ImageCapture
-import androidx.camera.core.UseCase
-import androidx.camera.core.impl.CaptureConfig
 import dagger.Binds
 import dagger.Module
 import dagger.multibindings.IntoSet
 import javax.inject.Inject
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.launch
 
 @CameraScope
 public class State3AControl
@@ -40,7 +40,7 @@ constructor(
     public val cameraProperties: CameraProperties,
     private val aeModeDisabler: AutoFlashAEModeDisabler,
     private val threads: UseCaseThreads,
-) : UseCaseCameraControl, UseCaseManager.RunningUseCasesChangeListener {
+) : UseCaseCameraControl {
     private val lock = Any()
 
     private var _requestControl: UseCaseCameraRequestControl? = null
@@ -59,6 +59,8 @@ constructor(
     @GuardedBy("lock") private var _flashMode = DEFAULT_FLASH_MODE
     @GuardedBy("lock") private var _template = DEFAULT_REQUEST_TEMPLATE
     @GuardedBy("lock") private var _tryExternalFlashAeMode = false
+    @GuardedBy("lock") private var _preferredTorchAeMode: Int? = null
+    @GuardedBy("lock") private var _preferredLowLightBoostAeMode: Int? = null
     @GuardedBy("lock") private var _preferredAeMode: Int? = null
     @GuardedBy("lock") private var _preferredFocusMode: Int? = null
 
@@ -79,7 +81,10 @@ constructor(
      * best option.
      */
     public val preferredAeMode: Int?
-        get() = synchronized(lock) { _preferredAeMode }
+        get() =
+            synchronized(lock) {
+                _preferredTorchAeMode ?: _preferredLowLightBoostAeMode ?: _preferredAeMode
+            }
 
     public val preferredFocusMode: Int?
         get() = synchronized(lock) { _preferredFocusMode }
@@ -89,19 +94,41 @@ constructor(
         return update()
     }
 
-    public fun setTemplateAsync(value: Int): Deferred<Unit> {
+    public fun setTemplateAsync(
+        value: Int,
+        session: CameraGraph.Session? = null,
+    ): Deferred<Unit> {
         synchronized(lock) { _template = value }
-        return update()
+        return update(session)
     }
 
-    public fun setTryExternalFlashAeModeAsync(value: Boolean): Deferred<Unit> {
+    public fun setTryExternalFlashAeModeAsync(
+        value: Boolean,
+        session: CameraGraph.Session? = null,
+    ): Deferred<Unit> {
         synchronized(lock) { _tryExternalFlashAeMode = value }
-        return update()
+        return update(session)
     }
 
     public fun setPreferredAeModeAsync(value: Int?): Deferred<Unit> {
         synchronized(lock) { _preferredAeMode = value }
         return update()
+    }
+
+    public fun setPreferredTorchAeModeAsync(
+        value: Int?,
+        session: CameraGraph.Session? = null,
+    ): Deferred<Unit> {
+        synchronized(lock) { _preferredTorchAeMode = value }
+        return update(session)
+    }
+
+    public fun setPreferredLowLightBoostAeModeAsync(
+        value: Int?,
+        session: CameraGraph.Session? = null,
+    ): Deferred<Unit> {
+        synchronized(lock) { _preferredLowLightBoostAeMode = value }
+        return update(session)
     }
 
     public fun setPreferredFocusModeAsync(value: Int?): Deferred<Unit> {
@@ -113,6 +140,8 @@ constructor(
         synchronized(lock) {
             _tryExternalFlashAeMode = false
             _preferredAeMode = null
+            _preferredTorchAeMode = null
+            _preferredLowLightBoostAeMode = null
             _preferredFocusMode = null
             _flashMode = DEFAULT_FLASH_MODE
             _template = DEFAULT_REQUEST_TEMPLATE
@@ -120,47 +149,11 @@ constructor(
         update()
     }
 
-    override fun onRunningUseCasesChanged(runningUseCases: Set<UseCase>) {
-        val useCasesSnapshot = runningUseCases.toSet()
-
-        threads.confineLaunch {
-            if (useCasesSnapshot.isEmpty()) return@confineLaunch
-
-            val newTemplate = calculateTemplateFromUseCases(useCasesSnapshot)
-
-            val changed =
-                synchronized(lock) {
-                    if (_template != newTemplate) {
-                        _template = newTemplate
-                        true
-                    } else {
-                        false
-                    }
-                }
-
-            if (changed) {
-                update()
-            }
-        }
-    }
-
-    /**
-     * Extracts the template type from a set of use cases. This method creates a
-     * SessionConfigAdapter which is expensive (~2-10ms).
-     */
-    private fun calculateTemplateFromUseCases(useCases: Set<UseCase>): Int {
-        return SessionConfigAdapter(useCases)
-            .getValidSessionConfigOrNull()
-            ?.repeatingCaptureConfig
-            ?.templateType
-            ?.takeIf { it != CaptureConfig.TEMPLATE_TYPE_NONE } ?: DEFAULT_REQUEST_TEMPLATE
-    }
-
     /**
      * Enqueues an update task to the sequential scope. Returns a Deferred that completes when the
      * camera parameters are successfully proceeded.
      */
-    private fun update(): Deferred<Unit> {
+    private fun update(session: CameraGraph.Session? = null): Deferred<Unit> {
         val signal = CompletableDeferred<Unit>()
         val revision: Long
 
@@ -169,7 +162,13 @@ constructor(
             revision = ++currentRevision
         }
 
-        threads.confineLaunch { applyUpdate(revision) }
+        val start =
+            if (session != null) {
+                CoroutineStart.UNDISPATCHED
+            } else {
+                CoroutineStart.DEFAULT
+            }
+        threads.sequentialScope.launch(start = start) { applyUpdate(revision, session) }
 
         return signal
     }
@@ -178,7 +177,7 @@ constructor(
      * Calculates the 3A parameters based on the *current* state snapshot and submits them. Must be
      * called from the sequentialScope.
      */
-    private fun applyUpdate(myRevision: Long) {
+    private fun applyUpdate(myRevision: Long, session: CameraGraph.Session? = null) {
         val control = requestControl
 
         if (control == null) {
@@ -186,21 +185,22 @@ constructor(
             return
         }
 
-        // If a newer update has been requested since we started, we skip the camera work.
-        // We do NOT fail the signals; we leave them in the list for the newer job to complete.
-        val isLatest = synchronized(lock) { myRevision == currentRevision }
-
-        if (!isLatest) {
-            return
-        }
-
+        // If a newer update has been requested since we started and we are not executing
+        // immediately on a caller-provided session, we skip the camera work and leave the
+        // signals in the list for the newer job to complete. When a session is provided, we
+        // must submit the latest state on that session immediately because any queued
+        // non-session update will block waiting to acquire the session.
         val snapshot =
             synchronized(lock) {
+                if (session == null && myRevision != currentRevision) {
+                    return
+                }
                 StateSnapshot(
                     flashMode = _flashMode,
                     template = _template,
                     tryExternalFlashAeMode = _tryExternalFlashAeMode,
-                    preferredAeMode = _preferredAeMode,
+                    preferredAeMode =
+                        _preferredTorchAeMode ?: _preferredLowLightBoostAeMode ?: _preferredAeMode,
                     preferredFocusMode = _preferredFocusMode,
                 )
             }
@@ -228,7 +228,7 @@ constructor(
             )
 
         try {
-            val signal = control.submitParameters(values = parameters)
+            val signal = control.submitParameters(values = parameters, session = session)
 
             val signalsToComplete = synchronized(lock) { pendingSignals.toList() }
 
@@ -262,7 +262,11 @@ constructor(
     public fun getFinalSupportedAeMode(): Int =
         synchronized(lock) {
             cameraProperties.metadata.getSupportedAeMode(
-                getFinalPreferredAeMode(_flashMode, _tryExternalFlashAeMode, _preferredAeMode)
+                getFinalPreferredAeMode(
+                    _flashMode,
+                    _tryExternalFlashAeMode,
+                    _preferredTorchAeMode ?: _preferredLowLightBoostAeMode ?: _preferredAeMode,
+                )
             )
         }
 
@@ -272,10 +276,13 @@ constructor(
      * Note that this may not be supported via the camera and should be sanitized with
      * [getSupportedAeMode].
      */
-    private fun getFinalPreferredAeMode(
-        flashMode: Int,
-        tryExternalFlashAeMode: Boolean,
-        preferredAeMode: Int?,
+    internal fun getFinalPreferredAeMode(
+        flashMode: Int = synchronized(lock) { _flashMode },
+        tryExternalFlashAeMode: Boolean = synchronized(lock) { _tryExternalFlashAeMode },
+        preferredAeMode: Int? =
+            synchronized(lock) {
+                _preferredTorchAeMode ?: _preferredLowLightBoostAeMode ?: _preferredAeMode
+            },
     ): Int {
         var preferAeMode =
             preferredAeMode

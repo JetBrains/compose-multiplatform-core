@@ -21,7 +21,6 @@ package androidx.camera.camera2.pipe.compat
 import android.hardware.camera2.CameraDevice
 import androidx.annotation.GuardedBy
 import androidx.camera.camera2.pipe.CameraError
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraInterop
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.core.Debug
@@ -35,6 +34,7 @@ import androidx.camera.camera2.pipe.core.Timestamps.formatMs
 import androidx.camera.camera2.pipe.core.Token
 import androidx.camera.camera2.pipe.graph.GraphListener
 import androidx.camera.camera2.pipe.internal.CameraErrorListener
+import androidx.camera.common.CameraId
 import androidx.camera.common.unwrapAs
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -173,29 +173,26 @@ internal class VirtualCameraState(
             // recently).
             //
             // Relevant bug: b/269619541
-            job =
-                scope.launch {
-                    state.collect {
-                        synchronized(lock) {
-                            if (it is CameraStateOpen) {
-                                val virtualAndroidCamera =
-                                    VirtualAndroidCameraDevice(
-                                        it.cameraDevice as AndroidCameraDevice
-                                    )
-                                // The ordering here is important. We need to set the current
-                                // VirtualAndroidCameraDevice before emitting it out. Otherwise, the
-                                // capture session can be started while we still don't have the
-                                // current
-                                // VirtualAndroidCameraDevice to disconnect when
-                                // VirtualCameraState.disconnect() is called in parallel.
-                                currentVirtualAndroidCamera = virtualAndroidCamera
-                                emitState(CameraStateOpen(virtualAndroidCamera))
-                            } else {
-                                emitState(it)
-                            }
+            job = scope.launch {
+                state.collect {
+                    synchronized(lock) {
+                        if (it is CameraStateOpen) {
+                            val virtualAndroidCamera =
+                                VirtualAndroidCameraDevice(it.cameraDevice as AndroidCameraDevice)
+                            // The ordering here is important. We need to set the current
+                            // VirtualAndroidCameraDevice before emitting it out. Otherwise, the
+                            // capture session can be started while we still don't have the
+                            // current
+                            // VirtualAndroidCameraDevice to disconnect when
+                            // VirtualCameraState.disconnect() is called in parallel.
+                            currentVirtualAndroidCamera = virtualAndroidCamera
+                            emitState(CameraStateOpen(virtualAndroidCamera))
+                        } else {
+                            emitState(it)
                         }
                     }
                 }
+            }
             this@VirtualCameraState.wakelockToken = wakelockToken
         }
     }
@@ -334,22 +331,17 @@ internal class AndroidCameraState(
                 cameraDevice = cameraDevice,
                 androidCameraState = this,
                 audioRestrictionController = audioRestrictionController,
-                shouldReopenCamera =
-                    camera2Quirks.shouldReopenCameraWhenClosing(
-                        cameraId,
-                        currentCloseInfo.errorCode,
-                    ),
-                shouldCreateEmptyCaptureSession =
-                    camera2Quirks.shouldCreateEmptyCaptureSessionBeforeClosing(
-                        cameraId,
-                        currentCloseInfo.errorCode,
-                    ),
+                shouldReopenCamera = false,
+                shouldCreateEmptyCaptureSession = false,
+                shouldWaitForCameraDeviceOnClosed = false,
             )
+            Debug.traceStop()
             return
         }
 
-        // Update _state.value _without_ holding the lock. This may block the calling thread for a
-        // while if it synchronously calls createCaptureSession.
+        // Update _state.value _without_ holding the lock. Capture session creation is dispatched
+        // asynchronously via coroutine collectors, so no capture session can be created on
+        // cameraDevice before onOpened returns.
         val androidCameraDevice =
             AndroidCameraDevice(
                 metadata,
@@ -375,13 +367,9 @@ internal class AndroidCameraState(
                 cameraDevice = cameraDevice,
                 androidCameraState = this,
                 audioRestrictionController = audioRestrictionController,
-                shouldReopenCamera =
-                    camera2Quirks.shouldReopenCameraWhenClosing(cameraId, closeInfo.errorCode),
-                shouldCreateEmptyCaptureSession =
-                    camera2Quirks.shouldCreateEmptyCaptureSessionBeforeClosing(
-                        cameraId,
-                        closeInfo.errorCode,
-                    ),
+                shouldReopenCamera = false,
+                shouldCreateEmptyCaptureSession = false,
+                shouldWaitForCameraDeviceOnClosed = false,
             )
             _state.value = computeClosedState(closeInfo)
         }
@@ -508,11 +496,14 @@ internal class AndroidCameraState(
                     cameraDevice = cameraDevice,
                     androidCameraState = this,
                     audioRestrictionController = audioRestrictionController,
-                    shouldReopenCamera,
-                    camera2Quirks.shouldCreateEmptyCaptureSessionBeforeClosing(
-                        cameraId,
-                        closeInfo.errorCode,
-                    ),
+                    shouldReopenCamera = shouldReopenCamera,
+                    shouldCreateEmptyCaptureSession =
+                        camera2Quirks.shouldCreateEmptyCaptureSessionBeforeClosing(
+                            cameraId,
+                            closeInfo.errorCode,
+                        ),
+                    shouldWaitForCameraDeviceOnClosed =
+                        camera2Quirks.shouldWaitForCameraDeviceOnClosed(cameraId),
                 )
             }
 

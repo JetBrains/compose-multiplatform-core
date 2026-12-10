@@ -18,16 +18,17 @@ package androidx.camera.camera2.pipe.testing
 
 import android.hardware.camera2.CaptureRequest
 import android.view.Surface
-import androidx.camera.camera2.pipe.CameraId
+import androidx.camera.camera2.pipe.CameraControls3A.Companion.REQUEST_3A_KEYS
 import androidx.camera.camera2.pipe.CaptureSequence
 import androidx.camera.camera2.pipe.CaptureSequences.invokeOnRequests
-import androidx.camera.camera2.pipe.FrameNumber
-import androidx.camera.camera2.pipe.Metadata
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestMetadata
 import androidx.camera.camera2.pipe.RequestNumber
 import androidx.camera.camera2.pipe.RequestTemplate
 import androidx.camera.camera2.pipe.StreamId
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.CameraId
+import androidx.camera.common.Metadata
 import kotlinx.atomicfu.atomic
 
 /** A CaptureSequence used for testing interactions with a [FakeCaptureSequenceProcessor] */
@@ -57,7 +58,7 @@ public data class FakeCaptureSequence(
         listener.onRequestSequenceAborted(requestMetadata)
     }
 
-    public fun invokeOnSequenceCompleted(frameNumber: FrameNumber): Unit =
+    public fun invokeOnSequenceCompleted(frameNumber: CameraFrameNumber): Unit =
         invokeOnRequests { requestMetadata, _, listener ->
             listener.onRequestSequenceCompleted(requestMetadata, frameNumber)
         }
@@ -77,6 +78,8 @@ public data class FakeCaptureSequence(
             graphParameters: Map<*, Any?> = emptyMap<Any, Any?>(),
             listeners: List<Request.Listener> = emptyList(),
             sequenceListener: CaptureSequence.CaptureSequenceListener = fakeCaptureSequenceListener,
+            requestTemplateParameters: Map<RequestTemplate, Map<CaptureRequest.Key<*>, Any?>> =
+                emptyMap(),
         ): FakeCaptureSequence? {
             if (surfaceMap.isEmpty()) {
                 println(
@@ -88,8 +91,14 @@ public data class FakeCaptureSequence(
             val requestInfoMap = mutableMapOf<Request, RequestMetadata>()
             val requestInfoList = mutableListOf<RequestMetadata>()
             for (request in requests) {
+                val template = request.template ?: defaultTemplate
                 val captureParameters = mutableMapOf<CaptureRequest.Key<*>, Any?>()
                 val metadataParameters = mutableMapOf<Metadata.Key<*>, Any?>()
+                for ((k, v) in requestTemplateParameters[template].orEmpty()) {
+                    if ((k as CaptureRequest.Key<*>?) != null) {
+                        captureParameters[k] = v
+                    }
+                }
                 for ((k, v) in defaultParameters) {
                     if (k != null) {
                         if (k is CaptureRequest.Key<*>) {
@@ -115,7 +124,17 @@ public data class FakeCaptureSequence(
                 for ((k, v) in requiredParameters) {
                     if (k != null) {
                         if (k is CaptureRequest.Key<*>) {
-                            captureParameters[k] = v
+                            // Same rule as Camera2CaptureSequenceProcessor: requiredParameters do
+                            // not overwrite a 3A key that is already set by the default, graph, or
+                            // request parameters.
+                            val isAlreadySet3AKey =
+                                REQUEST_3A_KEYS.contains(k) &&
+                                    (defaultParameters.containsKey(k) ||
+                                        graphParameters.containsKey(k) ||
+                                        request.parameters.containsKey(k))
+                            if (!isAlreadySet3AKey) {
+                                captureParameters[k] = v
+                            }
                         } else if (k is Metadata.Key<*>) {
                             metadataParameters[k] = v
                         }
@@ -145,7 +164,7 @@ public data class FakeCaptureSequence(
                         request = request,
                         requestParameters = captureParameters,
                         metadata = metadataParameters,
-                        template = request.template ?: defaultTemplate,
+                        template = template,
                         streams = streamMap,
                         repeating = repeating,
                         requestNumber = requestNumber,

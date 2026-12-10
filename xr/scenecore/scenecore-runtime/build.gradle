@@ -44,7 +44,6 @@ dependencies {
     testImplementation(libs.kotlinTest)
     testImplementation(libs.testExtJunit)
     testImplementation(libs.mockitoCore4)
-    testImplementation(libs.robolectric)
     testImplementation(libs.truth)
     testImplementation(libs.mockitoKotlin)
     testImplementation(libs.testRunner)
@@ -56,11 +55,16 @@ dependencies {
     testImplementation(libs.androidExtensionsXr)
 }
 
-android {
-    defaultConfig {
-        minSdk { version = release(24) }
-        compileSdk { version = release(36) }
+dependencies {
+    constraints {
+        implementation(libs.guavaAndroid) {
+            because("b/578714386 - upgrading to fix vulns")
+        }
     }
+}
+
+android {
+    compileSdk { version = release(36) }
     namespace = "androidx.xr.scenecore.runtime"
 }
 
@@ -69,4 +73,5 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY
     inceptionYear = "2025"
     description = "Contains the runtime APIs that allow SceneCore to work on multiple devices. Developers are not expected to interact directly with these APIs, but rather use the ones from the top-level SceneCore library."
+    enableRobolectric()
 }

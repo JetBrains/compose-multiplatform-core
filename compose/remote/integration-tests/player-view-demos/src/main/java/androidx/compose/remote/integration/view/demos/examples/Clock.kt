@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-@file:Suppress("RestrictedApiAndroidX")
+@file:Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to drawAnchoredText, drawPath, drawText, remote-core
+
+// remote-creation, remotePath
 
 package androidx.compose.remote.integration.view.demos.examples
 
@@ -27,6 +31,7 @@ import androidx.compose.remote.creation.RemotePath
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteCanvas
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
+import androidx.compose.remote.creation.compose.layout.RemoteCornerRadius
 import androidx.compose.remote.creation.compose.layout.RemoteOffset
 import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.layout.RemoteSize
@@ -36,14 +41,18 @@ import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
 import androidx.compose.remote.creation.compose.state.RemoteFloat
 import androidx.compose.remote.creation.compose.state.RemotePaint
+import androidx.compose.remote.creation.compose.state.RemotePaintingStyle
+import androidx.compose.remote.creation.compose.state.RemoteStrokeCap
+import androidx.compose.remote.creation.compose.state.animateRemoteFloatAsState
+import androidx.compose.remote.creation.compose.state.min
 import androidx.compose.remote.creation.compose.state.rc
+import androidx.compose.remote.creation.compose.state.remotePath
+import androidx.compose.remote.creation.compose.state.remoteTween
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.tooling.preview.RemotePreviewWrapper
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PaintingStyle
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 
@@ -72,13 +81,13 @@ const val androidShapeString =
         "S18.25,13.31,18.25,14" +
         "C18.25,14.69,17.69,15.25,17,15.25Z"
 
-@Suppress("RestrictedApiAndroidX") val androidPath = RemotePath(androidShapeString)
+val androidPath = RemotePath(androidShapeString)
 
 fun Color.paint(
-    style: PaintingStyle? = null,
+    style: RemotePaintingStyle? = null,
     strokeWidth: Float? = null,
     textSize: Float? = null,
-    cap: StrokeCap? = null,
+    cap: RemoteStrokeCap? = null,
 ): RemotePaint = RemotePaint {
     color = this@paint.rc
     if (style != null) {
@@ -97,7 +106,6 @@ fun Color.paint(
 
 @Composable
 @RemoteComposable
-@Suppress("RestrictedApiAndroidX")
 fun RcSimpleClock1(
     timeHr: RemoteFloat = RemoteFloat(FLOAT_TIME_IN_HR),
     timeMin: RemoteFloat = RemoteFloat(FLOAT_TIME_IN_MIN),
@@ -120,11 +128,11 @@ fun RcSimpleClock1(
         verticalAlignment = RemoteAlignment.CenterVertically,
     ) {
         RemoteCanvas(modifier = RemoteModifier.fillMaxWidth().fillMaxHeight()) {
-            val w = remote.component.width
-            val h = remote.component.height
-            val centerX = remote.component.centerX
-            val centerY = remote.component.centerY
-            val rad = centerX.min(centerY)
+            val w = width
+            val h = height
+            val centerX = center.x
+            val centerY = center.y
+            val rad = min(centerX, centerY)
             val top = centerY - rad
             val bezel_thick: Float = 100f
             val hourHandLength = rad * 0.4f
@@ -150,15 +158,15 @@ fun RcSimpleClock1(
             val faceTop = centerY - rad
             val gmtAngle = ((hr - utcOff / 3600f) + ((min % 60f) / 60f)) * 15f
             val handWidth = 20f
-            drawCircle(bezel1.paint(), RemoteOffset(centerX, centerY), rad)
+            drawCircle(bezel1.paint(), rad, RemoteOffset(centerX, centerY))
 
-            drawCircle(bezel1.paint(), RemoteOffset(centerX, centerY), rad)
+            drawCircle(bezel1.paint(), rad, RemoteOffset(centerX, centerY))
 
             clipRect(0f.rf, centerY, w, h) {
-                drawCircle(bezel2.paint(), RemoteOffset(centerX, centerY), rad)
+                drawCircle(bezel2.paint(), rad, RemoteOffset(centerX, centerY))
             }
-            drawCircle(Color.Black.paint(), RemoteOffset(centerX, centerY), rad)
-            drawCircle(Color.DarkGray.paint(), RemoteOffset(centerX, centerY), rad - bezel_thick)
+            drawCircle(Color.Black.paint(), rad, RemoteOffset(centerX, centerY))
+            drawCircle(Color.DarkGray.paint(), rad - bezel_thick, RemoteOffset(centerX, centerY))
 
             for (i in 0 until 60) {
                 rotate((i * 6f).rf, RemoteOffset(centerX, centerY)) {
@@ -173,7 +181,7 @@ fun RcSimpleClock1(
             // hour hand
             withTransform({
                 translate((centerX - 64f), ((centerY + top) / 2f))
-                scale(5f.rf, 5f.rf)
+                scale(5f.rf, 5f.rf, RemoteOffset.Zero)
             }) {
                 drawPath(androidPath, Color(0xFFA4C639).paint())
             }
@@ -184,8 +192,8 @@ fun RcSimpleClock1(
                 rotate(15f.rf + 30f * i, RemoteOffset(centerX, centerY)) {
                     drawCircle(
                         minHandColor.paint(),
-                        RemoteOffset(centerX, top + bezel_thick / 2),
                         8f.rf,
+                        RemoteOffset(centerX, top + bezel_thick / 2),
                     )
                 }
             }
@@ -213,8 +221,8 @@ fun RcSimpleClock1(
                     rotate(30f.rf * i.rf + 30.rf, RemoteOffset(centerX, centerY)) {
                         drawCircle(
                             minHandColor.paint(),
-                            RemoteOffset(centerX, top + (bezel_thick + 20f) + 20f),
                             20f.rf,
+                            RemoteOffset(centerX, top + (bezel_thick + 20f) + 20f),
                         )
                     }
                 } else {
@@ -233,18 +241,18 @@ fun RcSimpleClock1(
                                 minHandColor.paint(),
                                 topLeft = RemoteOffset(centerX - 10f, shift),
                                 size = RemoteSize(20f.rf, 40f.rf),
-                                RemoteOffset(10f, 10f),
+                                RemoteCornerRadius(10f.rf, 10f.rf),
                             )
                         }
                         // drawRect(rect1, 130f, rect2, 180f)
                     } else if (i == 11) {
                         rotate(30f.rf * i.rf + 30.rf, RemoteOffset(centerX, centerY)) {
-                            val path = RemotePath()
-
-                            path.moveTo(40f, 0f)
-                            path.lineTo(-40f, 0f)
-                            path.lineTo(0f, 40f)
-                            path.close()
+                            val path = remotePath {
+                                moveTo(x = 40f.rf, y = 0f.rf)
+                                lineTo(x = -40f.rf, y = 0f.rf)
+                                lineTo(x = 0f.rf, y = 40f.rf)
+                                close()
+                            }
 
                             translate((centerX), (faceTop + bezel_thick / 2f - 20f)) {
                                 drawPath(path = path, minHandColor.paint())
@@ -257,7 +265,7 @@ fun RcSimpleClock1(
             // =========== DATE Complication ===========
             val dateLeft = centerX + rad - bezel_thick - 115f
             val dateTop = centerY - 30f
-            val dateRight = remote.component.width - 140f
+            val dateRight = w - 140f
             val dateBottom = centerY + 30f
             val cx = dateLeft + 40f
             drawRect(
@@ -265,14 +273,7 @@ fun RcSimpleClock1(
                 RemoteOffset(dateLeft, dateTop),
                 RemoteSize(80f.rf, 60f.rf),
             )
-            drawAnchoredText(
-                "32".rs,
-                cx,
-                centerY,
-                0f.rf,
-                0f.rf,
-                paint = Color.Black.paint(textSize = 40f),
-            )
+            drawAnchoredText("32".rs, cx, centerY, paint = Color.Black.paint(textSize = 40f))
             // =============== DAY Complication ===============
             val dayCenterX = centerX + rad - 280f
             val dayLeft = dayCenterX - 46f
@@ -281,18 +282,20 @@ fun RcSimpleClock1(
             clipRect(dayLeft, dateTop, dayRight, dateBottom) {
                 drawCircle(
                     Color.LightGray.paint(),
-                    RemoteOffset(centerX, centerY),
                     dateLeft - centerX,
+                    RemoteOffset(centerX, centerY),
                 )
                 for (i in 0 until 7) {
-                    val anim = remote.animateFloat((timeSeconds + i.toFloat()) * 360f / 7f, 0.2f)
+                    val anim =
+                        animateRemoteFloatAsState(
+                            (timeSeconds + i.toFloat()) * 360f / 7f,
+                            remoteTween(durationMillis = 200),
+                        )
                     rotate(anim, RemoteOffset(centerX, centerY)) {
                         drawAnchoredText(
                             days[6 - i].rs,
                             dayCenterX,
                             centerY,
-                            0f.rf,
-                            0f.rf,
                             paint = Color.Black.paint(textSize = 40f),
                         )
                     }
@@ -301,7 +304,7 @@ fun RcSimpleClock1(
             // ===================== hour hand =========================
             rotate(hrAngle, RemoteOffset(centerX, centerY)) {
                 drawLine(
-                    hourHandColor.paint(strokeWidth = handWidth, cap = StrokeCap.Round),
+                    hourHandColor.paint(strokeWidth = handWidth, cap = RemoteStrokeCap.Round),
                     RemoteOffset(centerX, centerY - hourHandLength),
                     RemoteOffset(centerX, centerY),
                 )
@@ -309,7 +312,7 @@ fun RcSimpleClock1(
 
             rotate(minAngle, RemoteOffset(centerX, centerY)) {
                 drawLine(
-                    minHandColor.paint(strokeWidth = handWidth, cap = StrokeCap.Round),
+                    minHandColor.paint(strokeWidth = handWidth, cap = RemoteStrokeCap.Round),
                     RemoteOffset(centerX, centerY - minHandLength),
                     RemoteOffset(centerX, centerY),
                 )
@@ -318,43 +321,44 @@ fun RcSimpleClock1(
             val edge = 12f
             val gmtColor = Color(0xFFFF0000)
 
-            val gmtPath = RemotePath()
-            gmtPath.moveTo(1f, 1f)
-            gmtPath.moveTo((centerX - 20f).floatId, (top + (bezel_thick + 60f)).floatId)
-            gmtPath.lineTo((centerX + 20f).floatId, (top + (bezel_thick + 60f)).floatId)
-            gmtPath.lineTo(centerX.floatId, (top + (bezel_thick + 30f)).floatId)
-            gmtPath.close()
+            val gmtPath = remotePath {
+                moveTo(x = 1f.rf, y = 1f.rf)
+                moveTo(x = centerX - 20f, y = top + bezel_thick + 60f)
+                lineTo(x = centerX + 20f, y = top + bezel_thick + 60f)
+                lineTo(x = centerX, y = top + bezel_thick + 30f)
+                close()
+            }
 
             rotate(gmtAngle, RemoteOffset(centerX, centerY)) {
                 drawLine(
                     gmtColor.paint(strokeWidth = 3f),
                     RemoteOffset(centerX, centerY),
-                    RemoteOffset(centerX, top + (bezel_thick + 60f)),
+                    RemoteOffset(centerX, top + bezel_thick + 60f),
                 )
                 drawPath(
                     gmtPath,
                     RemotePaint {
                         color = gmtColor.rc
-                        style = PaintingStyle.Fill
+                        style = RemotePaintingStyle.Fill
                     },
                 )
             }
 
             rotate(secondAngle, RemoteOffset(centerX, centerY)) {
                 drawLine(
-                    minHandColor.paint(strokeWidth = 4f, cap = StrokeCap.Round),
+                    minHandColor.paint(strokeWidth = 4f, cap = RemoteStrokeCap.Round),
                     RemoteOffset(centerX, centerY - minHandLength),
                     RemoteOffset(centerX, centerY),
                 )
                 drawCircle(
                     minHandColor.paint(),
-                    RemoteOffset(centerX, centerY - minHandLength * 0.7f),
                     handWidth.rf,
+                    RemoteOffset(centerX, centerY - minHandLength * 0.7f),
                 )
             }
 
-            drawCircle(minHandColor.paint(), RemoteOffset(centerX, centerY), handWidth.rf)
-            drawCircle(Color.Black.paint(), RemoteOffset(centerX, centerY), 10f.rf)
+            drawCircle(minHandColor.paint(), handWidth.rf, RemoteOffset(centerX, centerY))
+            drawCircle(Color.Black.paint(), 10f.rf, RemoteOffset(centerX, centerY))
         }
     }
 }

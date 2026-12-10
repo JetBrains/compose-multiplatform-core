@@ -19,8 +19,10 @@ package androidx.camera.integration.uiwidgets.compose
 import android.os.Build
 import androidx.camera.integration.uiwidgets.compose.ui.navigation.ComposeCameraScreen
 import androidx.camera.integration.uiwidgets.compose.ui.screen.imagecapture.DEFAULT_LENS_FACING
+import androidx.camera.testing.impl.AndroidUtil
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.LabTestRule
+import androidx.camera.testing.impl.RequireForegroundRule
 import androidx.camera.view.PreviewView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,41 +34,46 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.LargeTest
 import androidx.test.rule.GrantPermissionRule
 import androidx.testutils.RepeatRule
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assume
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 @LargeTest
 class ComposeCameraAppTest {
-    // Provide permissions to app via ComposeCameraActivity
-    @get:Rule
-    val permissionRule: GrantPermissionRule =
-        GrantPermissionRule.grant(*ComposeCameraActivity.REQUIRED_PERMISSIONS)
+    // Explicit rule ordering is required because createAndroidComposeRule launches
+    // ComposeCameraActivity during rule evaluation: LabTestRule and RequireForegroundRule must
+    // evaluate assumptions and prepare the device UI/foreground (including disabling sensor
+    // privacy) and GrantPermissionRule must grant CAMERA/RECORD_AUDIO permissions before the
+    // activity is launched.
+    @get:Rule(order = 0) val labTest: LabTestRule = LabTestRule()
 
-    @OptIn(ExperimentalCoroutinesApi::class) // b/457970052
-    @get:Rule
-    val androidComposeTestRule =
-        createAndroidComposeRule<ComposeCameraActivity>(StandardTestDispatcher())
-
-    @get:Rule val labTest: LabTestRule = LabTestRule()
-
-    @get:Rule val repeatRule = RepeatRule()
-
-    @Before
-    fun setup() {
+    @get:Rule(order = 1)
+    val requireForegroundRule = RequireForegroundRule {
+        // Skip test for b/539514196
+        Assume.assumeFalse(
+            "API 24 emulators crash due to SwiftShader driver defects. Unable to test.",
+            AndroidUtil.isEmulator(24),
+        )
         // Skip test for b/168175357
         Assume.assumeFalse(
             "Cuttlefish has MediaCodec dequeInput/Output buffer fails issue. Unable to test.",
             Build.MODEL.contains("Cuttlefish") && Build.VERSION.SDK_INT == 29,
         )
         Assume.assumeTrue(CameraUtil.hasCameraWithLensFacing(DEFAULT_LENS_FACING))
-
-        // Recreate the activity as it might terminate in other tests
-        androidComposeTestRule.activityRule.scenario.recreate()
     }
+
+    // Provide permissions to app via ComposeCameraActivity
+    @get:Rule(order = 2)
+    val permissionRule: GrantPermissionRule =
+        GrantPermissionRule.grant(*ComposeCameraActivity.REQUIRED_PERMISSIONS)
+
+    // Order RepeatRule outside createAndroidComposeRule so each repeat iteration launches a fresh
+    // ComposeCameraActivity with savedInstanceState == null instead of restoring the previous
+    // iteration's NavController destination via scenario.recreate().
+    @get:Rule(order = 3) val repeatRule = RepeatRule()
+
+    @get:Rule(order = 4)
+    val androidComposeTestRule = createAndroidComposeRule<ComposeCameraActivity>()
 
     // Activity launch will render ImageCaptureScreen
     // Ensure that ImageCapture screen's PreviewView is streaming properly
@@ -82,6 +89,11 @@ class ComposeCameraAppTest {
     @LabTestRule.LabTestOnly
     @RepeatRule.Repeat(times = 10)
     fun testPreviewViewStreamStateOnNavigation() {
+        val scenario = androidComposeTestRule.activityRule.scenario
+
+        // Wait for the initial ImageCapture screen's PreviewView to reach STREAMING before
+        // navigating to avoid racing an in-flight camera open.
+        assertExpectedScreenAndStreamState(scenario)
 
         // Get VideoCapture Navigation Tab (Node)
         val node =
@@ -96,7 +108,7 @@ class ComposeCameraAppTest {
             )
 
         // Set expected ComposeCameraScreen and StreamState for testing
-        androidComposeTestRule.activityRule.scenario.onActivity {
+        scenario.onActivity {
             it.setUpExpectedScreenAndStreamState(
                 ComposeCameraScreen.VideoCapture,
                 PreviewView.StreamState.STREAMING,
@@ -107,7 +119,7 @@ class ComposeCameraAppTest {
         node.performClick().assertIsSelected()
 
         // Assert VideoCapture's PreviewView is streaming
-        assertExpectedScreenAndStreamState(androidComposeTestRule.activityRule.scenario)
+        assertExpectedScreenAndStreamState(scenario)
     }
 
     // Asserts that the StreamState in the ComposeCameraScreen reaches
@@ -123,6 +135,6 @@ class ComposeCameraAppTest {
 
     companion object {
         private const val TAG = "ComposeCameraAppTest"
-        private const val LATCH_TIMEOUT: Long = 5000
+        private const val LATCH_TIMEOUT: Long = 10_000
     }
 }

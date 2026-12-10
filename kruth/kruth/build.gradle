@@ -38,7 +38,6 @@ androidXMultiplatform {
     ios()
     watchos()
     tvos()
-    androidNative()
     mingwX64()
     wasmJs()
     js()
@@ -64,6 +63,13 @@ androidXMultiplatform {
             api(libs.kotlinCoroutinesTest)
         }
 
+        jsMain.dependencies {
+            implementation("org.jetbrains.kotlin:kotlin-test-js:${libs.versions.kotlin.get()}")
+        }
+        wasmJsMain.dependencies {
+            implementation("org.jetbrains.kotlin:kotlin-test-wasm-js:${libs.versions.kotlin.get()}")
+        }
+
         webTest.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
@@ -72,7 +78,6 @@ androidXMultiplatform {
 }
 
 androidx {
-    legacyDisableKotlinStrictApiMode = true // Temporarily enabled to allow API tracking
     type = SoftwareType.SNAPSHOT_ONLY_TEST_LIBRARY_WITH_API_TASKS // Used to diff against Google Truth
     doNotDocumentReason = "Not shipped externally"
     kotlinTarget = KotlinTarget.KOTLIN_2_3

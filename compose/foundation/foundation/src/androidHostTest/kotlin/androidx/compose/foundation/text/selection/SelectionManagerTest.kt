@@ -20,13 +20,15 @@ import androidx.collection.LongObjectMap
 import androidx.collection.emptyLongObjectMap
 import androidx.collection.longObjectMapOf
 import androidx.collection.mutableLongObjectMapOf
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
+import androidx.compose.foundation.text.contextmenu.test.FakeToolbarRequester
+import androidx.compose.foundation.text.contextmenu.test.withNewContextMenuDisabled
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -39,6 +41,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
 import org.mockito.kotlin.any
 import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
@@ -48,7 +51,7 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(JUnit4::class)
 class SelectionManagerTest {
     private val selectionRegistrar = spy(SelectionRegistrarImpl())
     private val selectable = FakeSelectable()
@@ -872,9 +875,8 @@ class SelectionManagerTest {
         assertThat(actualTextToCopy).isEqualTo(annotatedString.subSequence(endOffset, startOffset))
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun showSelectionToolbar_trigger_textToolbar_showMenu() {
+    fun showSelectionToolbar_trigger_textToolbar_showMenu() = withNewContextMenuDisabled {
         val text = "Text Demo"
         val annotatedString = AnnotatedString(text = text)
         val startOffset = text.indexOf('m')
@@ -901,43 +903,170 @@ class SelectionManagerTest {
         selectionRegistrar.subselections = longObjectMapOf(selectableId, selection)
         selectionManager.hasFocus = true
 
-        selectionManager.showToolbar = true
+        selectionManager.showSelectionToolbar()
 
         verify(textToolbar, times(1)).showMenu(any(), any(), isNull(), isNull(), any(), isNull())
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun showSelectionToolbar_withoutFocus_notTrigger_textToolbar_showMenu() {
-        val text = "Text Demo"
-        val annotatedString = AnnotatedString(text = text)
-        val startOffset = text.indexOf('m')
-        val endOffset = text.indexOf('x')
-        selectable.textToReturn = annotatedString
-        val selection =
-            Selection(
-                start =
-                    Selection.AnchorInfo(
-                        direction = ResolvedTextDirection.Ltr,
-                        offset = startOffset,
-                        selectableId = selectableId,
-                    ),
-                end =
-                    Selection.AnchorInfo(
-                        direction = ResolvedTextDirection.Ltr,
-                        offset = endOffset,
-                        selectableId = selectableId,
-                    ),
-                handlesCrossed = true,
-            )
-        selectionManager.selection = selection
-        selectionRegistrar.subselections = longObjectMapOf(selectableId, selection)
-        selectionManager.hasFocus = false
+    fun showSelectionToolbar_withoutFocus_notTrigger_textToolbar_showMenu() =
+        withNewContextMenuDisabled {
+            val text = "Text Demo"
+            val annotatedString = AnnotatedString(text = text)
+            val startOffset = text.indexOf('m')
+            val endOffset = text.indexOf('x')
+            selectable.textToReturn = annotatedString
+            val selection =
+                Selection(
+                    start =
+                        Selection.AnchorInfo(
+                            direction = ResolvedTextDirection.Ltr,
+                            offset = startOffset,
+                            selectableId = selectableId,
+                        ),
+                    end =
+                        Selection.AnchorInfo(
+                            direction = ResolvedTextDirection.Ltr,
+                            offset = endOffset,
+                            selectableId = selectableId,
+                        ),
+                    handlesCrossed = true,
+                )
+            selectionManager.selection = selection
+            selectionRegistrar.subselections = longObjectMapOf(selectableId, selection)
+            selectionManager.hasFocus = false
 
-        selectionManager.showToolbar = true
+            selectionManager.showSelectionToolbar()
 
-        verify(textToolbar, never()).showMenu(any(), any(), isNull(), isNull(), isNull(), any())
+            verify(textToolbar, never()).showMenu(any(), any(), isNull(), isNull(), isNull(), any())
+        }
+
+    // region showSelectionToolbar / hideSelectionToolbar repeated call Tests
+
+    @Test
+    fun showHideSelectionToolbar_calledRepeatedly_everyTransitionUpdatesToolbar() =
+        withNewContextMenuDisabled {
+            val toolbar = setUpToolbarTest()
+
+            repeat(3) {
+                selectionManager.showSelectionToolbar()
+                selectionManager.showSelectionToolbar()
+                selectionManager.hideSelectionToolbar()
+                selectionManager.hideSelectionToolbar()
+            }
+
+            assertThat(toolbar.showMenuCount).isEqualTo(6)
+            assertThat(toolbar.hideCount).isEqualTo(3)
+            assertThat(toolbar.status).isEqualTo(TextToolbarStatus.Hidden)
+        }
+
+    @Test
+    fun selectAll_whileToolbarShown_refreshesToolbarWithoutSelectAllItem() =
+        withNewContextMenuDisabled {
+            val toolbar = setUpToolbarTest()
+            selectionManager.showSelectionToolbar()
+            assertThat(toolbar.lastOnSelectAllRequested).isNotNull()
+
+            selectionManager.selectAll()
+
+            assertThat(selectionManager.isEntireContainerSelected()).isTrue()
+            assertThat(toolbar.showMenuCount).isEqualTo(2)
+            assertThat(toolbar.lastOnSelectAllRequested).isNull()
+        }
+
+    @Test
+    fun showSelectionToolbar_calledAgain_afterToolbarDismissedExternally_showsMenuAgain() =
+        withNewContextMenuDisabled {
+            val toolbar = setUpToolbarTest()
+            selectionManager.showSelectionToolbar()
+            toolbar.dismissExternally()
+
+            selectionManager.showSelectionToolbar()
+
+            assertThat(toolbar.showMenuCount).isEqualTo(2)
+            assertThat(toolbar.status).isEqualTo(TextToolbarStatus.Shown)
+        }
+
+    @Test
+    fun showSelectionToolbar_selectionCleared_hidesTextToolbar() = withNewContextMenuDisabled {
+        val toolbar = setUpToolbarTest()
+        selectionManager.showSelectionToolbar()
+        assertThat(toolbar.status).isEqualTo(TextToolbarStatus.Shown)
+
+        selectionManager.selection = null
+        selectionManager.showSelectionToolbar()
+
+        assertThat(toolbar.showMenuCount).isEqualTo(1)
+        assertThat(toolbar.hideCount).isEqualTo(1)
+        assertThat(toolbar.status).isEqualTo(TextToolbarStatus.Hidden)
     }
+
+    @Test
+    fun showSelectionToolbar_selectionCleared_hidesContextMenu() {
+        setUpToolbarTest()
+        val toolbarRequester = FakeToolbarRequester()
+        selectionManager.toolbarRequester = toolbarRequester
+        selectionManager.showSelectionToolbar()
+        assertThat(toolbarRequester.shown).isTrue()
+
+        selectionManager.selection = null
+        selectionManager.showSelectionToolbar()
+
+        assertThat(toolbarRequester.showCount).isEqualTo(1)
+        assertThat(toolbarRequester.hideCount).isEqualTo(1)
+        assertThat(toolbarRequester.shown).isFalse()
+    }
+
+    /**
+     * Sets up a focused, touch-mode [selectionManager] with a partial selection ("Text" in "Text
+     * Demo") on [selectable], and returns the [FakeTextToolbar] it reports to.
+     */
+    private fun setUpToolbarTest(): FakeTextToolbar {
+        val text = "Text Demo"
+        selectable.textToReturn = AnnotatedString(text)
+        selectable.layoutCoordinatesToReturn = containerLayoutCoordinates
+        selectable.fakeSelectAllSelection =
+            expectedSelection(startOffset = 0, endOffset = text.length)
+        val partialSelection = expectedSelection(startOffset = 0, endOffset = 4)
+        selectionManager.selection = partialSelection
+        selectionRegistrar.subselections = longObjectMapOf(selectableId, partialSelection)
+        selectionManager.hasFocus = true
+        selectionManager.isInTouchMode = true
+        return FakeTextToolbar().also { selectionManager.textToolbar = it }
+    }
+
+    private class FakeTextToolbar : TextToolbar {
+        var showMenuCount = 0
+        var hideCount = 0
+        var lastOnSelectAllRequested: (() -> Unit)? = null
+
+        override var status: TextToolbarStatus = TextToolbarStatus.Hidden
+            private set
+
+        override fun showMenu(
+            rect: Rect,
+            onCopyRequested: (() -> Unit)?,
+            onPasteRequested: (() -> Unit)?,
+            onCutRequested: (() -> Unit)?,
+            onSelectAllRequested: (() -> Unit)?,
+        ) {
+            showMenuCount++
+            lastOnSelectAllRequested = onSelectAllRequested
+            status = TextToolbarStatus.Shown
+        }
+
+        override fun hide() {
+            hideCount++
+            status = TextToolbarStatus.Hidden
+        }
+
+        /** Simulates the platform closing the toolbar without [hide] being called. */
+        fun dismissExternally() {
+            status = TextToolbarStatus.Hidden
+        }
+    }
+
+    // endregion showSelectionToolbar / hideSelectionToolbar repeated call Tests
 
     @Test
     fun onRelease_selectionMap_is_setToEmpty() {
@@ -1122,18 +1251,17 @@ class SelectionManagerTest {
         expectedResult: Boolean,
         vararg selectableStates: IsEntireContainerSelectedData,
     ) {
-        val selectables =
-            selectableStates.mapIndexed { index, item ->
-                FakeSelectable().apply {
-                    selectableId = index + 1L
-                    textToReturn = AnnotatedString(item.text)
-                    layoutCoordinatesToReturn =
-                        FakeCoordinates(
-                            rootOffset = Offset(0f, index * 10f),
-                            size = IntSize(100, 10),
-                        )
-                }
+        val selectables = selectableStates.mapIndexed { index, item ->
+            FakeSelectable().apply {
+                selectableId = index + 1L
+                textToReturn = AnnotatedString(item.text)
+                layoutCoordinatesToReturn =
+                    FakeCoordinates(
+                        rootOffset = Offset(0f, index * 10f),
+                        size = IntSize(100, 10),
+                    )
             }
+        }
 
         val registrar =
             SelectionRegistrarImpl().apply {
@@ -1345,33 +1473,31 @@ class SelectionManagerTest {
         expectedSubSelectionRanges: Map<Long, TextRange>,
         vararg selectableStates: SelectAllData,
     ) {
-        val selectables =
-            selectableStates.mapIndexed { index, item ->
-                val id = index + 1L
-                val range = item.selection
-                FakeSelectable().apply {
-                    selectableId = id
-                    textToReturn = AnnotatedString(item.text)
-                    fakeSelectAllSelection =
-                        range?.let {
-                            Selection(
-                                start =
-                                    Selection.AnchorInfo(
-                                        direction = ResolvedTextDirection.Ltr,
-                                        offset = it.start,
-                                        selectableId = id,
-                                    ),
-                                end =
-                                    Selection.AnchorInfo(
-                                        direction = ResolvedTextDirection.Ltr,
-                                        offset = it.end,
-                                        selectableId = id,
-                                    ),
-                                handlesCrossed = it.reversed,
-                            )
-                        }
+        val selectables = selectableStates.mapIndexed { index, item ->
+            val id = index + 1L
+            val range = item.selection
+            FakeSelectable().apply {
+                selectableId = id
+                textToReturn = AnnotatedString(item.text)
+                fakeSelectAllSelection = range?.let {
+                    Selection(
+                        start =
+                            Selection.AnchorInfo(
+                                direction = ResolvedTextDirection.Ltr,
+                                offset = it.start,
+                                selectableId = id,
+                            ),
+                        end =
+                            Selection.AnchorInfo(
+                                direction = ResolvedTextDirection.Ltr,
+                                offset = it.end,
+                                selectableId = id,
+                            ),
+                        handlesCrossed = it.reversed,
+                    )
                 }
             }
+        }
 
         val registrar = SelectionRegistrarImpl().apply { selectables.fastForEach { subscribe(it) } }
 

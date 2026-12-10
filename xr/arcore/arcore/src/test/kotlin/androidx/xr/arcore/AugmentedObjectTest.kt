@@ -31,9 +31,9 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -46,8 +46,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.android.controller.ActivityController
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class AugmentedObjectTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -58,7 +58,7 @@ class AugmentedObjectTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -91,7 +91,7 @@ class AugmentedObjectTest {
             advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -112,7 +112,7 @@ class AugmentedObjectTest {
             advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -137,7 +137,7 @@ class AugmentedObjectTest {
             advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -156,17 +156,18 @@ class AugmentedObjectTest {
         runTest(testDispatcher) {
             val testObject = TestAugmentedObject(AugmentedObjectCategory.KEYBOARD)
             arCoreTestRule.addTrackables(testObject)
-            advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
-
-            activityController.pause()
+            // Gather the augmented objects.
             advanceUntilIdle()
+
+            assertThat(underTest).isNotEmpty()
+
             session.configure(Config.Builder().setAugmentedObjectCategories(emptySet()).build())
-            activityController.resume()
+            // Propagate the effects of configure().
             advanceUntilIdle()
 
             assertThat(underTest.single().state.value.trackingState)
@@ -181,7 +182,7 @@ class AugmentedObjectTest {
             advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()
@@ -203,7 +204,7 @@ class AugmentedObjectTest {
             advanceUntilIdle()
 
             var underTest = emptyList<AugmentedObject>()
-            testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            testScope.launch() {
                 AugmentedObject.subscribe(session).collect { underTest = it.toList() }
             }
             advanceUntilIdle()

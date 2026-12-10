@@ -15,8 +15,10 @@
  */
 package androidx.compose.ui.node
 
-import androidx.compose.runtime.collection.MutableVector
-import androidx.compose.runtime.collection.mutableVectorOf
+import androidx.collection.MutableObjectList
+import androidx.collection.ObjectList
+import androidx.collection.emptyObjectList
+import androidx.collection.mutableObjectListOf
 import androidx.compose.ui.CombinedModifier
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.areObjectsOfSameType
@@ -46,9 +48,12 @@ internal class NodeChain(val layoutNode: LayoutNode) {
     private val aggregateChildKindSet: Int
         get() = head.aggregateChildKindSet
 
-    private var current: MutableVector<Modifier.Element>? = null
-    private var buffer: MutableVector<Modifier.Element>? = null
-    private val stack = MutableVector<Modifier>(16)
+    private var current = mutableObjectListOf<Modifier.Element>()
+    // Only the NodeChain for the root LayoutNode has values for buffer and stack
+    // In the future, it may be good for the Owner to have a collection of temporary
+    // collections.
+    private var buffers: MutableObjectList<MutableObjectList<Modifier.Element>>? = null
+    private var stack: MutableObjectList<Modifier>? = null
     private var cachedDiffer: Differ? = null
     private var logger: Logger? = null
 
@@ -117,9 +122,24 @@ internal class NodeChain(val layoutNode: LayoutNode) {
         // these vectors should be sized appropriately. The "before" list is nullable, since many
         // layout nodes will never have modifier set more than once, so we avoid allocating the
         // vector in those cases.
-        var before = current
-        val beforeSize = before?.size ?: 0
-        val after = m.fillVector(buffer ?: mutableVectorOf(), stack)
+        val before = current
+        val beforeSize = before.size
+        val rootChain = findRootChain()
+        val buffers =
+            rootChain.buffers
+                ?: mutableObjectListOf<MutableObjectList<Modifier.Element>>().also {
+                    rootChain.buffers = it
+                }
+        val buffersLastIndex = buffers.lastIndex
+        val buffer =
+            if (buffersLastIndex >= 0) {
+                buffers.removeAt(buffersLastIndex)
+            } else {
+                mutableObjectListOf()
+            }
+        val stack = rootChain.stack ?: mutableObjectListOf()
+        rootChain.stack = null
+        val after = m.fillVector(buffer, stack)
         var i = 0
         if (after.size == beforeSize) {
             // assume if the sizes are the same, that we are in a common case of no structural
@@ -195,16 +215,26 @@ internal class NodeChain(val layoutNode: LayoutNode) {
             outerCoordinator = innerCoordinator
         } else {
             coordinatorSyncNeeded = true
-            before = before ?: MutableVector()
             structuralUpdate(0, before, after, paddedHead, !layoutNode.applyingModifierOnAttach)
         }
         current = after
         // clear the before vector to allow old modifiers to be Garbage Collected
-        buffer = before?.also { it.clear() }
+        buffers += before.also { it.clear() }
+        rootChain.stack = stack.also { it.clear() }
         head = trimChain(paddedHead)
         if (coordinatorSyncNeeded) {
             syncCoordinators()
         }
+    }
+
+    private fun findRootChain(): NodeChain {
+        var parentLayoutNode = layoutNode.parent
+        var childLayoutNode = layoutNode
+        while (parentLayoutNode != null) {
+            childLayoutNode = parentLayoutNode
+            parentLayoutNode = parentLayoutNode.parent
+        }
+        return childLayoutNode.nodes
     }
 
     /**
@@ -300,9 +330,11 @@ internal class NodeChain(val layoutNode: LayoutNode) {
      * This returns a new List of Modifiers and the coordinates and any extra information that may
      * be useful. This is used for tooling to retrieve layout modifier and layer information.
      */
+    @Suppress("AsCollectionCall")
     fun getModifierInfo(): List<ModifierInfo> {
-        val current = current ?: return emptyList()
-        val infoList = MutableVector<ModifierInfo>(current.size)
+        val current = current
+        if (current.isEmpty()) return emptyList()
+        val infoList = MutableObjectList<ModifierInfo>(current.size)
         var i = 0
         headToTailExclusive { node ->
             val coordinator =
@@ -350,36 +382,6 @@ internal class NodeChain(val layoutNode: LayoutNode) {
         tailToHead { if (it.isAttached) it.runDetachLifecycle() }
     }
 
-    private fun getDiffer(
-        head: Modifier.Node,
-        offset: Int,
-        before: MutableVector<Modifier.Element>,
-        after: MutableVector<Modifier.Element>,
-        shouldAttachOnInsert: Boolean,
-    ): Differ {
-        val current = cachedDiffer
-        @Suppress("IfThenToElvis")
-        return if (current == null) {
-            Differ(
-                    head,
-                    offset,
-                    before,
-                    after,
-                    // TODO: is this always true?
-                    shouldAttachOnInsert,
-                )
-                .also { cachedDiffer = it }
-        } else {
-            current.also {
-                it.node = head
-                it.offset = offset
-                it.before = before
-                it.after = after
-                it.shouldAttachOnInsert = shouldAttachOnInsert
-            }
-        }
-    }
-
     private fun propagateCoordinator(start: Modifier.Node, coordinator: NodeCoordinator) {
         var node = start.parent
         while (node != null) {
@@ -394,13 +396,40 @@ internal class NodeChain(val layoutNode: LayoutNode) {
         }
     }
 
-    private inner class Differ(
-        var node: Modifier.Node,
-        var offset: Int,
-        var before: MutableVector<Modifier.Element>,
-        var after: MutableVector<Modifier.Element>,
-        var shouldAttachOnInsert: Boolean,
-    ) : DiffCallback {
+    private inner class Differ : DiffCallback {
+        private var node: Modifier.Node = sentinelHead
+        private var offset = 0
+        private var before: ObjectList<Modifier.Element> = emptyObjectList()
+        private var after: ObjectList<Modifier.Element> = emptyObjectList()
+        private var shouldAttachOnInsert = false
+
+        fun update(
+            tail: Modifier.Node,
+            offset: Int,
+            before: ObjectList<Modifier.Element>,
+            after: ObjectList<Modifier.Element>,
+            shouldAttachOnInsert: Boolean,
+        ) {
+            this.node = tail
+            this.offset = offset
+            this.before = before
+            this.after = after
+            this.shouldAttachOnInsert = shouldAttachOnInsert
+        }
+
+        /**
+         * Drops what [update] gave this Differ. The modifier lists go back to the root chain's pool
+         * after the diff, where another LayoutNode can take them, and [node] can be removed later
+         * without another diff, so a cached Differ must not keep them.
+         */
+        fun reset() {
+            node = sentinelHead
+            offset = 0
+            before = emptyObjectList()
+            after = emptyObjectList()
+            shouldAttachOnInsert = false
+        }
+
         override fun areItemsTheSame(oldIndex: Int, newIndex: Int): Boolean {
             return actionForModifiers(before[offset + oldIndex], after[offset + newIndex]) !=
                 ActionReplace
@@ -508,13 +537,18 @@ internal class NodeChain(val layoutNode: LayoutNode) {
      */
     private fun structuralUpdate(
         offset: Int,
-        before: MutableVector<Modifier.Element>,
-        after: MutableVector<Modifier.Element>,
+        before: MutableObjectList<Modifier.Element>,
+        after: MutableObjectList<Modifier.Element>,
         tail: Modifier.Node,
         shouldAttachOnInsert: Boolean,
     ) {
-        val differ = getDiffer(tail, offset, before, after, shouldAttachOnInsert)
+        val differ = cachedDiffer ?: Differ()
+        cachedDiffer = null
+        // TODO: is shouldAttachOnInsert always true?
+        differ.update(tail, offset, before, after, shouldAttachOnInsert)
         executeDiff(before.size - offset, after.size - offset, differ)
+        differ.reset()
+        cachedDiffer = differ
         syncAggregateChildKindSet()
     }
 
@@ -747,9 +781,9 @@ private fun <T : Modifier.Node> ModifierNodeElement<T>.updateUnsafe(node: Modifi
 }
 
 private fun Modifier.fillVector(
-    result: MutableVector<Modifier.Element>,
-    stack: MutableVector<Modifier>,
-): MutableVector<Modifier.Element> {
+    result: MutableObjectList<Modifier.Element>,
+    stack: MutableObjectList<Modifier>,
+): MutableObjectList<Modifier.Element> {
     stack.add(this)
     var predicate: ((Modifier.Element) -> Boolean)? = null
     while (stack.isNotEmpty()) {
@@ -766,9 +800,9 @@ private fun Modifier.fillVector(
                 next.all(
                     predicate
                         ?: { element: Modifier.Element ->
-                                result.add(element)
-                                true
-                            }
+                            result.add(element)
+                            true
+                        }
                             .also { predicate = it }
                 )
         }

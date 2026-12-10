@@ -29,7 +29,6 @@ import androidx.annotation.IntRange;
 import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
 import androidx.car.app.annotations.CarProtocol;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.KeepFields;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.constraints.ActionsConstraints;
@@ -53,7 +52,6 @@ import java.util.Objects;
  */
 @CarProtocol
 @KeepFields
-@OptIn(markerClass = ExperimentalCarApi.class)
 public final class Row implements Item {
     /** A boat that belongs to you. */
     private static final String YOUR_BOAT = "\uD83D\uDEA3"; // 🚣
@@ -96,9 +94,21 @@ public final class Row implements Item {
      * images targeting a 88 x 88 dp bounding box. If necessary, the icon will be scaled down while
      * preserving its aspect ratio.
      *
-     * <p>A tint color is expected to be provided via {@link CarIcon.Builder#setTint}. Otherwise, a
-     * default tint color as determined by the host will be applied.
+     * <p>A tint color is expected to be provided via {@link
+     * CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat, CarColor)
+     * CarIcon.createTintedIcon(IconCompat, CarColor)} or {@link CarIconStyle.Builder#setTint}
+     * passed to {@link
+     * CarIcon.Builder#Builder(androidx.core.graphics.drawable.IconCompat, CarIconStyle)
+     * CarIcon.Builder(IconCompat, CarIconStyle)}. Otherwise, a default tint color as determined by
+     * the host will be applied.
+     *
+     * @deprecated Use {@link #IMAGE_TYPE_SMALL} instead with {@link
+     *     CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat)
+     *     CarIcon.createTintedIcon(IconCompat)} or {@link
+     *     CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat, CarColor)
+     *     CarIcon.createTintedIcon(IconCompat, CarColor)}.
      */
+    @Deprecated
     public static final int IMAGE_TYPE_ICON = (1 << 2);
 
     /**
@@ -286,7 +296,6 @@ public final class Row implements Item {
      * @see Builder#setProgressBar(CarProgressBar)
      */
     @RequiresCarApi(9)
-    @ExperimentalCarApi
     public @Nullable CarProgressBar getProgressBar() {
         return mProgressBar;
     }
@@ -330,6 +339,8 @@ public final class Row implements Item {
                 mTexts,
                 mImage,
                 mEndImage,
+                mActions,
+                mNumericDecoration,
                 mToggle,
                 mOnClickDelegate == null,
                 mMetadata,
@@ -356,6 +367,8 @@ public final class Row implements Item {
                 && Objects.equals(mTexts, otherRow.mTexts)
                 && Objects.equals(mImage, otherRow.mImage)
                 && Objects.equals(mEndImage, otherRow.mEndImage)
+                && Objects.equals(mActions, otherRow.mActions)
+                && mNumericDecoration == otherRow.mNumericDecoration
                 && Objects.equals(mToggle, otherRow.mToggle)
                 && Objects.equals(mOnClickDelegate == null, otherRow.mOnClickDelegate == null)
                 && Objects.equals(mMetadata, otherRow.mMetadata)
@@ -616,8 +629,9 @@ public final class Row implements Item {
          * <li>The row is part of a selectable itemlist </li>
          * </ul>
          *
-         * @param endImage The {@link CarIcon} to display at the end of the row, or {@code null} to
-         * not display one.
+         * @param endImage        The {@link CarIcon} to display at the end of the row, or
+         * {@code null} to
+         *                        not display one.
          * @param rowEndImageType one of {@link #IMAGE_TYPE_SMALL}, {@link #IMAGE_TYPE_ICON},
          *                        {@link #IMAGE_TYPE_LARGE}, {@link #IMAGE_TYPE_EXTRA_SMALL},
          *                        {@link #IMAGE_TYPE_MEDIUM}
@@ -625,7 +639,7 @@ public final class Row implements Item {
          */
         @RequiresCarApi(8)
         public @NonNull Builder setEndImage(@NonNull CarIcon endImage,
-        @RowImageType int rowEndImageType) {
+                @RowImageType int rowEndImageType) {
             CarIconConstraints.UNCONSTRAINED.validateOrThrow(requireNonNull(endImage));
             mEndImage = endImage;
             mRowEndImageType = rowEndImageType;
@@ -796,7 +810,6 @@ public final class Row implements Item {
          * @throws NullPointerException if {@code progressBar} is {@code null}
          */
         @RequiresCarApi(9)
-        @ExperimentalCarApi
         public @NonNull Builder setProgressBar(@NonNull CarProgressBar progressBar) {
             mProgressBar = requireNonNull(progressBar);
             return this;

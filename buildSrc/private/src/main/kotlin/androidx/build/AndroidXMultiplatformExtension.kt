@@ -17,8 +17,8 @@
 package androidx.build
 
 import androidx.build.clang.AndroidXClang
+import androidx.build.clang.ClangBuildService
 import androidx.build.clang.CombineObjectFilesTask
-import androidx.build.clang.KonanBuildService
 import androidx.build.clang.MultiTargetNativeCompilation
 import androidx.build.clang.NativeLibraryBundler
 import androidx.build.clang.configureCinterop
@@ -35,12 +35,12 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.configuration.BuildFeatures
 import org.gradle.api.plugins.ExtensionAware
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.the
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinMultiplatformPluginWrapper
@@ -65,7 +65,6 @@ import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin
 import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin
 import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootEnvSpec
-import org.jetbrains.kotlin.gradle.tasks.Kotlin2JsCompile
 import org.jetbrains.kotlin.konan.target.LinkerOutputKind
 
 /**
@@ -89,9 +88,9 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      * Sets the `kotlin.stdlib.klib.dir` property which can be accessed inside the tests
      */
     fun provideKlibStdLibForTests() {
-        val konanBuildService = KonanBuildService.obtain(project)
+        val clangBuildService = ClangBuildService.obtain(project)
         // directory format of stdlib klib for use during tests
-        val stdLibKlibDir = konanBuildService.map { it.stdlibKlibDir() }
+        val stdLibKlibDir = clangBuildService.map { it.stdlibKlibDir() }
         project.tasks.withType(Test::class.java).configureEach { task ->
             task.inputs
                 .dir(stdLibKlibDir)
@@ -108,15 +107,6 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
 
     // Kotlin multiplatform plugin is only applied if at least one target / sourceset is added.
     private val kotlinExtensionDelegate = lazy {
-        project.afterEvaluate {
-            // Workaround for KT-77732
-            project.tasks
-                .named { it == "commonizeNativeDistribution" }
-                .configureEach { it.dependsOn("downloadKotlinNativeDistribution") }
-            project.tasks
-                .named { it == "downloadKotlinNativeDistribution" }
-                .configureEach { it.outputs.cacheIf { false } }
-        }
         project.validateMultiplatformPluginHasNotBeenApplied()
         project.plugins.apply(KotlinMultiplatformPluginWrapper::class.java)
         project.multiplatformExtension!!.also { it.applyAndroidXDefaultHierarchyTemplate() }
@@ -136,7 +126,8 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      *
      * This may be a superset of the currently enabled platforms in [targetPlatforms].
      */
-    val supportedPlatforms: MutableSet<PlatformIdentifier> = mutableSetOf()
+    val supportedPlatforms: SetProperty<PlatformIdentifier> =
+        project.objects.setProperty(PlatformIdentifier::class.java)
 
     /**
      * The list of platforms that are currently enabled.
@@ -171,14 +162,14 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      * identifier for that platform.
      */
     var defaultPlatform: String? = null
-        get() = field ?: supportedPlatforms.singleOrNull()?.id
+        get() = field ?: supportedPlatforms.get().singleOrNull()?.id
         set(value) {
             if (value != null) {
-                if (supportedPlatforms.none { it.id == value }) {
+                if (supportedPlatforms.get().none { it.id == value }) {
                     throw GradleException(
                         "Platform $value has not been requested as a target. " +
                             "Available platforms are: " +
-                            supportedPlatforms.joinToString(", ") { it.id }
+                            supportedPlatforms.get().joinToString(", ") { it.id }
                     )
                 }
                 if (targetPlatforms.none { it == value }) {
@@ -275,8 +266,7 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     ) {
         createCinterop(
             kotlinNativeCompilation =
-                nativeTarget.compilations.getByName(KotlinCompilation.MAIN_COMPILATION_NAME)
-                    as KotlinNativeCompilation,
+                nativeTarget.compilations.getByName(KotlinCompilation.MAIN_COMPILATION_NAME),
             nativeCompilation = nativeCompilation,
             cinteropName = cinteropName,
         )
@@ -436,56 +426,6 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     }
 
     @JvmOverloads
-    fun androidNative(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
-        return listOfNotNull(
-            androidNativeX86(block),
-            androidNativeX64(block),
-            androidNativeArm64(block),
-            androidNativeArm32(block),
-        )
-    }
-
-    @JvmOverloads
-    fun androidNativeX86(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.ANDROID_NATIVE_X86)
-        return if (project.enableAndroidNative()) {
-            kotlinExtension.androidNativeX86 { block?.execute(this) }
-        } else {
-            null
-        }
-    }
-
-    @JvmOverloads
-    fun androidNativeX64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.ANDROID_NATIVE_X64)
-        return if (project.enableAndroidNative()) {
-            kotlinExtension.androidNativeX64 { block?.execute(this) }
-        } else {
-            null
-        }
-    }
-
-    @JvmOverloads
-    fun androidNativeArm64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.ANDROID_NATIVE_ARM64)
-        return if (project.enableAndroidNative()) {
-            kotlinExtension.androidNativeArm64 { block?.execute(this) }
-        } else {
-            null
-        }
-    }
-
-    @JvmOverloads
-    fun androidNativeArm32(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.ANDROID_NATIVE_ARM32)
-        return if (project.enableAndroidNative()) {
-            kotlinExtension.androidNativeArm32 { block?.execute(this) }
-        } else {
-            null
-        }
-    }
-
-    @JvmOverloads
     fun androidLibrary(
         block: Action<KotlinMultiplatformAndroidLibraryTarget>? = null
     ): KotlinMultiplatformAndroidLibraryTarget? {
@@ -563,21 +503,10 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     @JvmOverloads
     fun watchos(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
         return listOfNotNull(
-            watchosArm32(block),
             watchosArm64(block),
             watchosDeviceArm64(block),
             watchosSimulatorArm64(block),
         )
-    }
-
-    @JvmOverloads
-    fun watchosArm32(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.WATCHOS_ARM_32)
-        return if (project.enableMac()) {
-            kotlinExtension.watchosArm32 { block?.execute(this) }
-        } else {
-            null
-        }
     }
 
     @JvmOverloads
@@ -691,7 +620,6 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
             block = block,
         )
 
-    @OptIn(ExperimentalWasmDsl::class)
     @JvmOverloads
     fun wasmJs(block: Action<KotlinJsTargetDsl>? = null): KotlinWasmTargetDsl? =
         project.configureWebTarget(
@@ -857,7 +785,6 @@ private fun Project.yarnLockMisMatchReportSetting() =
         YarnLockMismatchReport.FAIL
     }
 
-@OptIn(ExperimentalWasmDsl::class)
 private fun Project.configureBinaryen() {
     if (ProjectLayoutType.isPlayground(project)) {
         return
@@ -910,18 +837,11 @@ private fun Project.configureKotlinJsTests() {
         // From: https://nodejs.org/api/cli.html
         task.nodeJsArgs.addAll(listOf("--trace-warnings", "--trace-uncaught", "--trace-sigint"))
     }
-
-    // Compiler Arg needed for tests only: https://youtrack.jetbrains.com/issue/KT-59081
-    tasks.withType(Kotlin2JsCompile::class.java).configureEach { task ->
-        if (task.name.lowercase().contains("test")) {
-            task.compilerOptions.freeCompilerArgs.add("-Xwasm-enable-array-range-checks")
-        }
-    }
 }
 
 fun Project.validatePublishedMultiplatformHasDefault() {
     val extension = project.extensions.getByType(AndroidXMultiplatformExtension::class.java)
-    if (extension.defaultPlatform == null && extension.supportedPlatforms.isNotEmpty()) {
+    if (extension.defaultPlatform == null && extension.supportedPlatforms.get().isNotEmpty()) {
         throw GradleException(
             "Project is published and multiple platforms are requested. You " +
                 "must explicitly specify androidXMultiplatform.defaultPlatform as one of: " +
@@ -931,3 +851,8 @@ fun Project.validatePublishedMultiplatformHasDefault() {
         )
     }
 }
+
+fun KotlinMultiplatformExtension.nativeTargets() =
+    targets.withType(KotlinNativeTarget::class.java).matching {
+        it.platformType == KotlinPlatformType.native
+    }

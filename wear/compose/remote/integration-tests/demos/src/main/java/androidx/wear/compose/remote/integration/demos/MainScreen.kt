@@ -16,6 +16,7 @@
 
 package androidx.wear.compose.remote.integration.demos
 
+import android.content.Intent
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,14 +34,19 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.dynamicColorScheme
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import androidx.wear.compose.remote.integration.demos.bookends.BookendsActivity
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @Composable
 fun MainScreen(
     useDynamicColor: Boolean,
     onUseDynamicColorChange: (Boolean) -> Unit,
+    onSelectedFontNameChange: (String) -> Unit,
     navigateToRoute: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selectedFontName: String = "Default",
+    useEmbeddedPlayer: Boolean = false,
+    onUseEmbeddedPlayerChange: (Boolean) -> Unit = {},
 ) {
     val transformationSpec = rememberTransformationSpec()
     val columnState = rememberTransformingLazyColumnState()
@@ -75,11 +81,45 @@ fun MainScreen(
                 item {
                     SwitchButton(
                         modifier = Modifier.fillMaxWidth(),
+                        checked = useEmbeddedPlayer,
+                        onCheckedChange = onUseEmbeddedPlayerChange,
+                    ) {
+                        Text("Embedded Player")
+                    }
+                }
+                item {
+                    SwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
                         checked = useDynamicColor,
                         onCheckedChange = onUseDynamicColorChange,
                     ) {
                         Text("Dynamic Color")
                     }
+                }
+                item {
+                    val presetFonts = listOf("Default", "Pacifico", "Bungee", "Cinzel", "Creepster")
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val currentIndex = presetFonts.indexOf(selectedFontName)
+                            val nextIndex = (currentIndex + 1) % presetFonts.size
+                            onSelectedFontNameChange(presetFonts[nextIndex])
+                        },
+                    ) {
+                        Text(
+                            "Font: $selectedFontName",
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                item {
+                    MenuButton(
+                        "Bookends (Wear Material3 custom components)",
+                        onClick = {
+                            context.startActivity(Intent(context, BookendsActivity::class.java))
+                        },
+                    )
                 }
                 item {
                     MenuButton(
@@ -95,8 +135,22 @@ fun MainScreen(
                 }
                 item {
                     MenuButton(
+                        "RemoteEdgeButton",
+                        onClick = { navigateToRoute(Screen.RemoteEdgeButtonDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
                         "RemoteIconButton",
                         onClick = { navigateToRoute(Screen.RemoteIconButtonDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteIconToggleButton",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteIconToggleButtonDemosScreen.route)
+                        },
                     )
                 }
                 item {
@@ -107,8 +161,70 @@ fun MainScreen(
                 }
                 item {
                     MenuButton(
+                        "RemoteTextToggleButton",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteTextToggleButtonDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
                         "RemoteButtonGroup",
                         onClick = { navigateToRoute(Screen.RemoteButtonGroupDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteCheckboxButton",
+                        onClick = { navigateToRoute(Screen.RemoteCheckboxButtonDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteRadioButton",
+                        onClick = { navigateToRoute(Screen.RemoteRadioButtonDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSwitchButton",
+                        onClick = { navigateToRoute(Screen.RemoteSwitchButtonDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSplitCheckboxButton",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteSplitCheckboxButtonDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSplitRadioButton",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteSplitRadioButtonDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSplitSwitchButton",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteSplitSwitchButtonDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSlider",
+                        onClick = { navigateToRoute(Screen.RemoteSliderDemosScreen.route) },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteStepper",
+                        onClick = { navigateToRoute(Screen.RemoteStepperDemosScreen.route) },
                     )
                 }
                 item {
@@ -122,6 +238,32 @@ fun MainScreen(
                         "RemoteCircularProgressIndicator",
                         onClick = {
                             navigateToRoute(Screen.RemoteCircularProgressIndicatorDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteSegmentedCircularProgressIndicator",
+                        onClick = {
+                            navigateToRoute(
+                                Screen.RemoteSegmentedCircularProgressIndicatorDemosScreen.route
+                            )
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteCurvedProgressIndicator",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteCurvedProgressIndicatorDemosScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteLinearProgressIndicator",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteLinearProgressIndicatorDemosScreen.route)
                         },
                     )
                 }
@@ -149,6 +291,46 @@ fun MainScreen(
                         onClick = { navigateToRoute(Screen.RemoteTextDemosScreen.route) },
                     )
                 }
+                item {
+                    MenuButton(
+                        "RemoteHorizontalPageIndicator (3 pages)",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteHorizontalPageIndicator3DemoScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteHorizontalPageIndicator (10 pages)",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteHorizontalPageIndicator10DemoScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteVerticalPageIndicator (3 pages)",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteVerticalPageIndicator3DemoScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "RemoteVerticalPageIndicator (10 pages)",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteVerticalPageIndicator10DemoScreen.route)
+                        },
+                    )
+                }
+                item {
+                    MenuButton(
+                        "Gesture Hint",
+                        onClick = {
+                            navigateToRoute(Screen.RemoteOneHandedGestureDemosScreen.route)
+                        },
+                    )
+                }
             }
         }
     }
@@ -164,5 +346,11 @@ private fun MenuButton(text: String, onClick: () -> Unit, modifier: Modifier = M
 @WearPreviewDevices
 @Composable
 private fun MainScreenPreview() {
-    MainScreen(useDynamicColor = true, onUseDynamicColorChange = {}, navigateToRoute = {})
+    MainScreen(
+        useDynamicColor = true,
+        onUseDynamicColorChange = {},
+        selectedFontName = "Default",
+        onSelectedFontNameChange = {},
+        navigateToRoute = {},
+    )
 }

@@ -91,6 +91,11 @@ public class DeviceQuirksLoader {
             quirks.add(new AudioTimestampFramePositionIncorrectQuirk());
         }
         if (quirkSettings.shouldEnableQuirk(
+                AudioEncoderPrimingDelayQuirk.class,
+                AudioEncoderPrimingDelayQuirk.load())) {
+            quirks.add(AudioEncoderPrimingDelayQuirk.INSTANCE);
+        }
+        if (quirkSettings.shouldEnableQuirk(
                 ExtraSupportedResolutionQuirk.class,
                 ExtraSupportedResolutionQuirk.load())) {
             quirks.add(new ExtraSupportedResolutionQuirk());
@@ -141,11 +146,6 @@ public class DeviceQuirksLoader {
             quirks.add(new MediaCodecDefaultDataSpaceQuirk());
         }
         if (quirkSettings.shouldEnableQuirk(
-                HdrRepeatingRequestFailureQuirk.class,
-                HdrRepeatingRequestFailureQuirk.load())) {
-            quirks.add(new HdrRepeatingRequestFailureQuirk());
-        }
-        if (quirkSettings.shouldEnableQuirk(
                 PreviewFreezeAfterHighSpeedRecordingQuirk.class,
                 PreviewFreezeAfterHighSpeedRecordingQuirk.load())) {
             quirks.add(PreviewFreezeAfterHighSpeedRecordingQuirk.INSTANCE);
@@ -159,6 +159,16 @@ public class DeviceQuirksLoader {
                 VideoInterlacingQuirk.class,
                 VideoInterlacingQuirk.load())) {
             quirks.add(VideoInterlacingQuirk.INSTANCE);
+        }
+        if (quirkSettings.shouldEnableQuirk(
+                VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk.class,
+                VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk.load())) {
+            quirks.add(VideoEncoderLeaksThreadOnReleaseWithoutStartQuirk.INSTANCE);
+        }
+        if (quirkSettings.shouldEnableQuirk(
+                VideoEncoderMimeTypeUnsupportedQuirk.class,
+                VideoEncoderMimeTypeUnsupportedQuirk.load())) {
+            quirks.add(VideoEncoderMimeTypeUnsupportedQuirk.INSTANCE);
         }
         return quirks;
     }

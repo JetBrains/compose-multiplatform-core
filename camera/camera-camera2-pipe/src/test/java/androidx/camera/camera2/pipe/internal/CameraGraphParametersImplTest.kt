@@ -15,14 +15,10 @@
  */
 package androidx.camera.camera2.pipe.internal
 
-import android.graphics.SurfaceTexture
 import android.hardware.camera2.CaptureRequest
-import android.view.Surface
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraTimestamp
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.ParameterUpdateListener
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestFailure
@@ -45,13 +41,18 @@ import androidx.camera.camera2.pipe.testing.FakeMetadata.Companion.TEST_KEY
 import androidx.camera.camera2.pipe.testing.FakeRequestFailure
 import androidx.camera.camera2.pipe.testing.FakeRequestListener
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
+import androidx.camera.camera2.pipe.testing.FakeSurfaces
 import androidx.camera.camera2.pipe.testing.FakeThreads
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.CameraId
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -61,9 +62,11 @@ import org.junit.runner.RunWith
 @org.robolectric.annotation.Config(sdk = [org.robolectric.annotation.Config.TARGET_SDK])
 class CameraGraphParametersImplTest {
     private val testScope = TestScope()
-
     private var parameters =
         CameraGraphParametersImpl(GraphSessionLock(), FakeGraphProcessor(), testScope)
+
+    private val cameraMetadata =
+        FakeCameraMetadata.fromTemplate(template = HighEndDeviceTemplate, cameraId = CameraId("0"))
 
     private val graphProcessor =
         GraphProcessorImpl(
@@ -74,23 +77,27 @@ class CameraGraphParametersImplTest {
             arrayListOf(FakeRequestListener()),
             Camera2Quirks(
                 metadataProvider =
-                    FakeCamera2MetadataProvider(
-                        mapOf(CameraId("0") to FakeCameraMetadata(cameraId = CameraId("0")))
-                    ),
+                    FakeCamera2MetadataProvider(mapOf(cameraMetadata.camera to cameraMetadata)),
                 strictMode = StrictMode(false),
             ),
         )
-    private val surfaceMap = mapOf(StreamId(0) to Surface(SurfaceTexture(1)))
+    private val fakeSurfaces = FakeSurfaces()
+    private val surfaceMap = mapOf(StreamId(0) to fakeSurfaces.createFakeSurface())
     private val csp1 = FakeCaptureSequenceProcessor().also { it.surfaceMap = surfaceMap }
     private val grp1 = GraphRequestProcessor.from(csp1)
     private val request1 = Request(listOf(StreamId(0)), listeners = listOf(FakeRequestListener()))
     private val requestMetadata = FakeRequestMetadata()
-    private val frameNumber = FrameNumber(1)
+    private val frameNumber = CameraFrameNumber(1)
     private val timestamp = CameraTimestamp(100)
     private val frameInfo = FakeFrameInfo(requestMetadata = requestMetadata)
     private val failure = FakeRequestFailure(requestMetadata, frameNumber)
     private val listener1 = FakeParameterUpdateListener(CAPTURE_REQUEST_KEY)
     private val listener2 = FakeParameterUpdateListener(CAPTURE_REQUEST_KEY)
+
+    @After
+    fun tearDown() {
+        fakeSurfaces.close()
+    }
 
     @Test
     fun get_returnLatestValue() {
@@ -135,133 +142,140 @@ class CameraGraphParametersImplTest {
     }
 
     @Test
-    fun set_invokesUpdate() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
+    fun set_invokesUpdate() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
 
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
-            parameters[TEST_KEY] = 42
-            advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+        parameters[TEST_KEY] = 42
+        advanceUntilIdle()
 
-            // Check that the latest request with existing repeatingRequest has graphParameters
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].graphParameters).containsExactly(TEST_KEY, 42)
-        }
+        // Check that the latest request with existing repeatingRequest has graphParameters
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].graphParameters).containsExactly(TEST_KEY, 42)
+    }
 
     @Test
-    fun setMultipleTimes_invokesUpdate() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
+    fun setMultipleTimes_invokesUpdate() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
 
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            parameters[TEST_KEY] = 1
-            parameters[TEST_KEY] = 2
-            parameters[TEST_KEY] = 3
+        parameters[TEST_KEY] = 1
+        parameters[TEST_KEY] = 2
+        parameters[TEST_KEY] = 3
 
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            // Verify that the final applied parameter is 3
-            val lastEvent = csp1.events.last()
-            assertThat(lastEvent.graphParameters[TEST_KEY]).isEqualTo(3)
-        }
+        // Verify that the final applied parameter is 3
+        val lastEvent = csp1.events.last()
+        assertThat(lastEvent.graphParameters[TEST_KEY]).isEqualTo(3)
+    }
 
     @Test
-    fun flush_applyUpdates() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
+    fun flush_applyUpdates() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
 
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
-            parameters[TEST_KEY] = 42
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+        parameters[TEST_KEY] = 42
 
-            parameters.flush()
+        parameters.flush()
 
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.last().graphParameters[TEST_KEY]).isEqualTo(42)
-        }
+        assertThat(csp1.events.last().graphParameters[TEST_KEY]).isEqualTo(42)
+    }
 
     @Test
-    fun flush_updatesWithoutSessionLockToken() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
-            advanceUntilIdle()
+    fun flush_updatesWithoutSessionLockToken() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
 
-            val lock = GraphSessionLock()
-            val token = lock.tryAcquireToken()!!
-            val parameters = CameraGraphParametersImpl(lock, graphProcessor, testScope)
+        val lock = GraphSessionLock()
+        val token = lock.tryAcquireToken()!!
+        val parameters = CameraGraphParametersImpl(lock, graphProcessor, testScope)
 
-            val eventsBeforeFlush = csp1.events.size
+        val eventsBeforeFlush = csp1.events.size
 
-            parameters[TEST_KEY] = 42
+        parameters[TEST_KEY] = 42
 
-            parameters.flush()
+        parameters.flush()
 
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isGreaterThan(eventsBeforeFlush)
-            assertThat(csp1.events.last().graphParameters[TEST_KEY]).isEqualTo(42)
+        assertThat(csp1.events.size).isGreaterThan(eventsBeforeFlush)
+        assertThat(csp1.events.last().graphParameters[TEST_KEY]).isEqualTo(42)
 
-            token.release()
-        }
-
-    @Test
-    fun applyRequestComplete_invokesCallback() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
-            advanceUntilIdle()
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
-
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
-
-            val submitEvent =
-                csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
-            val requestListener =
-                submitEvent.captureSequence.listeners
-                    .filterIsInstance<ParameterUpdateRequestListener>()
-                    .last()
-            requestListener.onStarted(requestMetadata, frameNumber, timestamp)
-            assertThat(listener1.updateStarted).isTrue()
-
-            requestListener.onComplete(requestMetadata, frameNumber, frameInfo)
-            assertThat(listener1.updateCompleted).isTrue()
-        }
+        token.release()
+    }
 
     @Test
-    fun applyRequestFailed_invokesCallback() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
-            advanceUntilIdle()
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+    fun applyRequestComplete_invokesCallback() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
 
-            val submitEvent =
-                csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
-            val requestListener =
-                submitEvent.captureSequence.listeners
-                    .filterIsInstance<ParameterUpdateRequestListener>()
-                    .last()
-            requestListener.onStarted(requestMetadata, frameNumber, timestamp)
-            assertThat(listener1.updateStarted).isTrue()
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+        requestListener.onStarted(requestMetadata, frameNumber, timestamp)
+        assertThat(listener1.updateStarted).isTrue()
 
-            requestListener.onFailed(requestMetadata, frameNumber, failure)
-            assertThat(listener1.updateSkipped).isTrue()
-        }
+        requestListener.onComplete(requestMetadata, frameNumber, frameInfo)
+        assertThat(listener1.updateCompleted).isTrue()
+    }
+
+    @Test
+    fun applyRequestFailedBeforeStarted_invokesSkippedCallback() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+
+        requestListener.onFailed(requestMetadata, frameNumber, failure)
+        assertThat(listener1.updateSkipped).isTrue()
+    }
+
+    @Test
+    fun applyRequestFailedAfterStarted_doesNotInvokeSkippedCallback() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+        requestListener.onStarted(requestMetadata, frameNumber, timestamp)
+        assertThat(listener1.updateStarted).isTrue()
+
+        requestListener.onFailed(requestMetadata, frameNumber, failure)
+        assertThat(listener1.updateSkipped).isFalse()
+    }
 
     @Test
     fun apply_multipleListenersOnSameKeyDifferentValue_purgesPriorBeforeLastRequestComplete() =
@@ -276,8 +290,6 @@ class CameraGraphParametersImplTest {
             parameters.apply(CAPTURE_REQUEST_KEY, 43, listener2)
             advanceUntilIdle()
 
-            assertThat(listener1.updateSkipped).isTrue()
-
             val submitEvent =
                 csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
             val updateListeners =
@@ -290,111 +302,198 @@ class CameraGraphParametersImplTest {
             assertThat(requestListener.clientListener).isEqualTo(listener2)
 
             requestListener.onComplete(requestMetadata, frameNumber, frameInfo)
+
+            assertThat(listener1.updateSkipped).isTrue()
             assertThat(listener2.updateCompleted).isTrue()
         }
 
     @Test
-    fun apply_thenSet_purgesPriorListener() =
-        testScope.runTest {
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+    fun apply_lateCallback_doesNotPurgeNewerListener() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
-            parameters.set(CAPTURE_REQUEST_KEY, 43)
-            advanceUntilIdle()
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
 
-            assertThat(listener1.updateSkipped).isTrue()
-        }
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
 
-    @Test
-    fun apply_thenRemove_purgesPriorListener() =
-        testScope.runTest {
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+        parameters.apply(CAPTURE_REQUEST_KEY, 43, listener2)
+        advanceUntilIdle()
 
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
-            parameters.remove(CAPTURE_REQUEST_KEY)
-            advanceUntilIdle()
+        val submitEventsBeforeComplete =
+            csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().size
+        requestListener.onComplete(requestMetadata, frameNumber, frameInfo)
+        advanceUntilIdle()
+        val submitEventsAfterComplete =
+            csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().size
 
-            assertThat(listener1.updateSkipped).isTrue()
-        }
-
-    @Test
-    fun apply_thenClear_purgesPriorListener() =
-        testScope.runTest {
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
-
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
-            parameters.clear()
-            advanceUntilIdle()
-
-            assertThat(listener1.updateSkipped).isTrue()
-        }
+        assertThat(listener2.updateSkipped).isFalse()
+        assertThat(submitEventsAfterComplete).isEqualTo(submitEventsBeforeComplete)
+        assertThat(listener1.updateCompleted).isTrue()
+    }
 
     @Test
-    fun applyRequestAborted_invokesCallback() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
-            advanceUntilIdle()
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+    fun apply_lateAbortAfterPurge_doesNotInvokeSkippedCallbackTwice() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
 
-            val submitEvent =
-                csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
-            val requestListener =
-                submitEvent.captureSequence.listeners
-                    .filterIsInstance<ParameterUpdateRequestListener>()
-                    .last()
+        val firstSubmitEvent =
+            csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val firstRequestListener =
+            firstSubmitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
 
-            requestListener.onAborted(request1)
-            assertThat(listener1.updateSkipped).isTrue()
-        }
+        // Apply a new value for the same key.
+        parameters.apply(CAPTURE_REQUEST_KEY, 43, listener2)
+        advanceUntilIdle()
+
+        val secondSubmitEvent =
+            csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val secondRequestListener =
+            secondSubmitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+
+        // Completing the second request triggers removeAndPurgePriors, which purges the first
+        // listener.
+        secondRequestListener.onComplete(requestMetadata, frameNumber, frameInfo)
+
+        assertThat(listener1.updateSkipped).isTrue()
+        assertThat(listener1.updateSkippedCount).isEqualTo(1)
+
+        // Simulate a late onAborted callback from the framework for the first request.
+        firstRequestListener.onAborted(request1)
+
+        // Verify that onUpdateSkipped was NOT called a second time.
+        assertThat(listener1.updateSkippedCount).isEqualTo(1)
+    }
 
     @Test
-    fun applyRequestSequenceLifecycle_invokesCallbacks() =
-        testScope.runTest {
-            graphProcessor.onGraphStarted(grp1)
-            graphProcessor.repeatingRequest = request1
-            advanceUntilIdle()
-            val parameters =
-                CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+    fun apply_thenSet_doesNotPurgePriorListener() = testScope.runTest {
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
-            advanceUntilIdle()
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+        parameters.set(CAPTURE_REQUEST_KEY, 43)
+        advanceUntilIdle()
 
-            val submitEvent =
-                csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
-            val requestListener =
-                submitEvent.captureSequence.listeners
-                    .filterIsInstance<ParameterUpdateRequestListener>()
-                    .last()
+        assertThat(listener1.updateSkipped).isFalse()
+    }
 
-            requestListener.onRequestSequenceCreated(requestMetadata)
-            assertThat(listener1.updateRequestCreated).isTrue()
+    @Test
+    fun apply_thenRemove_doesNotPurgePriorListener() = testScope.runTest {
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
 
-            requestListener.onRequestSequenceSubmitted(requestMetadata)
-            assertThat(listener1.updateRequestSubmitted).isTrue()
-        }
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+        parameters.remove(CAPTURE_REQUEST_KEY)
+        advanceUntilIdle()
+
+        assertThat(listener1.updateSkipped).isFalse()
+    }
+
+    @Test
+    fun apply_thenClear_doesNotPurgePriorListener() = testScope.runTest {
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+        parameters.clear()
+        advanceUntilIdle()
+
+        assertThat(listener1.updateSkipped).isFalse()
+    }
+
+    @Test
+    fun applyRequestAbortedBeforeStarted_invokesSkippedCallback() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+
+        requestListener.onAborted(request1)
+        assertThat(listener1.updateSkipped).isTrue()
+    }
+
+    @Test
+    fun applyRequestAbortedAfterStarted_doesNotInvokeSkippedCallback() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+
+        requestListener.onStarted(requestMetadata, frameNumber, timestamp)
+        assertThat(listener1.updateStarted).isTrue()
+
+        requestListener.onAborted(request1)
+        assertThat(listener1.updateSkipped).isFalse()
+    }
+
+    @Test
+    fun applyRequestSequenceLifecycle_invokesCallbacks() = testScope.runTest {
+        graphProcessor.onGraphStarted(grp1)
+        graphProcessor.repeatingRequest = request1
+        advanceUntilIdle()
+        val parameters = CameraGraphParametersImpl(GraphSessionLock(), graphProcessor, testScope)
+
+        parameters.apply(CAPTURE_REQUEST_KEY, 42, listener1)
+        advanceUntilIdle()
+
+        val submitEvent = csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>().last()
+        val requestListener =
+            submitEvent.captureSequence.listeners
+                .filterIsInstance<ParameterUpdateRequestListener>()
+                .last()
+
+        requestListener.onRequestSequenceCreated(requestMetadata)
+        assertThat(listener1.updateRequestCreated).isTrue()
+
+        requestListener.onRequestSequenceSubmitted(requestMetadata)
+        assertThat(listener1.updateRequestSubmitted).isTrue()
+    }
 
     private class FakeParameterUpdateListener(override val key: CaptureRequest.Key<*>) :
         ParameterUpdateListener {
         var updateStarted = false
         var updateCompleted = false
         var updateSkipped = false
+        var updateSkippedCount = 0
         var updateRequestCreated = false
         var updateRequestSubmitted = false
 
         override fun onUpdateStarted(
             requestMetadata: RequestMetadata,
-            frameNumber: FrameNumber,
+            frameNumber: CameraFrameNumber,
             timestamp: CameraTimestamp,
         ) {
             updateStarted = true
@@ -402,7 +501,7 @@ class CameraGraphParametersImplTest {
 
         override fun onUpdateCompleted(
             requestMetadata: RequestMetadata,
-            frameNumber: FrameNumber,
+            frameNumber: CameraFrameNumber,
             result: FrameInfo,
         ) {
             updateCompleted = true
@@ -418,6 +517,7 @@ class CameraGraphParametersImplTest {
 
         override fun onUpdateSkipped(failure: RequestFailure?) {
             updateSkipped = true
+            updateSkippedCount++
         }
     }
 

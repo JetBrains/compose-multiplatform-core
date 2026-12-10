@@ -33,7 +33,9 @@ public abstract class SliceTrack(
      * [AbstractTraceDriver] - it is used to connect recorded trace events to the containing track.
      */
     uuid: Long,
-) : Track(context = context, uuid = uuid) {
+    /** The initial packet array pool size for this track. */
+    initialPoolSize: Int = THREAD_TRACK_POOL_SIZE,
+) : Track(context = context, uuid = uuid, initialPoolSize = initialPoolSize) {
 
     @JvmField // avoid getter generation
     internal var preamble = false
@@ -55,12 +57,13 @@ public abstract class SliceTrack(
 
     @Suppress("NOTHING_TO_INLINE")
     internal inline fun emitPreamble() {
-        // This method is intentionally not being synchronized. This is because PerfettoTracer
-        // always uses the currentThreadTrack() to dispatch emitPreamble(). This method effectively
-        // ends up running on the same thread as a result.
         if (!preamble) {
-            dispatchTraceEvent(preamblePacket(), immediateDispatch = true)
-            preamble = true
+            synchronized(lock) {
+                if (!preamble) {
+                    dispatchTraceEvent(preamblePacket(), immediateDispatch = true)
+                    preamble = true
+                }
+            }
         }
     }
 
@@ -84,9 +87,6 @@ public abstract class SliceTrack(
         name: String,
         token: PropagationUnsupportedToken,
     ): EventMetadataCloseable {
-        // This method is intentionally not being synchronized. This is because PerfettoTracer
-        // always uses the currentThreadTrack() to dispatch beginSection. This method effectively
-        // ends up running on the same thread as a result.
         eventMetadataCloseable.metadata = EmptyEventMetadata
         eventMetadataCloseable.closeable = EmptyCloseable
         eventMetadataCloseable.propagationToken = PropagationUnsupportedToken
@@ -144,10 +144,12 @@ public abstract class SliceTrack(
      */
     public open fun endSection() {
         if (!context.isGloballyEnabled) return
-        val event = obtainTraceEvent()
-        event?.apply {
-            event.setEndSection(trackUuid = uuid)
-            dispatchTraceEvent(event)
+        synchronized(lock) {
+            val event = obtainTraceEvent()
+            event?.apply {
+                event.setEndSection(trackUuid = uuid)
+                dispatchTraceEvent(event)
+            }
         }
     }
 
@@ -162,12 +164,16 @@ public abstract class SliceTrack(
      *
      * Except it is faster to write, and guaranteed zero duration.
      */
-    public fun instant(category: String, name: String): EventMetadataCloseable {
+    public fun instant(
+        category: String,
+        name: String,
+        flowIds: List<Long>,
+    ): EventMetadataCloseable {
         if (!context.isGloballyEnabled) return EmptyEventMetadataCloseable
         emitPreamble()
         val event = obtainTraceEvent()
         event?.apply {
-            setInstant(trackUuid = uuid, name = name)
+            setInstant(trackUuid = uuid, name = name, flowIds)
             primaryCategory = category
         }
         traceEventScope.event = event

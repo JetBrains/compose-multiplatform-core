@@ -22,19 +22,19 @@ import kotlin.collections.Map
 
 /**
  * Source Files:
- * OneOfFunctions.....kt
- * NonSealedOneOfSerializable.....kt
- * OneOfSealedClass.....kt
- * OneOfSealedInterface.....kt
+ * OneOfFunctions.kt
+ * OneOfSealedInterface.kt
+ * OneOfSealedClass.kt
+ * NonSealedOneOfSerializable.kt
  */
 @Generated("androidx.appfunctions.compiler.AppFunctionCompiler")
 public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
   override val functionIdToMetadataMap: Map<String, CompileTimeAppFunctionMetadata> = mapOf(
-    "com.testdata.oneofserializable.OneOfFunctions#oneOfNonSealedOneOfSerializableParam" to ComTestdataOneofserializableOneOfFunctionsOneOfNonSealedOneOfSerializableParamMetadataObject.APP_FUNCTION_METADATA,
-    "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedListReturn" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedListReturnMetadataObject.APP_FUNCTION_METADATA,
-    "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedNestedSerializable" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedNestedSerializableMetadataObject.APP_FUNCTION_METADATA,
     "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedParam" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedParamMetadataObject.APP_FUNCTION_METADATA,
     "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedReturn" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedReturnMetadataObject.APP_FUNCTION_METADATA,
+    "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedListReturn" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedListReturnMetadataObject.APP_FUNCTION_METADATA,
+    "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedNestedSerializable" to ComTestdataOneofserializableOneOfFunctionsOneOfSealedNestedSerializableMetadataObject.APP_FUNCTION_METADATA,
+    "com.testdata.oneofserializable.OneOfFunctions#oneOfNonSealedOneOfSerializableParam" to ComTestdataOneofserializableOneOfFunctionsOneOfNonSealedOneOfSerializableParamMetadataObject.APP_FUNCTION_METADATA,
   )
 
   private val ANDROIDX_APPFUNCTIONS_APPFUNCTIONTEXTRESOURCE_OBJECT_DATA_TYPE_PROPERTIES_MAP_CONTENT:
@@ -42,6 +42,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val ANDROIDX_APPFUNCTIONS_APPFUNCTIONTEXTRESOURCE_OBJECT_DATA_TYPE_PROPERTIES_MAP_MIMETYPE:
@@ -49,6 +51,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val ANDROIDX_APPFUNCTIONS_APPFUNCTIONTEXTRESOURCE_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -77,6 +81,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP_STR:
@@ -84,6 +90,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -119,6 +127,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_BSUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -167,7 +177,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           matchOneOf = COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_ONE_OF_DATA_TYPE_MATCH_ONE_OF_LIST,
           qualifiedName = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass "
+          description = "I am a KDoc for OneOfSealedClass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP_INTERFACEPROPERTY:
@@ -175,6 +185,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP_STR:
@@ -182,6 +194,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -202,7 +216,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           required = COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_ASUBCLASS_OBJECT_DATA_TYPE_REQUIRED_PROPERTIES_LIST,
           qualifiedName = "com.testdata.oneofserializable.NonSealedOneOfSerializable${'$'}ASubclass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.ASubclass "
+          description = "I am a KDoc for OneOfSealedClass.ASubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_BSUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP_INTEGER:
@@ -217,6 +231,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_BSUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -237,7 +253,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           required = COM_TESTDATA_ONEOFSERIALIZABLE_NONSEALEDONEOFSERIALIZABLE_BSUBCLASS_OBJECT_DATA_TYPE_REQUIRED_PROPERTIES_LIST,
           qualifiedName = "com.testdata.oneofserializable.NonSealedOneOfSerializable${'$'}BSubclass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.BSubclass "
+          description = "I am a KDoc for OneOfSealedClass.BSubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ONE_OF_DATA_TYPE_MATCH_ONE_OF_LIST_ITEM_0:
@@ -265,7 +281,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           matchOneOf = COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ONE_OF_DATA_TYPE_MATCH_ONE_OF_LIST,
           qualifiedName = "com.testdata.oneofserializable.OneOfSealedClass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass "
+          description = "I am a KDoc for OneOfSealedClass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_0_PROPERTIES_MAP_RESOURCES_REFERENCE_ITEM_TYPE:
@@ -297,7 +313,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           required = COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_0_REQUIRED_PROPERTIES_LIST,
           qualifiedName = "androidx.appfunctions.AppFunctionResourceContainer",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.ASubclass "
+          description = "I am a KDoc for OneOfSealedClass.ASubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_1_PROPERTIES_MAP_INTERFACEPROPERTY:
@@ -305,6 +321,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_1_PROPERTIES_MAP_STR:
@@ -312,6 +330,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_1_PROPERTIES_MAP:
@@ -332,7 +352,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           required = COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST_ITEM_1_REQUIRED_PROPERTIES_LIST,
           qualifiedName = "com.testdata.oneofserializable.OneOfSealedClass${'$'}ASubclass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.ASubclass "
+          description = "I am a KDoc for OneOfSealedClass.ASubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST:
@@ -346,7 +366,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           matchAll = COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_ASUBCLASS_ALL_OF_DATA_TYPE_MATCH_ALL_LIST,
           qualifiedName = "com.testdata.oneofserializable.OneOfSealedClass${'$'}ASubclass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.ASubclass "
+          description = "I am a KDoc for OneOfSealedClass.ASubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_BSUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP_INTEGER:
@@ -361,6 +381,8 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           isNullable = false,
           description = "",
           enumValues = null,
+          patternMatchers = null,
+          format = null,
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_BSUBCLASS_OBJECT_DATA_TYPE_PROPERTIES_MAP:
@@ -381,7 +403,7 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
           required = COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDCLASS_BSUBCLASS_OBJECT_DATA_TYPE_REQUIRED_PROPERTIES_LIST,
           qualifiedName = "com.testdata.oneofserializable.OneOfSealedClass${'$'}BSubclass",
           isNullable = true,
-          description = "I am a KDoc for OneOfSealedClass.BSubclass "
+          description = "I am a KDoc for OneOfSealedClass.BSubclass"
       )
 
   private val COM_TESTDATA_ONEOFSERIALIZABLE_ONEOFSEALEDINTERFACE_ONE_OF_DATA_TYPE_MATCH_ONE_OF_LIST_ITEM_0:
@@ -455,167 +477,6 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
   override val componentsMetadata: AppFunctionComponentsMetadata = AppFunctionComponentsMetadata(
           dataTypes = componentsMetadataDataTypesMap
       )
-
-  private object ComTestdataOneofserializableOneOfFunctionsOneOfNonSealedOneOfSerializableParamMetadataObject {
-    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
-
-    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLE_REFERENCE_DATA_TYPE:
-        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
-            isNullable = false,
-            description = ""
-        )
-
-    private val NONSEALEDONEOFSERIALIZABLE_PARAMETER_METADATA: AppFunctionParameterMetadata =
-        AppFunctionParameterMetadata(
-            name = "nonSealedOneOfSerializable",
-            isRequired = true,
-            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLE_REFERENCE_DATA_TYPE,
-            description = "",
-        )
-
-    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLENULLABLE_REFERENCE_DATA_TYPE:
-        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
-            isNullable = true,
-            description = ""
-        )
-
-    private val NONSEALEDONEOFSERIALIZABLENULLABLE_PARAMETER_METADATA: AppFunctionParameterMetadata
-        = AppFunctionParameterMetadata(
-            name = "nonSealedOneOfSerializableNullable",
-            isRequired = true,
-            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLENULLABLE_REFERENCE_DATA_TYPE,
-            description = "",
-        )
-
-    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE_REFERENCE_ITEM_TYPE:
-        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
-            isNullable = false,
-            description = ""
-        )
-
-    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE:
-        AppFunctionArrayTypeMetadata = AppFunctionArrayTypeMetadata(
-            itemType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE_REFERENCE_ITEM_TYPE,
-            isNullable = false,
-            description = ""
-        )
-
-    private val NONSEALEDONEOFSERIALIZABLELIST_PARAMETER_METADATA: AppFunctionParameterMetadata =
-        AppFunctionParameterMetadata(
-            name = "nonSealedOneOfSerializableList",
-            isRequired = true,
-            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE,
-            description = "",
-        )
-
-    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
-      NONSEALEDONEOFSERIALIZABLE_PARAMETER_METADATA,
-      NONSEALEDONEOFSERIALIZABLENULLABLE_PARAMETER_METADATA,
-      NONSEALEDONEOFSERIALIZABLELIST_PARAMETER_METADATA,
-    )
-
-    private val PRIMITIVE_RESPONSE_VALUE_TYPE: AppFunctionUnitTypeMetadata =
-        AppFunctionUnitTypeMetadata(
-            isNullable = false,
-            description = ""
-        )
-
-    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
-            valueType = PRIMITIVE_RESPONSE_VALUE_TYPE,
-            description = ""
-        )
-
-    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
-        CompileTimeAppFunctionMetadata(
-            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfNonSealedOneOfSerializableParam",
-            isEnabledByDefault = true,
-            schema =  SCHEMA_METADATA,
-            parameters = PARAMETER_METADATA_LIST,
-            response = RESPONSE_METADATA,
-        )
-  }
-
-  private object ComTestdataOneofserializableOneOfFunctionsOneOfSealedListReturnMetadataObject {
-    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
-
-    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
-    )
-
-    private val ARRAY_RESPONSE_VALUE_TYPE_REFERENCE_ITEM_TYPE: AppFunctionReferenceTypeMetadata =
-        AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.OneOfSealedClass",
-            isNullable = false,
-            description = ""
-        )
-
-    private val ARRAY_RESPONSE_VALUE_TYPE: AppFunctionArrayTypeMetadata =
-        AppFunctionArrayTypeMetadata(
-            itemType = ARRAY_RESPONSE_VALUE_TYPE_REFERENCE_ITEM_TYPE,
-            isNullable = false,
-            description = ""
-        )
-
-    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
-            valueType = ARRAY_RESPONSE_VALUE_TYPE,
-            description = ""
-        )
-
-    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
-        CompileTimeAppFunctionMetadata(
-            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedListReturn",
-            isEnabledByDefault = true,
-            schema =  SCHEMA_METADATA,
-            parameters = PARAMETER_METADATA_LIST,
-            response = RESPONSE_METADATA,
-        )
-  }
-
-  private object ComTestdataOneofserializableOneOfFunctionsOneOfSealedNestedSerializableMetadataObject {
-    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
-
-    private val PARAMETER_METADATA_ONEOFSEALEDNESTEDSERIALIZABLE_REFERENCE_DATA_TYPE:
-        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.OneOfSealedNestedSerializable",
-            isNullable = false,
-            description = ""
-        )
-
-    private val ONEOFSEALEDNESTEDSERIALIZABLE_PARAMETER_METADATA: AppFunctionParameterMetadata =
-        AppFunctionParameterMetadata(
-            name = "oneOfSealedNestedSerializable",
-            isRequired = true,
-            dataType = PARAMETER_METADATA_ONEOFSEALEDNESTEDSERIALIZABLE_REFERENCE_DATA_TYPE,
-            description = "",
-        )
-
-    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
-      ONEOFSEALEDNESTEDSERIALIZABLE_PARAMETER_METADATA,
-    )
-
-    private val REFERENCE_RESPONSE_VALUE_TYPE: AppFunctionReferenceTypeMetadata =
-        AppFunctionReferenceTypeMetadata(
-            referenceDataType = "com.testdata.oneofserializable.OneOfSealedNestedSerializable",
-            isNullable = false,
-            description = ""
-        )
-
-    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
-            valueType = REFERENCE_RESPONSE_VALUE_TYPE,
-            description = ""
-        )
-
-    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
-        CompileTimeAppFunctionMetadata(
-            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedNestedSerializable",
-            isEnabledByDefault = true,
-            schema =  SCHEMA_METADATA,
-            parameters = PARAMETER_METADATA_LIST,
-            response = RESPONSE_METADATA,
-        )
-  }
 
   private object ComTestdataOneofserializableOneOfFunctionsOneOfSealedParamMetadataObject {
     private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
@@ -720,6 +581,167 @@ public class `$OneOfFunctions_AppFunctionInventory` : AppFunctionInventory {
     public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
         CompileTimeAppFunctionMetadata(
             id = "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedReturn",
+            isEnabledByDefault = true,
+            schema =  SCHEMA_METADATA,
+            parameters = PARAMETER_METADATA_LIST,
+            response = RESPONSE_METADATA,
+        )
+  }
+
+  private object ComTestdataOneofserializableOneOfFunctionsOneOfSealedListReturnMetadataObject {
+    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
+
+    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
+    )
+
+    private val ARRAY_RESPONSE_VALUE_TYPE_REFERENCE_ITEM_TYPE: AppFunctionReferenceTypeMetadata =
+        AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.OneOfSealedClass",
+            isNullable = false,
+            description = ""
+        )
+
+    private val ARRAY_RESPONSE_VALUE_TYPE: AppFunctionArrayTypeMetadata =
+        AppFunctionArrayTypeMetadata(
+            itemType = ARRAY_RESPONSE_VALUE_TYPE_REFERENCE_ITEM_TYPE,
+            isNullable = false,
+            description = ""
+        )
+
+    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
+            valueType = ARRAY_RESPONSE_VALUE_TYPE,
+            description = ""
+        )
+
+    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
+        CompileTimeAppFunctionMetadata(
+            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedListReturn",
+            isEnabledByDefault = true,
+            schema =  SCHEMA_METADATA,
+            parameters = PARAMETER_METADATA_LIST,
+            response = RESPONSE_METADATA,
+        )
+  }
+
+  private object ComTestdataOneofserializableOneOfFunctionsOneOfSealedNestedSerializableMetadataObject {
+    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
+
+    private val PARAMETER_METADATA_ONEOFSEALEDNESTEDSERIALIZABLE_REFERENCE_DATA_TYPE:
+        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.OneOfSealedNestedSerializable",
+            isNullable = false,
+            description = ""
+        )
+
+    private val ONEOFSEALEDNESTEDSERIALIZABLE_PARAMETER_METADATA: AppFunctionParameterMetadata =
+        AppFunctionParameterMetadata(
+            name = "oneOfSealedNestedSerializable",
+            isRequired = true,
+            dataType = PARAMETER_METADATA_ONEOFSEALEDNESTEDSERIALIZABLE_REFERENCE_DATA_TYPE,
+            description = "",
+        )
+
+    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
+      ONEOFSEALEDNESTEDSERIALIZABLE_PARAMETER_METADATA,
+    )
+
+    private val REFERENCE_RESPONSE_VALUE_TYPE: AppFunctionReferenceTypeMetadata =
+        AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.OneOfSealedNestedSerializable",
+            isNullable = false,
+            description = ""
+        )
+
+    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
+            valueType = REFERENCE_RESPONSE_VALUE_TYPE,
+            description = ""
+        )
+
+    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
+        CompileTimeAppFunctionMetadata(
+            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfSealedNestedSerializable",
+            isEnabledByDefault = true,
+            schema =  SCHEMA_METADATA,
+            parameters = PARAMETER_METADATA_LIST,
+            response = RESPONSE_METADATA,
+        )
+  }
+
+  private object ComTestdataOneofserializableOneOfFunctionsOneOfNonSealedOneOfSerializableParamMetadataObject {
+    private val SCHEMA_METADATA: AppFunctionSchemaMetadata? = null
+
+    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLE_REFERENCE_DATA_TYPE:
+        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
+            isNullable = false,
+            description = ""
+        )
+
+    private val NONSEALEDONEOFSERIALIZABLE_PARAMETER_METADATA: AppFunctionParameterMetadata =
+        AppFunctionParameterMetadata(
+            name = "nonSealedOneOfSerializable",
+            isRequired = true,
+            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLE_REFERENCE_DATA_TYPE,
+            description = "",
+        )
+
+    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLENULLABLE_REFERENCE_DATA_TYPE:
+        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
+            isNullable = true,
+            description = ""
+        )
+
+    private val NONSEALEDONEOFSERIALIZABLENULLABLE_PARAMETER_METADATA: AppFunctionParameterMetadata
+        = AppFunctionParameterMetadata(
+            name = "nonSealedOneOfSerializableNullable",
+            isRequired = true,
+            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLENULLABLE_REFERENCE_DATA_TYPE,
+            description = "",
+        )
+
+    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE_REFERENCE_ITEM_TYPE:
+        AppFunctionReferenceTypeMetadata = AppFunctionReferenceTypeMetadata(
+            referenceDataType = "com.testdata.oneofserializable.NonSealedOneOfSerializable",
+            isNullable = false,
+            description = ""
+        )
+
+    private val PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE:
+        AppFunctionArrayTypeMetadata = AppFunctionArrayTypeMetadata(
+            itemType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE_REFERENCE_ITEM_TYPE,
+            isNullable = false,
+            description = ""
+        )
+
+    private val NONSEALEDONEOFSERIALIZABLELIST_PARAMETER_METADATA: AppFunctionParameterMetadata =
+        AppFunctionParameterMetadata(
+            name = "nonSealedOneOfSerializableList",
+            isRequired = true,
+            dataType = PARAMETER_METADATA_NONSEALEDONEOFSERIALIZABLELIST_ARRAY_DATA_TYPE,
+            description = "",
+        )
+
+    private val PARAMETER_METADATA_LIST: List<AppFunctionParameterMetadata> = listOf(
+      NONSEALEDONEOFSERIALIZABLE_PARAMETER_METADATA,
+      NONSEALEDONEOFSERIALIZABLENULLABLE_PARAMETER_METADATA,
+      NONSEALEDONEOFSERIALIZABLELIST_PARAMETER_METADATA,
+    )
+
+    private val PRIMITIVE_RESPONSE_VALUE_TYPE: AppFunctionUnitTypeMetadata =
+        AppFunctionUnitTypeMetadata(
+            isNullable = false,
+            description = ""
+        )
+
+    private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(
+            valueType = PRIMITIVE_RESPONSE_VALUE_TYPE,
+            description = ""
+        )
+
+    public val APP_FUNCTION_METADATA: CompileTimeAppFunctionMetadata =
+        CompileTimeAppFunctionMetadata(
+            id = "com.testdata.oneofserializable.OneOfFunctions#oneOfNonSealedOneOfSerializableParam",
             isEnabledByDefault = true,
             schema =  SCHEMA_METADATA,
             parameters = PARAMETER_METADATA_LIST,

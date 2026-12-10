@@ -17,6 +17,7 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.text.input.internal.HeightForSingleLineFieldProvider
 import androidx.compose.runtime.State
@@ -35,6 +36,7 @@ import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.node.requireLayoutDirection
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -50,6 +52,13 @@ import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.compose.ui.util.fastCoerceIn
 
 /**
+ * The default minimum height in terms of minimum number of visible lines.
+ *
+ * Should not be used in public API and samples unless it's public, too.
+ */
+internal const val DefaultMinLines = 1
+
+/**
  * This is a modifier to calculate a text field's height in the number of lines and minimum width.
  * This modifier combines what previously was 3 modifiers: minHeightForSingleLineField +
  * heightInLines + textFieldMinSize. To establish the width, we use a width of the default string in
@@ -59,13 +68,29 @@ import androidx.compose.ui.util.fastCoerceIn
  * text to avoid clipping of the tall glyphs (caused by the fact that such height is calculated for
  * a default "H" character). This is not an issue for multiline text field because the text can be
  * scrolled vertically.
+ *
+ * Note on [useSingleLineHeightProvider] and [unboundedWidth]: In BTF1, maxLines, singleLine, and
+ * softWrap are independent parameters. To strictly preserve legacy behavior, what was previously a
+ * single singleLine flag is split into two distinct functional parameters:
+ * - [useSingleLineHeightProvider]: Controls whether vertical sizing uses [singleLineHeightProvider]
+ *   to dynamically adjust height and prevent tall glyph and emoji clipping. In legacy code,
+ *   single-line height was calculated whenever `maxLines == 1` rather than strictly on single-line
+ *   configuration.
+ * - [unboundedWidth]: Controls whether maxWidth is set to [Constraints.Infinity]. True single-line
+ *   fields scroll horizontally and require unbounded horizontal width. However, if `maxLines == 1`
+ *   is used alongside softWrap enabled, setting infinite maxWidth would prevent horizontal soft
+ *   wrapping and break vertical scrolling and cursor visibility. Therefore, unbounded width is
+ *   applied strictly when true single-line horizontal scrolling is active. In BTF2, both parameters
+ *   always receive the same value since single-line configuration strictly implies both dynamic
+ *   single-line height adjustment and unbounded horizontal width.
  */
 internal fun Modifier.textFieldSize(
     textStyle: TextStyle,
     singleLineHeightProvider: HeightForSingleLineFieldProvider,
     minLines: Int,
     maxLines: Int,
-    softWrap: Boolean,
+    useSingleLineHeightProvider: Boolean,
+    unboundedWidth: Boolean,
 ): Modifier {
     validateMinMaxLines(minLines, maxLines)
     return this then
@@ -73,7 +98,8 @@ internal fun Modifier.textFieldSize(
             textStyle,
             minLines,
             maxLines,
-            softWrap,
+            useSingleLineHeightProvider,
+            unboundedWidth,
             singleLineHeightProvider,
         )
 }
@@ -82,7 +108,8 @@ private class TextFieldSizeConstrainerElement(
     private val textStyle: TextStyle,
     private val minLines: Int,
     private val maxLines: Int,
-    private val softWrap: Boolean,
+    private val useSingleLineHeightProvider: Boolean,
+    private val unboundedWidth: Boolean,
     private val singleLineHeightProvider: HeightForSingleLineFieldProvider,
 ) : ModifierNodeElement<TextFieldSizeConstrainerNode>() {
 
@@ -91,19 +118,28 @@ private class TextFieldSizeConstrainerElement(
             textStyle,
             minLines,
             maxLines,
-            softWrap,
+            useSingleLineHeightProvider,
+            unboundedWidth,
             singleLineHeightProvider,
         )
 
     override fun update(node: TextFieldSizeConstrainerNode) {
-        node.update(textStyle, minLines, maxLines, softWrap, singleLineHeightProvider)
+        node.update(
+            textStyle,
+            minLines,
+            maxLines,
+            useSingleLineHeightProvider,
+            unboundedWidth,
+            singleLineHeightProvider,
+        )
     }
 
     override fun hashCode(): Int {
         var result = textStyle.hashCode()
         result = 31 * result + minLines
         result = 31 * result + maxLines
-        result = 31 * result + softWrap.hashCode()
+        result = 31 * result + useSingleLineHeightProvider.hashCode()
+        result = 31 * result + unboundedWidth.hashCode()
         result = 31 * result + singleLineHeightProvider.hashCode()
         return result
     }
@@ -114,7 +150,8 @@ private class TextFieldSizeConstrainerElement(
         if (textStyle != other.textStyle) return false
         if (minLines != other.minLines) return false
         if (maxLines != other.maxLines) return false
-        if (softWrap != other.softWrap) return false
+        if (useSingleLineHeightProvider != other.useSingleLineHeightProvider) return false
+        if (unboundedWidth != other.unboundedWidth) return false
         if (singleLineHeightProvider != other.singleLineHeightProvider) return false
         return true
     }
@@ -123,7 +160,8 @@ private class TextFieldSizeConstrainerElement(
         name = "combinedTextFieldSize"
         properties["minLines"] = minLines
         properties["maxLines"] = maxLines
-        properties["softWrap"] = softWrap
+        properties["useSingleLineHeightProvider"] = useSingleLineHeightProvider
+        properties["unboundedWidth"] = unboundedWidth
         properties["textStyle"] = textStyle
         properties["textLayoutState"] = singleLineHeightProvider
     }
@@ -133,7 +171,8 @@ private class TextFieldSizeConstrainerNode(
     private var textStyle: TextStyle,
     private var minLines: Int,
     private var maxLines: Int,
-    private var softWrap: Boolean,
+    private var useSingleLineHeightProvider: Boolean,
+    private var unboundedWidth: Boolean,
     private var singleLineHeightProvider: HeightForSingleLineFieldProvider,
 ) : Modifier.Node(), CompositionLocalConsumerModifierNode, LayoutModifierNode {
 
@@ -189,20 +228,26 @@ private class TextFieldSizeConstrainerNode(
         computeDefaultSizeIfNeeded(requireFontResolutionState().value)
 
         val computedConstraints =
-            if (!softWrap) { // single line
+            if (useSingleLineHeightProvider) { // single line
                 // correction for tall glyph clipping in single line
                 val height = singleLineHeightProvider.heightForSingleLineField
                 val heightPx = height.roundToPx()
+                val maxWidthPx = if (unboundedWidth) Constraints.Infinity else constraints.maxWidth
                 Constraints(
-                    minWidth = precomputedMinWidth,
-                    maxWidth = Constraints.Infinity,
+                    minWidth = precomputedMinWidth.fastCoerceAtMost(maxWidthPx),
+                    maxWidth = maxWidthPx,
                     minHeight =
                         if (height == 0.dp) {
                             precomputedMinLinesHeight
                         } else {
                             heightPx
                         },
-                    maxHeight = if (height == 0.dp) Constraints.Infinity else heightPx,
+                    maxHeight =
+                        if (height == 0.dp) {
+                            precomputedMaxLinesHeight
+                        } else {
+                            heightPx
+                        },
                 )
             } else {
                 Constraints(
@@ -283,6 +328,7 @@ private class TextFieldSizeConstrainerNode(
                     style = requireResolvedStyle().copy(textDirection = TextDirection.Ltr),
                     density = requireDensity(),
                     fontFamilyResolver = currentValueOf(LocalFontFamilyResolver),
+                    defaultLocaleList = currentValueOf(LocalLocaleList),
                     lines = lines,
                     softWrap = lines > 1,
                 )
@@ -314,7 +360,8 @@ private class TextFieldSizeConstrainerNode(
         textStyle: TextStyle,
         minLines: Int,
         maxLines: Int,
-        softWrap: Boolean,
+        useSingleLineHeightProvider: Boolean,
+        unboundedWidth: Boolean,
         singleLineHeightProvider: HeightForSingleLineFieldProvider,
     ) {
         if (this.textStyle != textStyle) {
@@ -327,13 +374,15 @@ private class TextFieldSizeConstrainerNode(
         if (
             this.minLines != minLines ||
                 this.maxLines != maxLines ||
-                this.softWrap != softWrap ||
+                this.useSingleLineHeightProvider != useSingleLineHeightProvider ||
+                this.unboundedWidth != unboundedWidth ||
                 this.singleLineHeightProvider.heightForSingleLineField !=
                     singleLineHeightProvider.heightForSingleLineField
         ) {
             this.minLines = minLines
             this.maxLines = maxLines
-            this.softWrap = softWrap
+            this.useSingleLineHeightProvider = useSingleLineHeightProvider
+            this.unboundedWidth = unboundedWidth
             this.singleLineHeightProvider = singleLineHeightProvider
             dirty = true
         }
@@ -385,5 +434,14 @@ private fun computeHeightFromThreeLines(
                     bottomLine * (linesLimit - 1).fastCoerceAtMost(1))
                 .ceilToIntPx()
         }
+    }
+}
+
+internal fun validateMinMaxLines(minLines: Int, maxLines: Int) {
+    requirePrecondition(minLines > 0 && maxLines > 0) {
+        "both minLines $minLines and maxLines $maxLines must be greater than zero"
+    }
+    requirePrecondition(minLines <= maxLines) {
+        "minLines $minLines must be less than or equal to maxLines $maxLines"
     }
 }

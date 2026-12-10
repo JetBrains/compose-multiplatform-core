@@ -15,6 +15,7 @@
  */
 package androidx.compose.remote.core.operations.layout;
 
+import static androidx.compose.remote.core.operations.layout.PropertyBundleLookupOperation.SELF_COMPONENT_ID;
 import static androidx.compose.remote.core.operations.layout.modifiers.DimensionConstraintsModifierOperation.HORIZONTAL_CONSTRAINTS;
 import static androidx.compose.remote.core.operations.layout.modifiers.DimensionConstraintsModifierOperation.REQUIRED_HORIZONTAL_CONSTRAINTS;
 import static androidx.compose.remote.core.operations.layout.modifiers.DimensionConstraintsModifierOperation.REQUIRED_VERTICAL_CONSTRAINTS;
@@ -50,8 +51,10 @@ import androidx.compose.remote.core.operations.layout.modifiers.HeightInModifier
 import androidx.compose.remote.core.operations.layout.modifiers.HeightModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.LayoutComputeOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.OffsetModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.PaddingModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ScrollModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.ScrollModifierOperation2;
 import androidx.compose.remote.core.operations.layout.modifiers.WidthInModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.WidthModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ZIndexModifierOperation;
@@ -103,6 +106,38 @@ public class LayoutComponent extends Component {
         return mVerticalScrollDelegate;
     }
 
+    @Override
+    public boolean hasHorizontalScroll() {
+        if (mHorizontalScrollDelegate != null || mComponentModifiers.hasHorizontalScroll()) {
+            return true;
+        }
+        if (super.hasHorizontalScroll()) {
+            return true;
+        }
+        for (Component c : mChildrenComponents) {
+            if (c.hasHorizontalScroll()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean hasVerticalScroll() {
+        if (mVerticalScrollDelegate != null || mComponentModifiers.hasVerticalScroll()) {
+            return true;
+        }
+        if (super.hasVerticalScroll()) {
+            return true;
+        }
+        for (Component c : mChildrenComponents) {
+            if (c.hasVerticalScroll()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public LayoutComponent(
             @Nullable Component parent,
             int componentId,
@@ -131,10 +166,116 @@ public class LayoutComponent extends Component {
     }
 
     @Nullable ArrayList<LayoutComputeOperation> mComputedLayoutModifiers = null;
+    private boolean mHasDynamicPosition = false;
+    private boolean mHasDynamicSize = false;
+    @Nullable private ArrayList<Component> mSortedZIndexChildren = null;
+    private float @Nullable [] mLastZIndices = null;
+    private boolean mZIndexSortDirty = true;
+    private boolean mChildrenHaveDynamicZIndex = true;
+
+    @Override
+    protected void propagateAncestorVisibilityToChildren(int effectiveVisibility) {
+        for (int i = 0; i < mChildrenComponents.size(); i++) {
+            mChildrenComponents.get(i).updateAncestorVisibility(effectiveVisibility, this);
+        }
+    }
 
     @Override
     public boolean hasComputedLayout() {
         return mComputedLayoutModifiers != null;
+    }
+
+    @Override
+    public boolean hasDynamicPosition() {
+        return mHasDynamicPosition || super.hasDynamicPosition();
+    }
+
+    @Override
+    public boolean hasDynamicSize() {
+        return mHasDynamicSize || super.hasDynamicSize();
+    }
+
+    private void addComputedLayoutModifier(@NonNull LayoutComputeOperation modifier) {
+        if (mComputedLayoutModifiers == null) {
+            mComputedLayoutModifiers = new ArrayList<>();
+        }
+        modifier.setParent(this);
+        mComputedLayoutModifiers.add(modifier);
+        if (modifier.getType() == LayoutComputeOperation.TYPE_POSITION) {
+            mHasDynamicPosition = true;
+        } else if (modifier.getType() == LayoutComputeOperation.TYPE_MEASURE) {
+            mHasDynamicSize = true;
+        }
+    }
+
+    /**
+     * Returns children in paint order: stably sorted by evaluated z-index when any child has a
+     * z-index modifier, or the raw child list otherwise. Reuses cached z-index ordering with zero
+     * per-call allocations.
+     */
+    @NonNull
+    public ArrayList<Component> getPaintOrderChildren(@NonNull RemoteContext context) {
+        return mChildrenHaveZIndex ? getSortedZIndexChildren(context) : mChildrenComponents;
+    }
+
+    /**
+     * Returns children sorted stably by evaluated z-index without per-frame allocations. Reuses
+     * the cached order when no child's z-index has changed since the last query.
+     */
+    @NonNull
+    ArrayList<Component> getSortedZIndexChildren(@NonNull RemoteContext context) {
+        int count = mChildrenComponents.size();
+        if (!mChildrenHaveDynamicZIndex
+                && !mZIndexSortDirty
+                && mSortedZIndexChildren != null
+                && mSortedZIndexChildren.size() == count) {
+            return mSortedZIndexChildren;
+        }
+        boolean needsRebuild =
+                mSortedZIndexChildren == null
+                        || (mChildrenHaveDynamicZIndex
+                                && (mLastZIndices == null || mLastZIndices.length != count))
+                        || (!mChildrenHaveDynamicZIndex && mSortedZIndexChildren.size() != count);
+        boolean valuesChanged = needsRebuild || mZIndexSortDirty;
+        if (needsRebuild) {
+            mSortedZIndexChildren = new ArrayList<>(count);
+            if (mChildrenHaveDynamicZIndex) {
+                mLastZIndices = new float[count];
+            }
+        }
+        if (mChildrenHaveDynamicZIndex) {
+            for (int i = 0; i < count; i++) {
+                float zIndex = mChildrenComponents.get(i).getZIndex(context);
+                if (!valuesChanged && Float.compare(zIndex, mLastZIndices[i]) != 0) {
+                    valuesChanged = true;
+                }
+                mLastZIndices[i] = zIndex;
+            }
+        }
+        if (valuesChanged) {
+            mSortedZIndexChildren.clear();
+            for (int i = 0; i < count; i++) {
+                mSortedZIndexChildren.add(mChildrenComponents.get(i));
+            }
+            stableSortByZIndex(mSortedZIndexChildren);
+            mZIndexSortDirty = false;
+        }
+        return mSortedZIndexChildren;
+    }
+
+    /** In-place stable insertion sort by {@link Component#getZIndex()} with zero allocations. */
+    private static void stableSortByZIndex(@NonNull ArrayList<Component> children) {
+        int count = children.size();
+        for (int i = 1; i < count; i++) {
+            Component key = children.get(i);
+            float keyZIndex = key.getZIndex();
+            int j = i - 1;
+            while (j >= 0 && Float.compare(children.get(j).getZIndex(), keyZIndex) > 0) {
+                children.set(j + 1, children.get(j));
+                j--;
+            }
+            children.set(j + 1, key);
+        }
     }
 
     @Override
@@ -173,6 +314,14 @@ public class LayoutComponent extends Component {
         return mZIndex;
     }
 
+    @Override
+    float getZIndex(@NonNull RemoteContext context) {
+        if (mZIndexModifier != null) {
+            return mZIndexModifier.evaluateValue(context);
+        }
+        return mZIndex;
+    }
+
     @Nullable protected LayoutComponentContent mContent = null;
 
     // Should be removed after ImageLayout is in
@@ -205,12 +354,16 @@ public class LayoutComponent extends Component {
         ArrayList<Operation> supportedOperations = new ArrayList<>();
 
         mChildrenComponents.clear();
-        mComponentModifiers.getModifiersList().clear();
+        mComponentModifiers.clear();
         mWidthModifier = null;
         mHeightModifier = null;
         mZIndexModifier = null;
         mGraphicsLayerModifier = null;
+        mPropertyBundle = null;
         mComputedLayoutModifiers = null;
+        mHasDynamicPosition = false;
+        mHasDynamicSize = false;
+        mZIndexSortDirty = true;
         mHorizontalScrollDelegate = null;
         mVerticalScrollDelegate = null;
 
@@ -256,18 +409,23 @@ public class LayoutComponent extends Component {
                 if (op instanceof ComponentVisibilityOperation) {
                     ((ComponentVisibilityOperation) op).setParent(this);
                 }
+                if (op instanceof PaddingModifierOperation) {
+                    ((PaddingModifierOperation) op).setParent(this);
+                }
+                if (op instanceof DimensionInModifierOperation) {
+                    ((DimensionInModifierOperation) op).setParent(this);
+                }
                 if (op instanceof AlignByModifierOperation) {
                     ((AlignByModifierOperation) op).setParent(this);
                 }
                 if (op instanceof LayoutComputeOperation) {
-                    if (mComputedLayoutModifiers == null) {
-                        mComputedLayoutModifiers = new ArrayList<>();
-                    }
-                    ((LayoutComputeOperation) op).setParent(this);
-                    mComputedLayoutModifiers.add((LayoutComputeOperation) op);
+                    addComputedLayoutModifier((LayoutComputeOperation) op);
                 }
                 if (op instanceof ScrollModifierOperation) {
                     ((ScrollModifierOperation) op).inflate(this);
+                }
+                if (op instanceof ScrollModifierOperation2) {
+                    ((ScrollModifierOperation2) op).inflate(this);
                 }
                 mComponentModifiers.add((ModifierOperation) op);
             } else if (op instanceof ComponentModifiers) {
@@ -276,18 +434,23 @@ public class LayoutComponent extends Component {
                     if (modifier instanceof ComponentVisibilityOperation) {
                         ((ComponentVisibilityOperation) modifier).setParent(this);
                     }
+                    if (modifier instanceof PaddingModifierOperation) {
+                        ((PaddingModifierOperation) modifier).setParent(this);
+                    }
+                    if (modifier instanceof DimensionInModifierOperation) {
+                        ((DimensionInModifierOperation) modifier).setParent(this);
+                    }
                     if (modifier instanceof AlignByModifierOperation) {
                         ((AlignByModifierOperation) modifier).setParent(this);
                     }
                     if (modifier instanceof LayoutComputeOperation) {
-                        if (mComputedLayoutModifiers == null) {
-                            mComputedLayoutModifiers = new ArrayList<>();
-                        }
-                        ((LayoutComputeOperation) modifier).setParent(this);
-                        mComputedLayoutModifiers.add((LayoutComputeOperation) modifier);
+                        addComputedLayoutModifier((LayoutComputeOperation) modifier);
                     }
                     if (modifier instanceof ScrollModifierOperation) {
                         ((ScrollModifierOperation) modifier).inflate(this);
+                    }
+                    if (modifier instanceof ScrollModifierOperation2) {
+                        ((ScrollModifierOperation2) modifier).inflate(this);
                     }
                     mComponentModifiers.add(modifier);
                 }
@@ -318,6 +481,14 @@ public class LayoutComponent extends Component {
                 ComponentValue componentValue = (ComponentValue) op;
                 componentValue.setComponentId(getComponentId());
             }
+            if (op instanceof PropertyBundleLookupOperation) {
+                PropertyBundleLookupOperation lookupOp = (PropertyBundleLookupOperation) op;
+                if (lookupOp.getComponentId() == SELF_COMPONENT_ID
+                        || (mContent != null
+                                && lookupOp.getComponentId() == mContent.getComponentId())) {
+                    lookupOp.setComponentId(getComponentId());
+                }
+            }
             if (op instanceof TouchListener) {
                 ((TouchListener) op).setComponent(this);
             }
@@ -326,12 +497,33 @@ public class LayoutComponent extends Component {
             }
         }
         mList.add(mComponentModifiers);
+        mChildrenHaveZIndex = false;
+        mChildrenHaveDynamicZIndex = false;
         for (Component c : mChildrenComponents) {
             c.mParent = this;
             mList.add(c);
             if (c instanceof LayoutComponent && ((LayoutComponent) c).mZIndexModifier != null) {
                 mChildrenHaveZIndex = true;
+                if (((LayoutComponent) c).mZIndexModifier.isVariable()) {
+                    mChildrenHaveDynamicZIndex = true;
+                }
             }
+        }
+        if (mChildrenHaveZIndex) {
+            int count = mChildrenComponents.size();
+            mSortedZIndexChildren = new ArrayList<>(mChildrenComponents);
+            if (mChildrenHaveDynamicZIndex) {
+                mLastZIndices = new float[count];
+                mZIndexSortDirty = true;
+            } else {
+                mLastZIndices = null;
+                stableSortByZIndex(mSortedZIndexChildren);
+                mZIndexSortDirty = false;
+            }
+        } else {
+            mSortedZIndexChildren = null;
+            mLastZIndices = null;
+            mZIndexSortDirty = false;
         }
 
         mX = 0f;
@@ -381,6 +573,7 @@ public class LayoutComponent extends Component {
                 mGraphicsLayerModifier = (GraphicsLayerModifierOperation) op;
             } else if (op instanceof AnimationSpec) {
                 mAnimationSpec = (AnimationSpec) op;
+                mAnimationId = mAnimationSpec.getAnimationId();
             } else if (op instanceof ScrollDelegate) {
                 ScrollDelegate scrollDelegate = (ScrollDelegate) op;
                 if (scrollDelegate.handlesHorizontalScroll()) {
@@ -389,6 +582,8 @@ public class LayoutComponent extends Component {
                 if (scrollDelegate.handlesVerticalScroll()) {
                     mVerticalScrollDelegate = scrollDelegate;
                 }
+            } else if (op instanceof PropertyBundleModifierOperation) {
+                mPropertyBundle = (PropertyBundleModifierOperation) op;
             }
         }
         if (mWidthModifier == null) {
@@ -423,15 +618,72 @@ public class LayoutComponent extends Component {
         return "UNKNOWN LAYOUT_COMPONENT";
     }
 
+    private final float @NonNull [] mContentFrameScratch = new float[4];
+
+    /**
+     * Resolves this component's live content frame into the reusable scratch array
+     * {@code [originX, originY, contentWidth, contentHeight]}, honoring compositional modifier
+     * frames when present and falling back to padding-inset bounds otherwise.
+     */
+    public float @NonNull [] resolveContentFrame(@NonNull RemoteContext context) {
+        if (mComponentModifiers.hasLayoutFrames()) {
+            mComponentModifiers.getContentLiveOrigin(context, mContentFrameScratch);
+            mContentFrameScratch[2] = mComponentModifiers.getLayoutContentWidth();
+            mContentFrameScratch[3] = mComponentModifiers.getLayoutContentHeight();
+        } else {
+            mContentFrameScratch[0] = mPaddingLeft;
+            mContentFrameScratch[1] = mPaddingTop;
+            mContentFrameScratch[2] = mWidth - mPaddingLeft - mPaddingRight;
+            mContentFrameScratch[3] = mHeight - mPaddingTop - mPaddingBottom;
+        }
+        return mContentFrameScratch;
+    }
+
+    @Override
+    public boolean contains(@NonNull RemoteContext context, float x, float y) {
+        if (!mComponentModifiers.hasLayoutFrames()) {
+            return super.contains(context, x, y);
+        }
+        mLocation[0] = 0f;
+        mLocation[1] = 0f;
+        getLocationInWindow(context, mLocation, true);
+        float localX = x - mLocation[0];
+        float localY = y - mLocation[1];
+        if (localX >= 0f && localX < mWidth && localY >= 0f && localY < mHeight) {
+            return true;
+        }
+        return mComponentModifiers.containsInteractiveFrame(context, localX, localY);
+    }
+
     @Override
     public void getLocationInWindow(
             @NonNull RemoteContext context, float @NonNull [] value, boolean forSelf) {
         if (context.getTouchVersion() == LayoutManager.FIX_TOUCH_EVENT) {
             value[0] += mX;
             value[1] += mY;
-            if (!forSelf) {
-                value[0] += mPaddingLeft + getScrollX();
-                value[1] += mPaddingTop + getScrollY();
+            if (mComponentModifiers.hasLayoutFrames()) {
+                if (!forSelf) {
+                    mComponentModifiers.getContentLiveOrigin(context, mContentFrameScratch);
+                    value[0] += mContentFrameScratch[0] + getScrollX();
+                    value[1] += mContentFrameScratch[1] + getScrollY();
+                }
+            } else {
+                if (LayoutManager.isCompositionalMeasure(context)
+                        && mComponentModifiers.hasOffsetModifier()) {
+                    ArrayList<ModifierOperation> modifiers = mComponentModifiers.getModifiersList();
+                    for (int i = 0; i < modifiers.size(); i++) {
+                        ModifierOperation op = modifiers.get(i);
+                        if (op instanceof OffsetModifierOperation) {
+                            OffsetModifierOperation offsetModifier = (OffsetModifierOperation) op;
+                            value[0] += offsetModifier.getResolvedX(context);
+                            value[1] += offsetModifier.getResolvedY(context);
+                        }
+                    }
+                }
+                if (!forSelf) {
+                    value[0] += mPaddingLeft + getScrollX();
+                    value[1] += mPaddingTop + getScrollY();
+                }
             }
         } else {
             value[0] += mX + mPaddingLeft;
@@ -481,7 +733,16 @@ public class LayoutComponent extends Component {
         context.restore();
     }
 
-    protected final HashMap<Integer, Object> mCachedAttributes = new HashMap<>();
+    /** Scratch map for graphics-layer attributes; allocated on first use. */
+    @Nullable private HashMap<Integer, Object> mCachedAttributes;
+
+    /** Returns the (lazily created) scratch map used to pass graphics-layer attributes. */
+    protected final @NonNull HashMap<Integer, Object> cachedAttributes() {
+        if (mCachedAttributes == null) {
+            mCachedAttributes = new HashMap<>();
+        }
+        return mCachedAttributes;
+    }
 
     /** This allow subclasses to handle the list of operations differently */
     protected void handleOperations(
@@ -495,6 +756,15 @@ public class LayoutComponent extends Component {
             context.save();
             context.translate(mX, mY);
             mComponentModifiers.paint(context);
+            if (mComponentModifiers.hasLayoutFrames() && mComponentModifiers.hasOffsetModifier()) {
+                mComponentModifiers.getOffsetBeforeDrawContent(
+                        context.getContext(), mContentFrameScratch);
+                float offX = mContentFrameScratch[0];
+                float offY = mContentFrameScratch[1];
+                if (offX != 0f || offY != 0f) {
+                    context.translate(offX, offY);
+                }
+            }
             mDrawContentOperations.paint(context);
             context.restore();
             return;
@@ -512,11 +782,17 @@ public class LayoutComponent extends Component {
         if (context.isVisualDebug()) {
             debugBox(this, context);
         }
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
         if (mGraphicsLayerModifier != null) {
+            if (compositional) {
+                // Evaluate variable-bound attributes before filling in Frame-1 layer attributes.
+                mGraphicsLayerModifier.paint(context);
+            }
             context.startGraphicsLayer((int) getWidth(), (int) getHeight());
-            mCachedAttributes.clear();
-            mGraphicsLayerModifier.fillInAttributes(mCachedAttributes);
-            context.setGraphicsLayer(mCachedAttributes);
+            HashMap<Integer, Object> attributes = cachedAttributes();
+            attributes.clear();
+            mGraphicsLayerModifier.fillInAttributes(attributes);
+            context.setGraphicsLayer(attributes);
         }
         mComponentModifiers.layout(remoteContext, this, getWidth(), getHeight());
         // Canvas already does its own handling of internal operations
@@ -537,8 +813,16 @@ public class LayoutComponent extends Component {
         if (!skipModifiers) {
             mComponentModifiers.paint(context);
         }
-        float tx = mPaddingLeft + getScrollX();
-        float ty = mPaddingTop + getScrollY();
+        float[] contentFrame = resolveContentFrame(remoteContext);
+        float tx = contentFrame[0] + getScrollX();
+        float ty = contentFrame[1] + getScrollY();
+        if (skipModifiers
+                && mComponentModifiers.hasLayoutFrames()
+                && mComponentModifiers.hasOffsetModifier()) {
+            mComponentModifiers.getOffsetBeforeDrawContent(remoteContext, mContentFrameScratch);
+            tx -= mContentFrameScratch[0];
+            ty -= mContentFrameScratch[1];
+        }
         context.translate(tx, ty);
         handleOperations(remoteContext, mList);
         if (mHorizontalScrollDelegate != null) {
@@ -550,10 +834,15 @@ public class LayoutComponent extends Component {
             mVerticalScrollDelegate.applyEdgeEffect(context, this, ScrollingEdgeEffect.PRE_DRAW);
         }
         if (mChildrenHaveZIndex) {
-            // TODO -- should only sort when something has changed
-            ArrayList<Component> sorted = new ArrayList<Component>(mChildrenComponents);
-            sorted.sort((a, b) -> (int) (a.getZIndex() - b.getZIndex()));
-            for (Component child : sorted) {
+            ArrayList<Component> sorted;
+            if (compositional) {
+                sorted = getSortedZIndexChildren(remoteContext);
+            } else {
+                sorted = new ArrayList<Component>(mChildrenComponents);
+                sorted.sort((a, b) -> (int) (a.getZIndex() - b.getZIndex()));
+            }
+            for (int i = 0; i < sorted.size(); i++) {
+                Component child = sorted.get(i);
                 if (child.isDirty() && child instanceof VariableSupport) {
                     child.updateVariables(context.getContext());
                     child.markNotDirty();
@@ -571,7 +860,7 @@ public class LayoutComponent extends Component {
                 child.paint(context);
             }
         }
-        if (mGraphicsLayerModifier != null) {
+        if (!compositional && mGraphicsLayerModifier != null) {
             context.endGraphicsLayer();
         }
         if (mHorizontalScrollDelegate != null) {
@@ -581,6 +870,10 @@ public class LayoutComponent extends Component {
         if (mVerticalScrollDelegate != null) {
             mVerticalScrollDelegate.applyEdgeEffect(context, this, ScrollingEdgeEffect.POST_DRAW);
             context.restore();
+        }
+        if (compositional && mGraphicsLayerModifier != null) {
+            // End graphics layer after restoring inner scroll save() frames (LIFO nesting).
+            context.endGraphicsLayer();
         }
         context.translate(-tx, -ty);
         context.restore();
@@ -599,6 +892,17 @@ public class LayoutComponent extends Component {
         }
         updatePadding();
         context.mLastComponent = prev;
+    }
+
+    /** Recomputes aggregated padding and invalidates layout on dynamic padding changes. */
+    public void onPaddingUpdated() {
+        updatePadding();
+        invalidateMeasure();
+    }
+
+    /** Recomputes aggregated padding from current modifier values without invalidating. */
+    public void updatePaddingFromModifiers() {
+        updatePadding();
     }
 
     private void updatePadding() {
@@ -644,7 +948,7 @@ public class LayoutComponent extends Component {
                     w = isMin ? 0f : Float.MAX_VALUE;
                 }
                 DimensionInModifierOperation widthIn = o.getWidthIn();
-                if (widthIn != null) {
+                if (widthIn != null && !LayoutManager.isCompositionalMeasure(context)) {
                     w = Math.max(w, widthIn.getMin());
                 }
                 break;
@@ -661,7 +965,8 @@ public class LayoutComponent extends Component {
         return s + w + e;
     }
 
-    protected float applyWidthConstraints(float width) {
+    /** Applies width constraints from modifiers to the specified width dimension. */
+    public float applyWidthConstraints(float width) {
         if (mWidthModifier == null) {
             return width;
         }
@@ -672,7 +977,8 @@ public class LayoutComponent extends Component {
         return widthIn.applyWidthConstraint(width);
     }
 
-    protected float applyHeightConstraints(float height) {
+    /** Applies height constraints from modifiers to the specified height dimension. */
+    public float applyHeightConstraints(float height) {
         if (mHeightModifier == null) {
             return height;
         }
@@ -731,7 +1037,7 @@ public class LayoutComponent extends Component {
                     h = isMin ? 0f : Float.MAX_VALUE;
                 }
                 DimensionInModifierOperation heightIn = o.getHeightIn();
-                if (heightIn != null) {
+                if (heightIn != null && !LayoutManager.isCompositionalMeasure(context)) {
                     h = Math.max(h, heightIn.getMin());
                 }
                 break;
@@ -819,5 +1125,15 @@ public class LayoutComponent extends Component {
         float width = buffer.readFloat();
         float height = buffer.readFloat();
         operations.add(new LayoutComponent(null, componentId, animationId, x, y, width, height));
+    }
+
+    /** Returns {@code mDrawContentOperations}. */
+    public @Nullable CanvasOperations getDrawContentOperations() {
+        return mDrawContentOperations;
+    }
+
+    /** Returns {@code mContent}. */
+    public @Nullable LayoutComponentContent getLayoutContent() {
+        return mContent;
     }
 }

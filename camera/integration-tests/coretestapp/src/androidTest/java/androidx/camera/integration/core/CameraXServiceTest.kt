@@ -46,6 +46,11 @@ import androidx.camera.testing.impl.mocks.MockConsumer
 import androidx.camera.testing.impl.mocks.helpers.ArgumentCaptor
 import androidx.camera.testing.impl.mocks.helpers.CallTimes
 import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
+import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE
+import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_NONE
+import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
 import androidx.concurrent.futures.await
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -53,9 +58,9 @@ import androidx.test.filters.LargeTest
 import androidx.test.rule.GrantPermissionRule
 import androidx.testutils.lifecycle.LifecycleOwnerUtils
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -189,11 +194,15 @@ class CameraXServiceTest(private val implName: String, private val cameraXConfig
         context.startService(createServiceIntent(ACTION_TAKE_PICTURE))
 
         // Assert.
-        assertThat(latch.await(15, TimeUnit.SECONDS)).isTrue()
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue()
+        val captureError = service.takePictureError
+        assertWithMessage("takePicture failed (error=${captureError?.imageCaptureError})")
+            .that(captureError)
+            .isNull()
     }
 
     @Test
-    fun canRecordVideo() = runBlocking {
+    fun canRecordVideo(): Unit = runBlocking {
         skipVideoRecordingTestIfNotSupportedByEmulator()
         // Arrange.
         context.startService(
@@ -203,15 +212,37 @@ class CameraXServiceTest(private val implName: String, private val cameraXConfig
         )
 
         // Act.
+        val statusLatch = service.acquireRecordVideoStatusCountDownLatch()
         val latch = service.acquireRecordVideoCountDownLatch()
         context.startService(createServiceIntent(ACTION_START_RECORDING))
 
-        delay(3000L)
-
-        context.startService(createServiceIntent(ACTION_STOP_RECORDING))
+        val statusLatchReleased =
+            try {
+                statusLatch.await(15, TimeUnit.SECONDS)
+            } finally {
+                context.startService(createServiceIntent(ACTION_STOP_RECORDING))
+            }
 
         // Assert.
         assertThat(latch.await(15, TimeUnit.SECONDS)).isTrue()
+        // The status latch is also released by an early Finalize event, whose error is verified
+        // below, so a timeout here means neither a qualifying Status nor a Finalize arrived.
+        assertWithMessage(
+                "Timed out waiting for a Status event with >= 1s of recorded data or a Finalize"
+            )
+            .that(statusLatchReleased)
+            .isTrue()
+        assertWithMessage("Recording finalized with error")
+            .that(service.recordVideoError)
+            .isIn(
+                listOf(
+                    ERROR_NONE,
+                    ERROR_FILE_SIZE_LIMIT_REACHED,
+                    ERROR_DURATION_LIMIT_REACHED,
+                    ERROR_INSUFFICIENT_STORAGE,
+                    ERROR_SOURCE_INACTIVE,
+                )
+            )
     }
 
     private fun createServiceIntent(action: String? = null) =

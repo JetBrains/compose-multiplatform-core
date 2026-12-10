@@ -33,14 +33,14 @@ fun SmallAnimatedPreview() {
 
 @Suppress("RestrictedApiAndroidX")
 fun smallAnimated(): ByteArray {
-    return createRawRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRawRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         val sec = continuousSeconds()
-        val text = sec.format(2, 2, 0)
+        val text = sec.format(2, 2)
 
-        applyPaint {
-            setTextSize(120f)
-            setColor(Color.WHITE)
+        paint {
+            textSize(120f)
+            color(Color.WHITE)
         }
-        drawTextAnchored(text, 0f, 0f, -1f, 1f, 0)
+        drawTextAnchored(text, 0f, 0f, -1f, 1f)
     }
 }

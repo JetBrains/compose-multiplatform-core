@@ -16,7 +16,7 @@ import kotlin.collections.Map
 
 /**
  * Source Files:
- * SimpleEntryPoint.....kt
+ * SimpleEntryPoint.kt
  */
 @Generated("androidx.appfunctions.compiler.AppFunctionCompiler")
 public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
@@ -53,6 +53,8 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             isNullable = false,
             description = "",
             enumValues = null,
+            patternMatchers = null,
+            format = null,
         )
 
     private val STRING_PARAMETER_METADATA: AppFunctionParameterMetadata =
@@ -73,6 +75,8 @@ public class `$SimpleEntryPoint_AppFunctionInventory` : AppFunctionInventory {
             isNullable = false,
             description = "",
             enumValues = null,
+            patternMatchers = null,
+            format = null,
         )
 
     private val RESPONSE_METADATA: AppFunctionResponseMetadata = AppFunctionResponseMetadata(

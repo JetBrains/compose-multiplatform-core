@@ -101,29 +101,47 @@ public class FloatExponentialDecaySpec(
     override val absVelocityThreshold: Float = max(0.0000001f, abs(absVelocityThreshold))
     private val friction: Float = ExponentialDecayFriction * max(0.0001f, frictionMultiplier)
 
+    @OptIn(ExperimentalAnimationCoreApi::class)
     override fun getValueFromNanos(
         playTimeNanos: Long,
         initialValue: Float,
         initialVelocity: Float,
     ): Float {
-        // TODO: Properly support nanos
-        val playTimeMillis = playTimeNanos / MillisToNanos
-        return initialValue - initialVelocity / friction +
-            initialVelocity / friction * exp(friction * playTimeMillis / 1000f)
+        return if (ComposeAnimationCoreFlags.isNanosecondAnimationSpecEnabled) {
+            val deltaT = (playTimeNanos.toDouble() / SecondsToNanos).toFloat()
+            initialValue - initialVelocity / friction +
+                initialVelocity / friction * exp(friction * deltaT)
+        } else {
+            val playTimeMillis = playTimeNanos / MillisToNanos
+            initialValue - initialVelocity / friction +
+                initialVelocity / friction * exp(friction * playTimeMillis / 1000f)
+        }
     }
 
+    @OptIn(ExperimentalAnimationCoreApi::class)
     override fun getVelocityFromNanos(
         playTimeNanos: Long,
         initialValue: Float,
         initialVelocity: Float,
     ): Float {
-        // TODO: Properly support nanos
-        val playTimeMillis = playTimeNanos / MillisToNanos
-        return (initialVelocity * exp(((playTimeMillis / 1000f) * friction)))
+        return if (ComposeAnimationCoreFlags.isNanosecondAnimationSpecEnabled) {
+            val deltaT = (playTimeNanos.toDouble() / SecondsToNanos).toFloat()
+            initialVelocity * exp(deltaT * friction)
+        } else {
+            val playTimeMillis = playTimeNanos / MillisToNanos
+            initialVelocity * exp(((playTimeMillis / 1000f) * friction))
+        }
     }
 
+    @OptIn(ExperimentalAnimationCoreApi::class)
     @Suppress("MethodNameUnits")
     override fun getDurationNanos(initialValue: Float, initialVelocity: Float): Long {
+        if (ComposeAnimationCoreFlags.isNanosecondAnimationSpecEnabled) {
+            return (SecondsToNanos.toDouble() * ln(absVelocityThreshold / abs(initialVelocity)) /
+                    friction)
+                .toLong()
+                .coerceAtLeast(0L)
+        }
         // Inverse of getVelocity
         return (1000f * ln(absVelocityThreshold / abs(initialVelocity)) / friction).toLong() *
             MillisToNanos

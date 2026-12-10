@@ -17,12 +17,16 @@
 package androidx.ink.brush.behavior
 
 import androidx.collection.MutableIntObjectMap
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
+import androidx.ink.brush.Version
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import kotlin.jvm.JvmField
 
 /**
  * A [TerminalNode] that consumes two inputs, an angle and a magnitude, to affect a vector brush tip
  * property.
  */
+@OptIn(InkInternalOnlyApi::class)
 public class PolarTargetNode
 private constructor(
     nativeAlloc: () -> Long,
@@ -43,12 +47,16 @@ private constructor(
      * vector brush tip property.
      *
      * @param target vector brush tip property to affect
-     * @param angleRangeStart start of the angle range for the target property
-     * @param angleRangeEnd end of the angle range for the target property
+     * @param angleRangeStart start of the angle range for the target property. Must be finite and
+     *   distinct from [angleRangeEnd]
+     * @param angleRangeEnd end of the angle range for the target property. Must be finite and
+     *   distinct from [angleRangeStart]
      * @param angleInput input node that produces the value used to affect the angle of the target
      *   vector property
-     * @param magnitudeRangeStart start of the magnitude range for the target property
-     * @param magnitudeRangeEnd end of the magnitude range for the target property
+     * @param magnitudeRangeStart start of the magnitude range for the target property. Must be
+     *   finite and distinct from [magnitudeRangeEnd]
+     * @param magnitudeRangeEnd end of the magnitude range for the target property. Must be finite
+     *   and distinct from [magnitudeRangeStart]
      * @param magnitudeInput input node that produces the value used to affect the magnitude of the
      *   target vector property
      */
@@ -154,6 +162,16 @@ private constructor(
 
         override fun hashCode(): Int = value.hashCode()
 
+        /**
+         * Returns the minimum required [Version] for this [PolarTarget].
+         *
+         * By default, decoding a [androidx.ink.brush.BrushFamily] containing a [PolarTarget] with a
+         * minimum required version higher than [Version.MAX_SUPPORTED] will fail.
+         */
+        @ExperimentalInkCustomBrushApi
+        public fun calculateMinimumRequiredVersion(): Version =
+            Version.fromInt(PolarTargetNodeNative.getPolarTargetMinimumRequiredVersion(value))
+
         public companion object {
             private val VALUE_TO_INSTANCE = MutableIntObjectMap<PolarTarget>()
 
@@ -214,4 +232,6 @@ expect internal object PolarTargetNodeNative {
     fun getMagnitudeRangeStart(nativePointer: Long): Float
 
     fun getMagnitudeRangeEnd(nativePointer: Long): Float
+
+    fun getPolarTargetMinimumRequiredVersion(targetInt: Int): Int
 }

@@ -17,6 +17,7 @@
 package androidx.compose.material3
 
 import android.annotation.SuppressLint
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,18 +27,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.testutils.assertIsEqualTo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -46,22 +54,20 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.roundToInt
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @MediumTest
 @RunWith(AndroidJUnit4::class)
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 class ButtonGroupTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val wrapperTestTag = "WrapperTestTag"
     private val aButton = "A"
@@ -955,6 +961,29 @@ class ButtonGroupTest {
     }
 
     @Test
+    fun overflowIndicator_fixedWidthConstraints_doesNotCrash() {
+        val numButtons = 10
+        rule.setContent {
+            // A fixed-width parent gives the ButtonGroup constraints where minWidth == maxWidth.
+            // fillMaxWidth() then forwards those fixed constraints into the measure policy.
+            Box(Modifier.width(150.dp).testTag(wrapperTestTag)) {
+                ButtonGroup(
+                    overflowIndicator = {
+                        IconButton(modifier = Modifier.testTag(overflowIndicator), onClick = {}) {}
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    for (i in 0 until numButtons) {
+                        clickableItem(onClick = {}, label = "Item $i")
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag(overflowIndicator).assertIsDisplayed()
+    }
+
+    @Test
     fun overflowMenu_tooManyItems_exists() {
         val numButtons = 10
         rule.setContent {
@@ -994,6 +1023,53 @@ class ButtonGroupTest {
         rule.onNodeWithTag("9 MenuItem").assertIsNotDisplayed()
 
         rule.onNodeWithTag(overflowIndicator).performClick()
+
+        rule.onNodeWithTag("9 MenuItem").assertIsDisplayed()
+    }
+
+    @Test
+    fun buttonGroup_restoresOverflowMenuState() {
+        val restorationTester = StateRestorationTester(rule)
+        val numButtons = 10
+        restorationTester.setContent {
+            Box(Modifier.testTag(wrapperTestTag)) {
+                ButtonGroup(
+                    overflowIndicator = { menuState ->
+                        IconButton(
+                            modifier = Modifier.testTag(overflowIndicator),
+                            onClick = {
+                                if (menuState.isShowing) {
+                                    menuState.dismiss()
+                                } else {
+                                    menuState.show()
+                                }
+                            },
+                        ) {}
+                    },
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    for (i in 0 until numButtons) {
+                        customItem(
+                            buttonGroupContent = { Button(onClick = {}) { Text("$i") } },
+                            menuContent = {
+                                DropdownMenuItem(
+                                    enabled = true,
+                                    text = { Text("$i") },
+                                    modifier = Modifier.testTag("$i MenuItem"),
+                                    onClick = {},
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithTag(overflowIndicator).performClick()
+
+        rule.onNodeWithTag("9 MenuItem").assertIsDisplayed()
+
+        restorationTester.emulateSavedInstanceStateRestore()
 
         rule.onNodeWithTag("9 MenuItem").assertIsDisplayed()
     }
@@ -1386,7 +1462,7 @@ class ButtonGroupTest {
                             Button(
                                 onClick = {},
                                 modifier =
-                                    Modifier.weight(1f).animateWidth(aInteractionSource, padding),
+                                    Modifier.weight(1f).animateWidth(aInteractionSource, 10.dp),
                                 interactionSource = aInteractionSource,
                                 contentPadding = padding,
                             ) {
@@ -1405,7 +1481,7 @@ class ButtonGroupTest {
                             Button(
                                 onClick = {},
                                 modifier =
-                                    Modifier.weight(1f).animateWidth(bInteractionSource, padding),
+                                    Modifier.weight(1f).animateWidth(bInteractionSource, 10.dp),
                                 interactionSource = bInteractionSource,
                                 contentPadding = padding,
                             ) {
@@ -1456,7 +1532,7 @@ class ButtonGroupTest {
                             Button(
                                 onClick = {},
                                 modifier =
-                                    Modifier.weight(1f).animateWidth(aInteractionSource, padding),
+                                    Modifier.weight(1f).animateWidth(aInteractionSource, 10.dp),
                                 interactionSource = aInteractionSource,
                                 contentPadding = padding,
                             ) {
@@ -1475,7 +1551,7 @@ class ButtonGroupTest {
                             Button(
                                 onClick = {},
                                 modifier =
-                                    Modifier.weight(1f).animateWidth(bInteractionSource, padding),
+                                    Modifier.weight(1f).animateWidth(bInteractionSource, 10.dp),
                                 interactionSource = bInteractionSource,
                                 contentPadding = padding,
                             ) {
@@ -1508,5 +1584,255 @@ class ButtonGroupTest {
         // We have 10.dp of padding, but since the desired change is less than that we can expand
         // fully to the desired width of 50.dp - 7.5.dp = 42.5.dp.
         bButton.assertWidthIsEqualTo(42.5.dp)
+    }
+
+    @Test
+    fun buttonGroup_asymmetricPadding_ltr_buttonSizing() {
+        val width = 100.dp
+        val expandedRatio = 0.5f
+        val paddingA = PaddingValues(start = 40.dp, end = 10.dp)
+        val paddingC = PaddingValues(start = 40.dp, end = 10.dp)
+
+        val interactionSources = List(3) { MutableInteractionSource() }
+
+        rule.setMaterialContent(lightColorScheme()) {
+            Box(Modifier.testTag(wrapperTestTag)) {
+                ButtonGroup(
+                    overflowIndicator = {},
+                    expandedRatio = expandedRatio,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    customItem(
+                        buttonGroupContent = {
+                            Button(
+                                onClick = {},
+                                modifier =
+                                    Modifier.width(width)
+                                        .animateWidth(interactionSources[0], 10.dp)
+                                        .testTag(aButton),
+                                interactionSource = interactionSources[0],
+                                contentPadding = paddingA,
+                            ) {
+                                Text("A")
+                            }
+                        },
+                        menuContent = {},
+                    )
+                    customItem(
+                        buttonGroupContent = {
+                            Button(
+                                onClick = {},
+                                modifier =
+                                    Modifier.width(width)
+                                        .animateWidth(interactionSources[1])
+                                        .testTag(bButton),
+                                interactionSource = interactionSources[1],
+                            ) {
+                                Text("B")
+                            }
+                        },
+                        menuContent = {},
+                    )
+                    customItem(
+                        buttonGroupContent = {
+                            Button(
+                                onClick = {},
+                                modifier =
+                                    Modifier.width(width)
+                                        .animateWidth(interactionSources[2], 10.dp)
+                                        .testTag(cButton),
+                                interactionSource = interactionSources[2],
+                                contentPadding = paddingC,
+                            ) {
+                                Text("C")
+                            }
+                        },
+                        menuContent = {},
+                    )
+                }
+            }
+        }
+
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag(bButton).performTouchInput { down(center) }
+
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle() // Wait for measure
+        rule.mainClock.advanceTimeBy(milliseconds = 200)
+
+        rule.waitForIdle()
+
+        val aButtonNode = rule.onNodeWithTag(aButton)
+        val bButtonNode = rule.onNodeWithTag(bButton)
+        val cButtonNode = rule.onNodeWithTag(cButton)
+
+        // B wants to expand by: 100 * 0.5 = 50.dp, meaning 25.dp on each side.
+        // A has end padding of 10.dp, so it should compress by min(25.dp, 10.dp) = 10.dp.
+        // Expected width of A: 100 - 10 = 90.dp
+        aButtonNode.assertWidthIsEqualTo(90.dp, tolerance = 1.dp)
+
+        // C has end padding of 10.dp, so it should compress by min(25.dp, 10.dp) = 10.dp.
+        // Expected width of C: 100 - 10 = 90.dp
+        cButtonNode.assertWidthIsEqualTo(90.dp, tolerance = 1.dp)
+
+        // B should expand by the actual growth: 10.dp (from A) + 10.dp (from C) = 20.dp.
+        // Expected width of B: 100 + 20 = 120.dp
+        bButtonNode.assertWidthIsEqualTo(120.dp, tolerance = 1.dp)
+    }
+
+    @Test
+    fun buttonGroup_asymmetricPadding_rtl_buttonSizing() {
+        val width = 100.dp
+        val expandedRatio = 0.5f
+        val paddingA = PaddingValues(start = 40.dp, end = 10.dp)
+        val paddingC = PaddingValues(start = 40.dp, end = 10.dp)
+
+        val interactionSources = List(3) { MutableInteractionSource() }
+
+        rule.setMaterialContent(lightColorScheme()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(Modifier.testTag(wrapperTestTag)) {
+                    ButtonGroup(
+                        overflowIndicator = {},
+                        expandedRatio = expandedRatio,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        customItem(
+                            buttonGroupContent = {
+                                Button(
+                                    onClick = {},
+                                    modifier =
+                                        Modifier.width(width)
+                                            .animateWidth(interactionSources[0], 10.dp)
+                                            .testTag(aButton),
+                                    interactionSource = interactionSources[0],
+                                    contentPadding = paddingA,
+                                ) {
+                                    Text("A")
+                                }
+                            },
+                            menuContent = {},
+                        )
+                        customItem(
+                            buttonGroupContent = {
+                                Button(
+                                    onClick = {},
+                                    modifier =
+                                        Modifier.width(width)
+                                            .animateWidth(interactionSources[1])
+                                            .testTag(bButton),
+                                    interactionSource = interactionSources[1],
+                                ) {
+                                    Text("B")
+                                }
+                            },
+                            menuContent = {},
+                        )
+                        customItem(
+                            buttonGroupContent = {
+                                Button(
+                                    onClick = {},
+                                    modifier =
+                                        Modifier.width(width)
+                                            .animateWidth(interactionSources[2], 10.dp)
+                                            .testTag(cButton),
+                                    interactionSource = interactionSources[2],
+                                    contentPadding = paddingC,
+                                ) {
+                                    Text("C")
+                                }
+                            },
+                            menuContent = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag(bButton).performTouchInput { down(center) }
+
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle() // Wait for measure
+        rule.mainClock.advanceTimeBy(milliseconds = 200)
+
+        rule.waitForIdle()
+
+        val aButtonNode = rule.onNodeWithTag(aButton)
+        val bButtonNode = rule.onNodeWithTag(bButton)
+        val cButtonNode = rule.onNodeWithTag(cButton)
+
+        // B wants to expand by: 100 * 0.5 = 50.dp, meaning 25.dp on each side.
+        // A has end padding of 10.dp, so it should compress by min(25.dp, 10.dp) = 10.dp.
+        // Expected width of A: 100 - 10 = 90.dp
+        aButtonNode.assertWidthIsEqualTo(90.dp, tolerance = 1.dp)
+
+        // C has end padding of 10.dp, so it should compress by min(25.dp, 10.dp) = 10.dp.
+        // Expected width of C: 100 - 10 = 90.dp
+        cButtonNode.assertWidthIsEqualTo(90.dp, tolerance = 1.dp)
+
+        // B should expand by the actual growth: 10.dp (from A) + 10.dp (from C) = 20.dp.
+        // Expected width of B: 100 + 20 = 120.dp
+        bButtonNode.assertWidthIsEqualTo(120.dp, tolerance = 1.dp)
+    }
+
+    @Test
+    fun enlargeOnPressElement_equalsAndHashCode() {
+        val interactionSource1 = MutableInteractionSource()
+        val interactionSource2 = MutableInteractionSource()
+        val spec1 = spring<Float>()
+        val spec2 = spring<Float>(stiffness = 100f)
+
+        val element1 = EnlargeOnPressElement(interactionSource1, spec1, 10.dp)
+        val element2 = EnlargeOnPressElement(interactionSource1, spec1, 10.dp)
+        val elementNullLimit1 = EnlargeOnPressElement(interactionSource1, spec1, null)
+        val elementNullLimit2 = EnlargeOnPressElement(interactionSource1, spec1, null)
+        val diffInteractionSource = EnlargeOnPressElement(interactionSource2, spec1, 10.dp)
+        val diffSpec = EnlargeOnPressElement(interactionSource1, spec2, 10.dp)
+        val diffLimit = EnlargeOnPressElement(interactionSource1, spec1, 20.dp)
+
+        assertThat(element1).isEqualTo(element2)
+        assertThat(element1.hashCode()).isEqualTo(element2.hashCode())
+        assertThat(elementNullLimit1).isEqualTo(elementNullLimit2)
+        assertThat(elementNullLimit1.hashCode()).isEqualTo(elementNullLimit2.hashCode())
+        assertThat(element1).isNotEqualTo(elementNullLimit1)
+        assertThat(element1).isNotEqualTo(diffInteractionSource)
+        assertThat(element1).isNotEqualTo(diffSpec)
+        assertThat(element1).isNotEqualTo(diffLimit)
+    }
+
+    @Test
+    fun animateWidth_recompositionWithUnchangedParams_doesNotRemeasureButtonGroup() {
+        var recomposeTrigger by mutableIntStateOf(0)
+        var measureCount = 0
+        val interactionSource = MutableInteractionSource()
+
+        rule.setMaterialContent(lightColorScheme()) {
+            ButtonGroup(
+                overflowIndicator = {},
+                modifier =
+                    Modifier.layout { measurable, constraints ->
+                        measureCount++
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    },
+            ) {
+                customItem(
+                    buttonGroupContent = {
+                        @Suppress("UNUSED_VARIABLE") val trigger = recomposeTrigger
+                        Box(Modifier.width(48.dp).height(48.dp).animateWidth(interactionSource))
+                    },
+                    menuContent = {},
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        val initialMeasureCount = measureCount
+
+        recomposeTrigger++
+        rule.waitForIdle()
+
+        assertThat(measureCount).isEqualTo(initialMeasureCount)
     }
 }

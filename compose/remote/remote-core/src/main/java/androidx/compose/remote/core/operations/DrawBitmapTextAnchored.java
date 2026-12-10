@@ -284,8 +284,12 @@ public class DrawBitmapTextAnchored extends PaintOperation implements VariableSu
                 pos++;
                 continue;
             }
-
-            pos += glyph.mChars.length();
+            int cLen = glyph.mChars.length();
+            if (cLen == 0) {
+                pos++;
+                continue;
+            }
+            pos += cLen;
             xPos += glyph.mMarginLeft + glyph.mMarginRight;
             if (glyph.mBitmapId != -1) {
                 // Space is represented by a glyph of -1.
@@ -352,8 +356,13 @@ public class DrawBitmapTextAnchored extends PaintOperation implements VariableSu
                 prevGlyph = "";
                 continue;
             }
-
-            pos += glyph.mChars.length();
+            int cLen = glyph.mChars.length();
+            if (cLen == 0) {
+                pos++;
+                prevGlyph = "";
+                continue;
+            }
+            pos += cLen;
             if (glyph.mBitmapId == -1) {
                 xPos += glyph.mMarginLeft + glyph.mMarginRight;
                 prevGlyph = glyph.mChars;
@@ -389,5 +398,50 @@ public class DrawBitmapTextAnchored extends PaintOperation implements VariableSu
                 .add("x", mX, mOutX)
                 .add("y", mY, mOutY)
                 .add("mGlyphSpacing", mGlyphSpacing);
+    }
+
+    /** Returns {@code mTextID}. */
+    public int getTextID() {
+        return mTextID;
+    }
+
+    /** Returns {@code mBitmapFontID}. */
+    public int getBitmapFontID() {
+        return mBitmapFontID;
+    }
+
+    /** Returns {@code mOutStart}. */
+    public float getOutStart() {
+        return mOutStart;
+    }
+
+    /** Returns {@code mOutEnd}. */
+    public float getOutEnd() {
+        return mOutEnd;
+    }
+
+    /** Returns {@code mOutX}. */
+    public float getOutX() {
+        return mOutX;
+    }
+
+    /** Returns {@code mOutY}. */
+    public float getOutY() {
+        return mOutY;
+    }
+
+    /** Returns {@code mOutPanX}. */
+    public float getOutPanX() {
+        return mOutPanX;
+    }
+
+    /** Returns {@code mOutPanY}. */
+    public float getOutPanY() {
+        return mOutPanY;
+    }
+
+    /** Returns {@code mOutGlyphSpacing}. */
+    public float getOutGlyphSpacing() {
+        return mOutGlyphSpacing;
     }
 }

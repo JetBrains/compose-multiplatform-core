@@ -16,11 +16,12 @@
 
 package androidx.compose.ui.node
 
+import androidx.annotation.EmptySuper
+import androidx.collection.MutableObjectList
 import androidx.collection.MutableScatterSet
 import androidx.collection.ScatterSet
+import androidx.collection.mutableObjectListOf
 import androidx.collection.mutableScatterSetOf
-import androidx.compose.runtime.collection.MutableVector
-import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,13 +45,13 @@ import androidx.compose.ui.unit.LayoutDirection
  * @see DelegatingNode.delegate
  */
 // TODO(lmr): this interface needs a better name
-interface DelegatableNode {
+public interface DelegatableNode {
     /**
      * A reference of the [Modifier.Node] that holds this node's position in the node hierarchy. If
      * the node is a delegate of another node, this will point to the root delegating node that is
      * actually part of the node tree. Otherwise, this will point to itself.
      */
-    val node: Modifier.Node
+    public val node: Modifier.Node
 
     /**
      * Invoked when the density changes for this node. This affects Dp to pixel conversions, and can
@@ -61,7 +62,7 @@ interface DelegatableNode {
      * state that depends on density, outside of these phases. Density can be retrieved inside a
      * node by using [androidx.compose.ui.node.requireDensity].
      */
-    fun onDensityChange() {}
+    @EmptySuper public fun onDensityChange(): Unit {}
 
     /**
      * Invoked when the layout direction changes for this node. This can affect the layout and
@@ -72,10 +73,10 @@ interface DelegatableNode {
      * other node state that depends on layout direction, outside of these phases. Layout direction
      * can be retrieved inside a node by using [androidx.compose.ui.node.requireLayoutDirection].
      */
-    fun onLayoutDirectionChange() {}
+    @EmptySuper public fun onLayoutDirectionChange(): Unit {}
 
-    fun interface RegistrationHandle {
-        fun unregister()
+    public fun interface RegistrationHandle {
+        public fun unregister(): Unit
     }
 }
 
@@ -139,12 +140,12 @@ internal fun DelegatableNode.nearestAncestor(mask: Int): Modifier.Node? {
 
 private fun LayoutNode.getChildren(zOrder: Boolean) =
     if (zOrder) {
-        zSortedChildren
+        zSortedChildrenList
     } else {
         _children
     }
 
-private fun MutableVector<Modifier.Node>.addLayoutNodeChildren(
+private fun MutableObjectList<Modifier.Node>.addLayoutNodeChildren(
     node: Modifier.Node,
     zOrder: Boolean,
 ) {
@@ -157,11 +158,11 @@ internal inline fun DelegatableNode.visitChildren(
     block: (Modifier.Node) -> Unit,
 ) {
     checkPrecondition(node.isAttached) { "visitChildren called on an unattached node" }
-    val branches = mutableVectorOf<Modifier.Node>()
+    val branches = mutableObjectListOf<Modifier.Node>()
     val child = node.child
     if (child == null) branches.addLayoutNodeChildren(node, zOrder) else branches.add(child)
     while (branches.isNotEmpty()) {
-        val branch = branches.removeAt(branches.lastIndex)
+        val branch = branches.removeAt(branches.size - 1)
         if (branch.aggregateChildKindSet and mask == 0) {
             branches.addLayoutNodeChildren(branch, zOrder)
             // none of these nodes match the mask, so don't bother traversing them
@@ -188,7 +189,7 @@ internal inline fun DelegatableNode.visitSubtreeIf(
     block: (Modifier.Node) -> Boolean,
 ) {
     checkPrecondition(node.isAttached) { "visitSubtreeIf called on an unattached node" }
-    val branches = mutableVectorOf<Modifier.Node>()
+    val branches = mutableObjectListOf<Modifier.Node>()
     val child = node.child
     if (child == null) branches.addLayoutNodeChildren(node, zOrder) else branches.add(child)
     outer@ while (branches.isNotEmpty()) {
@@ -376,24 +377,31 @@ internal fun DelegatableNode.requireOwner(): Owner =
 /**
  * Requests autofill for the LayoutNode that this [DelegatableNode] is attached to. If the node does
  * not have any autofill semantic properties set, then the request still may be sent to the Autofill
- * service, but no response is expected.
+ * service, but no response is expected. Does nothing if the node is not
+ * [attached][Modifier.Node.isAttached].
  */
-fun DelegatableNode.requestAutofill() = requireLayoutNode().requestAutofill()
+public fun DelegatableNode.requestAutofill() {
+    if (node.isAttached) {
+        requireLayoutNode().requestAutofill()
+    }
+}
 
 /**
  * Returns the current [Density] of the LayoutNode that this [DelegatableNode] is attached to. If
  * the node is not attached, this function will throw an [IllegalStateException].
  */
-fun DelegatableNode.requireDensity(): Density = requireLayoutNode().density
+public fun DelegatableNode.requireDensity(): Density = requireLayoutNode().density
 
 /** Returns the current [GraphicsContext] of the [Owner] */
-fun DelegatableNode.requireGraphicsContext(): GraphicsContext = requireOwner().graphicsContext
+public fun DelegatableNode.requireGraphicsContext(): GraphicsContext =
+    requireOwner().graphicsContext
 
 /**
  * Returns the current [LayoutDirection] of the LayoutNode that this [DelegatableNode] is attached
  * to. If the node is not attached, this function will throw an [IllegalStateException].
  */
-fun DelegatableNode.requireLayoutDirection(): LayoutDirection = requireLayoutNode().layoutDirection
+public fun DelegatableNode.requireLayoutDirection(): LayoutDirection =
+    requireLayoutNode().layoutDirection
 
 /**
  * Returns the [LayoutCoordinates] of this node.
@@ -404,7 +412,7 @@ fun DelegatableNode.requireLayoutDirection(): LayoutDirection = requireLayoutNod
  * @throws IllegalStateException When either this node is not attached, or the [LayoutCoordinates]
  *   object is not attached.
  */
-fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
+public fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
     checkPrecondition(node.isAttached) {
         "Cannot get LayoutCoordinates, Modifier.Node is not attached."
     }
@@ -422,7 +430,7 @@ fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
  * updating some data which you know descendant nodes use, but you are not relaying on automatic
  * snapshot observation through [androidx.compose.runtime.MutableState].
  */
-fun DelegatableNode.invalidateSubtree() {
+public fun DelegatableNode.invalidateSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateSubtree()
     }
@@ -443,7 +451,7 @@ fun DelegatableNode.invalidateSubtree() {
  * to relayout instead of just parts that are otherwise invalidated. [invalidateMeasurement] is
  * preferable in most cases, and this should only be used when absolutely necessary.
  */
-fun DelegatableNode.invalidateMeasurementForSubtree() {
+public fun DelegatableNode.invalidateMeasurementForSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateMeasurementForSubtree()
     }
@@ -463,7 +471,7 @@ fun DelegatableNode.invalidateMeasurementForSubtree() {
  * to redraw instead of just parts that are otherwise invalidated. [invalidateDraw] is preferable in
  * most cases, and this should only be used when absolutely necessary.
  */
-fun DelegatableNode.invalidateDrawForSubtree() {
+public fun DelegatableNode.invalidateDrawForSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateDrawForSubtree()
     }
@@ -474,16 +482,18 @@ fun DelegatableNode.invalidateDrawForSubtree() {
  * is attached to to let the underlying platform know that a scroll event happened in this
  * [LayoutNode].
  *
- * On Android this will trigger a ViewTreeObserver onScrollChanged callback.
+ * On Android, this triggers a `ViewTreeObserver` `onScrollChanged` callback. It also reports the
+ * pixel delta on `TYPE_VIEW_SCROLLED` accessibility events.
  *
- * @param delta The scroll delta that was consumed by this node.
+ * @param delta the scroll delta this node consumed, in pointer coordinates. Positive x or y means
+ *   the content moved right or down on screen.
  */
-fun DelegatableNode.dispatchOnScrollChanged(delta: Offset) =
-    requireOwner().dispatchOnScrollChanged(delta)
+public fun DelegatableNode.dispatchOnScrollChanged(delta: Offset): Unit =
+    requireOwner().dispatchOnScrollChanged(requireLayoutNode(), delta)
 
 /** Call this function to find the nearest [BeyondBoundsLayout] to the current node. */
 @Suppress("DEPRECATION")
-fun DelegatableNode.findNearestBeyondBoundsLayoutAncestor(): BeyondBoundsLayout? {
+public fun DelegatableNode.findNearestBeyondBoundsLayoutAncestor(): BeyondBoundsLayout? {
     visitAncestors(Nodes.BeyondBoundsLayout or Nodes.Locals) {
         if (it.isKind(Nodes.BeyondBoundsLayout)) {
             var beyondBoundsNode: BeyondBoundsLayoutProviderModifierNode? = null
@@ -583,7 +593,7 @@ internal inline fun <reified T> Modifier.Node.dispatchForKind(
     dispatchToDelegates: Boolean,
     block: (T) -> Unit,
 ) {
-    var stack: MutableVector<Modifier.Node>? = null
+    var stack: MutableObjectList<Modifier.Node>? = null
     var node: Modifier.Node? = this
     while (node != null) {
         val dispatchAgain =
@@ -608,7 +618,7 @@ internal inline fun <reified T> Modifier.Node.dispatchForKind(
                     } else {
                         // turns out there are multiple delegates that implement this kind, so we
                         // have to allocate in this case.
-                        stack = stack ?: mutableVectorOf()
+                        stack = stack ?: mutableObjectListOf()
                         val theNode = node
                         if (theNode != null) {
                             stack?.add(theNode)
@@ -627,6 +637,6 @@ internal inline fun <reified T> Modifier.Node.dispatchForKind(
     }
 }
 
-private fun MutableVector<Modifier.Node>?.pop(): Modifier.Node? {
+private fun MutableObjectList<Modifier.Node>?.pop(): Modifier.Node? {
     return if (this == null || isEmpty()) null else removeAt(size - 1)
 }

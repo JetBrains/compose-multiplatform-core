@@ -1,0 +1,381 @@
+# CameraX Multi-Model Verification Harness
+
+This companion reference to
+`camera/.agents/skills/camerax-code-review/SKILL.md` (Step 6) defines
+orchestrator/coordinator trigger scope, 4-role model routing, fail-closed
+execution runner gates, live model discovery, billing-aware effort and
+quota-floor policies, user notifications, and raw evidence/draft handoff
+mechanics. Read-only leaf verifiers skip this file and read
+`camerax-code-review/SKILL.md` directly; delegated `runner` workers read
+only the *Phase-Matched Search, Fail-Closed Test Runner & `architect`
+Authoring* bullet below alongside the fail-closed contract in their brief.
+
+*   **Smart & Flexible Trigger Scope (When to Auto-Invoke vs. Skip):**
+    - **Auto-Trigger at Both Investigation/Design Time AND Pre-Delivery Time
+      (Mandatory by Default)**: Automatically trigger for (1) Code Review /
+      Pre-Upload Self-Review, (2) Issue Investigation, Root-Cause Triage &
+      Non-Trivial Technical/Behavioral Questions, (3) Implementation,
+      Solution Proposals & Architectural Planning, (4) Test / Verification
+      Reports & Data Summaries, and (5) Open-Ended Design Trade-Offs, Quirk
+      Scoping, Complex Test Synthesis, or any question/task where high
+      quality or multiple independent perspectives can uncover a better
+      solution.
+      - *Checkpoint 1 — Hard Pre-Coding Investigation & Design Gate (Before
+        Implementing Production Fixes or Finalizing Any Plan/Triage):*
+        When investigating a non-trivial bug, race condition, HAL failure,
+        or multi-class change, you may add temporary diagnostic logging or
+        write a failing reproduction test first (staging their output as
+        raw evidence), but do **not** implement the production fix or
+        finalize an investigation/plan without running this gate first.
+        Spawn independent clean-context cross-family verifiers (Modes 2, 3,
+        and 5) to explicitly verify: (a) the true first causal failure in
+        the raw logs, (b) the **Section 6.A User-Impact vs. Test-Only Gate**
+        (rejecting test-only workarounds when real application users can
+        trigger the issue in library code), and (c) **Deep-Module
+        Simplicity & Object Job** (selecting the simplest minimal-state
+        design before coding the fix).
+        - *Configurable Pre-Draft Parallel Co-Investigation & Co-Planning
+          (`CAMERAX_EARLY_MULTI_FAMILY` & Anti-Waste Merge Rule):* Before
+          writing `draft_deliverable.md` or locking onto one hypothesis when
+          cross-family quota is healthy (`>= 35%` on daily quota-limited pools),
+          evaluate the early multi-family threshold (configured via the
+          `CAMERAX_EARLY_MULTI_FAMILY` environment variable—read from the shell
+          when available—or user instruction; default `complicated`):
+          1. **`complicated` (Default — Covers All Necessary High-Risk Cases):**
+             Triggers on (a) multi-module or cross-layer boundary bugs
+             (`camera-core` <-> `camera-camera2` <-> `camera-camera2-pipe`, or
+             app <-> CameraX <-> HAL/`MediaCodec`/GL), (b)
+             `@CameraScope`/`@UseCaseCameraScope`, lock-order DAG, or async
+             executor/teardown state-machine races, (c) public API or dual-path
+             spec-divergence puzzles (`FeatureCombinationQuery`, `DynamicRange`,
+             `StreamConfigurationMap`, legacy parity), and (d) multi-device
+             stress/A/B harnesses, `DeviceQuirk` vs. `workaround/` `Rungs W1-W4`
+             trade-offs, or `>= 2`-class behavioral changes with non-obvious
+             root cause or layer ownership.
+          2. **`moderate` (`somewhat_complicated` — Proactive Opt-In):** Also
+             triggers early/multi-stage parallel cross-family co-investigation
+             on somewhat-complicated tasks (single-module multi-method fixes,
+             subtle capability/quirk boundaries, non-trivial fake/test design,
+             or multi-hypothesis "why" inquiries).
+          3. **`not_easy` (`proactive` — Broadest Quality Opt-In):** Triggers on
+             any non-easy problem (anything beyond a trivial typo, single-fact
+             lookup, mechanical format/rename, or obvious 1-line fix).
+          When triggered, spawn **2 parallel cross-family cold investigators**
+          briefed with Checkpoint 1's (a)-(c) checks on the raw logs and source
+          files upfront (comparing `>= 2` candidate placements and prioritizing
+          `camera-core`/`camera-camera2` over `camera-camera2-pipe`; e.g., an
+          `AudioSource` pause/flush case where one family caught latch
+          happens-before timing while the other traced upstream encoder state
+          transitions and an OEM timestamp quirk exception). **Anti-Waste Merge
+          Rule:** Those 2 parallel reports **directly satisfy** Checkpoint 1's
+          cross-family gate via `1` coordinator synthesis step into
+          `draft_deliverable.md` (**`0` extra Checkpoint 1 verifier rounds**)
+          unless they disagree on the first causal failure or owning layer, or
+          the synthesized draft adopts a fix placement/design not proposed by
+          either report (`1` focused adjudication check); keep **`0` upfront
+          co-investigators** below the active threshold. *User Option Hint:*
+          When `complicated` is active and a task is "somewhat complicated /
+          not easy" below that bar (with healthy quota), include a 1-line note
+          in the mode notification letting the user know they can opt into
+          `CAMERAX_EARLY_MULTI_FAMILY=moderate` or `not_easy` (or ask in chat)
+          for proactive early/multi-stage cross-family exploration.
+      - *Checkpoint 2 — Deterministic Pre-Gate & Recursive Post-Fix
+        Convergence Audit:* Run deterministic checks first—formatting
+        (`./gradlew :ktCheckFile --format`), compilation/ErrorProne, and
+        relevant unit tests—*before* spawning clean-context verifiers (and
+        after every fix pass) so reviewers focus 100% on logic, concurrency,
+        and architecture rather than syntax or build noise. Then run the
+        clean-context verification loop (Modes 1–5), autonomously applying
+        fixes and re-verifying in fresh clean contexts until the
+        convergence exit gate is satisfied (`0` `OPEN`
+        `Critical`/`High`/`Medium` or factual/architectural issues, `0`
+        `REGRESSED` issues, and `0` `PATCHED_PENDING_REAUDIT` items).
+    - **Skip (Lightweight Flash Single-Fact Lookup or Direct Status
+      Check)**: Skip **only** for simple, single-step operational commands
+      or status checks (e.g., listing devices, checking device status, or
+      initializing a workspace) or a flash single-fact lookup (e.g., a
+      single file path, constant value, or exact method signature verified
+      via `read_file`) where no root-cause analysis, concurrency/lifecycle
+      reasoning, architectural trade-off, solution proposal, or code diff is
+      being delivered. Whenever a user question asks *why* a CameraX
+      behavior occurs, how to solve/design a feature or fix, or spans
+      multiple interacting layers, do **not** skip—stage
+      `<scratch_or_tmp>/draft_deliverable.md` and run Modes 2, 3, or 5
+      before replying.
+*   **Runtime Capability Detection, Live Model Query & Notification:** Check
+    whether the agent console/harness supports spawning independent
+    sub-agents across distinct model families or tiers (see
+    `AGENTS_INTERNAL.md` when configured).
+    - **Prefer Cross-Family Multi-Model Verification Over Same-Family
+      Tiers:** Do **not** default to different reasoning tiers of the same
+      model family if the harness (or `AGENTS_INTERNAL.md` when configured)
+      supports dispatching or dynamically registering verifier sub-agents
+      across genuinely distinct model families. Fall back to same-family
+      reasoning tiers only when cross-family model selection is unavailable
+      in the current environment.
+    - **Zero-Cost Live Catalog, 4-Role Definitions, Billing-Aware Effort &
+      Quota-Floor Stability:** When the harness provides a lightweight
+      model-catalog or quota query (zero token cost), always query the live
+      catalog before Round 1 to dynamically discover and select, **per role and
+      per model family**, the highest-capability healthy model within that
+      role's capability class without hardcoding static model versions or
+      codenames:
+      1. `monitor` *(high-throughput utility class)*: Periodic board/task
+         liveness watchdog (`0` code/triage decisions; never extra-high
+         effort).
+      2. `runner` *(high-throughput utility class)*: Mechanical `./gradlew`
+         builds, test execution, and raw log collection (`0` fault attribution
+         or code edits).
+      3. `architect` *(frontier class)*: Architecture design, state-machine
+         implementation, non-PASS test-failure attribution, and code fixes.
+      4. `verifier-r{1..5}` *(frontier class)*: Clean-context cross-vendor
+         reviewers (with same-family tier fallback when cross-vendor is
+         unavailable) for zero-priming Mode 1–5 audits and convergence
+         adjudication.
+      - *Eligibility & Deterministic Ordering:* Gate eligibility using boolean
+        quota health floors rather than sorting by fluctuating remaining-quota
+        percentages, honor explicit operator model-preference overrides first at
+        rank `#0` within each role's healthy pool, and order remaining
+        candidates deterministically by capability tier, semantic generation,
+        and output token capacity—strictly excluding lite, image, non-thinking,
+        router/compaction, or untiered redirect aliases across all roles (and,
+        for frontier `architect` / `verifier-*` roles, also excluding
+        utility-class models)—so default selections remain stable across runs
+        for reproducible comparison.
+      - *Billing-Aware Reasoning Effort:* On per-call/request-billed utility
+        pools, `runner` defaults to `high` effort because `high` consumes the
+        same single call unit as lower tiers while improving command/log
+        fidelity (and may opt into extra-high effort when deep multi-log
+        synthesis outweighs latency; on token-weighted utility pools, down-tier
+        `runner` to `medium` for routine builds). On token-weighted frontier
+        pools and daily quota-limited model families, `architect` and
+        `verifier-*` select `high` effort for complex code changes,
+        concurrency/lifecycle audits, deep root-cause investigations, or
+        architectural plans, down-tier to `medium` for conserving quota or
+        routine/lightweight tasks (e.g., documentation edits, simple test/quirk
+        updates, or numeric test report fact-checking), and reserve opt-in
+        extra-high effort strictly for bounded single-turn adjudication or
+        synthesis (`0` multi-turn file-read loops; never auto-select maximum
+        tiers unless explicitly requested).
+    - **Role Specialization, Fail-Closed `runner` & Opposite-Vendor-First
+      Routing:** Read-only post-hoc reviews alone cannot turn a flawed initial
+      architecture into clean code if the primary authoring model repeatedly
+      patches around its own design (see `AGENTS_INTERNAL.md` when configured):
+      1. *Phase-Matched Search, Fail-Closed Test Runner & `architect`
+         Authoring:*
+         - When distinct utility and frontier capability tiers/classes or model
+           families are available, use fast high-throughput utility models
+           first for codebase exploration and log/query ingestion while keeping
+           single-command checks inline on the coordinator. For long
+           multi-module/device `./gradlew` runs or bulk log collection, you may
+           delegate mechanical execution to a healthy `runner` worker under a
+           single-flight workspace lock (no workspace edits or concurrent
+           builds while `runner` runs), arming a watchdog scaled to expected
+           build time (e.g., `600s`) and confirming it has stalled (not
+           actively compiling or running tests) before any recovery or kill
+           action. On `PASS` (`0` exit code, and `> 0` executed tests for test
+           tasks), `runner` returns concise pass counts and the raw CLI log
+           path without frontier escalation.
+         - *Fail-Closed Escalation:* Include this fail-closed contract
+           verbatim in every delegated `runner` brief. Any non-PASS test
+           status, `0` executed tests on a test task, or non-zero exit code
+           escalates deterministically to the frontier `architect` role with
+           verbatim exit codes and raw CLI/test log file paths (never replacing
+           raw logs with a summary, and allowing at most `1` retry on an
+           explicit device-busy allocation timeout on the exact same requested
+           device without swapping device models). `runner` never classifies,
+           attributes, or fixes failures; `architect` owns root-cause
+           attribution and fixes, then re-verifies via a fresh `runner` pass.
+         - *Frontier Code-Authoring Escalation Gate:* After the Mandatory
+           Pre-Coding Study & Solution-Cooking Gate
+           (`camerax-guidelines-governance`) and *before* designing and writing
+           non-trivial multi-class, concurrency, or lifecycle state-machine
+           code—whenever a stronger frontier-class coding model than the active
+           coordinator is healthy—check live quota (preferring cross-vendor
+           strongest coding/architecture families when healthy) and switch the
+           coordinator model in-place (or delegate code authoring to a dedicated
+           `architect` worker).
+      2. *Opposite-Vendor-First (`Opposite-Family-First`) Round 1 (`R1`) &
+         Vendor Diversity:* When multiple vendor model families are available,
+         distinct quota buckets from one vendor provide quota isolation only,
+         **never** cross-vendor review diversity. Never start Round 1 (`R1`) on
+         the **same** vendor as the active code/draft author when a
+         cross-vendor model has available quota; always assign Round 1
+         (`verifier-r1`) at both Checkpoint 1 and Checkpoint 2 to an
+         **opposite-vendor** model family from the author so correlated
+         same-vendor blind spots are broken on the first pass (when only one
+         vendor has quota, still prefer a distinct model family/bucket for
+         `R1`).
+    - **Automatic User Notification & Proactive Early-Threshold Hint:** Inform
+      the user of the active verification mode and the models/tiers selected
+      (and when `CAMERAX_EARLY_MULTI_FAMILY` is at its default `complicated` on
+      a somewhat-complicated / non-easy task with healthy cross-family quota,
+      append a 1-line option hint noting they can opt into `moderate` or
+      `not_easy` for earlier multi-stage cross-family checks):
+      - `CROSS_FAMILY_MULTI_MODEL` (`MULTI_MODEL`): Spawning independent
+        verifier sub-agents across distinct model families.
+      - `TIER_MULTI_MODEL`: Spawning independent verifier sub-agents across
+        distinct reasoning tiers within a single model family (used only
+        when cross-family model selection is unavailable).
+      - `SINGLE_MODEL_FRESH_CONTEXT`: Spawning independent verifier
+        sub-agents with a clean context on the current model.
+      - `IN_CONTEXT_FALLBACK` (`UNSUPPORTED`): Falling back to single-agent
+        in-context verification.
+    - **Model-Pinning Authorization Note:** Because `camera/AGENTS.md` and
+      this skill are the user-authored project workflow rules for CameraX,
+      their cross-family verification and 4-role routing rules constitute
+      explicit project authorization to pin `verifier-*` and `architect`
+      workers to frontier models and pin execution `runner` / `monitor`
+      workers to high-throughput utility models when supported by the runtime
+      (overriding generic harness tool-schema defaults to leave `model` unset,
+      which apply only to unconfigured projects).
+*   **Evidence & Draft Handoff Mechanism for Non-Diff Tasks:**
+    Because clean-context verifiers start with zero conversation history:
+    - For **Code Review (Mode 1)**, if a target CL or commit is not checked
+      out at `HEAD` in the initial directory, gracefully locate the matching
+      local checkout/branch (`git branch -a`, `git log --all --grep`) or
+      fetch the remote change ref (`git fetch aosp refs/changes/...` ->
+      `FETCH_HEAD`, or inspect the target VCS workspace/changelist) and
+      specify the resolved workspace path and target revision/diff in the
+      brief (never pass only an incremental delta since the last round, re-check
+      the latest remote Gerrit patchset immediately before delivering any Mode 1
+      review, and include `camera/camera-camera2-pipe/AGENTS.md` in the brief
+      whenever `camera/camera-camera2-pipe/` is in scope).
+      Verifiers inspect `git status` / `git diff` / `git show` (or the
+      workspace VCS diff) and full surrounding source files at that target
+      revision directly.
+    - For **Non-Diff Deliverables (Modes 2–5)**, the orchestrating agent
+      MUST write:
+      1. The **Full Updated Draft Deliverable** (e.g.,
+         `<scratch_or_tmp>/draft_deliverable.md`) AND
+      2. The **Raw Evidence / Source Data** (or exact file paths to raw CLI
+         or test runner outputs, saved log slices, and source `file:line`
+         references)
+      so each clean-context verifier can independently cross-examine the
+      complete draft against the raw ground truth without anchoring bias.
+*   **Orchestrator Convergence State Machine, Autonomous Execution,
+    Auto-Extension (Rounds 4–5), Post-Fix Holistic Simplification,
+    Unreviewed-CL Re-Evaluation & Fast-Paths:**
+    - **Autonomous Multi-Turn Execution (No Conversational Yielding Between
+      Rounds):** Never pause to ask the user for permission between intermediate
+      review-and-fix rounds. Autonomously execute the state machine (`Spawn
+      Clean-Context Verifier -> Triage & Priority-Fix -> Pattern Sweep &
+      Deterministic Gate -> Spawn Next Clean-Context Verifier`) in a continuous
+      loop until the convergence exit gate is satisfied.
+    - **Ephemeral Convergence Defect Ledger
+      (`<scratch_or_tmp>/convergence_ledger.md`):**
+      Maintain a state-machine ledger in a scratch/temp file (never committed
+      to the repository and never shown to verifiers during their initial cold
+      audit) tracking every finding across rounds:
+      - `OPEN (R{n})` -> `PATCHED_PENDING_REAUDIT (v{n+1})` ->
+        `VERIFIED_RESOLVED (R{n+1})` or `REGRESSED (R{n+1})`
+      - `REVERTED_VERIFICATION_FAILURE` (when a candidate fix breaks
+        compilation or tests: revert immediately, log the failed approach so
+        later rounds do not re-attempt it, and return the finding to `OPEN` so
+        it still blocks the exit gate until an alternative fix lands, it is
+        `DISMISSED_WITH_PROOF` and `UPHELD`, or it is marked `ESCALATED` to the
+        user)
+      - `DISMISSED_WITH_PROOF` (requires exact `file:line` or specification
+        proof; must be adjudicated in Round `n+1`'s Post-Blind Adjudication
+        Turn as `UPHELD` or `REJECTED` -> `OPEN`)
+      - `ESCALATED` (unresolved trade-off or stalled defect surfaced to the
+        user after reaching the cap or failing progress)
+      The ledger exists to prevent context compaction or memory drift across
+      rounds. Every semantic edit applied in Round `n` must be confirmed
+      `VERIFIED_RESOLVED` in Round `n+1` (invalidating prior LGTM sign-offs),
+      and any dismissal in the final round receives the `+1` focused check or
+      is marked `ESCALATED`. Fix in priority order so rounds are never wasted
+      polishing code that is about to be restructured.
+    - **Auto-Extension (Rounds 4–5 While Fixes Are Converging):** If Round 3
+      (or Round 4) applies a valid semantic fix (`PATCHED_PENDING_REAUDIT`)
+      that actively reduces open defects without oscillating (`progress_made ==
+      true`, meaning the count of open `Critical`/`High`/`Medium` items
+      decreased from the prior round or all prior `PATCHED_PENDING_REAUDIT`
+      items resolved without new regressions), automatically extend the loop up
+      to 5 rounds (`verifier-r4`, `verifier-r5`, cycling across model families)
+      so post-fix changes are audited to true convergence. Otherwise (if a
+      semantic fix was applied with `progress_made == false`), or if Round 5
+      still has a semantic edit or unadjudicated `DISMISSED_WITH_PROOF`, run at
+      most **1 focused post-fix clean-context check**; if any
+      `Critical`/`High`/`Medium`, `PATCHED_PENDING_REAUDIT`, or unadjudicated
+      item remains, stop and mark the remaining items `ESCALATED` to the user
+      (never deliver as converged while `PATCHED_PENDING_REAUDIT` > 0).
+    - **Anti-Sunk-Cost Dismissal, CL-History Seeding & Anti-Oscillation Lock:**
+      Never silently ignore or discard a verifier's `Critical`, `High`, or
+      `Medium` finding; every such finding must be fixed
+      (`PATCHED_PENDING_REAUDIT`) or explicitly rebutted
+      (`DISMISSED_WITH_PROOF`) with `file:line` evidence in the final user
+      report and adjudicated in the next round. Reject any Round `n+1`
+      suggestion that contradicts or reverts a prior round's verified fix
+      unless it proves a concrete failure mode (reproducible race, crash, test
+      failure, or API violation) or a new specification constraint. Document
+      non-obvious ordering, lock, or lifecycle invariants in concise inline
+      comments alongside a deterministic regression test so subsequent
+      verifiers see the constraint; if a design choice returns to a previously
+      rejected state (`v1 -> v2 -> v1`), lock the state and surface the
+      trade-off (`ESCALATED`) to the user. Before modifying an existing CL or
+      applying verifier refactors, inspect patchset/commit history (`git
+      --no-lazy-fetch log -p`, `git reflog`, or fetched Gerrit patchsets) and
+      seed prior resolved findings into `convergence_ledger.md` so solved bugs
+      never ping-pong back across revisions.
+    - **Pre-Finalization Hunk-Necessity Gate, Post-Fix Holistic Simplification &
+      Unreviewed-CL Re-Evaluation:** Before launching final Mode 1 sign-off (and
+      after resolving multi-round `R2+` findings), run the Pre-Finalization
+      `Hunk-Necessity Gate` (`camerax-guidelines-governance/SKILL.md`) across
+      `base..HEAD` (`git log -p` per commit across stacks) to collapse patch-on-
+      patch scaffolding and strip Bucket `(c)` non-causal files/hunks (any
+      stripped hunk is a semantic edit `PATCHED_PENDING_REAUDIT` requiring
+      re-test and a clean-context check). For author-owned unreviewed CLs (`0`
+      human reviewers/comments) scoring `< 9/10` vs. assigned-reviewer or
+      other-author CLs, follow the canonical rule in
+      `camerax-guidelines-governance/references/COMMIT_AND_AMEND.md`
+      (*Unreviewed-CL Holistic Re-Evaluation vs. Assigned/Active Review Lock*).
+    - **Flexible Early Exit for Read-Only Deliverables (`0` Repository Files
+      Modified — Mode 1 CL Reviews & Modes 2–5 Non-Code Q&A/Triage/Plans/
+      Reports):** Adapt review depth by complexity:
+      1. *Lightweight / Localized Reviews* (typos, single-function logic, doc
+         updates, localized test additions): **1 cross-family blind pass** (`1`
+         opposite-family verifier + coordinator direct `file:line` &
+         `git --no-lazy-fetch blame` verification) suffices for early exit.
+      2. *Non-Trivial / Architectural Reviews* (concurrency, lifecycle state
+         machines, cross-class audio/video pipelines, multi-class boundary
+         changes, public API, or `DeviceQuirk`/HAL/5-Gate root causes): Mandate
+         spawning **2 distinct vendor families in parallel** (`1` turn on the
+         same snapshot, zero sequential ping-pong or token waste) to capture
+         complementary cross-family perspectives on full call chains and OEM
+         device quirks (see Checkpoint 1 above).
+      R1 findings merged into `<scratch_or_tmp>/draft_deliverable.md` after
+      direct `file:line` verification are logged `VERIFIED_RESOLVED
+      (coordinator-verified)` rather than `PATCHED_PENDING_REAUDIT` and satisfy
+      the exit gate without R2–R5 codebase re-audits. *Fundamental-Pivot
+      Anti-Ping-Pong Guard:* Spawn a focused Round 2 clean-context check on a
+      non-code deliverable **only** when R1 **overturned the core root cause or
+      replaced the proposed Checkpoint 1 fix architecture**, or when parallel R1
+      verifiers have an **unresolved factual contradiction** on `file:line` /
+      specification behavior.
+    - **Post-Review Fix Sign-Off Fast-Path & Cold Newly-Authored R2 Gate:**
+      When applying localized code fixes to a CL after a prior cross-family
+      clean-context review or Gerrit review (seeding `convergence_ledger.md`
+      from prior review threads & patchset history so solved bugs never
+      ping-pong back, with green Stage 2 compiler/ErrorProne/lint/repohook
+      checks), **1 fresh clean-context full-diff round on the opposite model
+      family from the fix author** (+ inline Turn 2 `Post-Blind Adjudication
+      Turn` confirming `100% VERIFIED_RESOLVED`, `0` `OPEN` `P0-P2`, `0`
+      `REGRESSED`, and `0` unadjudicated `DISMISSED_WITH_PROOF` with each
+      `UPHELD`) satisfies convergence immediately (extending to Round 2+ only
+      if that pass finds a new `P0-P2` defect or regression). For newly
+      authored production, test, or doc/skill changes, run Round 2 on a second
+      model so R1 and R2 span distinct model families, and stop once
+      cross-family coverage + the Hard Convergence Exit Gate hold (auto-scaling
+      through R3–R5 while fixes continue converging).
+
+---
+
+> [!IMPORTANT]
+> **Cross-File Refresh & Size Restriction Guardrail**:
+> - **Single-Call `read_file` Budget**: Keep this companion `.md` strictly
+>   under `45,000 bytes` and `780 lines` (`46,080 B / 800-line` single-read
+>   limit), and keep `camera/AGENTS.md` under `24,000 bytes`.
+>   Wrap prose lines at `<= 80` characters and maintain 100% public purity.
+> - **Cross-File Refresh**: Keep synchronized with `camera/AGENTS.md` and
+>   `camera/.agents/skills/camerax-code-review/SKILL.md`.

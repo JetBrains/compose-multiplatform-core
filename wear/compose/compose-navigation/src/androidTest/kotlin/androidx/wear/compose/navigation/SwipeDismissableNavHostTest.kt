@@ -20,9 +20,9 @@ import android.content.res.Configuration
 import android.os.Build
 import android.window.BackEvent
 import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.testutils.WithTouchSlop
 import androidx.compose.testutils.assertContainsColor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +51,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -61,27 +60,28 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.testing.TestLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.testing.TestNavHostController
 import androidx.test.filters.SdkSuppress
+import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleButton
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class SwipeDismissableNavHostTest {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private lateinit var backPressedDispatcher: OnBackPressedDispatcher
+    // Under max_dep_versions, production handlers register on ComponentActivity's
+    // NavigationEventDispatcher, which is backed by this OnBackPressedDispatcher.
+    private val backPressedDispatcher: OnBackPressedDispatcher
+        get() = rule.activity.onBackPressedDispatcher
 
     @Test
     fun supports_testtag() {
@@ -185,9 +185,7 @@ class SwipeDismissableNavHostTest {
     @ExperimentalTestApi
     @Test
     fun displays_previous_screen_during_swipe_gesture() {
-        rule.setContentWithBackPressedDispatcher {
-            WithTouchSlop(0f) { SwipeDismissWithNavigation() }
-        }
+        rule.setContentWithBackPressedDispatcher { SwipeDismissWithNavigation() }
 
         // Click to move to next destination.
         rule.onNodeWithText(START).performClick()
@@ -515,6 +513,122 @@ class SwipeDismissableNavHostTest {
         rule.mainClock.autoAdvance = true
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 36)
+    fun updates_localScreenIsActive_when_predictive_back_starts_and_completes() {
+        lateinit var navController: NavHostController
+        var startScreenActive: Boolean? = null
+        var nextScreenActive: Boolean? = null
+
+        rule.setContentWithBackPressedDispatcher {
+            navController = rememberSwipeDismissableNavController()
+            SwipeDismissableNavHost(navController = navController, startDestination = START) {
+                composable(START) {
+                    startScreenActive = LocalScreenIsActive.current
+                    Text(START)
+                }
+                composable(NEXT) {
+                    nextScreenActive = LocalScreenIsActive.current
+                    Text(NEXT)
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        assertThat(startScreenActive).isTrue()
+        assertThat(nextScreenActive).isNull()
+
+        rule.runOnIdle { navController.navigate(NEXT) }
+        rule.waitForIdle()
+        assertThat(startScreenActive).isFalse()
+        assertThat(nextScreenActive).isTrue()
+
+        rule.mainClock.autoAdvance = false
+
+        // Start predictive back drag without releasing yet.
+        rule.runOnIdle {
+            backPressedDispatcher.dispatchOnBackStarted(
+                BackEventCompat(0.1f, 0.1f, 0.1f, BackEvent.EDGE_LEFT)
+            )
+            backPressedDispatcher.dispatchOnBackProgressed(
+                BackEventCompat(0.1f, 0.1f, 0.5f, BackEvent.EDGE_LEFT)
+            )
+        }
+        repeat(2) { rule.mainClock.advanceTimeByFrame() }
+
+        // Incoming screen should be active as soon as predictive back starts targeting it.
+        assertThat(startScreenActive).isTrue()
+        assertThat(nextScreenActive).isFalse()
+
+        // Commit back navigation and verify active state remains on the target screen
+        // across every frame until back navigation completes.
+        rule.runOnIdle { backPressedDispatcher.onBackPressed() }
+        while (
+            !rule.runOnIdle { navController.currentBackStackEntry?.destination?.route == START }
+        ) {
+            rule.mainClock.advanceTimeByFrame()
+            assertThat(startScreenActive).isTrue()
+            assertThat(nextScreenActive).isFalse()
+        }
+
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertThat(startScreenActive).isTrue()
+        assertThat(nextScreenActive).isFalse()
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 36)
+    fun restores_localScreenIsActive_when_predictive_back_is_cancelled() {
+        lateinit var navController: NavHostController
+        var startScreenActive: Boolean? = null
+        var nextScreenActive: Boolean? = null
+
+        rule.setContentWithBackPressedDispatcher {
+            navController = rememberSwipeDismissableNavController()
+            SwipeDismissableNavHost(navController = navController, startDestination = START) {
+                composable(START) {
+                    startScreenActive = LocalScreenIsActive.current
+                    Text(START)
+                }
+                composable(NEXT) {
+                    nextScreenActive = LocalScreenIsActive.current
+                    Text(NEXT)
+                }
+            }
+        }
+
+        rule.runOnIdle { navController.navigate(NEXT) }
+        rule.waitForIdle()
+        assertThat(startScreenActive).isFalse()
+        assertThat(nextScreenActive).isTrue()
+
+        rule.mainClock.autoAdvance = false
+
+        rule.runOnIdle {
+            backPressedDispatcher.dispatchOnBackStarted(
+                BackEventCompat(0.1f, 0.1f, 0.1f, BackEvent.EDGE_LEFT)
+            )
+            backPressedDispatcher.dispatchOnBackProgressed(
+                BackEventCompat(0.1f, 0.1f, 0.5f, BackEvent.EDGE_LEFT)
+            )
+        }
+        repeat(2) { rule.mainClock.advanceTimeByFrame() }
+        assertThat(startScreenActive).isTrue()
+        assertThat(nextScreenActive).isFalse()
+
+        // Cancel predictive back; active screen should revert to NEXT immediately.
+        rule.runOnIdle { backPressedDispatcher.dispatchOnBackCancelled() }
+        rule.mainClock.advanceTimeByFrame()
+        assertThat(startScreenActive).isFalse()
+        assertThat(nextScreenActive).isTrue()
+
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        assertThat(startScreenActive).isFalse()
+        assertThat(nextScreenActive).isTrue()
+    }
+
     @Composable
     fun SwipeDismissWithNavigation(
         navController: NavHostController = rememberSwipeDismissableNavController(),
@@ -572,7 +686,7 @@ class SwipeDismissableNavHostTest {
     }
 
     /**
-     * Dragss without releasing the finger.
+     * Drags without releasing the finger.
      *
      * Depending on API level, either drags right on the view with TEST_TAG, or emulates
      * system-level drag using backPressedDispatcher
@@ -600,16 +714,17 @@ class SwipeDismissableNavHostTest {
     private fun ComposeContentTestRule.setContentWithBackPressedDispatcher(
         composable: @Composable () -> Unit
     ) {
-        backPressedDispatcher = OnBackPressedDispatcher()
-        val dispatcherOwner =
-            object : OnBackPressedDispatcherOwner, LifecycleOwner by TestLifecycleOwner() {
-                override val onBackPressedDispatcher = backPressedDispatcher
-            }
-        setContent {
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
-                composable()
-            }
+        // Catch-all for back events the NavHost doesn't handle (e.g., userSwipeEnabled = false),
+        // so they don't fall through to ComponentActivity's default finish(). Registered before
+        // setContent so every handler added by the composition takes priority over it.
+        runOnUiThread {
+            backPressedDispatcher.addCallback(
+                object : OnBackPressedCallback(enabled = true) {
+                    override fun handleOnBackPressed() {}
+                }
+            )
         }
+        setContent(composable)
     }
 }
 

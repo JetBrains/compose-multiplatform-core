@@ -21,11 +21,9 @@ import androidx.compose.remote.core.CoreDocument
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onRoot
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -36,39 +34,48 @@ import org.junit.runners.model.Statement
  *
  * The [CoreDocument] player implementation should be provided, giving the flexibility for
  * developers to choose their own implementation.
- *
- * @param _composeTestRule [ComposeContentTestRule] to be used by this [TestRule].
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public class RemoteBaseDocContentTestRule(
-    private val _composeTestRule: ComposeContentTestRule? = null
+public class RemoteBaseDocContentTestRule
+private constructor(
+    /** [ComposeContentTestRule] used by this [TestRule]. */
+    public val composeTestRule: ComposeContentTestRule
 ) : TestRule {
 
-    /** [ComposeContentTestRule] used by this [TestRule]. */
-    public val composeTestRule: ComposeContentTestRule =
-        _composeTestRule ?: createComposeRule(StandardTestDispatcher())
+    public constructor() : this(createComposeRule())
+
+    /**
+     * Creates a [RemoteBaseDocContentTestRule] configured via [config].
+     *
+     * @param config The [ComposeUiTestConfig] used to configure the underlying Compose test rule.
+     */
+    public constructor(config: ComposeUiTestConfig) : this(createComposeRule(config))
+
+    internal val tester: RemoteBaseDocContentTester = RemoteBaseDocContentTester(composeTestRule)
 
     override fun apply(base: Statement, description: Description): Statement =
-        if (_composeTestRule == null) composeTestRule.apply(base, description)
-        else {
-            object : Statement() {
-                override fun evaluate() {
-                    base.evaluate()
-                }
-            }
-        }
+        composeTestRule.apply(base, description)
 
     /**
      * Sets the given [CoreDocument] as a content of the current screen.
      *
      * @param coreDocument The [CoreDocument] to play.
+     * @param playComposableWrapper Optional wrapper composable invoked around the player content.
      */
-    public fun setContent(coreDocument: CoreDocument, player: Player, size: Size) {
-        composeTestRule.setContent { player.Play(coreDocument = coreDocument, size = size) }
-    }
-
-    public interface Player {
-        @Composable public fun Play(coreDocument: CoreDocument, size: Size)
+    public fun setContent(
+        coreDocument: CoreDocument,
+        player: RemoteBaseDocContentTester.Player,
+        size: Size,
+        playComposableWrapper: (@Composable (composable: @Composable () -> Unit) -> Unit) = {
+            it()
+        },
+    ) {
+        tester.setContent(
+            coreDocument = coreDocument,
+            player = player,
+            size = size,
+            playComposableWrapper = playComposableWrapper,
+        )
     }
 }
 
@@ -79,4 +86,4 @@ public class RemoteBaseDocContentTestRule(
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun RemoteBaseDocContentTestRule.captureRootToImage(): ImageBitmap =
-    this.composeTestRule.onRoot().captureToImage()
+    tester.captureRootToImage()

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.ui
 
 import android.content.Context.ACCESSIBILITY_SERVICE
@@ -27,6 +29,7 @@ import android.os.Parcelable
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.MotionEvent.ACTION_HOVER_ENTER
+import android.view.MotionEvent.ACTION_HOVER_EXIT
 import android.view.MotionEvent.ACTION_HOVER_MOVE
 import android.view.View
 import android.view.ViewGroup
@@ -40,6 +43,7 @@ import android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT
 import android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
 import android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
@@ -103,6 +107,7 @@ import androidx.compose.material.rememberDrawerState
 import androidx.compose.material.rememberScaffoldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReusableContent
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -195,7 +200,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.toUpperCase
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
@@ -205,6 +210,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastMap
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.viewinterop.AndroidViewHolder
 import androidx.compose.ui.window.Dialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityEventCompat.CONTENT_CHANGE_TYPE_PANE_APPEARED
@@ -242,9 +248,9 @@ import java.io.Serializable
 import java.lang.reflect.Method
 import java.util.Date
 import kotlin.math.max
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.hamcrest.CoreMatchers.instanceOf
 import org.junit.After
 import org.junit.Assume
@@ -266,10 +272,13 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 
 @LargeTest
-@OptIn(ExperimentalMaterialApi::class)
+@OptIn(
+    ExperimentalMaterialApi::class,
+    androidx.compose.ui.platform.ExperimentalComposeUiHostApi::class,
+)
 @RunWith(AndroidJUnit4::class)
 class AndroidAccessibilityTest {
-    @get:Rule val rule = createAndroidComposeRule<TestActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<TestActivity>()
 
     private val accessibilityEventLoopIntervalMs = 100L
     private lateinit var androidComposeView: AndroidComposeView
@@ -312,6 +321,7 @@ class AndroidAccessibilityTest {
                 ViewCompat.getAccessibilityDelegate(androidComposeView)
                     as AndroidComposeViewAccessibilityDelegateCompat
             delegate.accessibilityForceEnabledForTesting = true
+            delegate.SendRecurringAccessibilityEventsIntervalMillis = 0L
             provider = delegate.getAccessibilityNodeProvider(androidComposeView)
         }
     }
@@ -743,12 +753,19 @@ class AndroidAccessibilityTest {
                         AccessibilityActionCompat(ACTION_FOCUS, null),
                         AccessibilityActionCompat(ACTION_ACCESSIBILITY_FOCUS, null),
                     )
-                if (Build.VERSION.SDK_INT >= 26) {
+
+                if (Build.VERSION.SDK_INT >= 37) {
                     assertThat(availableExtraData)
                         .containsExactly(
                             "androidx.compose.ui.semantics.id",
-                            // TODO(b/272068594): This looks like a bug. This should be
-                            //  AccessibilityNodeInfoCompat.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
+                            "androidx.compose.ui.semantics.testTag",
+                            EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY,
+                            EXTRA_DATA_RENDERING_INFO_KEY,
+                        )
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    assertThat(availableExtraData)
+                        .containsExactly(
+                            "androidx.compose.ui.semantics.id",
                             EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY,
                             "androidx.compose.ui.semantics.testTag",
                         )
@@ -2216,9 +2233,8 @@ class AndroidAccessibilityTest {
         }
         val colSemanticsNode =
             rule.onNodeWithTag(columnTag).fetchSemanticsNode("can't find node with tag $columnTag")
-        val viewHolder =
-            androidComposeView.androidViewsHandler.layoutNodeToHolder[
-                    colSemanticsNode.replacedChildren[1].layoutNode]
+        val viewNode = colSemanticsNode.replacedChildren[1]
+        val viewHolder = androidComposeView.semanticsIdToView(viewNode.id)
         checkNotNull(viewHolder)
         val firstButtonId = rule.onNodeWithText(firstButtonText).semanticsId()
         val lastButtonId = rule.onNodeWithText(lastButtonText).semanticsId()
@@ -2237,11 +2253,9 @@ class AndroidAccessibilityTest {
             assertThat(colAccessibilityNode.childCount).isEqualTo(3)
             assertThat(colSemanticsNode.replacedChildren.size).isEqualTo(3)
             // Then verify that the first button comes before the View
-            assertThat(firstButtonANI.extras.traversalBefore)
-                .isEqualTo(viewHolder.layoutNode.semanticsId)
+            assertThat(firstButtonANI.extras.traversalBefore).isEqualTo(viewNode.id)
             // And the last button comes after the View
-            assertThat(lastButtonANI.extras.traversalAfter)
-                .isEqualTo(viewHolder.layoutNode.semanticsId)
+            assertThat(lastButtonANI.extras.traversalAfter).isEqualTo(viewNode.id)
 
             // Check the View's `before` and `after` values have also been set
             assertThat(viewANI.extras.traversalAfter).isEqualTo(firstButtonId)
@@ -2314,9 +2328,8 @@ class AndroidAccessibilityTest {
         }
         val colSemanticsNode =
             rule.onNodeWithTag(columnTag).fetchSemanticsNode("can't find node with tag $columnTag")
-        val viewHolder =
-            androidComposeView.androidViewsHandler.layoutNodeToHolder[
-                    colSemanticsNode.replacedChildren[1].layoutNode]
+        val viewNode = colSemanticsNode.replacedChildren[1]
+        val viewHolder = androidComposeView.semanticsIdToView(viewNode.id)
         checkNotNull(viewHolder) // Check that the View exists
         val firstButtonId = rule.onNodeWithText(firstButtonText).semanticsId()
         val thirdButtonId = rule.onNodeWithText(thirdButtonText).semanticsId()
@@ -2339,11 +2352,9 @@ class AndroidAccessibilityTest {
             // Fourth button comes before the third button
             assertThat(fourthButtonANI.extras.traversalBefore).isEqualTo(thirdButtonId)
             // Then verify that the third button comes before Android View
-            assertThat(thirdButtonANI.extras.traversalBefore)
-                .isEqualTo(viewHolder.layoutNode.semanticsId)
+            assertThat(thirdButtonANI.extras.traversalBefore).isEqualTo(viewNode.id)
             // And the first button comes after the View
-            assertThat(firstButtonANI.extras.traversalAfter)
-                .isEqualTo(viewHolder.layoutNode.semanticsId)
+            assertThat(firstButtonANI.extras.traversalAfter).isEqualTo(viewNode.id)
             // Check the View's `before` and `after` values have also been set
             assertThat(viewANI.extras.traversalAfter).isEqualTo(thirdButtonId)
             assertThat(viewANI.extras.traversalBefore).isEqualTo(firstButtonId)
@@ -2426,6 +2437,159 @@ class AndroidAccessibilityTest {
         val target2Id = rule.onNodeWithTag(target2Tag).semanticsId()
         rule.runOnUiThread {
             assertThat(provider.performAction(target2Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+    }
+
+    @Test
+    fun testPerformAction_showOnScreen_lazy_withContentPadding() {
+        rule.mainClock.autoAdvance = false
+
+        val lazyState = LazyListState()
+        val target0Tag = "target0"
+        val target1Tag = "target1"
+        setContent {
+            Box {
+                with(LocalDensity.current) {
+                    LazyColumn(
+                        modifier = Modifier.size(200.toDp()),
+                        state = lazyState,
+                        contentPadding = PaddingValues(top = 40.toDp(), bottom = 60.toDp()),
+                    ) {
+                        item { BasicText("First", Modifier.testTag(target0Tag).size(80.toDp())) }
+                        item { BasicText("Second", Modifier.testTag(target1Tag).size(80.toDp())) }
+                        item { BasicText("Third", Modifier.size(80.toDp())) }
+                    }
+                }
+            }
+        }
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+
+        // Second item is at [120, 200], which is within the outer bounds [0, 200] of LazyColumn
+        // but obscured by bottom contentPadding [140, 200]. ACTION_SHOW_ON_SCREEN should scroll
+        // by 60px so that Second item's bottom aligns with the padded viewport bottom (140).
+        val showOnScreen = android.R.id.accessibilityActionShowOnScreen
+        val target1Id = rule.onNodeWithTag(target1Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target1Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(60)
+
+        // First item is now at [-20, 60], partially obscured by top contentPadding [0, 40].
+        // ACTION_SHOW_ON_SCREEN on First item should scroll back to 0 so its top aligns with 40.
+        val target0Id = rule.onNodeWithTag(target0Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target0Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+    }
+
+    @Test
+    fun testPerformAction_showOnScreen_lazy_reverseLayout_withContentPadding() {
+        rule.mainClock.autoAdvance = false
+
+        val lazyState = LazyListState()
+        val target0Tag = "target0"
+        val target1Tag = "target1"
+        setContent {
+            Box {
+                with(LocalDensity.current) {
+                    LazyColumn(
+                        modifier = Modifier.size(200.toDp()),
+                        state = lazyState,
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(top = 60.toDp(), bottom = 40.toDp()),
+                    ) {
+                        item { BasicText("First", Modifier.testTag(target0Tag).size(70.toDp())) }
+                        item { BasicText("Second", Modifier.testTag(target1Tag).size(70.toDp())) }
+                        item { BasicText("Third", Modifier.size(70.toDp())) }
+                    }
+                }
+            }
+        }
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+
+        // With reverseLayout = true, First item is at [90, 160] and Second item is at [20, 90],
+        // which is within the outer bounds [0, 200] but obscured by top contentPadding [0, 60].
+        // ACTION_SHOW_ON_SCREEN on Second item should scroll by 40px so its top aligns with 60.
+        val showOnScreen = android.R.id.accessibilityActionShowOnScreen
+        val target1Id = rule.onNodeWithTag(target1Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target1Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(40)
+
+        // First item is now at [130, 200], within outer bounds [0, 200] but obscured by bottom
+        // contentPadding [160, 200]. ACTION_SHOW_ON_SCREEN on First item should scroll back to 0.
+        val target0Id = rule.onNodeWithTag(target0Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target0Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+    }
+
+    @Test
+    fun testPerformAction_showOnScreen_lazyRow_rtl_withContentPadding() {
+        rule.mainClock.autoAdvance = false
+
+        val lazyState = LazyListState()
+        val target0Tag = "target0"
+        val target1Tag = "target1"
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box {
+                    with(LocalDensity.current) {
+                        LazyRow(
+                            modifier = Modifier.size(200.toDp()),
+                            state = lazyState,
+                            contentPadding = PaddingValues(start = 40.toDp(), end = 60.toDp()),
+                        ) {
+                            item {
+                                BasicText("First", Modifier.testTag(target0Tag).size(70.toDp()))
+                            }
+                            item {
+                                BasicText("Second", Modifier.testTag(target1Tag).size(70.toDp()))
+                            }
+                            item { BasicText("Third", Modifier.size(70.toDp())) }
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(0)
+
+        // In RTL, start (40px) is on the right [160, 200] and end (60px) is on the left [0, 60].
+        // First item is at [90, 160] and Second item is at [20, 90], within outer bounds [0, 200]
+        // but obscured by left (end) contentPadding [0, 60]. ACTION_SHOW_ON_SCREEN on Second item
+        // should scroll by 40px so its left edge aligns with 60.
+        val showOnScreen = android.R.id.accessibilityActionShowOnScreen
+        val target1Id = rule.onNodeWithTag(target1Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target1Id, showOnScreen, null)).isTrue()
+        }
+        rule.mainClock.advanceTimeBy(5000)
+        assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
+        assertThat(lazyState.firstVisibleItemScrollOffset).isEqualTo(40)
+
+        // First item is now at [130, 200], within outer bounds [0, 200] but obscured by right
+        // (start) contentPadding [160, 200]. ACTION_SHOW_ON_SCREEN on First item should scroll
+        // back to 0.
+        val target0Id = rule.onNodeWithTag(target0Tag).semanticsId()
+        rule.runOnUiThread {
+            assertThat(provider.performAction(target0Id, showOnScreen, null)).isTrue()
         }
         rule.mainClock.advanceTimeBy(5000)
         assertThat(lazyState.firstVisibleItemIndex).isEqualTo(0)
@@ -2544,8 +2708,9 @@ class AndroidAccessibilityTest {
         val toggleableNodeId = rule.onNodeWithTag(tag).semanticsId()
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread { provider.performAction(toggleableNodeId, ACTION_CLICK, null) }
+        val actionPerformed = rule.runOnUiThread {
+            provider.performAction(toggleableNodeId, ACTION_CLICK, null)
+        }
 
         // Assert.
         rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
@@ -2571,8 +2736,9 @@ class AndroidAccessibilityTest {
         val toggleableId = rule.onNodeWithTag(tag).assertIsDisplayed().assertIsOn().semanticsId()
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread { provider.performAction(toggleableId, ACTION_CLICK, null) }
+        val actionPerformed = rule.runOnUiThread {
+            provider.performAction(toggleableId, ACTION_CLICK, null)
+        }
 
         // Assert.
         rule.onNodeWithTag(tag).assertIsOn()
@@ -2624,8 +2790,9 @@ class AndroidAccessibilityTest {
         val textFieldNodeId = rule.onNodeWithTag(tag).assertIsDisplayed().semanticsId()
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread { provider.performAction(textFieldNodeId, ACTION_CLICK, null) }
+        val actionPerformed = rule.runOnUiThread {
+            provider.performAction(textFieldNodeId, ACTION_CLICK, null)
+        }
 
         // Assert.
         rule.onNodeWithTag(tag).assert(expectValue(Focused, true))
@@ -2658,11 +2825,10 @@ class AndroidAccessibilityTest {
         argument.putInt(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_SELECTION_END_INT, 1)
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread {
-                textFieldSelectionOne = false
-                provider.performAction(textFieldId, ACTION_SET_SELECTION, argument)
-            }
+        val actionPerformed = rule.runOnUiThread {
+            textFieldSelectionOne = false
+            provider.performAction(textFieldId, ACTION_SET_SELECTION, argument)
+        }
         rule.waitUntil(5_000) { textFieldSelectionOne }
 
         // Assert.
@@ -2687,16 +2853,18 @@ class AndroidAccessibilityTest {
         val textFieldId = rule.onNodeWithTag(tag).assert(expectValue(Focused, false)).semanticsId()
 
         // Act.
-        var actionPerformed =
-            rule.runOnUiThread { provider.performAction(textFieldId, ACTION_FOCUS, null) }
+        var actionPerformed = rule.runOnUiThread {
+            provider.performAction(textFieldId, ACTION_FOCUS, null)
+        }
 
         // Assert.
         rule.onNodeWithTag(tag).assert(expectValue(Focused, true))
         assertThat(actionPerformed).isTrue()
 
         // Act.
-        actionPerformed =
-            rule.runOnUiThread { provider.performAction(textFieldId, ACTION_CLEAR_FOCUS, null) }
+        actionPerformed = rule.runOnUiThread {
+            provider.performAction(textFieldId, ACTION_CLEAR_FOCUS, null)
+        }
 
         // Assert.
         rule.onNodeWithTag(tag).assert(expectValue(Focused, false))
@@ -3063,8 +3231,9 @@ class AndroidAccessibilityTest {
         val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread { provider.performAction(virtualViewId, ACTION_CLICK, null) }
+        val actionPerformed = rule.runOnUiThread {
+            provider.performAction(virtualViewId, ACTION_CLICK, null)
+        }
 
         // Assert.
         rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
@@ -3195,10 +3364,9 @@ class AndroidAccessibilityTest {
         val toggleableVirtualViewId = rule.onNodeWithTag(tag).assertIsDisplayed().semanticsId()
 
         // Act.
-        val actionPerformed =
-            rule.runOnUiThread {
-                provider.performAction(toggleableVirtualViewId, ACTION_CLICK, null)
-            }
+        val actionPerformed = rule.runOnUiThread {
+            provider.performAction(toggleableVirtualViewId, ACTION_CLICK, null)
+        }
 
         // Assert that `TYPE_VIEW_CLICKED` event was sent.
         rule.runOnIdle {
@@ -3368,7 +3536,7 @@ class AndroidAccessibilityTest {
     @Test
     fun sendTextEvents_whenSetText() {
         // Arrange.
-        val locale = LocaleList("en_US")
+        val locale = Locale("en-US")
         val initialText = "h"
         val finalText = "hello"
         setContent {
@@ -3392,7 +3560,9 @@ class AndroidAccessibilityTest {
         rule.runOnIdle { clearInvocations(container) }
 
         // Act.
-        rule.onNodeWithTag(tag).performSemanticsAction(SetText) { it(AnnotatedString(finalText)) }
+        rule.onNodeWithTag(tag).performSemanticsAction(SetText) {
+            val _ = it(AnnotatedString(finalText))
+        }
 
         // Assert.
         rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
@@ -3730,13 +3900,12 @@ class AndroidAccessibilityTest {
             with(rule.density) { rule.onNodeWithTag(tag).getBoundsInRoot().toRect() }
 
         // Act.
-        val toggleableNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    (toggleableBounds.left + toggleableBounds.right) / 2,
-                    (toggleableBounds.top + toggleableBounds.bottom) / 2,
-                )
-            }
+        val toggleableNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                (toggleableBounds.left + toggleableBounds.right) / 2,
+                (toggleableBounds.top + toggleableBounds.bottom) / 2,
+            )
+        }
 
         // Assert.
         assertThat(toggleableId).isEqualTo(toggleableNodeId)
@@ -3764,13 +3933,12 @@ class AndroidAccessibilityTest {
             with(rule.density) { rule.onNodeWithTag(childTwoTag).getBoundsInRoot().toRect() }
 
         // Act.
-        val overlappedChildNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    (overlappedChildNodeBounds.left + overlappedChildNodeBounds.right) / 2,
-                    (overlappedChildNodeBounds.top + overlappedChildNodeBounds.bottom) / 2,
-                )
-            }
+        val overlappedChildNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                (overlappedChildNodeBounds.left + overlappedChildNodeBounds.right) / 2,
+                (overlappedChildNodeBounds.top + overlappedChildNodeBounds.bottom) / 2,
+            )
+        }
 
         // Assert.
         assertThat(childOneId).isEqualTo(overlappedChildNodeId)
@@ -3831,13 +3999,12 @@ class AndroidAccessibilityTest {
         val bounds = with(rule.density) { rule.onNodeWithTag(tag).getBoundsInRoot().toRect() }
 
         // Act.
-        val hitNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    bounds.left + bounds.width / 2,
-                    bounds.top + bounds.height / 2,
-                )
-            }
+        val hitNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+            )
+        }
 
         // Assert.
         rule.runOnIdle { assertThat(hitNodeId).isEqualTo(InvalidId) }
@@ -4221,13 +4388,12 @@ class AndroidAccessibilityTest {
         val bounds = with(rule.density) { rule.onNodeWithTag(tag).getBoundsInRoot().toRect() }
 
         // Act.
-        val hitNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    bounds.left + bounds.width / 2,
-                    bounds.top + bounds.height / 2,
-                )
-            }
+        val hitNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+            )
+        }
 
         // Assert.
         rule.runOnIdle { assertThat(hitNodeId).isEqualTo(InvalidId) }
@@ -4248,13 +4414,12 @@ class AndroidAccessibilityTest {
             with(rule.density) { rule.onNodeWithTag(innertag, true).getBoundsInRoot().toRect() }
 
         // Act.
-        val hitNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    bounds.left + bounds.width / 2,
-                    bounds.top + bounds.height / 2,
-                )
-            }
+        val hitNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+            )
+        }
 
         // Assert.
         rule.runOnIdle { assertThat(outerNodeId).isEqualTo(hitNodeId) }
@@ -4312,7 +4477,7 @@ class AndroidAccessibilityTest {
         val androidView =
             rule.onNodeWithTag(tag).fetchSemanticsNode("can't find node with tag $tag")
         val viewGroup =
-            androidComposeView.androidViewsHandler.layoutNodeToHolder[androidView.layoutNode]!!.view
+            (androidComposeView.semanticsIdToView(androidView.id) as AndroidViewHolder).view
                 as ViewGroup
         val getAccessibilityViewIdMethod =
             View::class.java.getDeclaredMethod("getAccessibilityViewId")
@@ -4347,11 +4512,10 @@ class AndroidAccessibilityTest {
         val colAccessibilityNode = createAccessibilityNodeInfo(colSemanticsNode.id)
 
         // Act.
-        val buttonHolder =
-            rule.runOnIdle {
-                androidComposeView.androidViewsHandler.layoutNodeToHolder[
-                        colSemanticsNode.replacedChildren[0].layoutNode]
-            }
+        val buttonHolder = rule.runOnIdle {
+            androidComposeView.semanticsIdToView(colSemanticsNode.replacedChildren[0].id)
+                as AndroidViewHolder?
+        }
         checkNotNull(buttonHolder)
 
         // Assert.
@@ -4425,6 +4589,271 @@ class AndroidAccessibilityTest {
     }
 
     @Test
+    fun testViewInterop_reusedAndroidView_usesNewSemanticsId() {
+        // Arrange.
+        val columnTag = "Column Tag"
+        val viewTag = "View Tag"
+        val firstButtonText = "First Button"
+        val lastButtonText = "Last Button"
+        var reuseKey by mutableStateOf(0)
+        setContent {
+            Column(Modifier.testTag(columnTag)) {
+                Button(onClick = {}) { Text(firstButtonText) }
+                ReusableContent(reuseKey) {
+                    AndroidView(
+                        factory = ::TextView,
+                        modifier = Modifier.testTag(viewTag),
+                        onReset = {},
+                        update = { it.text = "interop" },
+                    )
+                }
+                Button(onClick = {}) { Text(lastButtonText) }
+            }
+        }
+        val oldViewId = rule.onNodeWithTag(viewTag).semanticsId()
+        val holder = rule.runOnIdle { androidComposeView.semanticsIdToView(oldViewId) }
+        checkNotNull(holder)
+
+        // Act: reuse the AndroidView's layout node, which gives it a new semantics id.
+        rule.runOnIdle { reuseKey = 1 }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.waitForIdle()
+
+        // Assert.
+        val newViewId = rule.onNodeWithTag(viewTag).semanticsId()
+        assertThat(newViewId).isNotEqualTo(oldViewId)
+        val firstButtonId = rule.onNodeWithText(firstButtonText).semanticsId()
+        val lastButtonId = rule.onNodeWithText(lastButtonText).semanticsId()
+        rule.runOnIdle {
+            // The same holder is now found under the new id only.
+            val handler = assertNotNull(androidComposeView.androidViewsHandler)
+            assertThat(androidComposeView.semanticsIdToView(newViewId)).isSameInstanceAs(holder)
+            assertThat(androidComposeView.semanticsIdToView(oldViewId)).isNull()
+            assertThat(handler.layoutInfoOf(holder)?.semanticsId).isEqualTo(newViewId)
+        }
+        val firstButtonANI = createAccessibilityNodeInfo(firstButtonId)
+        val lastButtonANI = createAccessibilityNodeInfo(lastButtonId)
+        val viewANI = rule.runOnIdle { holder.createAccessibilityNodeInfo() }
+        rule.runOnIdle {
+            // Compose nodes link to the view by its new id.
+            assertThat(firstButtonANI.extras.traversalBefore).isEqualTo(newViewId)
+            assertThat(lastButtonANI.extras.traversalAfter).isEqualTo(newViewId)
+            // The view's delegate reads the new id when the node info is created.
+            assertThat(viewANI.extras.traversalAfter).isEqualTo(firstButtonId)
+            assertThat(viewANI.extras.traversalBefore).isEqualTo(lastButtonId)
+        }
+    }
+
+    @Test
+    fun testViewInterop_hoverOverReusedAndroidView_forwardsToView() {
+        // Arrange.
+        val bgTag = "backgroundCompose"
+        val viewTag = "View Tag"
+        val receivedActions = mutableListOf<Int>()
+        var reuseKey by mutableStateOf(0)
+        setContent {
+            Box(Modifier.size(100.dp)) {
+                Box(
+                    Modifier.fillMaxSize().testTag(bgTag).semantics {
+                        contentDescription = "Background"
+                    }
+                )
+                ReusableContent(reuseKey) {
+                    RecordingAndroidView(
+                        receivedActions,
+                        Modifier.testTag(viewTag),
+                        reusable = true,
+                    )
+                }
+            }
+        }
+        val oldViewId = rule.onNodeWithTag(viewTag).semanticsId()
+
+        // Act: reuse the AndroidView's layout node, which gives it a new semantics id.
+        rule.runOnIdle { reuseKey = 1 }
+        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.waitForIdle()
+
+        // Assert: the view is still the front-most hit. A holder that was still registered under
+        // the old id would not be found, and the hover would go to the background node instead.
+        assertThat(rule.onNodeWithTag(viewTag).semanticsId()).isNotEqualTo(oldViewId)
+        val (centerX, centerY) = nodeCenter(bgTag)
+        rule.runOnUiThread {
+            assertThat(dispatchHover(ACTION_HOVER_ENTER, centerX, centerY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).containsExactly(ACTION_HOVER_ENTER)
+        }
+    }
+
+    @Composable
+    private fun RecordingAndroidView(
+        receivedActions: MutableList<Int>,
+        modifier: Modifier = Modifier,
+        reusable: Boolean = false,
+    ) {
+        AndroidView(
+            factory = { context ->
+                object : Button(context) {
+                    init {
+                        layoutParams =
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                    }
+
+                    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+                        receivedActions.add(event.actionMasked)
+                        return super.dispatchGenericMotionEvent(event)
+                    }
+                }
+            },
+            modifier = modifier,
+            onReset = if (reusable) ({}) else null,
+        )
+    }
+
+    private fun nodeCenter(tag: String): Offset =
+        with(rule.density) { rule.onNodeWithTag(tag).getBoundsInRoot().toRect().center }
+
+    private fun dispatchHover(action: Int, x: Float, y: Float): Boolean =
+        androidComposeView.dispatchHoverEvent(createHoverMotionEvent(action = action, x = x, y = y))
+
+    @Test
+    fun testViewInterop_hoverOverComposeContentCoveringAndroidView_doesNotForwardToView() {
+        val overlayTag = "overlayTag"
+        val receivedActions = mutableListOf<Int>()
+        setContent {
+            Box(Modifier.size(100.dp)) {
+                RecordingAndroidView(receivedActions, Modifier.fillMaxSize())
+                Box(
+                    Modifier.fillMaxSize().testTag(overlayTag).semantics {
+                        contentDescription = "Covering Overlay"
+                    }
+                )
+            }
+        }
+
+        val overlayId = rule.onNodeWithTag(overlayTag).semanticsId()
+        val (centerX, centerY) = nodeCenter(overlayTag)
+
+        rule.runOnUiThread {
+            // Hover enter, move, and exit over covering Compose node should not reach
+            // AndroidView
+            assertThat(dispatchHover(ACTION_HOVER_ENTER, centerX, centerY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(overlayId)
+            assertThat(dispatchHover(ACTION_HOVER_MOVE, centerX, centerY)).isTrue()
+            assertThat(dispatchHover(ACTION_HOVER_EXIT, centerX, centerY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).isEmpty()
+        }
+    }
+
+    @Test
+    fun testViewInterop_hoverOverUncoveredAndroidViewInFrontOfComposeContent_forwardsToView() {
+        val bgTag = "backgroundCompose"
+        val receivedActions = mutableListOf<Int>()
+        setContent {
+            Box(Modifier.size(100.dp)) {
+                Box(
+                    Modifier.fillMaxSize().testTag(bgTag).semantics {
+                        contentDescription = "Background"
+                    }
+                )
+                // Raw AndroidView without any Compose modifiers or semantics placed in front
+                RecordingAndroidView(receivedActions)
+            }
+        }
+
+        val (centerX, centerY) = nodeCenter(bgTag)
+
+        rule.runOnUiThread {
+            assertThat(dispatchHover(ACTION_HOVER_ENTER, centerX, centerY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).containsExactly(ACTION_HOVER_ENTER)
+        }
+    }
+
+    @Test
+    fun testViewInterop_hoverMoveFromUncoveredAndroidViewToCoveringComposeNode_synthesizesHoverExit() {
+        val overlayTag = "overlayTag"
+        val receivedActions = mutableListOf<Int>()
+        setContent {
+            Box(Modifier.size(100.dp)) {
+                RecordingAndroidView(receivedActions, Modifier.fillMaxSize())
+                // Overlay covers the bottom half (y in 50.dp..100.dp)
+                Box(
+                    Modifier.offset(y = 50.dp)
+                        .size(width = 100.dp, height = 50.dp)
+                        .testTag(overlayTag)
+                        .semantics { contentDescription = "Bottom Sheet" }
+                )
+            }
+        }
+
+        val overlayId = rule.onNodeWithTag(overlayTag).semanticsId()
+        val overlayBounds =
+            with(rule.density) { rule.onNodeWithTag(overlayTag).getBoundsInRoot().toRect() }
+        val centerX = overlayBounds.center.x
+        val topHalfY = overlayBounds.top / 2f
+        val bottomHalfY = overlayBounds.center.y
+
+        rule.runOnUiThread {
+            // 1. Hover enter on uncovered top half -> forwards to AndroidView
+            assertThat(dispatchHover(ACTION_HOVER_ENTER, centerX, topHalfY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).contains(ACTION_HOVER_ENTER)
+            receivedActions.clear()
+
+            // 2. Hover move onto covering overlay -> synthesizes single HOVER_EXIT to
+            // AndroidView
+            assertThat(dispatchHover(ACTION_HOVER_MOVE, centerX, bottomHalfY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(overlayId)
+            assertThat(receivedActions).containsExactly(ACTION_HOVER_EXIT)
+            receivedActions.clear()
+
+            // 3. Hover exit from overlay -> does not send duplicate HOVER_EXIT to AndroidView
+            assertThat(dispatchHover(ACTION_HOVER_EXIT, centerX, bottomHalfY)).isTrue()
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).isEmpty()
+        }
+    }
+
+    @Test
+    fun testViewInterop_hoverOverHiddenAndroidView_doesNotForwardToView() {
+        val directTag = "directHidden"
+        val ancestorTag = "ancestorHidden"
+        val receivedActions = mutableListOf<Int>()
+        setContent {
+            Column {
+                RecordingAndroidView(
+                    receivedActions,
+                    Modifier.size(100.dp).testTag(directTag).semantics {
+                        hideFromAccessibility()
+                    },
+                )
+                Box(
+                    Modifier.size(100.dp).testTag(ancestorTag).semantics(mergeDescendants = true) {
+                        hideFromAccessibility()
+                    }
+                ) {
+                    RecordingAndroidView(receivedActions, Modifier.fillMaxSize())
+                }
+            }
+        }
+
+        val (directX, directY) = nodeCenter(directTag)
+        val (ancestorX, ancestorY) = nodeCenter(ancestorTag)
+
+        rule.runOnUiThread {
+            dispatchHover(ACTION_HOVER_ENTER, directX, directY)
+            dispatchHover(ACTION_HOVER_ENTER, ancestorX, ancestorY)
+            assertThat(delegate.hoveredVirtualViewId).isEqualTo(InvalidId)
+            assertThat(receivedActions).isEmpty()
+        }
+    }
+
+    @Test
     fun dispatchHoverEvent_returnsTrueForHandledAndFalseForUnhandled() {
         val hoverableBoxTag = "hoverable"
         val unhoverableBoxTag = "unhoverable"
@@ -4462,58 +4891,6 @@ class AndroidAccessibilityTest {
                     y = (unhoverableBounds.top + unhoverableBounds.bottom) / 2f,
                 )
             assertThat(androidComposeView.dispatchHoverEvent(hoverEnter)).isFalse()
-        }
-    }
-
-    @OptIn(ExperimentalComposeUiApi::class)
-    @Test
-    fun dispatchHoverEvent_returnsTrueForHandledAndFalseForUnhandled_featureFlagOff() {
-        val original = ComposeUiFlags.isExploreByTouchHoverHandled
-        try {
-            ComposeUiFlags.isExploreByTouchHoverHandled = false
-            val hoverableBoxTag = "hoverable"
-            val unhoverableBoxTag = "unhoverable"
-
-            setContent {
-                Column {
-                    Box(
-                        Modifier.testTag(hoverableBoxTag).size(100.dp).semantics {
-                            contentDescription = "Hoverable Box"
-                        }
-                    )
-                    Box(Modifier.testTag(unhoverableBoxTag).size(100.dp))
-                }
-            }
-
-            val hoverableBounds =
-                with(rule.density) {
-                    rule.onNodeWithTag(hoverableBoxTag).getBoundsInRoot().toRect()
-                }
-            rule.runOnUiThread {
-                val hoverEnter =
-                    createHoverMotionEvent(
-                        action = ACTION_HOVER_ENTER,
-                        x = (hoverableBounds.left + hoverableBounds.right) / 2f,
-                        y = (hoverableBounds.top + hoverableBounds.bottom) / 2f,
-                    )
-                assertThat(androidComposeView.dispatchHoverEvent(hoverEnter)).isFalse()
-            }
-
-            val unhoverableBounds =
-                with(rule.density) {
-                    rule.onNodeWithTag(unhoverableBoxTag).getBoundsInRoot().toRect()
-                }
-            rule.runOnUiThread {
-                val hoverEnter =
-                    createHoverMotionEvent(
-                        action = ACTION_HOVER_ENTER,
-                        x = (unhoverableBounds.left + unhoverableBounds.right) / 2f,
-                        y = (unhoverableBounds.top + unhoverableBounds.bottom) / 2f,
-                    )
-                assertThat(androidComposeView.dispatchHoverEvent(hoverEnter)).isFalse()
-            }
-        } finally {
-            ComposeUiFlags.isExploreByTouchHoverHandled = original
         }
     }
 
@@ -4927,7 +5304,9 @@ class AndroidAccessibilityTest {
         }
 
         // Act.
-        rule.onNodeWithTag(tag).performSemanticsAction(SetText) { it(AnnotatedString("new value")) }
+        rule.onNodeWithTag(tag).performSemanticsAction(SetText) {
+            val _ = it(AnnotatedString("new value"))
+        }
 
         // Assert.
         rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
@@ -4951,7 +5330,9 @@ class AndroidAccessibilityTest {
             )
         }
 
-        rule.onNodeWithTag(tag).performSemanticsAction(SetText) { it(AnnotatedString("new value")) }
+        rule.onNodeWithTag(tag).performSemanticsAction(SetText) {
+            val _ = it(AnnotatedString("new value"))
+        }
 
         rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
         rule.runOnIdle {
@@ -5082,13 +5463,12 @@ class AndroidAccessibilityTest {
         val bounds = with(rule.density) { rule.onNodeWithTag(tag).getBoundsInRoot().toRect() }
 
         // Act.
-        val hitNodeId =
-            rule.runOnIdle {
-                delegate.hitTestSemanticsAt(
-                    bounds.left + bounds.width / 2,
-                    bounds.top + bounds.height / 2,
-                )
-            }
+        val hitNodeId = rule.runOnIdle {
+            delegate.hitTestSemanticsAt(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2,
+            )
+        }
 
         // Assert it doesn't hit the tagged node since it only has unimportant properties.
         rule.runOnIdle { assertThat(hitNodeId).isEqualTo(InvalidId) }
@@ -5388,8 +5768,9 @@ class AndroidAccessibilityTest {
             val virtualViewId = rule.onNodeWithTag("tag").semanticsId()
 
             // Act.
-            val accessibilityNodeInfo =
-                rule.runOnIdle { createAccessibilityNodeInfo(virtualViewId) }
+            val accessibilityNodeInfo = rule.runOnIdle {
+                createAccessibilityNodeInfo(virtualViewId)
+            }
 
             // Assert.
             rule.runOnIdle {
@@ -5427,8 +5808,9 @@ class AndroidAccessibilityTest {
             val virtualViewId = rule.onNodeWithTag("tag").semanticsId()
 
             // Act.
-            val accessibilityNodeInfo =
-                rule.runOnIdle { createAccessibilityNodeInfo(virtualViewId) }
+            val accessibilityNodeInfo = rule.runOnIdle {
+                createAccessibilityNodeInfo(virtualViewId)
+            }
 
             // Assert.
             rule.runOnIdle {
@@ -5496,8 +5878,9 @@ class AndroidAccessibilityTest {
             val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
 
             // Act.
-            val accessibilityNodeInfo =
-                rule.runOnIdle { createAccessibilityNodeInfo(virtualViewId) }
+            val accessibilityNodeInfo = rule.runOnIdle {
+                createAccessibilityNodeInfo(virtualViewId)
+            }
 
             // Assert.
             rule.runOnIdle {
@@ -6424,6 +6807,190 @@ class AndroidAccessibilityTest {
                         }
                     ),
                 )
+        }
+    }
+
+    @Test
+    fun clippedChildInScrollContainer_doesNotOccludeAdjacentSiblingTouchTarget() {
+        val topButtonTag = "top_button"
+        val gridItemTag = "grid_item"
+        var itemTopOffsetDp by mutableStateOf((-12).dp)
+        container.setContent {
+            Column(Modifier.size(200.dp)) {
+                // Top bar with a 48.dp clickable button (zIndex = 0f)
+                Box(Modifier.fillMaxWidth().height(56.dp)) {
+                    Box(
+                        Modifier.size(48.dp)
+                            .align(Alignment.BottomStart)
+                            .testTag(topButtonTag)
+                            .clickable {}
+                    )
+                }
+                // Clipped container below top bar with a partially scrolled/clipped clickable
+                // item
+                Box(Modifier.fillMaxWidth().height(144.dp).clipToBounds()) {
+                    Box(
+                        Modifier.offset(y = itemTopOffsetDp)
+                            .size(100.dp)
+                            .testTag(gridItemTag)
+                            .clickable {}
+                    )
+                }
+            }
+        }
+
+        val topButtonNode = rule.onNodeWithTag(topButtonTag).fetchSemanticsNode()
+        val gridItemNode = rule.onNodeWithTag(gridItemTag).fetchSemanticsNode()
+        val expectedHeight = with(rule.density) { 48.dp.roundToPx() }
+        val containerTopPx = with(rule.density) { 56.dp.roundToPx().toFloat() }
+        // Since 88.dp (>= 48.dp) of grid_item is visible inside the clipped container, its
+        // touchBoundsInRoot should be clipped to the container's top edge (56.dp).
+        assertThat(gridItemNode.touchBoundsInRoot.top).isEqualTo(containerTopPx)
+        rule.runOnIdle {
+            val topButtonAni = createAccessibilityNodeInfo(topButtonNode.id)
+            val bounds = Rect().also { topButtonAni.getBoundsInScreen(it) }
+            assertThat(bounds.height()).isEqualTo(expectedHeight)
+        }
+
+        // Now scroll the item further up so less than 48.dp (20.dp) is visible inside the
+        // clipped container. Its touchBoundsInRoot extends above the container for minimum
+        // touch target, but it still must not occlude the sibling top_button outside the
+        // clipped container.
+        rule.runOnIdle { itemTopOffsetDp = (-80).dp }
+        val gridItemNodeAfterScroll = rule.onNodeWithTag(gridItemTag).fetchSemanticsNode()
+        assertThat(gridItemNodeAfterScroll.touchBoundsInRoot.top).isLessThan(containerTopPx)
+        rule.runOnIdle {
+            val topButtonAniAfterScroll = createAccessibilityNodeInfo(topButtonNode.id)
+            val boundsAfterScroll = Rect().also { topButtonAniAfterScroll.getBoundsInScreen(it) }
+            assertThat(boundsAfterScroll.height()).isEqualTo(expectedHeight)
+        }
+    }
+
+    @Test
+    fun overlappingClippedChildrenNearContainerEdge_occludedChildIsPruned() {
+        val primaryButtonTag = "primary_button"
+        val secondaryButtonTag = "secondary_button"
+        container.setContent {
+            Box(Modifier.size(100.dp).clipToBounds()) {
+                // Two 0.dp-height clickable nodes placed 20.dp above the bottom edge of a
+                // 100.dp clipping container (at y = 80.dp). Both expand their 48.dp minimum
+                // touch target to [56.dp, 104.dp], sticking 4.dp outside the container's
+                // bottom edge (100.dp).
+                Box(
+                    Modifier.offset(y = 80.dp)
+                        .size(width = 80.dp, height = 0.dp)
+                        .testTag(primaryButtonTag)
+                        .clickable {}
+                )
+                Box(
+                    Modifier.offset(y = 80.dp)
+                        .size(width = 80.dp, height = 0.dp)
+                        .testTag(secondaryButtonTag)
+                        .clickable {}
+                )
+            }
+        }
+
+        val primaryNode = rule.onNodeWithTag(primaryButtonTag).fetchSemanticsNode()
+        val secondaryNode = rule.onNodeWithTag(secondaryButtonTag).fetchSemanticsNode()
+        val expectedHeight = with(rule.density) { 48.dp.roundToPx() }
+
+        rule.runOnIdle {
+            val rootAni = createAccessibilityNodeInfo(AccessibilityNodeProviderCompat.HOST_VIEW_ID)
+            val secondaryAni = createAccessibilityNodeInfo(secondaryNode.id)
+            val secondaryBounds = Rect().also { secondaryAni.getBoundsInScreen(it) }
+            assertThat(secondaryBounds.height()).isEqualTo(expectedHeight)
+            // The underlying primary button is 100% occluded within the clipping container and
+            // must be pruned rather than surviving with a 4.dp overhang sliver outside the
+            // container.
+            assertThat(rootAni.childCount).isEqualTo(1)
+            assertThat(provider.createAccessibilityNodeInfo(primaryNode.id)).isNull()
+        }
+    }
+
+    @Test
+    fun overlappingClippedChildrenInContainerCorner_occludedChildIsPruned() {
+        val primaryButtonTag = "primary_corner_button"
+        val secondaryButtonTag = "secondary_corner_button"
+        container.setContent {
+            Box(Modifier.padding(50.dp).size(100.dp).clipToBounds()) {
+                // Two 20.dp clickable nodes stacked in the bottom-start corner of a 100.dp
+                // clipping container. Their 48.dp minimum touch target overhangs both the left
+                // and bottom edges by 14.dp (an L-shaped overhang outside the container).
+                Box(
+                    Modifier.align(Alignment.BottomStart)
+                        .size(20.dp)
+                        .testTag(primaryButtonTag)
+                        .clickable {}
+                )
+                Box(
+                    Modifier.align(Alignment.BottomStart)
+                        .size(20.dp)
+                        .testTag(secondaryButtonTag)
+                        .clickable {}
+                )
+            }
+        }
+
+        val primaryNode = rule.onNodeWithTag(primaryButtonTag).fetchSemanticsNode()
+        val secondaryNode = rule.onNodeWithTag(secondaryButtonTag).fetchSemanticsNode()
+        val expectedSize = with(rule.density) { 48.dp.roundToPx() }
+
+        rule.runOnIdle {
+            val rootAni = createAccessibilityNodeInfo(AccessibilityNodeProviderCompat.HOST_VIEW_ID)
+            val secondaryAni = createAccessibilityNodeInfo(secondaryNode.id)
+            val secondaryBounds = Rect().also { secondaryAni.getBoundsInScreen(it) }
+            assertThat(secondaryBounds.width()).isEqualTo(expectedSize)
+            assertThat(secondaryBounds.height()).isEqualTo(expectedSize)
+            assertThat(rootAni.childCount).isEqualTo(1)
+            assertThat(provider.createAccessibilityNodeInfo(primaryNode.id)).isNull()
+        }
+    }
+
+    @Test
+    fun clippedChildWithPerpendicularSiblingOverlap_preservesFullTouchTargetBounds() {
+        val dismissButtonTag = "dismiss_tag_button"
+        val lowerRowButtonTag = "lower_row_button"
+        container.setContent {
+            Box(Modifier.padding(50.dp).size(200.dp)) {
+                // Row 0: A 32.dp-tall, 100.dp-wide clipping chip container (height < 48.dp,
+                // width >= 48.dp) with a 24.dp dismiss button placed 4.dp from the right edge.
+                // Its 48x48.dp touchBoundsInRoot extends 8.dp vertically ([-8.dp, 40.dp]) and
+                // 8.dp horizontally past the right edge of the chip ([68.dp, 108.dp]).
+                // Because the chip clips horizontally (width = 100.dp >= 48.dp) but not
+                // vertically (height = 32.dp < 48.dp), clippedTouchBoundsInRoot is
+                // [68.dp, 100.dp] x [-8.dp, 40.dp].
+                Box(Modifier.size(width = 100.dp, height = 32.dp).clipToBounds()) {
+                    Box(
+                        Modifier.align(Alignment.CenterEnd)
+                            .padding(end = 4.dp)
+                            .size(24.dp)
+                            .testTag(dismissButtonTag)
+                            .clickable {}
+                    )
+                }
+                // Row 1 (placed 8.dp below Row 0, at y = 40.dp): A 32.dp-tall clickable sibling
+                // spanning x = [0.dp, 100.dp]. Its 48.dp vertical touch target spans
+                // y = [32.dp, 80.dp], overlapping y = [32.dp, 40.dp] across x = [68.dp, 100.dp]
+                // inside the chip's clipped width, while leaving the right overhang
+                // x = [100.dp, 108.dp] x [-8.dp, 40.dp] completely unoccluded.
+                Box(
+                    Modifier.offset(y = 40.dp)
+                        .size(width = 100.dp, height = 32.dp)
+                        .testTag(lowerRowButtonTag)
+                        .clickable {}
+                )
+            }
+        }
+
+        val dismissNode = rule.onNodeWithTag(dismissButtonTag).fetchSemanticsNode()
+        val expectedSize = with(rule.density) { 48.dp.roundToPx() }
+
+        rule.runOnIdle {
+            val dismissAni = createAccessibilityNodeInfo(dismissNode.id)
+            val dismissBounds = Rect().also { dismissAni.getBoundsInScreen(it) }
+            assertThat(dismissBounds.width()).isEqualTo(expectedSize)
+            assertThat(dismissBounds.height()).isEqualTo(expectedSize)
         }
     }
 

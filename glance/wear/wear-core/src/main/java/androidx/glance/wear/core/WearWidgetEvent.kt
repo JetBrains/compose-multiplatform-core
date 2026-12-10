@@ -38,7 +38,7 @@ public interface WearWidgetEvent
  *   the widget was no longer visible.
  */
 public class WearWidgetVisibleEvent
-@RestrictTo(RestrictTo.Scope.LIBRARY)
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 constructor(
     public val instanceId: WidgetInstanceId,
     public val startTime: Instant,
@@ -76,19 +76,17 @@ constructor(
 }
 
 /** A batch of [WearWidgetEvent]s. */
-@RestrictTo(RestrictTo.Scope.LIBRARY)
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class WearWidgetEventBatch(public val events: List<WearWidgetEvent>) {
 
     /** Convert this request to [WearWidgetEventBatchParcel]. */
     public fun toParcel(): WearWidgetEventBatchParcel {
-        val protoEvents =
-            events.mapNotNull { event ->
-                when (event) {
-                    is WearWidgetVisibleEvent ->
-                        WearWidgetEventProto(visible_event = event.toProto())
-                    else -> null
-                }
+        val protoEvents = events.mapNotNull { event ->
+            when (event) {
+                is WearWidgetVisibleEvent -> WearWidgetEventProto(visible_event = event.toProto())
+                else -> null
             }
+        }
         val batchProto = WearWidgetEventBatchProto(events = protoEvents)
         return WearWidgetEventBatchParcel().apply { payload = batchProto.encode() }
     }

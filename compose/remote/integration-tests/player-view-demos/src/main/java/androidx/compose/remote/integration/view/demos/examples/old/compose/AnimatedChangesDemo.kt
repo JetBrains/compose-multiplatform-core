@@ -15,7 +15,6 @@
  */
 package androidx.compose.remote.integration.view.demos.examples.old.compose
 
-import android.annotation.SuppressLint
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
 import androidx.compose.remote.creation.compose.layout.RemoteCanvas
@@ -26,7 +25,11 @@ import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.state.RemotePaint
+import androidx.compose.remote.creation.compose.state.RemoteTimeVariables
+import androidx.compose.remote.creation.compose.state.animateRemoteFloatAsState
+import androidx.compose.remote.creation.compose.state.min
 import androidx.compose.remote.creation.compose.state.rc
+import androidx.compose.remote.creation.compose.state.remoteTween
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -35,24 +38,22 @@ import androidx.compose.ui.tooling.preview.Preview
 @Preview
 @Composable
 @RemoteComposable
-@SuppressLint("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // translate
 fun AnimatedChangesDemo() {
     RemoteColumn(
         modifier = RemoteModifier.fillMaxSize(),
         verticalArrangement = RemoteArrangement.Center,
         horizontalAlignment = RemoteAlignment.CenterHorizontally,
     ) {
-        RemoteCanvas(modifier = RemoteModifier.fillMaxSize().background(Color.White)) {
-            val width = remote.component.width
-            val height = remote.component.height
-            val centerX = width / 2f
-            val centerY = height / 2f
-            val rad = width.min(height) / 4f
+        RemoteCanvas(modifier = RemoteModifier.fillMaxSize().background(Color.White.rc)) {
+            val centerX = width / 2.rf
+            val centerY = height / 2.rf
+            val rad = min(width, height) / 4.rf
 
-            val beat = remote.time.ContinuousSec() * 2f
-            val anim = remote.animateFloat(beat, duration = 0.5f)
+            val beat = RemoteTimeVariables.continuousSeconds * 2.rf
+            val anim = animateRemoteFloatAsState(beat, remoteTween(durationMillis = 500))
 
-            translate(0.rf, anim * 100f) {
+            translate(0.rf, anim * 100.rf) {
                 drawCircle(
                     paint = RemotePaint().apply { color = Color.Red.rc },
                     radius = rad,
@@ -61,15 +62,15 @@ fun AnimatedChangesDemo() {
             }
 
             run {
-                val color = android.graphics.Color.rgb(0x7B, 0x00, 0xFF)
+                val color = Color(0xFF7B00FF).rc
                 val len = centerY
                 drawLine(
-                    paint = RemotePaint().apply { this.color = Color(color).rc },
-                    start = RemoteOffset(centerX, 0f),
+                    paint = RemotePaint().apply { this.color = color },
+                    start = RemoteOffset(centerX, 0.rf),
                     end = RemoteOffset(centerX, len),
                 )
                 drawCircle(
-                    paint = RemotePaint().apply { this.color = Color(color).rc },
+                    paint = RemotePaint().apply { this.color = color },
                     radius = rad,
                     center = RemoteOffset(centerX, len),
                 )

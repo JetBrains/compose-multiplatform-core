@@ -40,10 +40,10 @@ private constructor(private val impl: ViewModelProviderImpl) {
      * specified [Factory] and stores them within the [ViewModelStore] of the provided
      * [ViewModelStoreOwner].
      *
-     * @param store `ViewModelStore` where ViewModels will be stored.
-     * @param factory The [Factory] responsible for creating new [ViewModel] instances.
-     * @param defaultCreationExtras Additional data to be passed to the [Factory] during [ViewModel]
-     *   creation.
+     * @param store [ViewModelStore] where [ViewModel]s will be stored
+     * @param factory [Factory] responsible for creating new [ViewModel] instances
+     * @param defaultCreationExtras additional data to be passed to the [Factory] during [ViewModel]
+     *   creation
      */
     @JvmOverloads
     public constructor(
@@ -60,6 +60,9 @@ private constructor(private val impl: ViewModelProviderImpl) {
      * [default factory][HasDefaultViewModelProviderFactory.defaultViewModelProviderFactory] if the
      * owner implements [HasDefaultViewModelProviderFactory]. Otherwise, a [NewInstanceFactory] will
      * be used.
+     *
+     * @param owner The [ViewModelStoreOwner] whose [ViewModelStore] will be used to store the
+     *   [ViewModel] instances.
      */
     public constructor(
         owner: ViewModelStoreOwner
@@ -74,9 +77,9 @@ private constructor(private val impl: ViewModelProviderImpl) {
      * specified [Factory] and stores them within the [ViewModelStore] of the provided
      * [ViewModelStoreOwner].
      *
-     * @param owner The [ViewModelStoreOwner] that will manage the lifecycle of the created
-     *   [ViewModel] instances.
-     * @param factory The [Factory] responsible for creating new [ViewModel] instances.
+     * @param owner [ViewModelStoreOwner] that will manage the lifecycle of the created [ViewModel]
+     *   instances
+     * @param factory [Factory] responsible for creating new [ViewModel] instances
      */
     public constructor(
         owner: ViewModelStoreOwner,
@@ -92,16 +95,16 @@ private constructor(private val impl: ViewModelProviderImpl) {
         impl.getViewModel(modelClass)
 
     /**
-     * Returns an existing ViewModel or creates a new one in the scope (usually, a fragment or an
-     * activity), associated with this `ViewModelProvider`.
+     * Returns an existing [ViewModel] or creates a new one in the scope (usually, a `Fragment` or
+     * an `Activity`) associated with this [ViewModelProvider].
      *
-     * The created ViewModel is associated with the given scope and will be retained as long as the
-     * scope is alive (e.g. if it is an activity, until it is finished or process is killed).
+     * The created [ViewModel] is associated with the given scope and will be retained as long as
+     * the scope is alive (e.g., if it is an `Activity`, until it is finished or the process is
+     * killed).
      *
-     * @param modelClass The class of the ViewModel to create an instance of it if it is not
-     *   present.
-     * @return A ViewModel that is an instance of the given type `T`.
-     * @throws IllegalArgumentException if the given [modelClass] is local or anonymous class.
+     * @param modelClass [Class] of the [ViewModel] to retrieve or create
+     * @return [ViewModel] instance of type [T]
+     * @throws IllegalArgumentException if the given [modelClass] is a local or anonymous class
      */
     public open operator fun <T : ViewModel> get(modelClass: Class<T>): T = get(modelClass.kotlin)
 
@@ -110,16 +113,16 @@ private constructor(private val impl: ViewModelProviderImpl) {
         impl.getViewModel(modelClass, key)
 
     /**
-     * Returns an existing ViewModel or creates a new one in the scope (usually, a fragment or an
-     * activity), associated with this `ViewModelProvider`.
+     * Returns an existing [ViewModel] or creates a new one in the scope (usually, a `Fragment` or
+     * an `Activity`) associated with this [ViewModelProvider].
      *
-     * The created ViewModel is associated with the given scope and will be retained as long as the
-     * scope is alive (e.g. if it is an activity, until it is finished or process is killed).
+     * The created [ViewModel] is associated with the given scope and will be retained as long as
+     * the scope is alive (e.g., if it is an `Activity`, until it is finished or the process is
+     * killed).
      *
-     * @param key The key to use to identify the ViewModel.
-     * @param modelClass The class of the ViewModel to create an instance of it if it is not
-     *   present.
-     * @return A ViewModel that is an instance of the given type `T`.
+     * @param key identifier of the [ViewModel]
+     * @param modelClass [Class] of the [ViewModel] to retrieve or create
+     * @return [ViewModel] instance of type [T]
      */
     public open operator fun <T : ViewModel> get(key: String, modelClass: Class<T>): T =
         impl.getViewModel(modelClass.kotlin, key)
@@ -127,22 +130,22 @@ private constructor(private val impl: ViewModelProviderImpl) {
     public actual interface Factory {
 
         /**
-         * Creates a new instance of the given `Class`.
+         * Creates a new instance of the given [Class].
          *
-         * Default implementation throws [UnsupportedOperationException]. ˆ
+         * Default implementation throws [UnsupportedOperationException].
          *
-         * @param modelClass a `Class` whose instance is requested
-         * @return a newly created ViewModel
+         * @param modelClass [Class] of the [ViewModel] to create
+         * @return new [ViewModel] instance of type [T]
          */
         public fun <T : ViewModel> create(modelClass: Class<T>): T =
             ViewModelProviders.unsupportedCreateViewModel()
 
         /**
-         * Creates a new instance of the given `Class`.
+         * Creates a new instance of the given [Class].
          *
-         * @param modelClass a `Class` whose instance is requested
-         * @param extras an additional information for this creation request
-         * @return a newly created ViewModel
+         * @param modelClass [Class] of the [ViewModel] to create
+         * @param extras [CreationExtras] passed to the [Factory] to create the [ViewModel]
+         * @return new [ViewModel] instance of type [T]
          */
         public fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
             create(modelClass)
@@ -152,11 +155,10 @@ private constructor(private val impl: ViewModelProviderImpl) {
 
         public companion object {
             /**
-             * Creates an [InitializerViewModelFactory] using the given initializers.
+             * Creates an [InitializerViewModelFactory] using the given [initializers].
              *
-             * @param initializers the class initializer pairs used for the factory to create simple
-             *   view models
-             * @see [InitializerViewModelFactory]
+             * @param initializers class initializer pairs used to create simple ViewModels
+             * @see InitializerViewModelFactory
              */
             @JvmStatic
             public fun from(vararg initializers: ViewModelInitializer<*>): Factory =
@@ -164,21 +166,15 @@ private constructor(private val impl: ViewModelProviderImpl) {
         }
     }
 
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public actual open class OnRequeryFactory {
-        public actual open fun onRequery(viewModel: ViewModel) {}
-    }
-
-    /** Simple factory, which calls empty constructor on the give class. */
-    @Suppress("KmpSignatureClash") // also defined in desktop
-    public open class NewInstanceFactory
     /**
-     * Construct a new [NewInstanceFactory] instance.
+     * Factory that creates [ViewModel] instances by calling their no-argument constructor.
      *
-     * Use [NewInstanceFactory.instance] to get a default instance of [NewInstanceFactory].
+     * @constructor Constructs a new [NewInstanceFactory].
+     *
+     *   Use [NewInstanceFactory.instance] to get a default instance of [NewInstanceFactory].
      */
-    @Suppress("SingletonConstructor")
-    constructor() : Factory {
+    @Suppress("KmpSignatureClash") // also defined in desktop
+    public open class NewInstanceFactory @Suppress("SingletonConstructor") constructor() : Factory {
 
         public override fun <T : ViewModel> create(modelClass: Class<T>): T =
             JvmViewModelProviders.createViewModel(modelClass)
@@ -198,9 +194,9 @@ private constructor(private val impl: ViewModelProviderImpl) {
             private var _instance: NewInstanceFactory? = null
 
             /**
-             * Retrieve a singleton instance of NewInstanceFactory.
+             * Returns a singleton instance of [NewInstanceFactory].
              *
-             * @return A valid [NewInstanceFactory]
+             * @return a singleton instance of [NewInstanceFactory]
              */
             @JvmStatic
             public val instance: NewInstanceFactory
@@ -229,10 +225,9 @@ private constructor(private val impl: ViewModelProviderImpl) {
     }
 
     /**
-     * [Factory] which may create [AndroidViewModel] and [ViewModel], which have an empty
-     * constructor.
+     * Factory that creates [AndroidViewModel] and [ViewModel] instances.
      *
-     * @param application an application to pass in [AndroidViewModel]
+     * @param application application instance to pass to [AndroidViewModel] constructors
      */
     public open class AndroidViewModelFactory
     private constructor(
@@ -243,18 +238,19 @@ private constructor(private val impl: ViewModelProviderImpl) {
     ) : NewInstanceFactory() {
 
         /**
-         * Constructs this factory. When a factory is constructed this way, a component for which
-         * [ViewModel] is created must provide an [Application] by [APPLICATION_KEY] in
-         * [CreationExtras], otherwise [IllegalArgumentException] will be thrown from [create]
-         * method.
+         * Constructs a new [AndroidViewModelFactory].
+         *
+         * When constructed this way, the caller must provide an [Application] via the
+         * [APPLICATION_KEY] in [CreationExtras] to create an [AndroidViewModel]. Otherwise,
+         * [create] throws an [IllegalArgumentException].
          */
         @Suppress("SingletonConstructor")
         public constructor() : this(application = null, unused = 0)
 
         /**
-         * Constructs this factory.
+         * Constructs a new [AndroidViewModelFactory].
          *
-         * @param application an application to pass in [AndroidViewModel]
+         * @param application application instance to pass to [AndroidViewModel] constructors
          */
         @Suppress("SingletonConstructor")
         public constructor(application: Application) : this(application, unused = 0)
@@ -313,21 +309,26 @@ private constructor(private val impl: ViewModelProviderImpl) {
             private var _instance: AndroidViewModelFactory? = null
 
             /**
-             * Retrieve a singleton instance of AndroidViewModelFactory.
+             * Returns a singleton instance of [AndroidViewModelFactory].
              *
-             * @param application an application to pass in [AndroidViewModel]
-             * @return A valid [AndroidViewModelFactory]
+             * @param application application instance to pass to [AndroidViewModel] constructors
+             * @return a singleton instance of [AndroidViewModelFactory]
              */
             @JvmStatic
             public fun getInstance(application: Application): AndroidViewModelFactory {
-                if (_instance == null) {
-                    _instance = AndroidViewModelFactory(application)
+                val current = _instance
+                // Recreate when application changes (e.g. across Robolectric tests in one JVM).
+                if (current == null || current.application !== application) {
+                    val newInstance = AndroidViewModelFactory(application)
+                    _instance = newInstance
+                    return newInstance
                 }
-                return _instance!!
+                return current
             }
 
             /**
-             * A [CreationExtras.Key] to query an application in which ViewModel is being created.
+             * A [CreationExtras.Key] to query the [Application] instance when creating a
+             * [ViewModel].
              */
             @JvmField public val APPLICATION_KEY: Key<Application> = CreationExtras.Companion.Key()
         }

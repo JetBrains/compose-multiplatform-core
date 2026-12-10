@@ -44,9 +44,27 @@ public class ZIndexModifierOperation extends DecoratorModifierOperation {
 
     public ZIndexModifierOperation(float value) {
         this.mValue = value;
+        this.mCurrentValue = Utils.isVariable(value) ? 0f : value;
     }
 
     public float getValue() {
+        return mCurrentValue;
+    }
+
+    /** Returns true if this z-index is backed by a dynamic variable rather than a constant. */
+    public boolean isVariable() {
+        return Utils.isVariable(mValue);
+    }
+
+    /**
+     * Evaluates and returns the current z-index (resolving dynamic variables immediately so
+     * parent sorting sees the up-to-date value on Frame 1).
+     */
+    public float evaluateValue(@NonNull RemoteContext context) {
+        mCurrentValue = mValue;
+        if (Utils.isVariable(mValue) && context.mRemoteComposeState != null) {
+            mCurrentValue = context.mRemoteComposeState.getFloat(Utils.idFromNan(mValue));
+        }
         return mCurrentValue;
     }
 
@@ -156,5 +174,10 @@ public class ZIndexModifierOperation extends DecoratorModifierOperation {
                 .addTags(SerializeTags.MODIFIER)
                 .addType("ZIndexModifierOperation")
                 .add("value", mValue);
+    }
+
+    /** Returns the raw (possibly NaN-encoded variable id) {@code mValue}. */
+    public float getRawValue() {
+        return mValue;
     }
 }

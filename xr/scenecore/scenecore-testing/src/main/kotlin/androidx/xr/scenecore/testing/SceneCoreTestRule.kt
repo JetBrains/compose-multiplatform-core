@@ -20,7 +20,7 @@ import android.media.AudioTrack
 import android.media.MediaPlayer
 import androidx.xr.scenecore.ActivityPanelEntity
 import androidx.xr.scenecore.ActivitySpace
-import androidx.xr.scenecore.AnchorEntity
+import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.BoundsComponent
 import androidx.xr.scenecore.Component
 import androidx.xr.scenecore.Entity
@@ -89,7 +89,6 @@ public class SceneCoreTestRule : ExternalResource() {
         return block()
     }
 
-    // TODO: b/512223711 - Add testers for specific entities/components in follow-up PRs.
     @PublishedApi
     internal fun resolveTesterInternal(entity: Entity): Any? {
         return if (entity::class == Entity::class) {
@@ -97,7 +96,7 @@ public class SceneCoreTestRule : ExternalResource() {
         } else {
             when (entity) {
                 is ActivityPanelEntity -> ActivityPanelEntityTester.create(entity)
-                is AnchorEntity -> AnchorEntityTester.create(entity)
+                is AnchorSpace -> AnchorSpaceTester.create(entity)
                 is GltfModelEntity -> GltfModelEntityTester.create(entity)
                 is MeshEntity -> MeshEntityTester.create(entity)
                 is PanelEntity -> PanelEntityTester.create(entity)
@@ -107,7 +106,6 @@ public class SceneCoreTestRule : ExternalResource() {
         }
     }
 
-    // TODO: b/512223711 - Add testers for specific entities/components in follow-up PRs.
     @PublishedApi
     internal fun resolveTesterInternal(component: Component): Any? {
         return when (component) {

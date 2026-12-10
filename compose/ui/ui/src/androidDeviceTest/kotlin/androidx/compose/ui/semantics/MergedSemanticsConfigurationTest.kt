@@ -32,7 +32,6 @@ import androidx.test.filters.SmallTest
 import com.google.common.truth.Truth.assertThat
 import kotlin.collections.listOf
 import kotlin.test.Test
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.runner.RunWith
 
@@ -40,7 +39,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MergedSemanticsConfigurationTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     lateinit var semanticsOwner: SemanticsOwner
 
@@ -59,7 +58,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("box").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -85,7 +84,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("box").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -111,7 +110,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("box").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -138,7 +137,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("box").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -165,7 +164,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("box").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -194,7 +193,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -224,7 +223,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -253,7 +252,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -286,7 +285,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -330,7 +329,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 
@@ -363,7 +362,7 @@ class MergedSemanticsConfigurationTest {
         // Act.
         val id = rule.onNodeWithTag("row").semanticsId()
         val (unmerged, merged) =
-            with(checkNotNull(semanticsOwner[id])) {
+            with(checkNotNull(semanticsOwner.getSemanticsInfo(id))) {
                 Pair(semanticsConfiguration, mergedSemanticsConfiguration())
             }
 

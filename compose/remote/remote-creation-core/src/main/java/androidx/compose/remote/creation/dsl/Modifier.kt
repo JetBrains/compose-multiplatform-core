@@ -15,15 +15,20 @@
  */
 
 @file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@file:JvmName("RcModifiers")
 
 package androidx.compose.remote.creation.dsl
 
+import androidx.annotation.ColorInt
+import androidx.annotation.FloatRange
+import androidx.annotation.IntRange
 import androidx.annotation.RestrictTo
 import androidx.compose.remote.core.operations.layout.MultiClickModifier
+import androidx.compose.remote.core.operations.layout.animation.AnimationSpec
 import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.modifiers.ClickActionModifier
+import androidx.compose.remote.creation.modifiers.EventHandlerModifier
 import androidx.compose.remote.creation.modifiers.RecordingModifier
-import androidx.compose.remote.creation.modifiers.Shape
 import androidx.compose.remote.creation.modifiers.TouchActionModifier
 
 /**
@@ -43,9 +48,6 @@ public interface Modifier {
 
     /** A single element within a [Modifier] chain. */
     public interface Element : Modifier {
-        /** Applies this modifier element to the legacy [RecordingModifier]. */
-        public fun applyTo(modifier: RecordingModifier)
-
         override fun <R> foldIn(initial: R, operation: (R, Element) -> R): R =
             operation(initial, this)
     }
@@ -58,11 +60,21 @@ public interface Modifier {
     }
 }
 
+/** Internal element contract that bridges a DSL [Modifier.Element] to [RecordingModifier]. */
+internal interface RecordingModifierElement : Modifier.Element {
+    fun applyTo(modifier: RecordingModifier)
+}
+
 /** Internal implementation of a combined modifier chain. */
 private class CombinedModifier(private val outer: Modifier, private val inner: Modifier) :
     Modifier {
     override fun <R> foldIn(initial: R, operation: (R, Modifier.Element) -> R): R =
         inner.foldIn(outer.foldIn(initial, operation), operation)
+
+    override fun equals(other: Any?): Boolean =
+        other is CombinedModifier && outer == other.outer && inner == other.inner
+
+    override fun hashCode(): Int = outer.hashCode() + 31 * inner.hashCode()
 
     override fun toString(): String =
         "[" +
@@ -100,33 +112,51 @@ public fun Modifier.size(size: RcDp): Modifier = size(size.value, size.value)
 /** Basic width modifier. */
 public fun Modifier.width(width: Float): Modifier = then(WidthModifier(width))
 
+public fun Modifier.width(width: RcFloat): Modifier = then(WidthRcFloatModifier(width))
+
 public fun Modifier.width(width: RcDp): Modifier = width(width.value)
 
 /** Basic height modifier. */
 public fun Modifier.height(height: Float): Modifier = then(HeightModifier(height))
 
+public fun Modifier.height(height: RcFloat): Modifier = then(HeightRcFloatModifier(height))
+
 public fun Modifier.height(height: RcDp): Modifier = height(height.value)
 
-/** Basic background modifier. */
-public fun Modifier.background(color: Int): Modifier = then(BackgroundModifier(color))
+/** Draws a solid background fill using a packed ARGB color int (`0xAARRGGBB`). */
+public fun Modifier.background(@ColorInt color: Int): Modifier = then(BackgroundModifier(color))
 
+/** Draws a solid background fill using a 32-bit packed ARGB `Long` hex literal (`0xAARRGGBB`). */
 public fun Modifier.background(color: Long): Modifier = background(color.toInt())
 
+/** Draws a solid background fill using a static [RcColorValue]. */
 public fun Modifier.background(color: RcColorValue): Modifier = then(BackgroundColorModifier(color))
 
+/** Draws a solid background fill using a dynamic [RcColor] reference. */
 public fun Modifier.background(color: RcColor): Modifier = then(BackgroundColorIdModifier(color))
 
-/** Basic fillMaxWidth modifier. */
-public fun Modifier.fillMaxWidth(fraction: Float = Float.NaN): Modifier =
-    then(FillMaxWidthModifier(fraction))
+/** Allocates horizontal space inside a [RcScope.Row] proportionally to [weight]. */
+public fun Modifier.horizontalWeight(
+    @FloatRange(from = 0.0, fromInclusive = false) weight: Float
+): Modifier = then(WeightModifier(weight, vertical = false))
 
-/** Basic fillMaxHeight modifier. */
-public fun Modifier.fillMaxHeight(fraction: Float = Float.NaN): Modifier =
-    then(FillMaxHeightModifier(fraction))
+/** Allocates vertical space inside a [RcScope.Column] proportionally to [weight]. */
+public fun Modifier.verticalWeight(
+    @FloatRange(from = 0.0, fromInclusive = false) weight: Float
+): Modifier = then(WeightModifier(weight, vertical = true))
 
-/** Basic fillMaxSize modifier. */
-public fun Modifier.fillMaxSize(fraction: Float = Float.NaN): Modifier =
-    then(FillMaxSizeModifier(fraction))
+/** Fills [fraction] (`0f..1f`) of the maximum available width. */
+public fun Modifier.fillMaxWidth(@FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f): Modifier =
+    then(FillMaxWidthModifier(if (fraction == 1f) Float.NaN else fraction))
+
+/** Fills [fraction] (`0f..1f`) of the maximum available height. */
+public fun Modifier.fillMaxHeight(
+    @FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f
+): Modifier = then(FillMaxHeightModifier(if (fraction == 1f) Float.NaN else fraction))
+
+/** Fills [fraction] (`0f..1f`) of the maximum available width and height. */
+public fun Modifier.fillMaxSize(@FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f): Modifier =
+    then(FillMaxSizeModifier(if (fraction == 1f) Float.NaN else fraction))
 
 /** Basic wrapContentSize modifier. */
 public fun Modifier.wrapContentSize(): Modifier = then(WrapContentSizeModifier)
@@ -150,8 +180,8 @@ public fun Modifier.verticalScroll(position: Float = 0f): Modifier =
 public fun Modifier.verticalScroll(position: RcFloat): Modifier =
     then(VerticalScrollRcFloatModifier(position))
 
-/** clip modifier. */
-public fun Modifier.clip(shape: Shape): Modifier = then(ClipModifier(shape))
+/** Clips the component content to [shape]. */
+public fun Modifier.clip(shape: RcShape): Modifier = then(ClipModifier(shape))
 
 /** widthIn modifier. */
 public fun Modifier.widthIn(min: Float = 0f, max: Float = Float.MAX_VALUE): Modifier =
@@ -165,8 +195,8 @@ public fun Modifier.heightIn(min: Float = 0f, max: Float = Float.MAX_VALUE): Mod
 
 public fun Modifier.heightIn(min: RcDp, max: RcDp): Modifier = heightIn(min.value, max.value)
 
-/** componentId modifier. */
-public fun Modifier.componentId(id: Int): Modifier = then(ComponentIdModifier(id))
+/** Assigns a typed [RcComponentId] to this component. */
+public fun Modifier.componentId(id: RcComponentId): Modifier = then(ComponentIdModifier(id.id))
 
 /** onClick modifier with ActionScope. */
 public fun Modifier.onClick(block: RcActionScope.() -> Unit): Modifier =
@@ -192,39 +222,159 @@ public fun Modifier.onTouchUp(block: RcActionScope.() -> Unit): Modifier =
 public fun Modifier.onTouchCancel(block: RcActionScope.() -> Unit): Modifier =
     then(TouchActionModifierElement(block, TouchActionModifier.CANCEL))
 
+/**
+ * onEvent modifier with ActionScope. Runs [block]'s actions when an event of [type] whose metadata
+ * equals [filter] is dispatched to the component.
+ *
+ * @param type type identifying compatible events
+ * @param filter filter metadata required to match the event
+ * @param flags routing specific status flags returned on success
+ * @param dataIds optional mapping of input payload indices to target float variables
+ * @param condition optional RPN condition used to conditionally trigger actions
+ * @param block the actions to execute
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun Modifier.onEvent(
+    type: Int,
+    filter: Int,
+    flags: Int = 0,
+    dataIds: IntArray? = null,
+    condition: FloatArray? = null,
+    block: RcActionScope.() -> Unit,
+): Modifier = then(EventHandlerModifierElement(type, filter, flags, dataIds, condition, block))
+
 /** horizontalScroll modifier. */
 public fun Modifier.horizontalScroll(): Modifier = then(HorizontalScrollModifier)
 
-/** fillParentMaxWidth modifier. */
-public fun Modifier.fillParentMaxWidth(fraction: Float = 1f): Modifier =
-    then(FillParentMaxWidthModifier(fraction))
+/** Fills [fraction] (`0f..1f`) of the parent's maximum available width. */
+public fun Modifier.fillParentMaxWidth(
+    @FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f
+): Modifier = then(FillParentMaxWidthModifier(fraction))
 
-/** fillParentMaxHeight modifier. */
-public fun Modifier.fillParentMaxHeight(fraction: Float = 1f): Modifier =
-    then(FillParentMaxHeightModifier(fraction))
+/** Fills [fraction] (`0f..1f`) of the parent's maximum available height. */
+public fun Modifier.fillParentMaxHeight(
+    @FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f
+): Modifier = then(FillParentMaxHeightModifier(fraction))
 
-/** fillParentMaxSize modifier. */
-public fun Modifier.fillParentMaxSize(fraction: Float = 1f): Modifier =
-    then(FillParentMaxSizeModifier(fraction))
+/** Fills [fraction] (`0f..1f`) of the parent's maximum available width and height. */
+public fun Modifier.fillParentMaxSize(
+    @FloatRange(from = 0.0, to = 1.0) fraction: Float = 1f
+): Modifier = then(FillParentMaxSizeModifier(fraction))
 
-/** border modifier. */
-public fun Modifier.border(width: Float, roundedCorner: Float, color: Int, shape: Int): Modifier =
-    then(BorderModifier(width, roundedCorner, color, shape))
+/** Draws a border with static [RcDp] dimensions and a static [RcColorValue]. */
+public fun Modifier.border(
+    width: RcDp,
+    roundedCorner: RcDp,
+    color: RcColorValue,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = then(BorderModifier(width.value, roundedCorner.value, color.color, shape.value))
 
-/** dynamicBorder modifier. */
-public fun Modifier.dynamicBorder(
+/** Draws a border with static [RcDp] dimensions and a 32-bit packed ARGB `Long` hex literal. */
+public fun Modifier.border(
+    width: RcDp,
+    roundedCorner: RcDp,
+    color: Long,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = border(width, roundedCorner, RcColorValue(color), shape)
+
+/** Draws a border with static [RcDp] dimensions and a dynamic [RcColor]. */
+public fun Modifier.border(
+    width: RcDp,
+    roundedCorner: RcDp,
+    color: RcColor,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier =
+    then(DynamicBorderModifier(width.value, roundedCorner.value, color.id.toShort(), shape.value))
+
+/** Draws a border with static `Float` dimensions and a static [RcColorValue]. */
+public fun Modifier.border(
     width: Float,
     roundedCorner: Float,
-    color: Short,
-    shape: Int,
-): Modifier = then(DynamicBorderModifier(width, roundedCorner, color, shape))
+    color: RcColorValue,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = then(BorderModifier(width, roundedCorner, color.color, shape.value))
 
-/** visibility modifier. */
+/** Draws a border with static `Float` dimensions and a 32-bit packed ARGB `Long` hex literal. */
+public fun Modifier.border(
+    width: Float,
+    roundedCorner: Float,
+    color: Long,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = border(width, roundedCorner, RcColorValue(color), shape)
+
+/** Draws a border with static `Float` dimensions and a dynamic [RcColor]. */
+public fun Modifier.border(
+    width: Float,
+    roundedCorner: Float,
+    color: RcColor,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = then(DynamicBorderModifier(width, roundedCorner, color.id.toShort(), shape.value))
+
+/** Draws a border with dynamic [RcFloat] dimensions and a static [RcColorValue]. */
+public fun Modifier.border(
+    width: RcFloat,
+    roundedCorner: RcFloat,
+    color: RcColorValue,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier =
+    then(BorderModifier(width.toFloat(), roundedCorner.toFloat(), color.color, shape.value))
+
+/** Draws a border with dynamic [RcFloat] dimensions and a 32-bit packed ARGB `Long` hex literal. */
+public fun Modifier.border(
+    width: RcFloat,
+    roundedCorner: RcFloat,
+    color: Long,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier = border(width, roundedCorner, RcColorValue(color), shape)
+
+/** Draws a border with dynamic [RcFloat] dimensions and a dynamic [RcColor]. */
+public fun Modifier.border(
+    width: RcFloat,
+    roundedCorner: RcFloat,
+    color: RcColor,
+    shape: RcBorderShape = RcBorderShape.Rectangle,
+): Modifier =
+    then(
+        DynamicBorderModifier(
+            width.toFloat(),
+            roundedCorner.toFloat(),
+            color.id.toShort(),
+            shape.value,
+        )
+    )
+
+/** Controls component visibility (`VISIBLE`, `INVISIBLE`, or `GONE`) from [visible]. */
 public fun Modifier.visibility(visible: RcInteger): Modifier = then(VisibilityModifier(visible))
 
-/** animationSpec modifier. */
-public fun Modifier.animationSpec(animationId: Int): Modifier =
-    then(AnimationSpecModifier(animationId))
+/** Configures layout motion and enter/exit visibility animations on this component. */
+public fun Modifier.animationSpec(
+    animationId: Int = -1,
+    @FloatRange(from = 0.0) motionDuration: Float = 300f,
+    motionEasing: RcAnimationCurve = RcAnimationCurve.CubicStandard,
+    @FloatRange(from = 0.0) visibilityDuration: Float = 300f,
+    visibilityEasing: RcAnimationCurve = RcAnimationCurve.CubicStandard,
+    enterAnimation: RcEnterExitAnimation = RcEnterExitAnimation.FadeIn,
+    exitAnimation: RcEnterExitAnimation = RcEnterExitAnimation.FadeOut,
+    enterAnimationFunction: RcVisibilityAnimation = RcVisibilityAnimation.None,
+    exitAnimationFunction: RcVisibilityAnimation = RcVisibilityAnimation.None,
+    enterSequence: RcAnimationSequence = RcAnimationSequence.Concurrent,
+    exitSequence: RcAnimationSequence = RcAnimationSequence.Concurrent,
+): Modifier =
+    then(
+        AnimationSpecModifier(
+            animationId,
+            motionDuration,
+            motionEasing.value,
+            visibilityDuration,
+            visibilityEasing.value,
+            enterAnimation.toCore(),
+            exitAnimation.toCore(),
+            enterAnimationFunction.id,
+            exitAnimationFunction.id,
+            enterSequence.toCore(),
+            exitSequence.toCore(),
+        )
+    )
 
 /** alignByBaseline modifier. */
 public fun Modifier.alignByBaseline(): Modifier = then(AlignByBaselineModifier)
@@ -237,19 +387,19 @@ public fun Modifier.requiredWidthIn(min: Float = 0f, max: Float = Float.MAX_VALU
 public fun Modifier.requiredHeightIn(min: Float = 0f, max: Float = Float.MAX_VALUE): Modifier =
     then(RequiredHeightInModifier(min, max))
 
-/** marquee modifier. */
+/** Scrolls overflowing horizontal content using a marquee animation. */
 public fun Modifier.marquee(
-    iterations: Int,
-    animationMode: Int,
-    repeatDelayMillis: Float,
-    initialDelayMillis: Float,
-    spacing: Float,
-    velocity: Float,
+    @IntRange(from = 0) iterations: Int = Int.MAX_VALUE,
+    animationMode: RcMarqueeAnimationMode = RcMarqueeAnimationMode.Immediately,
+    @FloatRange(from = 0.0) repeatDelayMillis: Float = 0f,
+    @FloatRange(from = 0.0) initialDelayMillis: Float = 0f,
+    spacing: Float = 0f,
+    velocity: Float = 20f,
 ): Modifier =
     then(
         MarqueeModifier(
             iterations,
-            animationMode,
+            animationMode.value,
             repeatDelayMillis,
             initialDelayMillis,
             spacing,
@@ -260,17 +410,127 @@ public fun Modifier.marquee(
 /** zIndex modifier. */
 public fun Modifier.zIndex(value: Float): Modifier = then(ZIndexModifier(value))
 
+/** Builder scope for [Modifier.graphicsLayer]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@RcDslMarker
+public sealed interface RcGraphicsLayerScope {
+    public var scaleX: Float
+
+    public fun scaleX(value: RcFloat)
+
+    public var scaleY: Float
+
+    public fun scaleY(value: RcFloat)
+
+    public var alpha: Float
+
+    public fun alpha(value: RcFloat)
+
+    public var rotationZ: Float
+
+    public fun rotationZ(value: RcFloat)
+
+    public var translationX: Float
+
+    public fun translationX(value: RcDp)
+
+    public fun translationX(value: RcFloat)
+
+    public var translationY: Float
+
+    public fun translationY(value: RcDp)
+
+    public fun translationY(value: RcFloat)
+}
+
+private class RcGraphicsLayerScopeImpl : RcGraphicsLayerScope {
+    val attributes: LinkedHashMap<Int, Any> = LinkedHashMap()
+
+    override var scaleX: Float
+        get() = (attributes[0] as? Float) ?: 1f
+        set(value) {
+            attributes[0] = value
+        }
+
+    override fun scaleX(value: RcFloat) {
+        attributes[0] = value
+    }
+
+    override var scaleY: Float
+        get() = (attributes[1] as? Float) ?: 1f
+        set(value) {
+            attributes[1] = value
+        }
+
+    override fun scaleY(value: RcFloat) {
+        attributes[1] = value
+    }
+
+    override var alpha: Float
+        get() = (attributes[11] as? Float) ?: 1f
+        set(value) {
+            attributes[11] = value
+        }
+
+    override fun alpha(value: RcFloat) {
+        attributes[11] = value
+    }
+
+    override var rotationZ: Float
+        get() = (attributes[4] as? Float) ?: 0f
+        set(value) {
+            attributes[4] = value
+        }
+
+    override fun rotationZ(value: RcFloat) {
+        attributes[4] = value
+    }
+
+    override var translationX: Float
+        get() = (attributes[7] as? Float) ?: 0f
+        set(value) {
+            attributes[7] = value
+        }
+
+    override fun translationX(value: RcDp) {
+        attributes[7] = value.value
+    }
+
+    override fun translationX(value: RcFloat) {
+        attributes[7] = value
+    }
+
+    override var translationY: Float
+        get() = (attributes[8] as? Float) ?: 0f
+        set(value) {
+            attributes[8] = value
+        }
+
+    override fun translationY(value: RcDp) {
+        attributes[8] = value.value
+    }
+
+    override fun translationY(value: RcFloat) {
+        attributes[8] = value
+    }
+}
+
 /** graphicsLayer modifier. */
-public fun Modifier.graphicsLayer(attributes: Map<Int, Any>): Modifier =
+internal fun Modifier.graphicsLayer(attributes: Map<Int, Any>): Modifier =
     then(GraphicsLayerModifier(attributes))
+
+/** graphicsLayer modifier with type-safe builder lambda. */
+public fun Modifier.graphicsLayer(block: RcGraphicsLayerScope.() -> Unit): Modifier =
+    graphicsLayer(RcGraphicsLayerScopeImpl().apply(block).attributes)
 
 /** Ripple modifier for standard material design touch feedback. */
 public fun Modifier.ripple(): Modifier = then(RippleModifierElement)
 
 /**
  * Allows injecting custom canvas drawing operations before or after the element's children. The
- * block receiver is [RcCanvasScope], providing drawing functions (drawCircle, drawRect, etc.) and a
- * way to explicitly render the layout children via [drawComponentContent()].
+ * block receiver is [RcCanvasScope], providing drawing functions ([RcCanvasScope.drawCircle],
+ * [RcCanvasScope.drawRect], etc.) and a way to explicitly render the layout children via
+ * [RcScope.drawComponentContent].
  */
 public fun Modifier.drawWithContent(block: RcCanvasScope.() -> Unit): Modifier =
     then(DrawWithContentModifierElement(block))
@@ -304,96 +564,77 @@ public fun Modifier.computeMeasure(block: RcLayoutScope.() -> Unit): Modifier =
 public fun Modifier.computePosition(block: RcLayoutScope.() -> Unit): Modifier =
     then(ComponentLayoutComputeModifierElement(1 /* TYPE_POSITION */, block))
 
-// =====================================================================================
-//
-// Each delegates to the matching raw-Int border / componentId modifier above. The
-// raw-Int variants stay for backward compatibility; new code should prefer these.
-// @TODO remove non RcBorderShape
-// =====================================================================================
-
-/** Border with a typed [RcBorderShape]. */
-public fun Modifier.border(
-    width: Float,
-    roundedCorner: Float,
-    color: RcColorValue,
-    shape: RcBorderShape,
-): Modifier = border(width, roundedCorner, color.id, shape.value)
-
-/** Dynamic border with a typed [RcBorderShape]. */
-public fun Modifier.border(
-    width: Float,
-    roundedCorner: Float,
-    color: RcColor,
-    shape: RcBorderShape,
-): Modifier = dynamicBorder(width, roundedCorner, color.id.toShort(), shape.value)
-
-/** Border with a typed [RcBorderShape]. */
-public fun Modifier.border(
-    width: RcFloat,
-    roundedCorner: RcFloat,
-    color: RcColorValue,
-    shape: RcBorderShape,
-): Modifier = border(width.id, roundedCorner.id, color.id, shape.value)
-
-/** Dynamic border with a typed [RcBorderShape]. */
-public fun Modifier.border(
-    width: RcFloat,
-    roundedCorner: RcFloat,
-    color: RcColor,
-    shape: RcBorderShape,
-): Modifier = dynamicBorder(width.id, roundedCorner.id, color.id.toShort(), shape.value)
-
-/** Component ID using a typed [RcComponentId]. */
-public fun Modifier.componentId(id: RcComponentId): Modifier = componentId(id.id)
-
-internal class PaddingModifier(
+internal data class PaddingModifier(
     val start: Float,
     val top: Float,
     val end: Float,
     val bottom: Float,
-) : Modifier.Element {
+) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.padding(start, top, end, bottom)
     }
 }
 
-internal class SizeModifier(val width: Float, val height: Float) : Modifier.Element {
+internal data class SizeModifier(val width: Float, val height: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.width(width).height(height)
     }
 }
 
-internal class WidthModifier(val width: Float) : Modifier.Element {
+internal data class WidthModifier(val width: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.width(width)
     }
 }
 
-internal class HeightModifier(val height: Float) : Modifier.Element {
+internal data class HeightModifier(val height: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.height(height)
     }
 }
 
-internal class BackgroundModifier(val color: Int) : Modifier.Element {
+internal data class WidthRcFloatModifier(val width: RcFloat) :
+    RecordingModifierElement, RecordingModifier.Element {
+    override fun applyTo(modifier: RecordingModifier) {
+        modifier.then(this)
+    }
+
+    override fun write(writer: RemoteComposeWriter) {
+        writer.addWidthModifierOperation(0 /* EXACT */, width.withWriter(writer).id)
+    }
+}
+
+internal data class HeightRcFloatModifier(val height: RcFloat) :
+    RecordingModifierElement, RecordingModifier.Element {
+    override fun applyTo(modifier: RecordingModifier) {
+        modifier.then(this)
+    }
+
+    override fun write(writer: RemoteComposeWriter) {
+        writer.addHeightModifierOperation(0 /* EXACT */, height.withWriter(writer).id)
+    }
+}
+
+internal data class BackgroundModifier(val color: Int) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.background(color)
     }
 }
 
-internal class BackgroundColorIdModifier(val color: RcColor) : Modifier.Element {
+internal data class BackgroundColorIdModifier(val color: RcColor) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.backgroundId(color.id)
     }
 }
 
-internal class BackgroundColorModifier(val color: RcColorValue) : Modifier.Element {
+internal data class BackgroundColorModifier(val color: RcColorValue) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
-        modifier.background(color.id)
+        modifier.background(color.color)
     }
 }
 
-internal class WeightModifier(val weight: Float, val vertical: Boolean) : Modifier.Element {
+internal data class WeightModifier(val weight: Float, val vertical: Boolean) :
+    RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         if (vertical) {
             modifier.verticalWeight(weight)
@@ -403,91 +644,92 @@ internal class WeightModifier(val weight: Float, val vertical: Boolean) : Modifi
     }
 }
 
-internal class FillMaxWidthModifier(val fraction: Float) : Modifier.Element {
+internal data class FillMaxWidthModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillMaxWidth(fraction)
     }
 }
 
-internal class FillMaxHeightModifier(val fraction: Float) : Modifier.Element {
+internal data class FillMaxHeightModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillMaxHeight(fraction)
     }
 }
 
-internal class FillMaxSizeModifier(val fraction: Float) : Modifier.Element {
+internal data class FillMaxSizeModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillMaxSize(fraction)
     }
 }
 
-internal object WrapContentSizeModifier : Modifier.Element {
+internal data object WrapContentSizeModifier : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.wrapContentSize()
     }
 }
 
-internal object WrapContentWidthModifier : Modifier.Element {
+internal data object WrapContentWidthModifier : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.wrapContentWidth()
     }
 }
 
-internal object WrapContentHeightModifier : Modifier.Element {
+internal data object WrapContentHeightModifier : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.wrapContentHeight()
     }
 }
 
-internal class OffsetModifier(val x: Float, val y: Float) : Modifier.Element {
+internal data class OffsetModifier(val x: Float, val y: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.offset(x, y)
     }
 }
 
-internal class VerticalScrollModifier(val position: Float) : Modifier.Element {
+internal data class VerticalScrollModifier(val position: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.verticalScroll(position)
     }
 }
 
-internal class VerticalScrollRcFloatModifier(val position: RcFloat) :
-    Modifier.Element, RecordingModifier.Element {
+internal data class VerticalScrollRcFloatModifier(val position: RcFloat) :
+    RecordingModifierElement, RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
 
     override fun write(writer: RemoteComposeWriter) {
-        writer.addModifierScroll(0 /* VERTICAL */, position.withWriter(writer).toFloat())
+        writer.addClipRectModifier()
+        writer.addModifierScroll(0 /* VERTICAL */, position.withWriter(writer).id)
     }
 }
 
-internal class ClipModifier(val shape: Shape) : Modifier.Element {
+internal data class ClipModifier(val shape: RcShape) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
-        modifier.clip(shape)
+        modifier.clip(shape.legacyShape)
     }
 }
 
-internal class WidthInModifier(val min: Float, val max: Float) : Modifier.Element {
+internal data class WidthInModifier(val min: Float, val max: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.widthIn(min, max)
     }
 }
 
-internal class HeightInModifier(val min: Float, val max: Float) : Modifier.Element {
+internal data class HeightInModifier(val min: Float, val max: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.heightIn(min, max)
     }
 }
 
-internal class ComponentIdModifier(val id: Int) : Modifier.Element {
+internal data class ComponentIdModifier(val id: Int) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.componentId(id)
     }
 }
 
 internal class ClickActionModifierElement(val block: RcActionScope.() -> Unit, val clickType: Int) :
-    Modifier.Element, RecordingModifier.Element {
+    RecordingModifierElement, RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -502,7 +744,7 @@ internal class ClickActionModifierElement(val block: RcActionScope.() -> Unit, v
 }
 
 internal class TouchActionModifierElement(val block: RcActionScope.() -> Unit, val touchType: Int) :
-    Modifier.Element, RecordingModifier.Element {
+    RecordingModifierElement, RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -516,90 +758,152 @@ internal class TouchActionModifierElement(val block: RcActionScope.() -> Unit, v
     }
 }
 
-internal object HorizontalScrollModifier : Modifier.Element {
+internal class EventHandlerModifierElement(
+    val type: Int,
+    val filter: Int,
+    val flags: Int,
+    val dataIds: IntArray?,
+    val condition: FloatArray?,
+    val block: RcActionScope.() -> Unit,
+) : RecordingModifierElement, RecordingModifier.Element {
+    override fun applyTo(modifier: RecordingModifier) {
+        modifier.then(this)
+    }
+
+    override fun write(writer: RemoteComposeWriter) {
+        val scope = RcActionScopeImpl()
+        scope.block()
+        val actions = scope.build(writer)
+        EventHandlerModifier(type, filter, flags, dataIds, condition, actions).write(writer)
+    }
+}
+
+internal data object HorizontalScrollModifier : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.horizontalScroll()
     }
 }
 
-internal class FillParentMaxWidthModifier(val fraction: Float) : Modifier.Element {
+internal data class FillParentMaxWidthModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillParentMaxWidth(fraction)
     }
 }
 
-internal class FillParentMaxHeightModifier(val fraction: Float) : Modifier.Element {
+internal data class FillParentMaxHeightModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillParentMaxHeight(fraction)
     }
 }
 
-internal class FillParentMaxSizeModifier(val fraction: Float) : Modifier.Element {
+internal data class FillParentMaxSizeModifier(val fraction: Float) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.fillParentMaxSize(fraction)
     }
 }
 
-internal class BorderModifier(
+internal data class BorderModifier(
     val width: Float,
     val roundedCorner: Float,
     val color: Int,
     val shape: Int,
-) : Modifier.Element {
+) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.border(width, roundedCorner, color, shape)
     }
 }
 
-internal class DynamicBorderModifier(
+internal data class DynamicBorderModifier(
     val width: Float,
     val roundedCorner: Float,
     val color: Short,
     val shape: Int,
-) : Modifier.Element {
+) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.dynamicBorder(width, roundedCorner, color, shape)
     }
 }
 
-internal class VisibilityModifier(val visible: RcInteger) : Modifier.Element {
+internal data class VisibilityModifier(val visible: RcInteger) : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.visibility(visible.id.toInt())
     }
 }
 
-internal class AnimationSpecModifier(val animationId: Int) : Modifier.Element {
+internal data class AnimationSpecModifier(
+    val animationId: Int = -1,
+    val motionDuration: Float = 300f,
+    val motionEasingType: Int =
+        androidx.compose.remote.core.operations.utilities.easing.GeneralEasing.CUBIC_STANDARD,
+    val visibilityDuration: Float = 300f,
+    val visibilityEasingType: Int =
+        androidx.compose.remote.core.operations.utilities.easing.GeneralEasing.CUBIC_STANDARD,
+    val enterAnimation: AnimationSpec.ANIMATION = AnimationSpec.ANIMATION.FADE_IN,
+    val exitAnimation: AnimationSpec.ANIMATION = AnimationSpec.ANIMATION.FADE_OUT,
+    val enterFunctionId: Int = -1,
+    val exitFunctionId: Int = -1,
+    val enterSequence: AnimationSpec.SEQUENCE = AnimationSpec.SEQUENCE.CONCURRENT,
+    val exitSequence: AnimationSpec.SEQUENCE = AnimationSpec.SEQUENCE.CONCURRENT,
+) : RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
-        modifier.animationSpec(animationId)
+        modifier.animationSpec(
+            animationId,
+            motionDuration,
+            motionEasingType,
+            visibilityDuration,
+            visibilityEasingType,
+            enterAnimation,
+            exitAnimation,
+            enterFunctionId,
+            exitFunctionId,
+            enterSequence,
+            exitSequence,
+        )
+    }
+
+    override fun write(writer: RemoteComposeWriter) {
+        writer.addAnimationSpecModifier(
+            animationId,
+            motionDuration,
+            motionEasingType,
+            visibilityDuration,
+            visibilityEasingType,
+            AnimationSpec.packAnimation(enterAnimation, enterSequence),
+            AnimationSpec.packAnimation(exitAnimation, exitSequence),
+            enterFunctionId,
+            exitFunctionId,
+        )
     }
 }
 
-internal object AlignByBaselineModifier : Modifier.Element {
+internal data object AlignByBaselineModifier : RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.alignByBaseline()
     }
 }
 
-internal class RequiredWidthInModifier(val min: Float, val max: Float) : Modifier.Element {
+internal data class RequiredWidthInModifier(val min: Float, val max: Float) :
+    RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.requiredWidthIn(min, max)
     }
 }
 
-internal class RequiredHeightInModifier(val min: Float, val max: Float) : Modifier.Element {
+internal data class RequiredHeightInModifier(val min: Float, val max: Float) :
+    RecordingModifierElement {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.requiredHeightIn(min, max)
     }
 }
 
-internal class MarqueeModifier(
+internal data class MarqueeModifier(
     val iterations: Int,
     val animationMode: Int,
     val repeatDelayMillis: Float,
     val initialDelayMillis: Float,
     val spacing: Float,
     val velocity: Float,
-) : Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+) : RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -616,8 +920,8 @@ internal class MarqueeModifier(
     }
 }
 
-internal class ZIndexModifier(val value: Float) :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+internal data class ZIndexModifier(val value: Float) :
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -627,20 +931,23 @@ internal class ZIndexModifier(val value: Float) :
     }
 }
 
-internal class GraphicsLayerModifier(val attributes: Map<Int, Any>) :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+internal data class GraphicsLayerModifier(val attributes: Map<Int, Any>) :
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
 
     override fun write(writer: RemoteComposeWriter) {
-        val hashMap = HashMap<Int, Any>().apply { putAll(attributes) }
-        @Suppress("UNCHECKED_CAST") writer.addModifierGraphicsLayer(hashMap as HashMap<Int, Any>)
+        val hashMap = HashMap<Int, Any>(attributes.size)
+        for ((key, value) in attributes) {
+            hashMap[key] = if (value is RcFloat) value.withWriter(writer).toFloat() else value
+        }
+        writer.addModifierGraphicsLayer(hashMap)
     }
 }
 
-internal object RippleModifierElement :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+internal data object RippleModifierElement :
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -651,7 +958,7 @@ internal object RippleModifierElement :
 }
 
 internal class DrawWithContentModifierElement(val block: RcCanvasScope.() -> Unit) :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -664,8 +971,8 @@ internal class DrawWithContentModifierElement(val block: RcCanvasScope.() -> Uni
     }
 }
 
-internal class CollapsiblePriorityModifierElement(val orientation: Int, val priority: Float) :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+internal data class CollapsiblePriorityModifierElement(val orientation: Int, val priority: Float) :
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -676,7 +983,7 @@ internal class CollapsiblePriorityModifierElement(val orientation: Int, val prio
 }
 
 internal class SemanticsModifierElement(val block: RcSemanticsScope.() -> Unit) :
-    Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+    RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }
@@ -694,7 +1001,7 @@ internal class SemanticsModifierElement(val block: RcSemanticsScope.() -> Unit) 
 internal class ComponentLayoutComputeModifierElement(
     val type: Int,
     val block: RcLayoutScope.() -> Unit,
-) : Modifier.Element, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
+) : RecordingModifierElement, androidx.compose.remote.creation.modifiers.RecordingModifier.Element {
     override fun applyTo(modifier: RecordingModifier) {
         modifier.then(this)
     }

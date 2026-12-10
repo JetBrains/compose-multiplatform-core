@@ -19,6 +19,8 @@ package androidx.camera.video
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.util.Rational
+import android.util.Size
 import android.view.Surface
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraInfo
@@ -31,9 +33,16 @@ import androidx.camera.core.DynamicRange.SDR
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE
 import androidx.camera.core.impl.MutableStateObservable
 import androidx.camera.core.impl.Observable
+import androidx.camera.core.impl.QuirkSettings
+import androidx.camera.core.impl.QuirkSettingsHolder
+import androidx.camera.core.impl.UseCaseConfig.OPTION_FORCE_ENABLE_SURFACE_PROCESSING
+import androidx.camera.core.impl.utils.AspectRatioUtil.hasMatchingAspectRatio
 import androidx.camera.core.internal.CameraUseCaseAdapter
+import androidx.camera.core.internal.compat.quirk.DeviceQuirks
+import androidx.camera.core.internal.compat.quirk.HdrRepeatingRequestFailureQuirk
 import androidx.camera.testing.impl.AndroidUtil.isEmulator
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraXUtil
@@ -43,6 +52,7 @@ import androidx.camera.video.Quality.FHD
 import androidx.camera.video.Quality.HD
 import androidx.camera.video.Quality.SD
 import androidx.camera.video.VideoOutput.SourceState
+import androidx.camera.video.internal.encoder.VideoEncoderInfo
 import androidx.concurrent.futures.await
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
@@ -117,6 +127,7 @@ class VideoCaptureDeviceTest(
 
     private lateinit var cameraUseCaseAdapter: CameraUseCaseAdapter
     private lateinit var cameraInfo: CameraInfoInternal
+    private lateinit var videoCapabilities: VideoCapabilities
 
     @Before
     fun setUp() {
@@ -132,6 +143,7 @@ class VideoCaptureDeviceTest(
 
         cameraUseCaseAdapter = CameraUtil.createCameraUseCaseAdapter(context, cameraSelector)
         cameraInfo = cameraUseCaseAdapter.cameraInfo as CameraInfoInternal
+        videoCapabilities = createCameraVideoCapabilities(cameraInfo)
     }
 
     @After
@@ -205,7 +217,6 @@ class VideoCaptureDeviceTest(
     fun addUseCases_setSupportedQuality_getCorrectResolution() = runBlocking {
         assumeExtraCroppingQuirk(implName)
 
-        val videoCapabilities = Recorder.getVideoCapabilities(cameraInfo)
         videoCapabilities.supportedDynamicRanges.forEach { dynamicRange ->
             assumeTrue(videoCapabilities.getSupportedQualities(dynamicRange).isNotEmpty())
             // Cuttlefish API 29 has inconsistent resolution issue. See b/184015059.
@@ -219,15 +230,12 @@ class VideoCaptureDeviceTest(
                     createTestVideoOutput(
                         mediaSpec =
                             createMediaSpec(qualitySelector = QualitySelector.from(quality)),
-                        videoCapabilities = videoCapabilities,
+                        // Use custom VideoEncoderInfoFinder which always returns default
+                        // FakeVideoEncoderInfo, which tolerance typical resolutions.
+                        videoEncoderInfoFinder = { FakeVideoEncoderInfo() },
                     )
 
-                // Use custom VideoEncoderInfoFinder which always returns default
-                // FakeVideoEncoderInfo, which tolerance typical resolutions.
-                val videoCapture =
-                    VideoCapture.Builder(videoOutput)
-                        .setVideoEncoderInfoFinder { FakeVideoEncoderInfo() }
-                        .build()
+                val videoCapture = VideoCapture.Builder(videoOutput).build()
 
                 // Act.
                 if (!cameraUseCaseAdapter.isUseCasesCombinationSupported(videoCapture)) {
@@ -361,7 +369,7 @@ class VideoCaptureDeviceTest(
     fun dynamicRangeHlg_selectsHlg(): Unit = runBlocking {
         assumeTrue(
             "Device does not support HLG10",
-            cameraInfo.supportedDynamicRanges.contains(HLG_10_BIT),
+            videoCapabilities.supportedDynamicRanges.contains(HLG_10_BIT),
         )
 
         testDynamicRangeSelection(requestedDynamicRange = HLG_10_BIT) { selectedDynamicRange ->
@@ -371,10 +379,36 @@ class VideoCaptureDeviceTest(
 
     @SdkSuppress(minSdkVersion = 33) // HLG10 only supported on API 33+
     @Test
+    fun dynamicRangeHlg_withoutPreview_canReceiveFrame(): Unit = runBlocking {
+        assumeTrue(
+            "Device does not support HLG10",
+            videoCapabilities.supportedDynamicRanges.contains(HLG_10_BIT),
+        )
+
+        // Arrange.
+        val videoOutput = createTestVideoOutput()
+        val videoCapture = VideoCapture.Builder(videoOutput).setDynamicRange(HLG_10_BIT).build()
+
+        // Act.
+        withContext(Dispatchers.Main) { cameraUseCaseAdapter.addUseCases(listOf(videoCapture)) }
+
+        // Assert.
+        val surfaceRequest =
+            checkNotNull(videoOutput.nextSurfaceRequest(5, TimeUnit.SECONDS)) {
+                "Timed out waiting for SurfaceRequest."
+            }
+        val frameCountFlow = surfaceRequest.provideUpdatingSurface()
+        val timeout = 10.seconds
+        withTimeoutOrNull(timeout) { frameCountFlow.first { frameCount -> frameCount >= 5 } }
+            ?: fail("Timed out waiting for `frameCount >= 5`. Waited $timeout.")
+    }
+
+    @SdkSuppress(minSdkVersion = 33) // HLG10 only supported on API 33+
+    @Test
     fun dynamicRange_isSetInSessionConfig(): Unit = runBlocking {
         assumeTrue(
             "Device does not support HLG10",
-            cameraInfo.supportedDynamicRanges.contains(HLG_10_BIT),
+            videoCapabilities.supportedDynamicRanges.contains(HLG_10_BIT),
         )
 
         // Arrange.
@@ -395,7 +429,7 @@ class VideoCaptureDeviceTest(
     @Test
     fun dynamicRangeHdrUnspecified10Bit_selectsHdr10Bit(): Unit = runBlocking {
         val supported10BitDynamicRanges =
-            cameraInfo.supportedDynamicRanges.filter { it.bitDepth == BIT_DEPTH_10_BIT }
+            videoCapabilities.supportedDynamicRanges.filter { it.bitDepth == BIT_DEPTH_10_BIT }
         assumeFalse(
             "Device does not support any 10-bit dynamic ranges",
             supported10BitDynamicRanges.isEmpty(),
@@ -412,7 +446,7 @@ class VideoCaptureDeviceTest(
     fun dynamicRangeHlg_selectsAndAppliesHlgForConcurrentPreview(): Unit = runBlocking {
         assumeTrue(
             "Device does not support HLG10",
-            cameraInfo.supportedDynamicRanges.contains(HLG_10_BIT),
+            videoCapabilities.supportedDynamicRanges.contains(HLG_10_BIT),
         )
 
         // Arrange.
@@ -442,6 +476,78 @@ class VideoCaptureDeviceTest(
         assertThat(previewOutputConfig.dynamicRange).isEqualTo(HLG_10_BIT)
     }
 
+    @SdkSuppress(minSdkVersion = 33) // 10-bit HDR only supported on API 33+
+    @Test
+    fun dynamicRangeHlg_defaultPreviewMatchesVideoAspectRatio(): Unit = runBlocking {
+        assumeExtraCroppingQuirk(implName)
+        assumeTrue(
+            "Device does not support HLG10",
+            videoCapabilities.supportedDynamicRanges.contains(HLG_10_BIT),
+        )
+        // Force enable the quirk, so that the test runs on all devices that support HLG10.
+        try {
+            reinitializeCameraX(
+                CameraXConfig.Builder.fromConfig(cameraConfig)
+                    .setQuirkSettings(
+                        QuirkSettings.withQuirksForceEnabled(
+                            setOf(HdrRepeatingRequestFailureQuirk::class.java)
+                        )
+                    )
+                    .build()
+            )
+            assertThat(DeviceQuirks.get(HdrRepeatingRequestFailureQuirk::class.java)).isNotNull()
+
+            // Arrange: a 16:9 VideoCapture and a default Preview, which prefers 4:3 resolutions
+            // without an HDR VideoCapture.
+            val videoCapture =
+                VideoCapture.Builder(createTestVideoOutput()).setDynamicRange(HLG_10_BIT).build()
+            val preview = Preview.Builder().build()
+            assumeTrue(cameraUseCaseAdapter.isUseCasesCombinationSupported(videoCapture, preview))
+
+            // Act.
+            withContext(Dispatchers.Main) {
+                cameraUseCaseAdapter.addUseCases(listOf(videoCapture, preview))
+            }
+
+            // Assert: Preview has the same aspect ratio as the video, so surface processing isn't
+            // force enabled by the workaround.
+            val previewResolution = requireNotNull(preview.attachedSurfaceResolution)
+            val videoResolution = requireNotNull(videoCapture.attachedSurfaceResolution)
+            assertWithMessage("Preview $previewResolution, VideoCapture $videoResolution")
+                .that(
+                    hasMatchingAspectRatio(
+                        previewResolution,
+                        Rational(videoResolution.width, videoResolution.height),
+                    ) ||
+                        hasMatchingAspectRatio(
+                            videoResolution,
+                            Rational(previewResolution.width, previewResolution.height),
+                        )
+                )
+                .isTrue()
+            assertThat(
+                    videoCapture.currentConfig.retrieveOption(
+                        OPTION_FORCE_ENABLE_SURFACE_PROCESSING,
+                        false,
+                    )
+                )
+                .isFalse()
+        } finally {
+            QuirkSettingsHolder.instance().set(QuirkSettingsHolder.DEFAULT)
+        }
+    }
+
+    private suspend fun reinitializeCameraX(cameraXConfig: CameraXConfig) {
+        CameraXUtil.shutdown().await()
+        CameraXUtil.initialize(context, cameraXConfig).await()
+        cameraUseCaseAdapter =
+            CameraUtil.createCameraUseCaseAdapter(
+                context,
+                CameraUtil.assumeFirstAvailableCameraSelector(),
+            )
+        cameraInfo = cameraUseCaseAdapter.cameraInfo as CameraInfoInternal
+    }
+
     private suspend fun testDynamicRangeSelection(
         requestedDynamicRange: DynamicRange? = null,
         assertBlock: (selectedDynamicRange: DynamicRange) -> Unit,
@@ -465,9 +571,9 @@ class VideoCaptureDeviceTest(
         streamInfo: StreamInfo =
             StreamInfo.of(StreamInfo.STREAM_ID_ANY, StreamInfo.StreamState.ACTIVE),
         mediaSpec: MediaSpec = createMediaSpec(),
-        videoCapabilities: VideoCapabilities = Recorder.getVideoCapabilities(cameraInfo),
+        videoEncoderInfoFinder: VideoEncoderInfo.Finder? = null,
     ): TestVideoOutput {
-        return TestVideoOutput(streamInfo, mediaSpec, videoCapabilities)
+        return TestVideoOutput(streamInfo, mediaSpec, videoCapabilities, videoEncoderInfoFinder)
     }
 
     private fun createMediaSpec(
@@ -478,10 +584,47 @@ class VideoCaptureDeviceTest(
             .build()
     }
 
+    /**
+     * Creates [VideoCapabilities] from what the camera supports, so the tests only depend on
+     * [VideoCapture] and the camera, not on the capabilities of a specific [VideoOutput] such as
+     * [Recorder].
+     *
+     * All dynamic ranges supported by the camera are supported, each with the [FHD], [HD] and [SD]
+     * qualities whose typical size is supported by the camera.
+     */
+    private fun createCameraVideoCapabilities(cameraInfo: CameraInfoInternal): VideoCapabilities {
+        val cameraSupportedSizes =
+            cameraInfo.getSupportedResolutions(INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE).toSet()
+        val qualityToSize: Map<Quality, Size> =
+            listOf(FHD, HD, SD)
+                .mapNotNull { quality ->
+                    (quality as Quality.ConstantQuality)
+                        .typicalSizes
+                        .firstOrNull { it in cameraSupportedSizes }
+                        ?.let { quality to it }
+                }
+                .toMap()
+        val supportedDynamicRanges = cameraInfo.supportedDynamicRanges
+        return object : VideoCapabilities {
+            override fun getSupportedDynamicRanges(): Set<DynamicRange> = supportedDynamicRanges
+
+            override fun getSupportedQualities(dynamicRange: DynamicRange): List<Quality> =
+                if (dynamicRange in supportedDynamicRanges) qualityToSize.keys.toList()
+                else emptyList()
+
+            override fun isQualitySupported(quality: Quality, dynamicRange: DynamicRange): Boolean =
+                quality in getSupportedQualities(dynamicRange)
+
+            override fun getResolution(quality: Quality, dynamicRange: DynamicRange): Size? =
+                if (isQualitySupported(quality, dynamicRange)) qualityToSize[quality] else null
+        }
+    }
+
     private class TestVideoOutput(
         streamInfo: StreamInfo,
         mediaSpec: MediaSpec,
         private val videoCapabilities: VideoCapabilities,
+        private val videoEncoderInfoFinder: VideoEncoderInfo.Finder? = null,
     ) : VideoOutput {
         private val surfaceRequests = ArrayBlockingQueue<SurfaceRequest>(10)
 
@@ -505,6 +648,9 @@ class VideoCaptureDeviceTest(
         override fun getStreamInfo(): Observable<StreamInfo> = streamInfoObservable
 
         override fun getMediaSpec(): Observable<MediaSpec> = mediaSpecObservable
+
+        override fun getVideoEncoderInfoFinder(): VideoEncoderInfo.Finder =
+            videoEncoderInfoFinder ?: super.getVideoEncoderInfoFinder()
 
         override fun getMediaCapabilities(
             cameraInfo: CameraInfo,

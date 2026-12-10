@@ -24,13 +24,98 @@ import org.jspecify.annotations.NonNull;
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class ComponentMeasure {
     int mId = -1;
+
+    /**
+     * Monotonically increasing layout pass generation tag set by {@link FlatMeasurePass}.
+     * Used to verify whether this component's measurement data is fresh for the current
+     * layout pass without requiring re-computation or element comparisons.
+     */
+    public int mGeneration = 0;
+
+    /**
+     * The 0-based layout index assigned to the corresponding component in the document's layout
+     * tree (0..N-1).
+     * Maps directly to array slots in {@link FlatMeasurePass}'s flat array for O(1) array access.
+     */
+    public int mInternalLayoutIndex = -1;
     float mX;
     float mY;
     float mW;
     float mH;
     int mVisibility = Component.Visibility.VISIBLE;
+    private boolean mSelfHidden = false;
 
     private boolean mAllowsAnimation = true;
+
+    private float mMinWidth = -1f;
+    private float mMaxWidth = -1f;
+    private float mMinHeight = -1f;
+    private float mMaxHeight = -1f;
+    private boolean mHasCache = false;
+
+    /** Cache constraints for this component. */
+    public void setCachedConstraints(
+            float minWidth, float maxWidth, float minHeight, float maxHeight) {
+        mMinWidth = minWidth;
+        mMaxWidth = maxWidth;
+        mMinHeight = minHeight;
+        mMaxHeight = maxHeight;
+        mHasCache = true;
+    }
+
+    /** Clear the cached constraints for this component. */
+    public void clearCache() {
+        mHasCache = false;
+    }
+
+    /** Check if component has cached constraints matching specified parameters. */
+    public boolean hasCachedConstraints(
+            float minWidth, float maxWidth, float minHeight, float maxHeight) {
+        return hasCachedConstraints(minWidth, maxWidth, minHeight, maxHeight, true);
+    }
+
+    /**
+     * Check if component has cached constraints matching specified parameters.
+     *
+     * @param allowLooseCompatibility when true (legacy measure versions &lt; 5), also allows
+     *     single-axis compatibility matches; when false, requires exact constraint match.
+     */
+    public boolean hasCachedConstraints(
+            float minWidth,
+            float maxWidth,
+            float minHeight,
+            float maxHeight,
+            boolean allowLooseCompatibility) {
+        if (!mHasCache) {
+            return false;
+        }
+
+        // 1. Exact match
+        if (mMinWidth == minWidth && mMaxWidth == maxWidth
+                && mMinHeight == minHeight && mMaxHeight == maxHeight) {
+            return true;
+        }
+
+        if (!allowLooseCompatibility) {
+            return false;
+        }
+
+        // 2. Compatible vertical layout positioning pass: width constraints are identical,
+        // and height is now fixed to our previously computed height (mH).
+        if (mMinWidth == minWidth && mMaxWidth == maxWidth
+                && minHeight == mH && maxHeight == mH) {
+            return true;
+        }
+
+        // 3. Compatible horizontal layout positioning pass: height constraints are identical,
+        // and width is now fixed to our previously computed width (mW).
+        if (mMinHeight == minHeight && mMaxHeight == maxHeight
+                && minWidth == mW && maxWidth == mW) {
+            return true;
+        }
+
+        return false;
+    }
 
     public void setX(float value) {
         mX = value;
@@ -64,6 +149,16 @@ public class ComponentMeasure {
         return mH;
     }
 
+    /** Marks whether a container hid itself during compositional inner measurement. */
+    public void setSelfHidden(boolean selfHidden) {
+        mSelfHidden = selfHidden;
+    }
+
+    /** Returns true when this component hid itself during compositional inner measurement. */
+    public boolean isSelfHidden() {
+        return mSelfHidden;
+    }
+
     public int getVisibility() {
         return mVisibility;
     }
@@ -76,13 +171,36 @@ public class ComponentMeasure {
         mAllowsAnimation = allowsAnimation;
     }
 
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static int sAllocationCount = 0;
+
     public ComponentMeasure(int id, float x, float y, float w, float h, int visibility) {
+        sAllocationCount++;
         this.mId = id;
         this.mX = x;
         this.mY = y;
         this.mW = w;
         this.mH = h;
         this.mVisibility = visibility;
+        this.mSelfHidden = false;
+    }
+
+    /**
+     * Reset the values of the ComponentMeasure, allowing us to reuse the object.
+     */
+    public void reset(int id, float x, float y, float w, float h, int visibility) {
+        this.mId = id;
+        this.mX = x;
+        this.mY = y;
+        this.mW = w;
+        this.mH = h;
+        this.mVisibility = visibility;
+        this.mSelfHidden = false;
+        this.mAllowsAnimation = true;
+        this.mHasCache = false;
+        this.mGeneration = 0;
+        this.mInternalLayoutIndex = -1;
+        clearVisibilityOverride();
     }
 
     public ComponentMeasure(int id, float x, float y, float w, float h) {
@@ -97,6 +215,7 @@ public class ComponentMeasure {
                 component.getWidth(),
                 component.getHeight(),
                 component.mVisibility);
+        this.mInternalLayoutIndex = component.mInternalLayoutIndex;
     }
 
     /**
@@ -110,6 +229,7 @@ public class ComponentMeasure {
         mW = m.mW;
         mH = m.mH;
         mVisibility = m.mVisibility;
+        mGeneration = m.mGeneration;
     }
 
     /**

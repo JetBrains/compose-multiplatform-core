@@ -19,9 +19,7 @@ package androidx.camera.camera2.pipe
 import android.hardware.camera2.MultiResolutionImageReader
 import android.hardware.camera2.params.MultiResolutionStreamConfigurationMap
 import android.hardware.camera2.params.MultiResolutionStreamInfo
-import android.view.Surface
 import androidx.annotation.RestrictTo
-import java.util.concurrent.Executor
 
 /**
  * PlatformApiCompat is an interface intended for experimental feature integration where the
@@ -38,56 +36,69 @@ import java.util.concurrent.Executor
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public interface PlatformApiCompat {
-    /** Whether concurrent multi-resolution image reader is enabled. */
-    public fun isMultiResolutionConcurrentReadersEnabled(): Boolean = false
+    /** Whether mixed-format RAW multi-resolution image reader APIs are enabled. */
+    public fun isMultiResolutionRawFormatsEnabled(): Boolean = false
 
     /**
-     * Whether concurrency is supported for [format] on the [multiResolutionStreamConfigurationMap].
+     * Returns supported mixed-format RAW [MultiResolutionStreamInfo] entries from
+     * [multiResolutionStreamConfigurationMap], or an empty collection if unsupported.
      *
-     * This implementation is guarded by [isMultiResolutionConcurrentReadersEnabled].
+     * This implementation is guarded by [isMultiResolutionRawFormatsEnabled].
      */
-    public fun isConcurrentReadersSupported(
-        multiResolutionStreamConfigurationMap: MultiResolutionStreamConfigurationMap,
-        format: Int,
+    public fun getMixedRawOutputInfo(
+        multiResolutionStreamConfigurationMap: MultiResolutionStreamConfigurationMap
+    ): Collection<MultiResolutionStreamInfo> {
+        throw UnsupportedOperationException("API not supported on current platform")
+    }
+
+    /**
+     * Returns whether concurrent readers are supported for mixed-format RAW output streams on
+     * [multiResolutionStreamConfigurationMap].
+     *
+     * This implementation is guarded by [isMultiResolutionRawFormatsEnabled].
+     */
+    public fun isMixedRawConcurrencySupported(
+        multiResolutionStreamConfigurationMap: MultiResolutionStreamConfigurationMap
     ): Boolean {
         throw UnsupportedOperationException("API not supported on current platform")
     }
 
     /**
-     * Builds a MultiResolutionImageReader with the Builder class. If [usage] or
-     * [concurrentOutputsEnabled] is specified, it will be set on the builder before building.
+     * Creates a [MultiResolutionStreamInfo] with the given dimensions, [physicalCameraId], and
+     * [format].
      *
-     * This implementation is guarded by [isMultiResolutionConcurrentReadersEnabled].
+     * This implementation is guarded by [isMultiResolutionRawFormatsEnabled].
      */
-    public fun buildMultiResolutionImageReader(
-        streams: Collection<MultiResolutionStreamInfo>,
+    public fun newMultiResolutionStreamInfo(
+        streamWidth: Int,
+        streamHeight: Int,
+        physicalCameraId: String,
         format: Int,
-        maxImages: Int,
-        usage: Long?,
-        concurrentOutputsEnabled: Boolean?,
-    ): MultiResolutionImageReader {
+    ): MultiResolutionStreamInfo {
         throw UnsupportedOperationException("API not supported on current platform")
     }
 
     /**
-     * Sets the active output surfaces listener on the multi-resolution image reader.
+     * Returns the image format of [multiResolutionStreamInfo].
      *
-     * This implementation is guarded by [isMultiResolutionConcurrentReadersEnabled].
+     * This implementation is guarded by [isMultiResolutionRawFormatsEnabled].
      */
-    public fun setOnActiveOutputSurfacesListener(
-        multiResolutionImageReader: MultiResolutionImageReader,
-        executor: Executor,
-        listener: CameraOnActiveOutputSurfacesListener,
-    ) {
+    public fun getFormat(multiResolutionStreamInfo: MultiResolutionStreamInfo): Int {
         throw UnsupportedOperationException("API not supported on current platform")
     }
-}
 
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun interface CameraOnActiveOutputSurfacesListener {
-    public fun onActiveOutputSurfaces(
-        activeOutputSurfaces: List<Surface>,
-        timestamp: Long,
-        frameNumber: Long,
-    )
+    /**
+     * Builds a [MultiResolutionImageReader] using the per-stream formats in [streams]. If [usage]
+     * or [concurrentOutputsEnabled] is specified, it will be set on the builder before building.
+     *
+     * This implementation is guarded by [isMultiResolutionRawFormatsEnabled].
+     */
+    public fun buildMultiResolutionImageReader(
+        streams: Collection<MultiResolutionStreamInfo>,
+        maxImages: Int,
+        usage: Long? = null,
+        concurrentOutputsEnabled: Boolean? = null,
+    ): MultiResolutionImageReader {
+        throw UnsupportedOperationException("API not supported on current platform")
+    }
 }

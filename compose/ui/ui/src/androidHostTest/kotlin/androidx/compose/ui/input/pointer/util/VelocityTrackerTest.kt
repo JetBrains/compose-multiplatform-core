@@ -16,7 +16,12 @@
 
 package androidx.compose.ui.input.pointer.util
 
+import androidx.compose.ui.AndroidComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.indirect.IndirectPointerInputChange
+import androidx.compose.ui.input.pointer.HistoricalChange
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.unit.Velocity
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.absoluteValue
@@ -77,7 +82,6 @@ class Lsq2VelocityTrackerTest {
         }
     }
 
-    @OptIn(ExperimentalVelocityTrackerApi::class)
     @Test
     fun calculateVelocity_gapOf40MillisecondsInPositions_positionsAfterGapIgnored() {
         val tracker = Lsq2VelocityTracker()
@@ -120,6 +124,42 @@ class Lsq2VelocityTrackerTest {
     }
 
     @Test
+    fun calculateVelocity_whenOlderSamplesDiscardedDueToTimeGap_computesVelocityWithRemainingTwoSamples() {
+        val tracker = Lsq2VelocityTracker()
+
+        // Add older samples which will will end up being discarded due to the time gap.
+        tracker.addPosition(0L, Offset(0f, 0f))
+        tracker.addPosition(20L, Offset(100f, 0f))
+
+        // Introduce a time gap (which exceeds the 40ms threshold).
+        // This leaves exactly 2 effective samples (the ones at 120ms and 130ms) for the
+        // calculation.
+        tracker.addPosition(120L, Offset(200f, 0f))
+        tracker.addPosition(130L, Offset(300f, 0f))
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 10000f,
+            expectedDy = 0f,
+        )
+    }
+
+    @Test
+    fun calculateVelocity_exactlyTwoSamples_returnsLinearVelocity() {
+        val tracker = Lsq2VelocityTracker()
+
+        // 10 pixels over 10 milliseconds = 1000 pixels per second
+        tracker.addPosition(0L, Offset(0f, 0f))
+        tracker.addPosition(10L, Offset(10f, 0f))
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 1000f,
+            expectedDy = 0f,
+        )
+    }
+
+    @Test
     fun resetTracking_resetsTracking() {
         val tracker = Lsq2VelocityTracker()
         tracker.addPosition(velocityEventData[0].uptime, velocityEventData[0].position)
@@ -141,6 +181,370 @@ class Lsq2VelocityTrackerTest {
         }
     }
 
+    @Test
+    fun addIndirectPointerInputChange_generatesVelocityAndResetsOnDown() {
+        val tracker = Lsq2VelocityTracker()
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 0L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = false,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 10L,
+                position = Offset(10f, -20f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 20L,
+                position = Offset(20f, -40f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 10L,
+                previousPosition = Offset(10f, -20f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 25L,
+                position = Offset(20f, -40f),
+                pressed = false,
+                pressure = 0f,
+                previousUptimeMillis = 20L,
+                previousPosition = Offset(20f, -40f),
+                previousPressed = true,
+            )
+        )
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 1000f,
+            expectedDy = -2000f,
+        )
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 30L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 25L,
+                previousPosition = Offset(20f, -40f),
+                previousPressed = false,
+            )
+        )
+
+        assertThat(tracker.calculateVelocity(MaximumVelocity)).isEqualTo(Velocity.Zero)
+    }
+
+    @Test
+    fun addIndirectPointerInputChange_withHistoricalEvents_generatesVelocity() {
+        val tracker = Lsq2VelocityTracker()
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 0L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = false,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 30L,
+                position = Offset(9f, -18f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = true,
+                historical =
+                    listOf(
+                        HistoricalChange(uptimeMillis = 10L, position = Offset(1f, -2f)),
+                        HistoricalChange(uptimeMillis = 20L, position = Offset(4f, -8f)),
+                    ),
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 35L,
+                position = Offset(9f, -18f),
+                pressed = false,
+                pressure = 0f,
+                previousUptimeMillis = 30L,
+                previousPosition = Offset(9f, -18f),
+                previousPressed = true,
+            )
+        )
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 600f,
+            expectedDy = -1200f,
+        )
+    }
+
+    @Test
+    fun addIndirectPointerInputChange_upAfter40msGap_resetsTracking() {
+        val tracker = Lsq2VelocityTracker()
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 0L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = false,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 10L,
+                position = Offset(10f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 20L,
+                position = Offset(20f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 10L,
+                previousPosition = Offset(10f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 61L,
+                position = Offset(20f, 0f),
+                pressed = false,
+                pressure = 0f,
+                previousUptimeMillis = 20L,
+                previousPosition = Offset(20f, 0f),
+                previousPressed = true,
+            )
+        )
+
+        assertThat(tracker.calculateVelocity(MaximumVelocity)).isEqualTo(Velocity.Zero)
+    }
+
+    @Test
+    fun addIndirectPointerInputChange_upAt40msGap_doesNotResetTracking() {
+        val tracker = Lsq2VelocityTracker()
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 0L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = false,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 10L,
+                position = Offset(10f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 20L,
+                position = Offset(20f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 10L,
+                previousPosition = Offset(10f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 60L,
+                position = Offset(20f, 0f),
+                pressed = false,
+                pressure = 0f,
+                previousUptimeMillis = 20L,
+                previousPosition = Offset(20f, 0f),
+                previousPressed = true,
+            )
+        )
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 1000f,
+            expectedDy = 0f,
+        )
+    }
+
+    @Test
+    fun addIndirectPointerInputChange_upWithin40msGap_ignoresUpPosition() {
+        val tracker = Lsq2VelocityTracker()
+
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 0L,
+                position = Offset(0f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = false,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 10L,
+                position = Offset(10f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 0L,
+                previousPosition = Offset(0f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 20L,
+                position = Offset(20f, 0f),
+                pressed = true,
+                pressure = 1f,
+                previousUptimeMillis = 10L,
+                previousPosition = Offset(10f, 0f),
+                previousPressed = true,
+            )
+        )
+        tracker.addIndirectPointerInputChange(
+            IndirectPointerInputChange(
+                id = PointerId(0L),
+                uptimeMillis = 30L,
+                position = Offset(500f, 500f),
+                pressed = false,
+                pressure = 0f,
+                previousUptimeMillis = 20L,
+                previousPosition = Offset(20f, 0f),
+                previousPressed = true,
+            )
+        )
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 1000f,
+            expectedDy = 0f,
+        )
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun velocityTracker_addIndirectPointerInputChange_generatesVelocity() {
+        val previousFlag = AndroidComposeUiFlags.isFrameworkVelocityTrackerEnabled
+        AndroidComposeUiFlags.isFrameworkVelocityTrackerEnabled = false
+        try {
+            val tracker = VelocityTracker()
+
+            tracker.addIndirectPointerInputChange(
+                IndirectPointerInputChange(
+                    id = PointerId(0L),
+                    uptimeMillis = 0L,
+                    position = Offset(0f, 0f),
+                    pressed = true,
+                    pressure = 1f,
+                    previousUptimeMillis = 0L,
+                    previousPosition = Offset(0f, 0f),
+                    previousPressed = false,
+                )
+            )
+            tracker.addIndirectPointerInputChange(
+                IndirectPointerInputChange(
+                    id = PointerId(0L),
+                    uptimeMillis = 30L,
+                    position = Offset(9f, -18f),
+                    pressed = true,
+                    pressure = 1f,
+                    previousUptimeMillis = 0L,
+                    previousPosition = Offset(0f, 0f),
+                    previousPressed = true,
+                    historical =
+                        listOf(
+                            HistoricalChange(uptimeMillis = 10L, position = Offset(1f, -2f)),
+                            HistoricalChange(uptimeMillis = 20L, position = Offset(4f, -8f)),
+                        ),
+                )
+            )
+            tracker.addIndirectPointerInputChange(
+                IndirectPointerInputChange(
+                    id = PointerId(0L),
+                    uptimeMillis = 35L,
+                    position = Offset(9f, -18f),
+                    pressed = false,
+                    pressure = 0f,
+                    previousUptimeMillis = 30L,
+                    previousPosition = Offset(9f, -18f),
+                    previousPressed = true,
+                )
+            )
+
+            checkVelocity(
+                actual = tracker.calculateVelocity(),
+                expectedDx = 600f,
+                expectedDy = -1200f,
+            )
+        } finally {
+            AndroidComposeUiFlags.isFrameworkVelocityTrackerEnabled = previousFlag
+        }
+    }
+
     private fun checkVelocity(actual: Velocity, expectedDx: Float, expectedDy: Float) {
         assertThat(actual.x).isWithin(Tolerance).of(expectedDx)
         assertThat(actual.y).isWithin(Tolerance).of(expectedDy)
@@ -156,7 +560,6 @@ private fun createPxPosition(width: Float, height: Float) = Offset(width, height
 internal class PointerInputData(val uptime: Long, val position: Offset, val down: Boolean)
 
 // Expected velocities for "velocityEventData". See below.
-@OptIn(ExperimentalVelocityTrackerApi::class)
 internal val expected2DVelocities =
     listOf(
         Pair(219.59280094228163f, 1304.701682306001f),

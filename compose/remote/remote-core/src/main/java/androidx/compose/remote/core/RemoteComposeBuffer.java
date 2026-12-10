@@ -15,7 +15,11 @@
  */
 package androidx.compose.remote.core;
 
+import static androidx.compose.remote.core.Operations.createMapWithNewPointerInputOperations;
+
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.operations.AddMesh2D;
+import androidx.compose.remote.core.operations.BinaryData;
 import androidx.compose.remote.core.operations.BitmapData;
 import androidx.compose.remote.core.operations.BitmapFontData;
 import androidx.compose.remote.core.operations.BitmapTextMeasure;
@@ -44,6 +48,7 @@ import androidx.compose.remote.core.operations.DrawBitmapTextAnchored;
 import androidx.compose.remote.core.operations.DrawCircle;
 import androidx.compose.remote.core.operations.DrawContent;
 import androidx.compose.remote.core.operations.DrawLine;
+import androidx.compose.remote.core.operations.DrawMesh2D;
 import androidx.compose.remote.core.operations.DrawOval;
 import androidx.compose.remote.core.operations.DrawPath;
 import androidx.compose.remote.core.operations.DrawRect;
@@ -65,6 +70,8 @@ import androidx.compose.remote.core.operations.Header;
 import androidx.compose.remote.core.operations.IdLookup;
 import androidx.compose.remote.core.operations.ImageAttribute;
 import androidx.compose.remote.core.operations.IntegerExpression;
+import androidx.compose.remote.core.operations.MapRcDocVariables;
+import androidx.compose.remote.core.operations.MatrixFromMesh2D;
 import androidx.compose.remote.core.operations.MatrixFromPath;
 import androidx.compose.remote.core.operations.MatrixRestore;
 import androidx.compose.remote.core.operations.MatrixRotate;
@@ -83,11 +90,14 @@ import androidx.compose.remote.core.operations.PathCreate;
 import androidx.compose.remote.core.operations.PathData;
 import androidx.compose.remote.core.operations.PathExpression;
 import androidx.compose.remote.core.operations.PathTween;
+import androidx.compose.remote.core.operations.PlaySound;
 import androidx.compose.remote.core.operations.ReferencedOperations;
 import androidx.compose.remote.core.operations.Rem;
 import androidx.compose.remote.core.operations.RootContentBehavior;
 import androidx.compose.remote.core.operations.RootContentDescription;
 import androidx.compose.remote.core.operations.Skip;
+import androidx.compose.remote.core.operations.SoundData;
+import androidx.compose.remote.core.operations.SoundExpression;
 import androidx.compose.remote.core.operations.TextAttribute;
 import androidx.compose.remote.core.operations.TextData;
 import androidx.compose.remote.core.operations.TextFromFloat;
@@ -103,6 +113,7 @@ import androidx.compose.remote.core.operations.TimeAttribute;
 import androidx.compose.remote.core.operations.TouchExpression;
 import androidx.compose.remote.core.operations.UpdateDynamicFloatList;
 import androidx.compose.remote.core.operations.Utils;
+import androidx.compose.remote.core.operations.VectorExpression;
 import androidx.compose.remote.core.operations.WakeIn;
 import androidx.compose.remote.core.operations.layout.CanvasContent;
 import androidx.compose.remote.core.operations.layout.CanvasOperations;
@@ -114,6 +125,8 @@ import androidx.compose.remote.core.operations.layout.ImpulseProcess;
 import androidx.compose.remote.core.operations.layout.LayoutComponentContent;
 import androidx.compose.remote.core.operations.layout.LoopOperation;
 import androidx.compose.remote.core.operations.layout.MultiClickModifier;
+import androidx.compose.remote.core.operations.layout.PropertyBundleLookupOperation;
+import androidx.compose.remote.core.operations.layout.PropertyBundleModifierOperation;
 import androidx.compose.remote.core.operations.layout.RootLayoutComponent;
 import androidx.compose.remote.core.operations.layout.TouchCancelModifierOperation;
 import androidx.compose.remote.core.operations.layout.TouchDownModifierOperation;
@@ -128,18 +141,22 @@ import androidx.compose.remote.core.operations.layout.managers.CoreText;
 import androidx.compose.remote.core.operations.layout.managers.FitBoxLayout;
 import androidx.compose.remote.core.operations.layout.managers.FlowLayout;
 import androidx.compose.remote.core.operations.layout.managers.ImageLayout;
+import androidx.compose.remote.core.operations.layout.managers.RcDocLayout;
 import androidx.compose.remote.core.operations.layout.managers.RowLayout;
 import androidx.compose.remote.core.operations.layout.managers.StateLayout;
+import androidx.compose.remote.core.operations.layout.managers.TextInputLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextStyle;
 import androidx.compose.remote.core.operations.layout.modifiers.AlignByModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BackgroundModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BorderModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.ClipPathModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ClipRectModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.CollapsiblePriorityModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ComponentVisibilityOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.DimensionConstraintsModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.DrawContentOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.EventHandlerModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.GraphicsLayerModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.HeightInModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.HeightModifierOperation;
@@ -189,6 +206,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.Stack;
 
 /** Provides an abstract buffer to encode/decode RemoteCompose operations */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -208,24 +226,31 @@ public class RemoteComposeBuffer {
     protected int mLastComponentId = 0;
     private int mGeneratedComponentId = -1;
     protected int mApiLevel = CoreDocument.DOCUMENT_API_LEVEL;
-    private final java.util.Stack<Integer> mPatternDefineOffsets = new java.util.Stack<>();
+    private final Stack<Integer> mPatternDefineOffsets = new Stack<>();
     protected int mProfileMask = 0;
 
-    Operations.UniqueIntMap<CompanionOperation> mMap = new Operations.UniqueIntMap<>();
+    /**
+     * Explicit set of opcodes installed through {@link #setVersion(int, int, Set)}, or null when
+     * the operations are derived from the api level and profiles.
+     */
+    private @Nullable Set<@NonNull Integer> mSupportedOperations;
 
-    public RemoteComposeBuffer() {
-        mMap = Operations.getOperations(mApiLevel, mProfileMask);
-    }
+    /**
+     * Explicit companion operations, i.e. the {@code read} entry points used to inflate, installed
+     * through {@link #setVersion(int, int, Operations.UniqueIntMap)}, or null when they are looked
+     * up in {@link Operations}.
+     */
+    private Operations.@Nullable UniqueIntMap<CompanionOperation> mCustomCompanionOperations;
+
+    public RemoteComposeBuffer() {}
 
     public RemoteComposeBuffer(int apiLevel) {
         mApiLevel = apiLevel;
-        mMap = Operations.getOperations(mApiLevel, mProfileMask);
     }
 
     /** Apply profile directly */
     public void setProfileMask(int mask) {
         mProfileMask = mask;
-        mMap = Operations.getOperations(mApiLevel, mProfileMask);
     }
 
     /**
@@ -251,9 +276,9 @@ public class RemoteComposeBuffer {
         this.mBuffer = buffer;
     }
 
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Supported operations on the buffer
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /** Insert a header */
     public void addHeader(short @NonNull [] tags, Object @NonNull [] values) {
@@ -1004,7 +1029,7 @@ public class RemoteComposeBuffer {
         addContainerEnd();
     }
 
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * inflate the buffer into a list of operations
@@ -1018,11 +1043,15 @@ public class RemoteComposeBuffer {
     /**
      * inflate the buffer into a list of operations
      *
+     * <p>If the header has the {@link Header#COMPRESS} flag, the buffer contents are first replaced
+     * by the decompressed document.
+     *
      * @param operations the operations list to add to
      */
     public void inflateFromBuffer(
             @NonNull ArrayList<Operation> operations, @NonNull RemapContext ctx) {
         mBuffer.setIndex(0);
+        boolean unifiedPointerInput = false;
         if (mBuffer.available() && (mBuffer.mBuffer[mBuffer.mIndex] & 0xFF) == Operations.HEADER) {
             mApiLevel = Header.peekApiLevel(mBuffer);
             int profiles = 0;
@@ -1030,6 +1059,13 @@ public class RemoteComposeBuffer {
                 try {
                     Header header = Header.readDirect(mBuffer);
                     profiles = header.getProfiles();
+                    unifiedPointerInput = header.getInt(Header.FEATURE_UNIFIED_POINTER_INPUT, 0)
+                            == 1;
+                    Object compression = header.get(Header.COMPRESS);
+                    if (compression != null
+                            && !Integer.valueOf(Header.COMPRESSION_NONE).equals(compression)) {
+                        decompress();
+                    }
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
@@ -1039,22 +1075,58 @@ public class RemoteComposeBuffer {
                 // Invalid API level (or invalid Header)
                 return;
             }
-            mMap = Operations.getOperations(mApiLevel, profiles);
+            // The document's api level and profiles apply, unless an explicit set of operations
+            // was installed through setVersion.
+            if (mSupportedOperations == null && mCustomCompanionOperations == null) {
+                setVersion(mApiLevel, profiles, (Set<Integer>) null);
+            }
         }
-        if (mMap == null) {
+        Operations.UniqueIntMap<CompanionOperation> companionOperations = getCompanionOperations();
+        if (companionOperations == null) {
             // Invalid operations map
             return;
+        }
+        // Use the new pointer input system if the flag is enabled.
+        if (unifiedPointerInput) {
+            companionOperations = createMapWithNewPointerInputOperations(companionOperations);
         }
         mBuffer.setSystemInfo(getBuffer().mSystemInfo);
         WireBuffer wrapped = ctx.wrap(mBuffer);
         while (wrapped.available()) {
             int opId = wrapped.readByte() & 0xFF;
-            CompanionOperation companion = mMap.get(opId);
+            CompanionOperation companion = companionOperations.get(opId);
             if (companion == null) {
                 throw new RuntimeException("Unknown operation encountered " + opId);
             }
             companion.read(wrapped, operations);
         }
+    }
+
+    /**
+     * Returns the companion operations used to inflate this buffer, by opcode: the explicit ones
+     * if any were installed, else those of the explicit set of opcodes if one was installed, else
+     * those of the current api level and profiles.
+     */
+    Operations.@Nullable UniqueIntMap<CompanionOperation> getCompanionOperations() {
+        if (mCustomCompanionOperations != null) {
+            return mCustomCompanionOperations;
+        }
+        if (mSupportedOperations != null) {
+            return Operations.getOperations(mApiLevel, mSupportedOperations);
+        }
+        return Operations.getOperations(mApiLevel, mProfileMask);
+    }
+
+    /**
+     * Replaces the buffer contents with the decompressed document, so later inflations read it
+     * directly instead of decompressing again.
+     */
+    private void decompress() throws IOException {
+        byte[] document = Header.decompressDocument(mBuffer.mBuffer, mBuffer.mSize);
+        mBuffer.mBuffer = document;
+        mBuffer.mMaxSize = document.length;
+        mBuffer.mSize = document.length;
+        mBuffer.setIndex(0);
     }
 
     /**
@@ -1790,12 +1862,37 @@ public class RemoteComposeBuffer {
      */
     public void addModifierBorder(
             float borderWidth, float borderRoundedCorner, int color, int shape) {
+        addModifierBorder(borderWidth, borderRoundedCorner, color, shape, true);
+    }
+
+    /**
+     * Add a border modifier
+     *
+     * @param borderWidth the border width
+     * @param borderRoundedCorner the rounded corner radius if the shape is ROUNDED_RECT
+     * @param color the color of the border
+     * @param shape the shape of the border
+     * @param useLegacy flag for enabling legacy border drawing
+     */
+    public void addModifierBorder(
+            float borderWidth, float borderRoundedCorner, int color, int shape, boolean useLegacy) {
         float r = (color >> 16 & 0xff) / 255.0f;
         float g = (color >> 8 & 0xff) / 255.0f;
         float b = (color & 0xff) / 255.0f;
         float a = (color >> 24 & 0xff) / 255.0f;
         BorderModifierOperation.apply(
-                mBuffer, 0, 0, 0, 0, borderWidth, borderRoundedCorner, r, g, b, a, shape);
+                mBuffer,
+                0,
+                0,
+                useLegacy ? 0 : 1,
+                0,
+                borderWidth,
+                borderRoundedCorner,
+                r,
+                g,
+                b,
+                a,
+                shape);
     }
 
     /**
@@ -1808,12 +1905,29 @@ public class RemoteComposeBuffer {
      */
     public void addModifierDynamicBorder(
             float borderWidth, float borderRoundedCorner, int colorId, int shape) {
+        addModifierDynamicBorder(borderWidth, borderRoundedCorner, colorId, shape, true);
+    }
 
+    /**
+     * Add a border modifier
+     *
+     * @param borderWidth the border width
+     * @param borderRoundedCorner the rounded corner radius if the shape is ROUNDED_RECT
+     * @param colorId the color of the border
+     * @param shape the shape of the border
+     * @param useLegacy flag for enabling legacy border drawing
+     */
+    public void addModifierDynamicBorder(
+            float borderWidth,
+            float borderRoundedCorner,
+            int colorId,
+            int shape,
+            boolean useLegacy) {
         BorderModifierOperation.apply(
                 mBuffer,
                 BorderModifierOperation.COLOR_REF,
                 colorId,
-                0,
+                useLegacy ? 0 : 1,
                 0,
                 borderWidth,
                 borderRoundedCorner,
@@ -1904,6 +2018,15 @@ public class RemoteComposeBuffer {
     }
 
     /**
+     * Add a clip path modifier, clipping the component's content to the given path
+     *
+     * @param pathId id of the path to clip with
+     */
+    public void addClipPathModifier(int pathId) {
+        ClipPathModifierOperation.apply(mBuffer, pathId);
+    }
+
+    /**
      * add start of loop
      *
      * @param indexId id of the variable
@@ -1949,6 +2072,47 @@ public class RemoteComposeBuffer {
     }
 
     /**
+     * Add a text input layout start tag: a box whose content displays the string {@code textId},
+     * which the user can edit through a host editor.
+     *
+     * @param componentId component id
+     * @param animationId animation id
+     * @param textId id of the edited string
+     * @param keyboardType keyboard type ({@code TextInputLayout.KEYBOARD_*})
+     * @param imeAction IME action ({@code TextInputLayout.IME_ACTION_*})
+     * @param inputFlags bitmask of {@code TextInputLayout.FLAG_*}
+     * @param maxLength maximum text length, 0 for unlimited
+     * @param filter input filter ({@code TextInputLayout.FILTER_*})
+     * @param hintId id of the hint string, 0 for none
+     * @param contentType content type ({@code TextInputLayout.CONTENT_TYPE_*})
+     */
+    public void addTextInputLayoutStart(
+            int componentId,
+            int animationId,
+            int textId,
+            int keyboardType,
+            int imeAction,
+            int inputFlags,
+            int maxLength,
+            int filter,
+            int hintId,
+            int contentType) {
+        mLastComponentId = getComponentId(componentId);
+        TextInputLayout.apply(
+                mBuffer,
+                mLastComponentId,
+                animationId,
+                textId,
+                keyboardType,
+                imeAction,
+                inputFlags,
+                maxLength,
+                filter,
+                hintId,
+                contentType);
+    }
+
+    /**
      * Add a fitbox start tag
      *
      * @param componentId component id
@@ -1974,6 +2138,33 @@ public class RemoteComposeBuffer {
             int componentId, int animationId, int bitmapId, int scaleType, float alpha) {
         mLastComponentId = getComponentId(componentId);
         ImageLayout.apply(mBuffer, mLastComponentId, animationId, bitmapId, scaleType, alpha);
+    }
+
+    /**
+     * Add an embedded RemoteCompose document layout component start tag.
+     *
+     * @param componentId component id (or -1 to generate one)
+     * @param animationId animation id
+     * @param urlId text id of the embedded document URL or identifier
+     * @return the resolved component id of the created {@link RcDocLayout}
+     */
+    public int addRcDoc(int componentId, int animationId, int urlId) {
+        mLastComponentId = getComponentId(componentId);
+        RcDocLayout.apply(mBuffer, mLastComponentId, animationId, urlId);
+        return mLastComponentId;
+    }
+
+    /**
+     * Map a variable or hostAction between the host document and an embedded {@link RcDocLayout}.
+     *
+     * @param docId the component id of the target {@link RcDocLayout}
+     * @param mode the mapping mode (0=FORWARD, 1=REVERSE, 2=BIDIRECTIONAL, 3=HOST_ACTION)
+     * @param localId the variable id in the host document
+     * @param remoteTarget the text id of the remote variable name (modes 0..2) or action id (mode
+     *     3)
+     */
+    public void mapRcDocVariables(int docId, int mode, int localId, int remoteTarget) {
+        MapRcDocVariables.apply(mBuffer, docId, mode, localId, remoteTarget);
     }
 
     /**
@@ -2493,6 +2684,20 @@ public class RemoteComposeBuffer {
     }
 
     /**
+     * Add a particle loop where each expression may be scalar or vector.
+     *
+     * @param dims dimensionality per expression (1 = scalar); a vector expression of dim d produces
+     *     d values written to d consecutive particle variable slots
+     */
+    public void addParticlesLoop(
+            int id,
+            float @Nullable [] restart,
+            float @NonNull [][] expressions,
+            int @Nullable [] dims) {
+        ParticlesLoop.apply(mBuffer, id, restart, expressions, dims);
+    }
+
+    /**
      * Add a comparison of 1 or 2 particles
      *
      * @param id the particle engine id
@@ -2512,6 +2717,34 @@ public class RemoteComposeBuffer {
             float @Nullable [][] apply1,
             float @Nullable [][] apply2) {
         ParticlesCompare.apply(mBuffer, id, flags, min, max, condition, apply1, apply2);
+    }
+
+    /**
+     * Add a vector expression: evaluates {@code values} (a vector RPN) and scatters its
+     * {@code dimension} components to consecutive variable ids {@code id..id+dimension-1}.
+     */
+    public void addVectorExpression(int id, int dimension, int flags, float @NonNull [] values) {
+        VectorExpression.apply(mBuffer, id, dimension, flags, values);
+    }
+
+    /**
+     * Add a particle comparison where each result equation may be scalar or vector.
+     *
+     * @param dims1 dimensionality per apply1 equation (1 = scalar)
+     * @param dims2 dimensionality per apply2 equation (1 = scalar)
+     */
+    public void addParticlesComparison(
+            int id,
+            short flags,
+            float min,
+            float max,
+            float @Nullable [] condition,
+            float @Nullable [][] apply1,
+            float @Nullable [][] apply2,
+            int @Nullable [] dims1,
+            int @Nullable [] dims2) {
+        ParticlesCompare.apply(
+                mBuffer, id, flags, min, max, condition, apply1, apply2, dims1, dims2);
     }
 
     /** Closes the particle engine container */
@@ -2605,6 +2838,46 @@ public class RemoteComposeBuffer {
         return imageId;
     }
 
+    /**
+     * Create an offscreen bitmap buffer whose dimensions are dynamically sized to a target
+     * component.
+     *
+     * @param imageId the image id
+     * @return the image id
+     */
+    public int createOffscreenBitmap(int imageId) {
+        return createOffscreenBitmap(imageId, 0);
+    }
+
+    /**
+     * Create an offscreen bitmap buffer whose dimensions are dynamically sized to the specified
+     * component.
+     *
+     * @param imageId the image id
+     * @param componentId the component id (or 0 to use the active component)
+     * @return the image id
+     */
+    public int createOffscreenBitmap(int imageId, int componentId) {
+        byte[] payload =
+                componentId != 0
+                        ? new byte[] {
+                            (byte) (componentId >> 24),
+                            (byte) (componentId >> 16),
+                            (byte) (componentId >> 8),
+                            (byte) componentId
+                        }
+                        : new byte[0];
+        BitmapData.apply(
+                mBuffer,
+                imageId,
+                BitmapData.TYPE_RAW8888,
+                (short) 1,
+                BitmapData.ENCODING_COMPONENT_OFFSCREEN_BUFFER,
+                (short) 1,
+                payload);
+        return imageId;
+    }
+
     /** */
     public void drawOnBitmap(int imageId, int mode, int color) {
         DrawToBitmap.apply(mBuffer, imageId, mode, color);
@@ -2672,6 +2945,43 @@ public class RemoteComposeBuffer {
     }
 
     /**
+     * Store raw SC-format sound data under the given ID.
+     *
+     * @param soundId the ID to register the sound under
+     * @param data SC-format audio bytes
+     * @return the soundId
+     */
+    public int addSound(int soundId, byte @NonNull [] data) {
+        SoundData.apply(mBuffer, soundId, data);
+        return soundId;
+    }
+
+    /**
+     * Store a sound synthesis expression under the given ID.
+     *
+     * @param id expression ID
+     * @param params synthesis params float array
+     * @param leftVolume left-channel volume
+     * @param rightVolume right-channel volume
+     * @param rate playback rate
+     * @return the id
+     */
+    public int addSoundExpression(
+            int id, float @NonNull [] params, float leftVolume, float rightVolume, float rate) {
+        SoundExpression.apply(mBuffer, id, leftVolume, rightVolume, rate, params);
+        return id;
+    }
+
+    /**
+     * Write a PLAY_SOUND operation.
+     *
+     * @param soundExpressionId the ID of the SoundExpression to play
+     */
+    public void playSound(int soundExpressionId) {
+        PlaySound.apply(mBuffer, soundExpressionId);
+    }
+
+    /**
      * Add a conditional operation
      *
      * @param type type of comparison
@@ -2685,6 +2995,73 @@ public class RemoteComposeBuffer {
     /** Ends the current conditional operation stared by {@link #addConditionalOperations}. */
     public void endConditionalOperations() {
         addContainerEnd();
+    }
+
+    /**
+     * Add an event handler modifier operation. The nested actions follow this operation and the
+     * block is terminated with {@link #addContainerEnd()}.
+     *
+     * @param type the event type
+     * @param filter the filter metadata
+     * @param flags the routing flags
+     * @param dataIds optional target payload data mapping IDs
+     * @param condition optional conditional float expression RPN stream
+     */
+    public void addEventHandlerModifierOperation(
+            int type,
+            int filter,
+            int flags,
+            int @Nullable [] dataIds,
+            float @Nullable [] condition) {
+        EventHandlerModifierOperation.apply(mBuffer, type, filter, flags, dataIds, condition);
+    }
+
+    /**
+     * Adds a {@link PropertyBundleModifierOperation} to the buffer.
+     *
+     * @param bundleId the bundle identifier
+     * @param parentBundleId the parent bundle identifier
+     * @param propertyIds parallel array of property identifiers
+     * @param values parallel array of property values
+     */
+    public void addPropertyBundleModifierOperation(
+            int bundleId,
+            int parentBundleId,
+            int @NonNull [] propertyIds,
+            int @NonNull [] values) {
+        PropertyBundleModifierOperation.apply(
+                mBuffer, bundleId, parentBundleId, propertyIds, values);
+    }
+
+    /**
+     * Adds a {@link PropertyBundleLookupOperation} to the buffer.
+     *
+     * @param valueId the destination integer variable identifier
+     * @param componentId the target component identifier, or {@code -1} for the enclosing component
+     * @param propertyId the property identifier to look up
+     * @param defaultValue fallback value used when the component, bundle, or property is missing
+     */
+    public void addPropertyBundleLookupOperation(
+            int valueId, int componentId, int propertyId, int defaultValue) {
+        PropertyBundleLookupOperation.apply(
+                mBuffer, valueId, componentId, propertyId, defaultValue);
+    }
+
+    /**
+     * Adds a {@link PropertyBundleLookupOperation} targeting the enclosing component to the buffer.
+     *
+     * @param valueId the destination integer variable identifier
+     * @param propertyId the property identifier to look up
+     * @param defaultValue fallback value used when the component, bundle, or property is missing
+     */
+    public void addPropertyBundleLookupOperation(
+            int valueId, int propertyId, int defaultValue) {
+        PropertyBundleLookupOperation.apply(
+                mBuffer,
+                valueId,
+                PropertyBundleLookupOperation.SELF_COMPONENT_ID,
+                propertyId,
+                defaultValue);
     }
 
     /**
@@ -2782,19 +3159,63 @@ public class RemoteComposeBuffer {
         Skip.applyEndSkip(mBuffer, offset);
     }
 
-    /** Set current version of the buffer (typically for writing) */
-    public void setVersion(int documentApiLevel, int profiles) {
-        mApiLevel = documentApiLevel;
-        mProfileMask = profiles;
-        mBuffer.setVersion(documentApiLevel, profiles);
-    }
-
-    /** Set current version of the buffer (typically for writing) */
+    /**
+     * Set current version of the buffer.
+     *
+     * <p>Only the opcodes allowed by the version may be written afterward, and only they are
+     * recognized when inflating.
+     *
+     * @param documentApiLevel the API level of the document
+     * @param profileMask the profile mask used
+     * @param supportedOperations the set of allowed operation IDs. If null, operations known for
+     *     this version and profile will be used by default.
+     */
     public void setVersion(
-            int documentApiLevel, int profileMask, @NonNull Set<Integer> supportedOperations) {
+            int documentApiLevel,
+            int profileMask,
+            @Nullable Set<@NonNull Integer> supportedOperations) {
         mApiLevel = documentApiLevel;
         mProfileMask = profileMask;
-        mBuffer.setValidOperations(supportedOperations);
+        mSupportedOperations = supportedOperations;
+        mCustomCompanionOperations = null;
+        updateValidOperations();
+    }
+
+    /**
+     * Set current version of the buffer with custom operation implementations.
+     *
+     * <p>This allows providing custom operation mappings for inflation.
+     *
+     * @param documentApiLevel the API level of the document
+     * @param profileMask the profile mask used
+     * @param customMap custom operations map to use
+     */
+    public void setVersion(
+            int documentApiLevel,
+            int profileMask,
+            Operations.@NonNull UniqueIntMap<CompanionOperation> customMap) {
+        mApiLevel = documentApiLevel;
+        mProfileMask = profileMask;
+        mSupportedOperations = null;
+        mCustomCompanionOperations = customMap;
+        updateValidOperations();
+    }
+
+    /** Restricts the opcodes that may be written to those of the current version. */
+    private void updateValidOperations() {
+        Set<Integer> valid;
+        if (mCustomCompanionOperations != null) {
+            valid = mCustomCompanionOperations.keySet();
+        } else if (mSupportedOperations != null) {
+            valid = mSupportedOperations;
+        } else {
+            Operations.UniqueIntMap<CompanionOperation> map =
+                    Operations.getOperations(mApiLevel, mProfileMask);
+            valid = map != null ? map.keySet() : null;
+        }
+        if (valid != null) {
+            mBuffer.setValidOperations(valid);
+        }
     }
 
     /**
@@ -2841,6 +3262,18 @@ public class RemoteComposeBuffer {
     }
 
     /**
+     * Add an opaque binary blob stored under an id (see {@link BinaryData}).
+     *
+     * @param id the id the blob is registered under
+     * @param type what the bytes are, {@link BinaryData#TYPE_RAW} or {@link BinaryData#TYPE_RC_DOC}
+     * @param flags type-specific flags, 0 for now
+     * @param data the bytes
+     */
+    public void addBinaryData(int id, int type, int flags, byte @NonNull [] data) {
+        BinaryData.apply(mBuffer, id, type, flags, data);
+    }
+
+    /**
      * Add a wake in command
      *
      * @param seconds time to start the render loop
@@ -2869,6 +3302,166 @@ public class RemoteComposeBuffer {
             float count,
             int flags) {
         PathExpression.apply(mBuffer, id, expressionX, expressionY, start, end, count, flags);
+    }
+
+    /**
+     * Define a 2D vertex mesh.
+     *
+     * @param meshId the id the mesh is stored under
+     * @param type how the vertex data is supplied
+     * @param layout the domain topology
+     * @param uCount grid resolution along u
+     * @param vCount grid resolution along v
+     * @param flags reserved
+     * @param aux layout dependent, e.g. a path id for PATH_STRIP
+     * @param expressions the RPN expression groups, for the expression type
+     * @param indices the triangle list, for the literal types
+     * @param verts x,y pairs, for the literal types
+     * @param uv u,v pairs, for the literal types
+     * @param colors packed ARGB per vertex, for the literal types
+     */
+    public void addMesh2D(
+            int meshId,
+            int type,
+            int layout,
+            int uCount,
+            int vCount,
+            int flags,
+            int aux,
+            float @Nullable [] @Nullable [] expressions,
+            int @Nullable [] indices,
+            float @Nullable [] verts,
+            float @Nullable [] uv,
+            int @Nullable [] colors) {
+        AddMesh2D.apply(
+                mBuffer,
+                meshId,
+                type,
+                layout,
+                uCount,
+                vCount,
+                flags,
+                aux,
+                expressions,
+                indices,
+                verts,
+                uv,
+                colors);
+    }
+
+    /**
+     * Define a 2D vertex mesh, with the width of its antialiasing skirt.
+     *
+     * @param meshId the id the mesh is stored under
+     * @param type how the vertex data is supplied
+     * @param layout the domain topology
+     * @param uCount grid resolution along u
+     * @param vCount grid resolution along v
+     * @param flags {@link AddMesh2D#FLAG_ANTIALIAS}, or 0
+     * @param aux layout dependent, e.g. a path id for PATH_STRIP
+     * @param expressions the RPN expression groups, for the expression type
+     * @param indices the triangle list, for the literal types
+     * @param verts x,y pairs, for the literal types
+     * @param uv u,v pairs, for the literal types
+     * @param colors packed ARGB per vertex, for the literal types
+     * @param antialiasWidth how far the skirt reaches beyond the edge, in the mesh's own units, or
+     *     the NaN id of a variable; written only with {@link AddMesh2D#FLAG_ANTIALIAS}
+     */
+    public void addMesh2D(
+            int meshId,
+            int type,
+            int layout,
+            int uCount,
+            int vCount,
+            int flags,
+            int aux,
+            float @Nullable [] @Nullable [] expressions,
+            int @Nullable [] indices,
+            float @Nullable [] verts,
+            float @Nullable [] uv,
+            int @Nullable [] colors,
+            float antialiasWidth) {
+        AddMesh2D.apply(
+                mBuffer,
+                meshId,
+                type,
+                layout,
+                uCount,
+                vCount,
+                flags,
+                aux,
+                expressions,
+                indices,
+                verts,
+                uv,
+                colors,
+                antialiasWidth);
+    }
+
+    /**
+     * Define a ribbon along a path whose cross width is a spline through control points.
+     *
+     * <p>{@code widths} and {@code positions} may hold NaN variable ids, so the profile can be
+     * animated.
+     *
+     * @param meshId the id the mesh is stored under
+     * @param segments roughly how many quads to divide the path into; at least 1
+     * @param pathId the path to follow
+     * @param widths the width control points, at least one, in the path's own units
+     * @param positions where each width sits along the path, 0..1, empty for evenly spaced
+     */
+    public void addMesh2DPathStrip(
+            int meshId,
+            int segments,
+            int pathId,
+            float @Nullable [] widths,
+            float @Nullable [] positions) {
+        AddMesh2D.applyPathSplineStrip(mBuffer, meshId, segments, pathId, widths, positions);
+    }
+
+    /**
+     * Define a spline width path strip that ends in a semicircle at each end.
+     *
+     * <p>As {@link #addMesh2DPathStrip}, with a round cap of radius half the ribbon's width at each
+     * end. The caps are extra columns rather than a slice of {@code segments}, so the body is
+     * sampled exactly as finely as the flat variant would sample it.
+     *
+     * @param meshId the id the mesh is stored under
+     * @param segments roughly how many quads to divide the path into, excluding the caps
+     * @param pathId the path to follow
+     * @param widths the width control points, at least one, in the path's own units
+     * @param positions where each width sits along the path, 0..1, empty for evenly spaced
+     */
+    public void addMesh2DRoundStrip(
+            int meshId,
+            int segments,
+            int pathId,
+            float @Nullable [] widths,
+            float @Nullable [] positions) {
+        AddMesh2D.applySplineRoundStrip(mBuffer, meshId, segments, pathId, widths, positions);
+    }
+
+    /**
+     * Draw a previously defined 2D vertex mesh.
+     *
+     * @param meshId the mesh to draw
+     * @param blend how vertex colour and texel combine
+     * @param imageId the bitmap to sample, 0 for untextured
+     */
+    public void addDrawMesh2D(int meshId, int blend, int imageId) {
+        DrawMesh2D.apply(mBuffer, meshId, blend, imageId);
+    }
+
+    /**
+     * Multiply the local frame of a 2D mesh at (u, v) into the current canvas matrix.
+     *
+     * @param meshId the mesh to read the surface from
+     * @param u the u parameter
+     * @param v the v parameter
+     * @param flags which parts of the local frame to apply
+     */
+    public void setMatrixFromMesh2D(int meshId, float u, float v, int flags) {
+        MatrixFromMesh2D.apply(mBuffer, meshId, u, v, flags);
     }
 
     /**
@@ -2932,7 +3525,7 @@ public class RemoteComposeBuffer {
 
     /** Add a dimension constraints modifier operation */
     public void addDimensionConstraintsModifierOperation(int type, float min, float max) {
-        DimensionConstraintsModifierOperation.apply(mBuffer, type, min, max);
+        DimensionConstraintsModifierOperation.apply(mBuffer, (byte) type, min, max);
     }
 
     /** Add a draw content operation */
@@ -3019,6 +3612,41 @@ public class RemoteComposeBuffer {
             int visibilityEasingType,
             int enterAnimation,
             int exitAnimation) {
+        addAnimationSpecModifier(
+                animationId,
+                motionDuration,
+                motionEasingType,
+                visibilityDuration,
+                visibilityEasingType,
+                enterAnimation,
+                exitAnimation,
+                -1,
+                -1);
+    }
+
+    /**
+     * Add an animation spec modifier with custom enter/exit function IDs
+     *
+     * @param animationId the animation id
+     * @param motionDuration the duration of the motion animation
+     * @param motionEasingType the type of easing for the motion animation
+     * @param visibilityDuration the duration of the visibility animation
+     * @param visibilityEasingType the type of easing for the visibility animation
+     * @param enterAnimation the type of animation when "entering" (newly visible)
+     * @param exitAnimation the type of animation when "exiting" (newly gone)
+     * @param enterFunctionId the function id for custom enter animation
+     * @param exitFunctionId the function id for custom exit animation
+     */
+    public void addAnimationSpecModifier(
+            int animationId,
+            float motionDuration,
+            int motionEasingType,
+            float visibilityDuration,
+            int visibilityEasingType,
+            int enterAnimation,
+            int exitAnimation,
+            int enterFunctionId,
+            int exitFunctionId) {
         AnimationSpec.apply(
                 mBuffer,
                 animationId,
@@ -3027,7 +3655,9 @@ public class RemoteComposeBuffer {
                 visibilityDuration,
                 visibilityEasingType,
                 enterAnimation,
-                exitAnimation);
+                exitAnimation,
+                enterFunctionId,
+                exitFunctionId);
     }
 
     /**
@@ -3103,5 +3733,110 @@ public class RemoteComposeBuffer {
     public void addThemedColor(
             int id, int groupId, short lightId, short darkId, int lightFallback, int darkFallback) {
         ColorTheme.apply(mBuffer, id, groupId, lightId, darkId, lightFallback, darkFallback);
+    }
+
+    // ---- 3D ---------------------------------------------------------------
+
+    /** Define a cached 3D mesh. */
+    public void addDefineMesh3D(
+            int id,
+            int @NonNull [] indices,
+            float @NonNull [] verts,
+            float @Nullable [] normals) {
+        addDefineMesh3D(id, indices, verts, normals, null);
+    }
+
+    /** Define a cached 3D mesh with optional per-vertex UV. */
+    public void addDefineMesh3D(
+            int id,
+            int @NonNull [] indices,
+            float @NonNull [] verts,
+            float @Nullable [] normals,
+            float @Nullable [] uv) {
+        androidx.compose.remote.core.operations.d3.DefineMesh3D.apply(
+                mBuffer, id, indices, verts, normals, uv);
+    }
+
+    /** Set the 3D camera (projection + view). */
+    public void addSetCamera3D(
+            int projection, float @NonNull [] projParams, float @NonNull [] viewParams) {
+        androidx.compose.remote.core.operations.d3.SetCamera3D.apply(
+                mBuffer, projection, projParams, viewParams);
+    }
+
+    /** Post-multiply current 3D modelview. */
+    public void addMatrix3DOp(int sub, float @NonNull [] args) {
+        androidx.compose.remote.core.operations.d3.Matrix3DOp.apply(mBuffer, sub, args);
+    }
+
+    /** Draw a cached 3D mesh. See {@link androidx.compose.remote.core.operations.d3.DrawMesh3D}. */
+    public void addDrawMesh3D(int meshId, int mode) {
+        androidx.compose.remote.core.operations.d3.DrawMesh3D.apply(mBuffer, meshId, mode);
+    }
+
+    /** Clear the 3D depth buffer. */
+    public void addClearDepth3D() {
+        androidx.compose.remote.core.operations.d3.Paint3DState.apply(
+                mBuffer,
+                androidx.compose.remote.core.operations.d3.Paint3DState.CLEAR_DEPTH,
+                new float[0]);
+    }
+
+    /** Define the whole 3D light set. */
+    public void addSetLights3D(
+            int @NonNull [] types, int @NonNull [] colors, float @NonNull [] params) {
+        androidx.compose.remote.core.operations.d3.SetLights3D.apply(
+                mBuffer, types, colors, params);
+    }
+
+    /** Set the active 3D texture. */
+    public void addSetTexture3D(int bitmapId) {
+        androidx.compose.remote.core.operations.d3.SetTexture3D.apply(mBuffer, bitmapId);
+    }
+
+    /** Set the 3D specular material. */
+    public void addSetMaterial3D(float specStrength, float shininess) {
+        androidx.compose.remote.core.operations.d3.Paint3DState.apply(
+                mBuffer,
+                androidx.compose.remote.core.operations.d3.Paint3DState.MATERIAL,
+                new float[] {specStrength, shininess});
+    }
+
+    /** Define a 3D mesh from a parametric primitive. */
+    public void addMeshPrimitive(
+            int id, int type, float segments, int flags, float @NonNull [] params) {
+        androidx.compose.remote.core.operations.d3.MeshPrimitive.apply(
+                mBuffer, id, type, segments, flags, params);
+    }
+
+    /**
+     * Multi-channel variant: {@code data[0]} = scalar params, channels {@code 1+} carry geometry
+     * streams (profile / path points) for the multi-channel primitive types.
+     */
+    public void addMeshPrimitive(
+            int id, int type, float segments, int flags, float @NonNull [][] data) {
+        androidx.compose.remote.core.operations.d3.MeshPrimitive.apply(
+                mBuffer, id, type, segments, flags, data);
+    }
+
+    /** Set the 3D depth bias. See {@link Paint3DContext#setDepthBias3D(float, float)}. */
+    public void addSetDepthBias3D(float constant, float slope) {
+        androidx.compose.remote.core.operations.d3.Paint3DState.apply(
+                mBuffer,
+                androidx.compose.remote.core.operations.d3.Paint3DState.DEPTH_BIAS,
+                new float[] {constant, slope});
+    }
+
+    /** Procedural 3D mesh. */
+    public void addMeshExpression(
+            int id,
+            int type,
+            int flags,
+            float @NonNull [] params,
+            float @NonNull [] @NonNull [] pos,
+            float @NonNull [] @NonNull [] normal,
+            float @NonNull [] @NonNull [] uv) {
+        androidx.compose.remote.core.operations.d3.MeshExpression3D.apply(
+                mBuffer, id, type, flags, params, pos, normal, uv);
     }
 }

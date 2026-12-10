@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.fastFilter
+import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.fastFlatMap
 import kotlin.jvm.JvmName
 import kotlin.math.abs
@@ -55,7 +56,7 @@ internal expect fun SemanticsNodeInteraction.performClickImpl(): SemanticsNodeIn
  *
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  */
-fun SemanticsNodeInteraction.performClick(): SemanticsNodeInteraction {
+public fun SemanticsNodeInteraction.performClick(): SemanticsNodeInteraction {
     // invokeGlobalAssertions() and tryPerformAccessibilityChecks() will be called from the
     // implementation that uses performTouchInput or performMouseInput
     return performClickImpl()
@@ -71,16 +72,26 @@ fun SemanticsNodeInteraction.performClick(): SemanticsNodeInteraction {
  * This action should be performed on the [node][SemanticsNodeInteraction] that is part of the
  * scrollable content, not on the scrollable container.
  *
- * Throws an [AssertionError] if there is no scroll parent.
- *
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
+ * @throws AssertionError if there is no scroll parent, or if a scroll is needed but
+ *   [mainClock.autoAdvance][androidx.compose.ui.test.MainTestClock.autoAdvance] is set to `false`.
+ *   Compose scroll actions rely on clock frames to execute scroll animations, so scrolling cannot
+ *   make progress when clock auto-advancement is disabled.
  */
-fun SemanticsNodeInteraction.performScrollTo(): SemanticsNodeInteraction {
+public fun SemanticsNodeInteraction.performScrollTo(): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
     do {
         val shouldContinueScroll =
             fetchSemanticsNode("Action performScrollTo() failed.")
                 .scrollToNode(testContext.testOwner)
+        if (shouldContinueScroll && !testContext.testOwner.mainClock.autoAdvance) {
+            throw AssertionError(
+                "Action performScrollTo() cannot scroll the node into view because " +
+                    "mainClock.autoAdvance is set to false. Compose scroll actions rely on " +
+                    "clock frames to execute animations. Enable autoAdvance to use " +
+                    "performScrollTo()."
+            )
+        }
     } while (shouldContinueScroll)
 
     return this
@@ -156,7 +167,7 @@ private fun SemanticsNode.scrollToNode(testOwner: TestOwner): Boolean {
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see hasScrollToIndexAction
  */
-fun SemanticsNodeInteraction.performScrollToIndex(index: Int): SemanticsNodeInteraction {
+public fun SemanticsNodeInteraction.performScrollToIndex(index: Int): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
     fetchSemanticsNode("Failed: performScrollToIndex($index)").scrollToIndex(index, this)
     return this
@@ -185,7 +196,7 @@ private fun SemanticsNode.scrollToIndex(index: Int, nodeInteraction: SemanticsNo
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see hasScrollToKeyAction
  */
-fun SemanticsNodeInteraction.performScrollToKey(key: Any): SemanticsNodeInteraction {
+public fun SemanticsNodeInteraction.performScrollToKey(key: Any): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
     val node = fetchSemanticsNode("Failed: performScrollToKey(\"$key\")")
     requireSemantics(node, IndexForKey, ScrollToIndex) {
@@ -230,7 +241,7 @@ fun SemanticsNodeInteraction.performScrollToKey(key: Any): SemanticsNodeInteract
  *   _not_ an interaction for the node that is identified by the [matcher].
  * @see hasScrollToNodeAction
  */
-fun SemanticsNodeInteraction.performScrollToNode(
+public fun SemanticsNodeInteraction.performScrollToNode(
     matcher: SemanticsMatcher
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -340,7 +351,7 @@ private fun SemanticsMatcher.matchNodeOrDescendant(root: SemanticsNode?): Semant
         ReplaceWith("performTouchInput(block)", "import androidx.compose.ui.test.performGesture"),
 )
 @Suppress("DEPRECATION")
-fun SemanticsNodeInteraction.performGesture(
+public fun SemanticsNodeInteraction.performGesture(
     block: GestureScope.() -> Unit
 ): SemanticsNodeInteraction {
     val node = fetchSemanticsNode("Failed to perform a gesture.")
@@ -396,7 +407,7 @@ fun SemanticsNodeInteraction.performGesture(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see TouchInjectionScope
  */
-fun SemanticsNodeInteraction.performTouchInput(
+public fun SemanticsNodeInteraction.performTouchInput(
     block: TouchInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -445,7 +456,7 @@ fun SemanticsNodeInteraction.performTouchInput(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see MouseInjectionScope
  */
-fun SemanticsNodeInteraction.performMouseInput(
+public fun SemanticsNodeInteraction.performMouseInput(
     block: MouseInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -490,7 +501,7 @@ fun SemanticsNodeInteraction.performMouseInput(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see TrackpadInjectionScope
  */
-fun SemanticsNodeInteraction.performTrackpadInput(
+public fun SemanticsNodeInteraction.performTrackpadInput(
     block: TrackpadInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -509,6 +520,11 @@ fun SemanticsNodeInteraction.performTrackpadInput(
  * Executes the key input gesture specified in the given [block]. The gesture doesn't need to be
  * complete and can be resumed in a later invocation of one of the `perform.*Input` methods. The
  * event time is initialized to the current time of the [MainTestClock].
+ *
+ * Key events are sent to the focused node in the Compose hierarchy that contains this node, not
+ * necessarily to this node itself, so make sure that the node that should receive them is focused.
+ * If nothing is focused, sending a key throws an [AssertionError] instead of dropping the key
+ * event, unless it's a focus navigation key or a modifier key.
  *
  * All events that are injected from the [block] are batched together and sent after [block] is
  * complete. This method blocks while the events are injected. If an error occurs during execution
@@ -529,7 +545,7 @@ fun SemanticsNodeInteraction.performTrackpadInput(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see KeyInjectionScope
  */
-fun SemanticsNodeInteraction.performKeyInput(
+public fun SemanticsNodeInteraction.performKeyInput(
     block: KeyInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -579,7 +595,7 @@ fun SemanticsNodeInteraction.performKeyInput(
  */
 // TODO(fresen): add example of multi-modal input when key input is added (touch and mouse
 //  don't work together, so an example with those two doesn't make sense)
-fun SemanticsNodeInteraction.performMultiModalInput(
+public fun SemanticsNodeInteraction.performMultiModalInput(
     block: MultiModalInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     val node = fetchSemanticsNode("Failed to inject multi-modal input.")
@@ -597,7 +613,7 @@ fun SemanticsNodeInteraction.performMultiModalInput(
  * Requests the focus system to give focus to this node by invoking the
  * [RequestFocus][SemanticsActions.RequestFocus] semantics action.
  */
-fun SemanticsNodeInteraction.requestFocus(): SemanticsNodeInteraction =
+public fun SemanticsNodeInteraction.requestFocus(): SemanticsNodeInteraction =
     performSemanticsAction(SemanticsActions.RequestFocus)
 
 @Deprecated(
@@ -606,7 +622,7 @@ fun SemanticsNodeInteraction.requestFocus(): SemanticsNodeInteraction =
 )
 @Suppress("unused")
 @JvmName("performSemanticsAction")
-fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsActionUnit(
+public fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsActionUnit(
     key: SemanticsPropertyKey<AccessibilityAction<T>>,
     invocation: (T) -> Unit,
 ) {
@@ -628,7 +644,7 @@ fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsActionUnit(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @throws AssertionError If the semantics action is not defined on this node.
  */
-fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsAction(
+public fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsAction(
     key: SemanticsPropertyKey<AccessibilityAction<T>>,
     invocation: (T) -> Unit,
 ): SemanticsNodeInteraction {
@@ -646,7 +662,7 @@ fun <T : Function<Boolean>> SemanticsNodeInteraction.performSemanticsAction(
 )
 @Suppress("unused")
 @JvmName("performSemanticsAction")
-fun SemanticsNodeInteraction.performSemanticsActionUnit(
+public fun SemanticsNodeInteraction.performSemanticsActionUnit(
     key: SemanticsPropertyKey<AccessibilityAction<() -> Boolean>>
 ) {
     performSemanticsAction(key)
@@ -665,10 +681,12 @@ fun SemanticsNodeInteraction.performSemanticsActionUnit(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @throws AssertionError If the semantics action is not defined on this node.
  */
-fun SemanticsNodeInteraction.performSemanticsAction(
+public fun SemanticsNodeInteraction.performSemanticsAction(
     key: SemanticsPropertyKey<AccessibilityAction<() -> Boolean>>
 ): SemanticsNodeInteraction {
-    return performSemanticsAction(key) { it.invoke() }
+    return performSemanticsAction(key) {
+        val _ = it.invoke()
+    }
 }
 
 /**
@@ -691,7 +709,7 @@ fun SemanticsNodeInteraction.performSemanticsAction(
  * @return The [SemanticsNodeInteraction] that is the receiver of this method
  * @see RotaryInjectionScope
  */
-fun SemanticsNodeInteraction.performRotaryScrollInput(
+public fun SemanticsNodeInteraction.performRotaryScrollInput(
     block: RotaryInjectionScope.() -> Unit
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -719,7 +737,7 @@ fun SemanticsNodeInteraction.performRotaryScrollInput(
  * @see performCustomAccessibilityActionWithLabelMatching
  */
 @ExperimentalTestApi
-fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabel(
+public fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabel(
     label: String
 ): SemanticsNodeInteraction =
     performCustomAccessibilityActionWithLabelMatching("label is \"$label\"") { it == label }
@@ -737,7 +755,7 @@ fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabel(
  * @see performCustomAccessibilityActionWithLabel
  */
 @ExperimentalTestApi
-fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabelMatching(
+public fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabelMatching(
     predicateDescription: String? = null,
     labelPredicate: (label: String) -> Boolean,
 ): SemanticsNodeInteraction {
@@ -762,7 +780,7 @@ fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabelMatching(
             )
         )
     }
-    matchingActions[0].action()
+    val _ = matchingActions[0].action()
     return this
 }
 
@@ -774,7 +792,7 @@ fun SemanticsNodeInteraction.performCustomAccessibilityActionWithLabelMatching(
  * @sample androidx.compose.ui.test.samples.touchInputOnFirstSpecificLinkInText
  * @see getFirstLinkBounds
  */
-fun SemanticsNodeInteraction.performFirstLinkClick(
+public fun SemanticsNodeInteraction.performFirstLinkClick(
     predicate: (AnnotatedString.Range<LinkAnnotation>) -> Boolean = { true }
 ): SemanticsNodeInteraction {
     tryPerformAccessibilityChecks()
@@ -804,8 +822,8 @@ fun SemanticsNodeInteraction.performFirstLinkClick(
 }
 
 /**
- * Executes an indirect pointer gesture globally, targeting the currently focused Compose UI (from
- * root to the focused node).
+ * Sends an indirect pointer gesture globally, targeting the currently focused Compose UI (from root
+ * to the focused node).
  *
  * This API requires an active focus state meaning developers need to request focus to the component
  * or a child of the component via [SemanticsNodeInteraction.requestFocus()] before calling this
@@ -820,12 +838,12 @@ fun SemanticsNodeInteraction.performFirstLinkClick(
  * events if they are focused, or an ancestor of a focused item.
  *
  * The gesture doesn't need to be complete and can be resumed in a later invocation of
- * `performIndirectPointerInput { ... }`. The event time is initialized to the current time of the
+ * `sendIndirectPointerInput { ... }`. The event time is initialized to the current time of the
  * [MainTestClock].
  *
- * Be aware that if you split a gesture over multiple invocations of `performIndirectPointerInput {
- * ... }`, everything that happens in between will run as if the gesture is still ongoing (imagine a
- * finger still touching the touchpad).
+ * Be aware that if you split a gesture over multiple invocations of `sendIndirectPointerInput { }`,
+ * everything that happens in between will run as if the gesture is still ongoing (imagine a finger
+ * still touching the touchpad).
  *
  * All events that are injected from the [block] are batched together and sent after [block] is
  * complete. This method blocks while the events are injected. If an error occurs during execution
@@ -836,7 +854,7 @@ fun SemanticsNodeInteraction.performFirstLinkClick(
  * take place in between events. Additionally, all events will be generated before any of the events
  * take effect.
  *
- * Example of performing a swipe:
+ * Example of sending a swipe:
  *
  * @sample androidx.compose.ui.test.samples.indirectPointerInputSwipeRight
  *
@@ -845,7 +863,7 @@ fun SemanticsNodeInteraction.performFirstLinkClick(
  * @sample androidx.compose.ui.test.samples.indirectPointerInputClick
  * @sample androidx.compose.ui.test.samples.indirectPointerInputAssertDuringClick
  *
- * Example of performing a click-and-drag:
+ * Example of sending a click-and-drag:
  *
  * @sample androidx.compose.ui.test.samples.indirectPointerInputClickAndDrag
  * @param indirectPointerEventPrimaryDirectionalMotionAxis The main movement axis (horizontal or
@@ -859,7 +877,7 @@ fun SemanticsNodeInteraction.performFirstLinkClick(
  *   exception. Note: This is not related to the screen coordinates.
  * @param block Block of code/events to execute in indirect scope.
  */
-fun SemanticsNodeInteractionsProvider.performIndirectPointerInput(
+public fun SemanticsNodeInteractionsProvider.sendIndirectPointerInput(
     indirectPointerEventPrimaryDirectionalMotionAxis:
         IndirectPointerEventPrimaryDirectionalMotionAxis,
     inputDeviceSize: IntSize,
@@ -881,7 +899,7 @@ fun SemanticsNodeInteractionsProvider.performIndirectPointerInput(
  *
  * @throws [AssertionError] if accessibility problems are found
  */
-expect fun SemanticsNodeInteraction.tryPerformAccessibilityChecks(): SemanticsNodeInteraction
+public expect fun SemanticsNodeInteraction.tryPerformAccessibilityChecks(): SemanticsNodeInteraction
 
 /**
  * Tries to perform accessibility checks on the current screen. This will only actually do something
@@ -890,7 +908,7 @@ expect fun SemanticsNodeInteraction.tryPerformAccessibilityChecks(): SemanticsNo
  *
  * @throws [AssertionError] if accessibility problems are found
  */
-fun SemanticsNodeInteractionCollection.tryPerformAccessibilityChecks():
+public fun SemanticsNodeInteractionCollection.tryPerformAccessibilityChecks():
     SemanticsNodeInteractionCollection {
     // Accessibility checks don't run on one node only, they run on the whole hierarchy. It doesn't
     // matter where we start, so just run them on the first node.
@@ -1008,9 +1026,21 @@ private fun SemanticsNodeInteraction.requireSemantics(
 
 /** Checks all available roots for the one that has both focus and window focus. */
 private fun SemanticsNodeInteractionsProvider.findFocusedRoot(): SemanticsNode {
-    val roots = onAllNodes(isRoot()).fetchSemanticsNodes()
+    val rootNodes = onAllNodes(isRoot())
+    val testContext = rootNodes.testContext
+    val testOwner = testContext.testOwner
+    var roots = rootNodes.fetchSemanticsNodes()
 
-    val rootWithActivityFocus = roots.firstOrNull { it.hasFocusAndWindowFocus }
+    var rootWithActivityFocus = testOwner.runOnUiThread {
+        roots.fastFirstOrNull { it.hasFocusAndWindowFocus }
+    }
+
+    if (rootWithActivityFocus == null && testContext.waitForWindowFocus(roots)) {
+        roots = rootNodes.fetchSemanticsNodes()
+        rootWithActivityFocus = testOwner.runOnUiThread {
+            roots.fastFirstOrNull { it.hasFocusAndWindowFocus }
+        }
+    }
 
     if (rootWithActivityFocus == null) {
         throw AssertionError("No focused nodes within a focused window!")

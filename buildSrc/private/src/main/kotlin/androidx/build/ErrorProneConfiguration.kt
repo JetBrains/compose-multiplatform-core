@@ -136,6 +136,7 @@ private fun JavaCompile.configureWithErrorProne() {
             // Tell error-prone that we are running it on android compatible libraries
             "-XDandroidCompatible=true",
             "-XDcompilePolicy=simple", // Workaround for b/36098770
+            "-XDaddTypeAnnotationsToSymbol=true", // required by Error prone on JDK 21
             listOf(
                     "-Xplugin:ErrorProne",
 
@@ -223,6 +224,10 @@ private fun JavaCompile.configureWithErrorProne() {
                     "-Xep:PrivateConstructorForUtilityClass:OFF",
 
                     // Enforce the following checks.
+                    "-Xep:NotJavadoc:ERROR",
+                    "-Xep:ExposedPrivateType:ERROR",
+                    "-Xep:ListRemoveAmbiguous:ERROR",
+                    "-Xep:PreferThrowsTag:ERROR",
                     "-Xep:JavaTimeDefaultTimeZone:ERROR",
                     "-Xep:ParameterNotNullable:ERROR",
                     "-Xep:MissingOverride:ERROR",
@@ -237,7 +242,9 @@ private fun JavaCompile.configureWithErrorProne() {
                     "-Xep:JavaLangClash:ERROR",
                     "-Xep:TypeParameterUnusedInFormals:ERROR",
                     // "-Xep:StringSplitter:ERROR", // disabled with upgrade to 2.14.0
-                    "-Xep:ReferenceEquality:ERROR",
+                    // ReferenceEquality check is disabled because in the vast majority of cases,
+                    // usage of reference equality is intended
+                    "-Xep:ReferenceEquality:OFF",
                     "-Xep:AssertionFailureIgnored:ERROR",
                     "-Xep:UnnecessaryParentheses:ERROR",
                     "-Xep:EqualsGetClass:ERROR",

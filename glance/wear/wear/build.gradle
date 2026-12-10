@@ -30,26 +30,23 @@ plugins {
 }
 
 dependencies {
-    def composeVersion = "1.10.1"
+    def composeVersion = "1.12.0"
     def datastoreVersion = "1.2.0"
 
     api(libs.kotlinCoroutinesAndroid)
     api("androidx.annotation:annotation:1.9.1")
     api("androidx.lifecycle:lifecycle-service:2.9.2")
     api(project(":compose:remote:remote-creation-compose"))
+    api(project(":compose:remote:remote-creation-core"))
+    api(project(":compose:remote:remote-creation-expression"))
     api("androidx.compose.runtime:runtime:$composeVersion")
     api(project(":glance:wear:wear-core"))
-
-    implementation("androidx.compose.ui:ui-graphics:$composeVersion")
-
-    implementation(project(":compose:remote:remote-creation"))
 
     implementation("androidx.compose.ui:ui-graphics:$composeVersion")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.datastore:datastore-android:$datastoreVersion")
     implementation("androidx.datastore:datastore-core:$datastoreVersion")
-    // TODO: b/492082337 - Change to stable release once available
-    implementation("androidx.wear:wear-core:1.1.0-alpha02")
+    implementation("androidx.wear:wear-core:1.1.0")
 
     compileOnly files("../../../wear/wear_sdk/wear-sdk.jar")
 
@@ -60,6 +57,7 @@ dependencies {
     testImplementation(libs.testExtJunit)
     testImplementation(libs.testRunner)
     testImplementation(libs.truth)
+    testImplementation(project(":compose:remote:remote-creation"))
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.truth)
     androidTestImplementation(libs.testRunner)
@@ -74,7 +72,7 @@ wire {
     kotlin {}
 
     sourcePath {
-        srcDir 'src/main/proto'
+        srcDir "src/main/proto"
     }
 }
 
@@ -94,4 +92,7 @@ androidx {
     description = "Allows developers to build Widgets on Wear OS using Remote Compose."
     enableRobolectric()
     addGoldenImageAssets()
+    deviceTests {
+        maxShardCount = 1
+    }
 }

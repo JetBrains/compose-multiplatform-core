@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-@file:Suppress("RestrictedApiAndroidX")
-
 package androidx.wear.compose.remote.material3.previews
 
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -26,13 +25,12 @@ import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.creation.compose.state.rsp
+import androidx.compose.remote.creation.compose.text.RemoteFontStyle
+import androidx.compose.remote.creation.compose.text.RemoteTextOverflow
 import androidx.compose.remote.creation.compose.text.RemoteTextStyle
-import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.wear.compose.remote.material3.RemoteText
 import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
@@ -41,7 +39,7 @@ import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 @WearPreviewDevices
 @Composable
 private fun RemoteTextStylePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) =
     RemoteContentPreview(profile = profile) {
         Container {
@@ -49,7 +47,7 @@ private fun RemoteTextStylePreview(
 
             RemoteText(
                 text,
-                style = RemoteTextStyle(fontStyle = FontStyle.Italic, fontSize = 32.rsp),
+                style = RemoteTextStyle(fontStyle = RemoteFontStyle.Italic, fontSize = 32.rsp),
             )
         }
     }
@@ -57,7 +55,7 @@ private fun RemoteTextStylePreview(
 @WearPreviewDevices
 @Composable
 private fun RemoteTextOverflowPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) =
     RemoteContentPreview(profile = profile) {
         Container {
@@ -71,7 +69,7 @@ private fun RemoteTextOverflowPreview(
                 text = text,
                 fontSize = 18.rsp,
                 color = color,
-                overflow = TextOverflow.Ellipsis,
+                overflow = RemoteTextOverflow.Ellipsis,
                 maxLines = 1,
             )
         }
@@ -83,5 +81,5 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }

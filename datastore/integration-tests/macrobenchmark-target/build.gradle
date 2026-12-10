@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-
 plugins {
     id("AndroidXPlugin")
     id("AndroidXComposePlugin")
@@ -25,19 +23,18 @@ plugins {
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     namespace = "androidx.datastore.macrobenchmark.target"
 }
 
 dependencies {
-    implementation project(":core:core-ktx")
+    implementation("androidx.core:core-ktx:1.19.1")
     implementation project(":datastore:datastore-preferences")
     implementation libs.protobufKotlinLite
     implementation libs.kotlinSerializationJson
     implementation project(":activity:activity-compose")
     implementation project(":datastore:datastore")
     implementation project(":compose:runtime:runtime")
-    implementation project(":compose:runtime:runtime-tracing")
     implementation project(":compose:ui:ui")
     implementation project(":compose:ui:ui-graphics")
     implementation project(":compose:ui:ui-tooling")
@@ -58,8 +55,4 @@ protobuf {
             }
         }
     }
-}
-
-tasks.withType(KotlinCompile).configureEach {
-    incremental = false
 }

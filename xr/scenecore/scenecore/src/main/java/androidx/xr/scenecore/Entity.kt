@@ -29,6 +29,7 @@ import androidx.xr.scenecore.runtime.HandlerExecutor
 import androidx.xr.scenecore.runtime.ReferenceCleaner
 import androidx.xr.scenecore.runtime.ScenePose as RtScenePose
 import androidx.xr.scenecore.runtime.SceneRuntime
+import androidx.xr.scenecore.runtime.SystemSpaceEntity as RtSystemSpaceEntity
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -41,7 +42,7 @@ import java.util.concurrent.atomic.AtomicReference
  * additional behaviors.
  *
  * There are several subtypes of Entities. These include Entities with special positions, (e.g.
- * [ActivitySpace] and [AnchorEntity]) as well as those which are used to render different types of
+ * [ActivitySpace] and [AnchorSpace]) as well as those which are used to render different types of
  * content (e.g. [PanelEntity] and [GltfModelEntity]).
  */
 public open class Entity
@@ -109,7 +110,7 @@ internal constructor(rtEntity: RtEntity, private val entityRegistry: EntityRegis
      * so as the parent moves, this Entity will move with it. Setting the parent to `null` will
      * remove the Entity from the scene graph.
      */
-    public var parent: Entity?
+    public open var parent: Entity?
         get() {
             checkNotDisposed()
             return _parent.get()
@@ -125,6 +126,17 @@ internal constructor(rtEntity: RtEntity, private val entityRegistry: EntityRegis
                 rtEntity.parent = value?.rtEntity
             }
         }
+
+    internal fun initializeParent(parent: Entity) {
+        synchronized(_parent) {
+            checkNotDisposed()
+            val oldParent = _parent.getAndSet(parent)
+            if (oldParent == parent) return
+
+            oldParent?.removeChildInternal(this)
+            parent.addChildInternal(this)
+        }
+    }
 
     private fun addChildInternal(child: Entity) {
         synchronized(_children) {
@@ -303,10 +315,28 @@ internal constructor(rtEntity: RtEntity, private val entityRegistry: EntityRegis
     public val isDisposed: Boolean
         get() = _rtEntity == null
 
+    /**
+     * Returns `true` if this entity is not disposed and its runtime parent chain reaches a root
+     * [RtSystemSpaceEntity] (such as [ActivitySpace] or [AnchorSpace]).
+     */
+    internal fun isAttachedToSceneSpace(): Boolean {
+        var current: RtEntity? = _rtEntity ?: return false
+        val visited = HashSet<RtEntity>()
+        while (current != null && visited.add(current)) {
+            if (current is RtSystemSpaceEntity) {
+                return true
+            }
+            current = current.parent
+        }
+        return false
+    }
+
     internal open fun disposeInternal() {
         if (isDisposed) return
         // Clear the parent to remove this entity from the parent's children list.
-        parent = null
+        if (this !is SpaceEntity) {
+            parent = null
+        }
 
         // Detach immediate children.
         val childrenToDetach =
@@ -315,11 +345,12 @@ internal constructor(rtEntity: RtEntity, private val entityRegistry: EntityRegis
                 _children.clear()
                 list
             }
-        childrenToDetach.forEach { it.parent = null }
+        childrenToDetach.forEach { it.disposeInternal() }
 
         _rtEntity?.let {
             cleanupAction.rtEntityRef.set(null)
             removeAllComponents()
+            entityRegistry.notifyEntityDisposed(this)
             entityRegistry.removeEntity(it)
             it.dispose()
             _rtEntity = null
@@ -397,9 +428,11 @@ internal constructor(rtEntity: RtEntity, private val entityRegistry: EntityRegis
     @Deprecated(
         "Entity instances are reclaimed automatically. Instead of `dispose()`, use `parent = null` to detach entities from the scene graph."
     )
+    // TODO: b/510404486 - Once b/522024937 is fixed, remove the recursive dispose(). After that,
+    // clean up any internal usages. And then delete this api.
     public fun dispose() {
         if (!isDisposed) {
-            parent = null
+            disposeInternal()
         }
     }
 

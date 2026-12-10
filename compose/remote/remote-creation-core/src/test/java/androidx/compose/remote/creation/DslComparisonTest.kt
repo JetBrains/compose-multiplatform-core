@@ -23,11 +23,13 @@ import androidx.compose.remote.core.operations.Utils
 import androidx.compose.remote.creation.actions.ValueFloatChange
 import androidx.compose.remote.creation.actions.ValueStringChange
 import androidx.compose.remote.creation.dsl.Modifier
+import androidx.compose.remote.creation.dsl.RcColor
 import androidx.compose.remote.creation.dsl.RcColumnVerticalPositioning
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcHorizontalPositioning
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcRowHorizontalPositioning
-import androidx.compose.remote.creation.dsl.RcText
 import androidx.compose.remote.creation.dsl.RcTextAlign
 import androidx.compose.remote.creation.dsl.RcVerticalPositioning
 import androidx.compose.remote.creation.dsl.background
@@ -35,6 +37,7 @@ import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
 import androidx.compose.remote.creation.dsl.onClick
 import androidx.compose.remote.creation.dsl.padding
+import androidx.compose.remote.creation.dsl.rcColor
 import androidx.compose.remote.creation.dsl.rsp
 import androidx.compose.remote.creation.dsl.size
 import androidx.compose.remote.creation.modifiers.RecordingModifier
@@ -65,7 +68,6 @@ class DslComparisonTest {
     fun testSimpleDocumentComparison() {
         val width = 400
         val height = 600
-        val contentDesc = "test"
 
         // 1. Create document using legacy API
         val legacyContext = RemoteComposeContext(width, height, "", testProfile)
@@ -97,17 +99,22 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 RcProfile(testProfile),
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, width),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, height),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(width),
+                RcHeaderTag.docHeight(height),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
                 Column(
                     modifier = Modifier.background(0xFFEEEEEE.toInt()).padding(20f),
                     horizontal = RcHorizontalPositioning.Center,
                     vertical = RcColumnVerticalPositioning.Top,
                 ) {
-                    Text("Hello from New DSL!", fontSize = 24.rsp, color = 0xFF333333.toInt())
+                    Text(
+                        "Hello from New DSL!",
+                        fontSize = 24.rsp,
+                        color = 0xFF333333.toInt(),
+                        maxLines = 1,
+                    )
                 }
             }
 
@@ -124,8 +131,7 @@ class DslComparisonTest {
         val legacyContext = RemoteComposeContext(width, height, "", testProfile)
         legacyContext.mRemoteWriter.root {
             val countId = legacyContext.mRemoteWriter.addNamedFloat("count", 0f)
-            val textVarId =
-                RcText(legacyContext.mRemoteWriter.addNamedString("message", "Click me!"))
+            val textVarId = legacyContext.mRemoteWriter.addNamedString("message", "Click me!")
 
             legacyContext.column(
                 RecordingModifier().background(0xFF111111.toInt()).width(500f).height(800f),
@@ -190,7 +196,7 @@ class DslComparisonTest {
                         .background(0xFFFF0000.toInt())
                         .onClick(
                             ValueFloatChange(Utils.idFromNan(countId), 1f),
-                            ValueStringChange(textVarId.id, "Button Clicked!"),
+                            ValueStringChange(textVarId, "Button Clicked!"),
                         ),
                     2 /* CENTER */,
                     2, /* CENTER */
@@ -218,10 +224,10 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 RcProfile(testProfile),
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, width),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, height),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(width),
+                RcHeaderTag.docHeight(height),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
                 val count = remoteNamedFloat("count", 0f)
                 val textVar = remoteNamedText("message", "Click me!")
@@ -236,8 +242,9 @@ class DslComparisonTest {
                         modifier = Modifier.padding(10f),
                         fontSize = 32.rsp,
                         color = 0xFFFFFFFF.toInt(),
-                        fontWeight = 700f,
+                        fontWeight = RcFontWeight.Bold,
                         textAlign = RcTextAlign.Center, // CENTER
+                        maxLines = 1,
                     )
 
                     Row(
@@ -245,8 +252,8 @@ class DslComparisonTest {
                         horizontal = RcRowHorizontalPositioning.SpaceBetween,
                         vertical = RcVerticalPositioning.Center,
                     ) {
-                        Text("Left", color = 0xFF00FF00.toInt(), fontSize = 18.rsp)
-                        Text("Right", color = 0xFF0000FF.toInt(), fontSize = 18.rsp)
+                        Text("Left", color = 0xFF00FF00.toInt(), fontSize = 18.rsp, maxLines = 1)
+                        Text("Right", color = 0xFF0000FF.toInt(), fontSize = 18.rsp, maxLines = 1)
                     }
 
                     Box(
@@ -263,6 +270,7 @@ class DslComparisonTest {
                             fontSize = 14.rsp,
                             color = 0xFFFFFFFF.toInt(),
                             textAlign = RcTextAlign.Center,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -298,10 +306,10 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 RcProfile(testProfile),
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, width),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, height),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(width),
+                RcHeaderTag.docHeight(height),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawRect(0.rf, 0.rf, this.width, this.height)
@@ -319,10 +327,12 @@ class DslComparisonTest {
         // 1. Legacy
         val legacyContext = RemoteComposeContext(100, 100, "", testProfile)
         legacyContext.mRemoteWriter.root {
+            legacyContext.mRemoteWriter.startCanvas(RecordingModifier())
             legacyContext.mRemoteWriter.drawLine(0f, 0f, 100f, 100f)
             legacyContext.mRemoteWriter.drawOval(10f, 10f, 90f, 90f)
             legacyContext.mRemoteWriter.drawRoundRect(20f, 20f, 80f, 80f, 5f, 5f)
             legacyContext.mRemoteWriter.drawArc(0f, 0f, 100f, 100f, 0f, 90f)
+            legacyContext.mRemoteWriter.endCanvas()
         }
         val legacyBytes =
             legacyContext.mRemoteWriter.let { it.buffer().copyOfRange(0, it.bufferSize()) }
@@ -331,33 +341,35 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 profile,
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, 100),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 100),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(100),
+                RcHeaderTag.docHeight(100),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
-                drawLine(0f, 0f, 100f, 100f)
-                drawOval(10f, 10f, 90f, 90f)
-                drawRoundRect(20f, 20f, 80f, 80f, 5f, 5f)
-                drawArc(0f, 0f, 100f, 100f, 0f, 90f)
+                Canvas {
+                    drawLine(0f, 0f, 100f, 100f)
+                    drawOval(10f, 10f, 90f, 90f)
+                    drawRoundRect(20f, 20f, 80f, 80f, 5f, 5f)
+                    drawArc(0f, 0f, 100f, 100f, 0f, 90f)
+                }
             }
 
         assertThat(dslBytes).isEqualTo(legacyBytes)
     }
 
     @Test
-    fun testLongColorComparison() {
+    fun testColorValueComparison() {
         val profile = RcProfile(testProfile)
         val colorInt = 0xFFEEEEEE.toInt()
-        val colorLong = 0xFFEEEEEE
+        val colorValue = 0xFFEEEEEE.rcColor()
 
         val dslBytesInt =
             createRcBuffer(profile) { Box(modifier = Modifier.background(colorInt)) {} }
 
-        val dslBytesLong =
-            createRcBuffer(profile) { Box(modifier = Modifier.background(colorLong)) {} }
+        val dslBytesValue =
+            createRcBuffer(profile) { Box(modifier = Modifier.background(colorValue)) {} }
 
-        assertThat(dslBytesLong).isEqualTo(dslBytesInt)
+        assertThat(dslBytesValue).isEqualTo(dslBytesInt)
     }
 
     @Test
@@ -369,10 +381,12 @@ class DslComparisonTest {
         // 1. Legacy
         val legacyContext = RemoteComposeContext(100, 100, "", testProfile)
         legacyContext.mRemoteWriter.root {
+            legacyContext.mRemoteWriter.startCanvas(RecordingModifier())
             legacyContext.mRemoteWriter.rcPaint
                 .setLinearGradient(0f, 0f, 100f, 100f, colorsArray, 0, positions, 0)
                 .commit()
             legacyContext.mRemoteWriter.drawRect(0f, 0f, 100f, 100f)
+            legacyContext.mRemoteWriter.endCanvas()
         }
         val legacyBytes =
             legacyContext.mRemoteWriter.let { it.buffer().copyOfRange(0, it.bufferSize()) }
@@ -381,13 +395,15 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 profile,
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, 100),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 100),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(100),
+                RcHeaderTag.docHeight(100),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
-                applyPaint { setLinearGradient(0f, 0f, 100f, 100f, colorsArray, 0, positions, 0) }
-                drawRect(0f, 0f, 100f, 100f)
+                Canvas {
+                    paint { linearGradient(0f, 0f, 100f, 100f, colorsArray, positions) }
+                    drawRect(0f, 0f, 100f, 100f)
+                }
             }
 
         assertThat(dslBytes).isEqualTo(legacyBytes)
@@ -396,17 +412,18 @@ class DslComparisonTest {
     @Test
     fun testLinearGradientWithMaskComparison() {
         val profile = RcProfile(testProfile)
-        val colorId = 0x10000001
-        val colorsArray = intArrayOf(colorId, 0x00)
         val positions: FloatArray? = null
 
         // 1. Legacy
         val legacyContext = RemoteComposeContext(100, 100, "", testProfile)
         legacyContext.mRemoteWriter.root {
+            val colorId = legacyContext.mRemoteWriter.addColor(0xFFFF0000.toInt())
+            legacyContext.mRemoteWriter.startCanvas(RecordingModifier())
             legacyContext.mRemoteWriter.rcPaint
-                .setLinearGradient(0f, 0f, 0f, 100f, colorsArray, 1, null, 0)
+                .setLinearGradient(0f, 0f, 0f, 100f, intArrayOf(colorId, 0x00), 1, null, 0)
                 .commit()
             legacyContext.mRemoteWriter.drawRect(0f, 0f, 100f, 100f)
+            legacyContext.mRemoteWriter.endCanvas()
         }
         val legacyBytes =
             legacyContext.mRemoteWriter.let { it.buffer().copyOfRange(0, it.bufferSize()) }
@@ -415,15 +432,67 @@ class DslComparisonTest {
         val dslBytes =
             createRcBuffer(
                 profile,
-                RemoteComposeWriter.hTag(Header.DOC_WIDTH, 100),
-                RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 100),
-                RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, ""),
-                RemoteComposeWriter.hTag(Header.DOC_PROFILES, 0),
+                RcHeaderTag.docWidth(100),
+                RcHeaderTag.docHeight(100),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
             ) {
-                applyPaint { setLinearGradient(0f, 0f, 0f, 100f, colorsArray, 1, null, 0) }
-                drawRect(0f, 0f, 100f, 100f)
+                val dynamicColor = remoteColor(0xFFFF0000.toInt())
+                Canvas {
+                    paint {
+                        linearGradient(
+                            0f,
+                            0f,
+                            0f,
+                            100f,
+                            listOf(dynamicColor, RcColor.None),
+                            positions,
+                        )
+                    }
+                    drawRect(0f, 0f, 100f, 100f)
+                }
             }
 
         assertThat(dslBytes).isEqualTo(legacyBytes)
+    }
+
+    @Test
+    fun testCompressedDocumentComparison() {
+        val profile = RcProfile(testProfile)
+        val tags =
+            arrayOf(
+                RcHeaderTag.docWidth(100),
+                RcHeaderTag.docHeight(100),
+                RcHeaderTag.contentDescription(""),
+                RcHeaderTag.raw(Header.DOC_PROFILES, 0),
+            )
+        val compress = RcHeaderTag.compress()
+
+        val plainBytes = createRcBuffer(profile, *tags) { Canvas { drawLine(0f, 0f, 100f, 100f) } }
+        val compressedBytes =
+            createRcBuffer(profile, *tags, compress) { Canvas { drawLine(0f, 0f, 100f, 100f) } }
+
+        assertThat(compressedBytes).isEqualTo(Header.compressDocument(plainBytes, plainBytes.size))
+    }
+
+    @Test
+    fun testCompressedExperimentalDocumentComparison() {
+        val profile = RcProfile(testProfile, isExperimental = true)
+        val compress = RcHeaderTag.compress()
+
+        val plainBytes = createRcBuffer(profile) { Canvas { drawLine(0f, 0f, 100f, 100f) } }
+        val compressedBytes =
+            createRcBuffer(profile, compress) { Canvas { drawLine(0f, 0f, 100f, 100f) } }
+
+        assertThat(compressedBytes).isEqualTo(Header.compressDocument(plainBytes, plainBytes.size))
+    }
+
+    @Test
+    fun testRcToStringDescribesCompressedDocumentByItsOperations() {
+        val plainBytes =
+            createRcBuffer(RcProfile(testProfile)) { Canvas { drawLine(0f, 0f, 100f, 100f) } }
+        val compressedBytes = Header.compressDocument(plainBytes, plainBytes.size)
+
+        assertThat(RcToString.toString(compressedBytes)).isEqualTo(RcToString.toString(plainBytes))
     }
 }

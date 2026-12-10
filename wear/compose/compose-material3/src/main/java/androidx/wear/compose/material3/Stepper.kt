@@ -372,7 +372,7 @@ private fun StepperImpl(
     }
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.suppressStatusBar().fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(VerticalSpacing),
     ) {
         val increaseButtonEnabled = enabled && (currentStep < steps + 1)
@@ -431,23 +431,30 @@ private fun ColumnScope.StepperButton(
         modifier =
             Modifier.align(Alignment.CenterHorizontally).weight(ButtonWeight).padding(paddingValues)
     ) {
-        Box(
-            modifier =
-                Modifier.align(contentAlignment)
-                    .semantics { role = Role.Button }
-                    .clip(finalShape)
-                    .repeatableClickable(
-                        enabled = enabled,
-                        onClick = onClick,
-                        interactionSource = finalInteractionSource,
-                        indication = null,
-                    )
-                    .size(width = ButtonWidth, height = ButtonHeight)
-                    .background(color = colors.buttonContainerColor(enabled), shape = finalShape)
-                    .indication(interactionSource, ripple()),
-            contentAlignment = Alignment.Center,
-        ) {
-            CompositionLocalProvider(values = iconProviderValues, content = content)
+        CompositionLocalProvider(values = iconProviderValues) {
+            Box(
+                modifier =
+                    Modifier.align(contentAlignment)
+                        .semantics { role = Role.Button }
+                        .clip(finalShape)
+                        .repeatableClickable(
+                            enabled = enabled,
+                            onClick = onClick,
+                            interactionSource = finalInteractionSource,
+                            indication = null,
+                        )
+                        .size(width = ButtonWidth, height = ButtonHeight)
+                        .background(
+                            color = colors.buttonContainerColor(enabled),
+                            shape = finalShape,
+                        )
+                        .indication(
+                            interactionSource,
+                            ripple(focusRingShape = rememberDelegatingShape(finalShape)),
+                        ),
+                contentAlignment = Alignment.Center,
+                content = { content() },
+            )
         }
     }
 }
@@ -477,5 +484,4 @@ internal val VerticalSpacing = 8.dp
 
 /** Vertical top/bottom padding. */
 @Composable
-internal fun verticalContentPadding(): Dp =
-    LocalConfiguration.current.screenHeightDp.dp * 5.2f / 100
+internal fun verticalContentPadding(): Dp = LocalConfiguration.current.screenWidthDp.dp * 5.2f / 100

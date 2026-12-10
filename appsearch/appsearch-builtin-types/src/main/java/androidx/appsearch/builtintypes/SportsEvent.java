@@ -137,53 +137,56 @@ public class SportsEvent extends Event {
     @Document.LongProperty
     private @SportsEventResult long mResult;
 
+    /**
+     * Constructor for {@link SportsEvent}.
+     *
+     * @param builder The builder to construct the {@link SportsEvent} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    SportsEvent(
-        @NonNull String namespace, @NonNull String id, int documentScore,
-        long creationTimestampMillis, long documentTtlMillis,
-        @Nullable String name, @Nullable List<String> alternateNames,
-        @Nullable String description,
-        @Nullable String image, @Nullable String url,
-        @NonNull List<PotentialAction> potentialActions,
-        @NonNull Instant startDate,
-        @Nullable Instant endDate, @Nullable Duration duration,
-        @Nullable String location, @Nullable ImageObject imageObject,
-        @NonNull String sport,
-        @Nullable Organization organizer,
-        @SportsEventStatus long sportsEventStatus,
-        @Nullable String sportsEventStatusLabel,
-        @Nullable String gameTemporalState,
-        @Nullable String notableDetail,
-        @NonNull SportsTeam homeTeam,
-        @Nullable String homeTeamScore,
-        @Nullable String homeTeamAccessoryScore,
-        double homeTeamWinProbability,
-        @NonNull SportsTeam awayTeam,
-        @Nullable String awayTeamScore,
-        @Nullable String awayTeamAccessoryScore,
-        double awayTeamWinProbability,
-        boolean placeHomeTeamAtStart,
-        @SportsEventResult long result) {
-        super(namespace, id, documentScore, creationTimestampMillis,
-            documentTtlMillis, name, alternateNames, description, image, url,
-            potentialActions, startDate, endDate, duration, location,
-            imageObject);
-        this.mSport = sport;
-        this.mOrganizer = organizer;
-        this.mSportsEventStatus = sportsEventStatus;
-        this.mSportsEventStatusLabel = sportsEventStatusLabel;
-        this.mGameTemporalState = gameTemporalState;
-        this.mNotableDetail = notableDetail;
-        this.mHomeTeam = homeTeam;
-        this.mHomeTeamScore = homeTeamScore;
-        this.mHomeTeamAccessoryScore = homeTeamAccessoryScore;
-        this.mHomeTeamWinProbability = homeTeamWinProbability;
-        this.mAwayTeam = awayTeam;
-        this.mAwayTeamScore = awayTeamScore;
-        this.mAwayTeamAccessoryScore = awayTeamAccessoryScore;
-        this.mAwayTeamWinProbability = awayTeamWinProbability;
-        this.mPlaceHomeTeamAtStart = placeHomeTeamAtStart;
-        this.mResult = result;
+    SportsEvent(@NonNull Builder builder) {
+        super(builder.mEventBuilder);
+        this.mSport = builder.mSport;
+        this.mOrganizer = builder.mOrganizer;
+        this.mSportsEventStatus = builder.mSportsEventStatus;
+        this.mSportsEventStatusLabel = builder.mSportsEventStatusLabel;
+        this.mGameTemporalState = builder.mGameTemporalState;
+        this.mNotableDetail = builder.mNotableDetail;
+        this.mHomeTeam = builder.mHomeTeam;
+        this.mHomeTeamScore = builder.mHomeTeamScore;
+        this.mHomeTeamAccessoryScore = builder.mHomeTeamAccessoryScore;
+        this.mHomeTeamWinProbability = builder.mHomeTeamWinProbability;
+        this.mAwayTeam = builder.mAwayTeam;
+        this.mAwayTeamScore = builder.mAwayTeamScore;
+        this.mAwayTeamAccessoryScore = builder.mAwayTeamAccessoryScore;
+        this.mAwayTeamWinProbability = builder.mAwayTeamWinProbability;
+        this.mPlaceHomeTeamAtStart = builder.mPlaceHomeTeamAtStart;
+        this.mResult = builder.mResult;
+    }
+
+    /**
+     * Copy constructor for {@link SportsEvent}.
+     *
+     * @param sportsEvent The existing {@link SportsEvent} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public SportsEvent(@NonNull SportsEvent sportsEvent) {
+        super(Preconditions.checkNotNull(sportsEvent));
+        this.mSport = sportsEvent.mSport;
+        this.mOrganizer = sportsEvent.mOrganizer;
+        this.mSportsEventStatus = sportsEvent.mSportsEventStatus;
+        this.mSportsEventStatusLabel = sportsEvent.mSportsEventStatusLabel;
+        this.mGameTemporalState = sportsEvent.mGameTemporalState;
+        this.mNotableDetail = sportsEvent.mNotableDetail;
+        this.mHomeTeam = sportsEvent.mHomeTeam;
+        this.mHomeTeamScore = sportsEvent.mHomeTeamScore;
+        this.mHomeTeamAccessoryScore = sportsEvent.mHomeTeamAccessoryScore;
+        this.mHomeTeamWinProbability = sportsEvent.mHomeTeamWinProbability;
+        this.mAwayTeam = sportsEvent.mAwayTeam;
+        this.mAwayTeamScore = sportsEvent.mAwayTeamScore;
+        this.mAwayTeamAccessoryScore = sportsEvent.mAwayTeamAccessoryScore;
+        this.mAwayTeamWinProbability = sportsEvent.mAwayTeamWinProbability;
+        this.mPlaceHomeTeamAtStart = sportsEvent.mPlaceHomeTeamAtStart;
+        this.mResult = sportsEvent.mResult;
     }
 
     /**
@@ -329,8 +332,33 @@ public class SportsEvent extends Event {
         return mResult;
     }
 
+    /**
+     * Builder for {@link SportsEvent}.
+     */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final Event.Builder mEventBuilder;
+        private String mSport;
+        private @Nullable Organization mOrganizer;
+        // Initialized to STATUS_UNSPECIFIED.
+        private @SportsEventStatus long mSportsEventStatus = SportsEvent.STATUS_UNSPECIFIED;
+        private @Nullable String mSportsEventStatusLabel;
+        private @Nullable String mGameTemporalState;
+        private @Nullable String mNotableDetail;
+        private final SportsTeam mHomeTeam;
+        private @Nullable String mHomeTeamScore;
+        private @Nullable String mHomeTeamAccessoryScore;
+        // Initialized to 0.0.
+        private double mHomeTeamWinProbability = 0.0;
+        private final SportsTeam mAwayTeam;
+        private @Nullable String mAwayTeamScore;
+        private @Nullable String mAwayTeamAccessoryScore;
+        // Initialized to 0.0.
+        private double mAwayTeamWinProbability = 0.0;
+        // Initialized to true.
+        private boolean mPlaceHomeTeamAtStart = true;
+        // Initialized to RESULT_UNSPECIFIED.
+        private @SportsEventResult long mResult = SportsEvent.RESULT_UNSPECIFIED;
 
         /**
          * Constructor for {@link SportsEvent.Builder}.
@@ -342,58 +370,24 @@ public class SportsEvent extends Event {
          * @param sport The sport of the sports event.
          * @param homeTeam The home team of the sports event.
          * @param awayTeam The away team of the sports event.
-         **/
-        public Builder(@NonNull String namespace, @NonNull String id,
-            @NonNull Instant startDate,
-            @NonNull String sport, @NonNull SportsTeam homeTeam,
-            @NonNull SportsTeam awayTeam) {
-            super(namespace, id, startDate, sport, homeTeam, awayTeam);
-        }
-
-        /**
-         * Constructor with all the existing values.
          */
-        public Builder(@NonNull SportsEvent sportsEvent) {
-            super(sportsEvent);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends Event.BuilderImpl<T> {
-        protected String mSport;
-        protected @Nullable Organization mOrganizer;
-        // Initialized to STATUS_UNSPECIFIED.
-        protected @SportsEventStatus long mSportsEventStatus = SportsEvent.STATUS_UNSPECIFIED;
-        protected @Nullable String mSportsEventStatusLabel;
-        protected @Nullable String mGameTemporalState;
-        protected @Nullable String mNotableDetail;
-        protected SportsTeam mHomeTeam;
-        protected @Nullable String mHomeTeamScore;
-        protected @Nullable String mHomeTeamAccessoryScore;
-        // Initialized to 0.0.
-        protected double mHomeTeamWinProbability = 0.0;
-        protected SportsTeam mAwayTeam;
-        protected @Nullable String mAwayTeamScore;
-        protected @Nullable String mAwayTeamAccessoryScore;
-        // Initialized to 0.0.
-        protected double mAwayTeamWinProbability = 0.0;
-        // Initialized to true.
-        protected boolean mPlaceHomeTeamAtStart = true;
-        // Initialized to RESULT_UNSPECIFIED.
-        protected @SportsEventResult long mResult = SportsEvent.RESULT_UNSPECIFIED;
-
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-            @NonNull Instant startDate,
-            @NonNull String sport, @NonNull SportsTeam homeTeam,
-            @NonNull SportsTeam awayTeam) {
-            super(namespace, id, startDate);
+        public Builder(@NonNull String namespace, @NonNull String id,
+                @NonNull Instant startDate,
+                @NonNull String sport, @NonNull SportsTeam homeTeam,
+                @NonNull SportsTeam awayTeam) {
+            mEventBuilder = new Event.Builder(namespace, id, startDate);
             mSport = Preconditions.checkNotNull(sport);
             mHomeTeam = Preconditions.checkNotNull(homeTeam);
             mAwayTeam = Preconditions.checkNotNull(awayTeam);
         }
 
-        BuilderImpl(@NonNull SportsEvent sportsEvent) {
-            super(sportsEvent);
+        /**
+         * Constructor for {@link SportsEvent.Builder} with all the existing values.
+         *
+         * @param sportsEvent The existing {@link SportsEvent} to copy values from.
+         */
+        public Builder(@NonNull SportsEvent sportsEvent) {
+            mEventBuilder = new Event.Builder(sportsEvent);
             mSport = sportsEvent.getSport();
             mHomeTeam = sportsEvent.getHomeTeam();
             mAwayTeam = sportsEvent.getAwayTeam();
@@ -413,11 +407,183 @@ public class SportsEvent extends Event {
         }
 
         /**
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.Score} for more information on
+         * score.
+         */
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mEventBuilder.setDocumentScore(documentScore);
+            return this;
+        }
+
+        /**
+         * Sets the creation timestamp for the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mEventBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
+        }
+
+        /**
+         * Sets the time-to-live (TTL) for the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mEventBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mEventBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mEventBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mEventBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases, if any, for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mEventBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets the description for the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mEventBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets the URL for an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mEventBuilder.setImage(image);
+            return this;
+        }
+
+        /**
+         * Sets the deeplink URL of the item.
+         *
+         * <p>If this item can be displayed by any system UI surface, or can be read by another
+         * Android package, through one of the
+         * {@link androidx.appsearch.app.SetSchemaRequest.Builder} methods, this {@code url}
+         * should act as a deeplink into the activity that can open it. Callers should be able to
+         * construct an {@link android.content.Intent#ACTION_VIEW} intent with the {@code url} as
+         * the {@link android.content.Intent#setData(android.net.Uri)} to view the item inside your
+         * application.
+         *
+         * <p>See <a href="//training/basics/intents/filters">Allowing Other Apps to Start Your
+         * Activity</a> for more details on how to make activities in your app open for use by other
+         * apps by defining intent filters.
+         */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mEventBuilder.setUrl(url);
+            return this;
+        }
+
+        /**
+         * Add a new action to the list of potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction newPotentialAction) {
+            mEventBuilder.addPotentialAction(newPotentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for this document. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> newPotentialActions) {
+            mEventBuilder.setPotentialActions(newPotentialActions);
+            return this;
+        }
+
+        /**
+         * Clear all the potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mEventBuilder.clearPotentialActions();
+            return this;
+        }
+
+        /**
+         * Sets the end date of the event as a {@link Instant}.
+         *
+         * @param endDate The end date of the event.
+         */
+        public @NonNull Builder setEndDate(@Nullable Instant endDate) {
+            mEventBuilder.setEndDate(endDate);
+            return this;
+        }
+
+        /**
+         * Sets the duration of the event as a {@link Duration}.
+         *
+         * @param duration The duration of the event.
+         */
+        public @NonNull Builder setDuration(@Nullable Duration duration) {
+            mEventBuilder.setDuration(duration);
+            return this;
+        }
+
+        /**
+         * Sets the location of the event.
+         *
+         * A freeform string describing the Event location. This could be a
+         * venue name, a string representation of a street address,
+         * or a string representation of a latitude/longitude pair.
+         *
+         * For example, "Some Place" or "123 Main Street, Anytown, CA" or
+         * "37.7749,-122.4194".
+         */
+        public @NonNull Builder setLocation(@Nullable String location) {
+            mEventBuilder.setLocation(location);
+            return this;
+        }
+
+        /**
+         * Sets the logo of the event.
+         */
+        public @NonNull Builder setLogo(@Nullable ImageObject logo) {
+            mEventBuilder.setLogo(logo);
+            return this;
+        }
+
+        /**
          * Sets the {@link Organization} of the sports event.
          */
-        public @NonNull T setOrganizer(@Nullable Organization organizer) {
+        public @NonNull Builder setOrganizer(@Nullable Organization organizer) {
             mOrganizer = organizer;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -426,10 +592,10 @@ public class SportsEvent extends Event {
          * @param sportsEventStatus the {@link SportsEventStatus} of the sports
          * event.
          */
-        public @NonNull T setSportsEventStatus(
-            @SportsEventStatus long sportsEventStatus) {
+        public @NonNull Builder setSportsEventStatus(
+                @SportsEventStatus long sportsEventStatus) {
             mSportsEventStatus = sportsEventStatus;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -437,10 +603,10 @@ public class SportsEvent extends Event {
          *
          * @param sportsEventStatusLabel the status label of the sports event.
          */
-        public @NonNull T setSportsEventStatusLabel(
-            @Nullable String sportsEventStatusLabel) {
+        public @NonNull Builder setSportsEventStatusLabel(
+                @Nullable String sportsEventStatusLabel) {
             mSportsEventStatusLabel = sportsEventStatusLabel;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -450,10 +616,10 @@ public class SportsEvent extends Event {
          * "Quarter 1 - 10:00" for Basketball, "Halftime" for Soccer,
          * "9th inning" for American Baseball, etc.
          */
-        public @NonNull T setGameTemporalState(
-            @Nullable String gameTemporalState) {
+        public @NonNull Builder setGameTemporalState(
+                @Nullable String gameTemporalState) {
             mGameTemporalState = gameTemporalState;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -462,9 +628,9 @@ public class SportsEvent extends Event {
          * Format should be a most recent notable detail of the sports event,
          * e.g. "2 outs, 2 balls, 1 strike" in American Baseball.
          */
-        public @NonNull T setNotableDetail(@Nullable String notableDetail) {
+        public @NonNull Builder setNotableDetail(@Nullable String notableDetail) {
             mNotableDetail = notableDetail;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -473,9 +639,9 @@ public class SportsEvent extends Event {
          * Format should be a score of the home team, e.g., "100"
          * for basketball, "3" for American Baseball, etc.
          */
-        public @NonNull T setHomeTeamScore(@Nullable String homeTeamScore) {
+        public @NonNull Builder setHomeTeamScore(@Nullable String homeTeamScore) {
             mHomeTeamScore = homeTeamScore;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -484,10 +650,10 @@ public class SportsEvent extends Event {
          * Format should be an additional contextual score that is used in some
          * sports, e.g., like penalties in Soccer, overs in Cricket, etc.
          */
-        public @NonNull T setHomeTeamAccessoryScore(
-            @Nullable String homeTeamAccessoryScore) {
+        public @NonNull Builder setHomeTeamAccessoryScore(
+                @Nullable String homeTeamAccessoryScore) {
             mHomeTeamAccessoryScore = homeTeamAccessoryScore;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -495,11 +661,11 @@ public class SportsEvent extends Event {
          *
          * Must be a range from 0 to 1.
          */
-        public @NonNull T setHomeTeamWinProbability(double homeTeamWinProbability) {
+        public @NonNull Builder setHomeTeamWinProbability(double homeTeamWinProbability) {
             Preconditions.checkArgumentInRange(homeTeamWinProbability, 0, 1,
-                "homeTeamWinProbability");
+                    "homeTeamWinProbability");
             mHomeTeamWinProbability = homeTeamWinProbability;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -508,9 +674,9 @@ public class SportsEvent extends Event {
          * Format should be a score of the away team, e.g., "100" for
          * Basketball, "3" for American Baseball, etc.
          */
-        public @NonNull T setAwayTeamScore(@Nullable String awayTeamScore) {
+        public @NonNull Builder setAwayTeamScore(@Nullable String awayTeamScore) {
             mAwayTeamScore = awayTeamScore;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -519,10 +685,10 @@ public class SportsEvent extends Event {
          * Format should be an additional contextual score that is used in some
          * sports, e.g., like penalties in Soccer, overs in Cricket, etc.
          */
-        public @NonNull T setAwayTeamAccessoryScore(
-            @Nullable String awayTeamAccessoryScore) {
+        public @NonNull Builder setAwayTeamAccessoryScore(
+                @Nullable String awayTeamAccessoryScore) {
             mAwayTeamAccessoryScore = awayTeamAccessoryScore;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -530,22 +696,22 @@ public class SportsEvent extends Event {
          *
          * Must be a range from 0 to 1.
          */
-        public @NonNull T setAwayTeamWinProbability(
-            double awayTeamWinProbability) {
+        public @NonNull Builder setAwayTeamWinProbability(
+                double awayTeamWinProbability) {
             Preconditions.checkArgumentInRange(awayTeamWinProbability, 0, 1,
-                "awayTeamWinProbability");
+                    "awayTeamWinProbability");
             mAwayTeamWinProbability = awayTeamWinProbability;
-            return (T) this;
+            return this;
         }
 
         /**
          * Sets whether the home team should be placed at the start for
          * a visual representation of the sports event.
          */
-        public @NonNull T setPlaceHomeTeamAtStart(
-            boolean placeHomeTeamAtStart) {
+        public @NonNull Builder setPlaceHomeTeamAtStart(
+                boolean placeHomeTeamAtStart) {
             mPlaceHomeTeamAtStart = placeHomeTeamAtStart;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -557,46 +723,14 @@ public class SportsEvent extends Event {
          * has been cancelled @{link SportsEventStatus.STATUS_CANCELLED}, or
          * any other terminal state.
          */
-        public @NonNull T setResult(@SportsEventResult long result) {
+        public @NonNull Builder setResult(@SportsEventResult long result) {
             mResult = result;
-            return (T) this;
+            return this;
         }
 
-        @Override
+        /** Builds the {@link SportsEvent}. */
         public @NonNull SportsEvent build() {
-            return new SportsEvent(
-                    mNamespace,
-                    mId,
-                    mDocumentScore,
-                    mCreationTimestampMillis,
-                    mDocumentTtlMillis,
-                    mName,
-                    mAlternateNames,
-                    mDescription,
-                    mImage,
-                    mUrl,
-                    mPotentialActions,
-                    mStartDate,
-                    mEndDate,
-                    mDuration,
-                    mLocation,
-                    mLogo,
-                    mSport,
-                    mOrganizer,
-                    mSportsEventStatus,
-                    mSportsEventStatusLabel,
-                    mGameTemporalState,
-                    mNotableDetail,
-                    mHomeTeam,
-                    mHomeTeamScore,
-                    mHomeTeamAccessoryScore,
-                    mHomeTeamWinProbability,
-                    mAwayTeam,
-                    mAwayTeamScore,
-                    mAwayTeamAccessoryScore,
-                    mAwayTeamWinProbability,
-                    mPlaceHomeTeamAtStart,
-                    mResult);
+            return new SportsEvent(this);
         }
     }
 }

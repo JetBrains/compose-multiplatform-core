@@ -16,7 +16,12 @@
 
 package androidx.camera.compose
 
+import android.os.Build
+import androidx.camera.compose.internal.compat.quirk.DeviceQuirks
+import androidx.camera.compose.internal.compat.quirk.SurfaceViewNotSupportedInExtensionSessionQuirk
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
+import androidx.camera.core.SurfaceRequest
 import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.camera.viewfinder.core.ViewfinderDefaults
 
@@ -24,38 +29,77 @@ import androidx.camera.viewfinder.core.ViewfinderDefaults
  * Utility class for determining the appropriate [ImplementationMode] for [CameraXViewfinder].
  *
  * This class extends the compatibility logic from `viewfinder-core` by incorporating
- * camera-specific information, such as the hardware level.
+ * camera-specific information, such as the hardware level and extended configuration.
  */
 internal class CameraImplementationModeCompat {
     companion object {
         /**
          * Chooses a compatible [ImplementationMode] for the viewfinder based on the camera's
-         * capabilities.
+         * capabilities and configuration.
          *
          * In general, this method returns [ImplementationMode.EXTERNAL] as it typically offers
          * higher performance. However, it returns [ImplementationMode.EMBEDDED] under the following
          * conditions:
-         * - If the camera device associated with the [cameraInfo] has a
+         * - If the [camera] has a
          *   [LEGACY][android.hardware.camera2.CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY]
          *   hardware level.
-         * - If the device is not LEGACY, it falls back to checking for other compatibility issues,
-         *   including:
+         * - If Camera2 Extensions are enabled (the [camera]'s extended configuration has a
+         *   [androidx.camera.core.impl.SessionProcessor] of type
+         *   [androidx.camera.core.impl.SessionProcessor.TYPE_CAMERA2_EXTENSION]) on a device with
+         *   [SurfaceViewNotSupportedInExtensionSessionQuirk] (API level 33 and below).
+         * - Otherwise, it falls back to checking for other compatibility issues, including:
          *     - Being on API level 24 (Android N) or below.
          *     - Being on a device with known surface-related quirks.
          *
-         * @param cameraInfo The [CameraInfo] used to determine the camera's hardware level.
+         * @param camera The [Camera] used to determine the camera's hardware level and extended
+         *   configuration.
          * @return The chosen [ImplementationMode].
          */
-        fun chooseCompatibleMode(cameraInfo: CameraInfo): ImplementationMode {
+        fun chooseCompatibleMode(camera: Camera): ImplementationMode {
             val isLegacyDevice =
-                cameraInfo.getImplementationType() == CameraInfo.IMPLEMENTATION_TYPE_CAMERA2_LEGACY
+                camera.cameraInfo.implementationType ==
+                    CameraInfo.IMPLEMENTATION_TYPE_CAMERA2_LEGACY
+            val isSurfaceViewUnsupportedForExtension =
+                DeviceQuirks.get(SurfaceViewNotSupportedInExtensionSessionQuirk::class.java)
+                    ?.isSurfaceViewNotSupported(camera.extendedConfig) == true
 
-            return if (isLegacyDevice) {
+            return if (isLegacyDevice || isSurfaceViewUnsupportedForExtension) {
                 ImplementationMode.EMBEDDED
             } else {
                 // Fall back to the duplicated device-specific compatibility logic.
-                return ViewfinderDefaults.implementationMode
+                ViewfinderDefaults.implementationMode
             }
         }
+
+        /**
+         * Resolves the [ImplementationMode] used to display a stream with the given
+         * [transformationInfo].
+         *
+         * When the stream has no camera transform (e.g. it was produced by a
+         * [androidx.camera.core.CameraEffect] or stream sharing), any remaining rotation must be
+         * applied by the viewfinder. On API levels below 29, [ImplementationMode.EXTERNAL] cannot
+         * rotate the content of its surface, so [ImplementationMode.EMBEDDED] is used instead
+         * (matching [androidx.camera.viewfinder.compose.Viewfinder]'s default fallback without
+         * depending on `viewfinder` internal APIs across Maven groups). The result only depends on
+         * whether the stream has the camera transform, so rotation updates never recreate the
+         * surface.
+         *
+         * @param implementationMode The requested [ImplementationMode].
+         * @param transformationInfo The [SurfaceRequest.TransformationInfo] of the stream.
+         * @return The resolved [ImplementationMode] to use.
+         */
+        fun resolveImplementationMode(
+            implementationMode: ImplementationMode,
+            transformationInfo: SurfaceRequest.TransformationInfo,
+        ): ImplementationMode =
+            if (
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                    implementationMode == ImplementationMode.EXTERNAL &&
+                    !transformationInfo.hasCameraTransform()
+            ) {
+                ImplementationMode.EMBEDDED
+            } else {
+                implementationMode
+            }
     }
 }

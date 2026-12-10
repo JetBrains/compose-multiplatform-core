@@ -13,25 +13,40 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: 12_0_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
+
 package androidx.compose.material3.tokens
 
 import androidx.compose.ui.unit.dp
 
 internal object FloatingToolbarTokens {
-    val ContainerBetweenSpace = 4.0.dp
-    val ContainerExternalPadding = 16.0.dp
-    val ContainerHeight = 64.0.dp
-    val ContainerLeadingSpace = 8.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerFull
-    val ContainerTrailingSpace = 8.0.dp
-    val StandardContainerColor = ColorSchemeKeyTokens.SurfaceContainer
-    val VibrantButtonSelectedContainerColor = ColorSchemeKeyTokens.SurfaceContainer
-    val VibrantButtonSelectedIconColor = ColorSchemeKeyTokens.OnSurface
-    val VibrantButtonSelectedTextColor = ColorSchemeKeyTokens.OnSurface
-    val VibrantButtonUnselectedIconColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val VibrantButtonUnselectedTextColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val VibrantContainerColor = ColorSchemeKeyTokens.PrimaryContainer
+    // References
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    // Values
+    inline val ContainerBetweenSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
+
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
+
+    inline val ContainerLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val ContainerTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val HorizontalContainerExternalSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space200
+
+    inline val HorizontalContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 64.0.dp
+
+    inline val VerticalContainerExternalSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
+
+    inline val VerticalContainerWidth: androidx.compose.ui.unit.Dp
+        get() = 64.0.dp
 }

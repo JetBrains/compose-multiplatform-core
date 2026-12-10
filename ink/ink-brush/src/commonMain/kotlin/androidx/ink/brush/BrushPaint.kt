@@ -27,6 +27,7 @@ import androidx.ink.brush.color.Color as ComposeColor
 import androidx.ink.brush.color.toArgb
 import androidx.ink.geometry.AngleDegreesFloat
 import androidx.ink.geometry.MeshFormat
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.NativePointer
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
@@ -43,6 +44,11 @@ import kotlin.jvm.JvmStatic
  * - The final combined texture (source) is blended with the (possibly adjusted per-vertex) brush
  *   color (destination) according to the blend mode of the last texture layer.
  */
+@OptIn(
+    InkInternalOnlyApi::class,
+    ExperimentalInkCustomBrushApi::class,
+    ExperimentalInkAnimationApi::class,
+)
 public class BrushPaint
 private constructor(
     nativeAlloc: () -> Long,
@@ -52,7 +58,8 @@ private constructor(
     colorFunctions: List<ColorFunction>? = null,
 ) {
 
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+    @InkInternalOnlyApi
     public val nativePointer: Long by NativePointer(nativeAlloc, BrushPaintNative::free)
 
     /** An immutable list of the textures to apply to the stroke. */
@@ -89,8 +96,23 @@ private constructor(
                 }
         )
 
+    /** The self-overlap behavior to apply to this coat of the stroke. */
     public val selfOverlap: SelfOverlap =
         SelfOverlap.fromInt(BrushPaintNative.getSelfOverlapInt(nativePointer))
+
+    /**
+     * Returns the duration of a complete paint animation loop for this brush paint (such that the
+     * paint goes through one complete loop and returns to its starting point), or zero if this
+     * brush paint is not animated. If nonzero, this duration will be no greater than 2^24
+     * milliseconds (about 4.66 hours).
+     */
+    @ExperimentalInkAnimationApi
+    @get:IntRange(from = 0, to = 1 shl 24)
+    // Uses lazy to avoid the opt-in annotation not applying to Java callers (can't be applied to
+    // getters, and just applies to the backing field if there is one).
+    public val paintAnimationLoopDurationMillis: Long by lazy {
+        BrushPaintNative.getPaintAnimationLoopDurationMillis(nativePointer)
+    }
 
     /**
      * Creates a [BrushPaint] with the given [textureLayers].
@@ -117,11 +139,15 @@ private constructor(
     )
 
     /** Uses this paint's color functions (if any) to transform the given brush color. */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+    @InkInternalOnlyApi
+    @Suppress("ValueClassUsageWithoutJvmName") // Internal-only API
     public fun applyColorFunctions(color: ComposeColor): ComposeColor {
         var transformedColor = color
-        for (colorFunction in colorFunctions) {
-            transformedColor = colorFunction.transformComposeColor(transformedColor)
+        // Iterate by index to avoid allocating an Iterator on every coat draw (on JVM/Android,
+        // Collections.unmodifiableList allocates an iterator wrapper even when empty).
+        for (i in colorFunctions.indices) {
+            transformedColor = colorFunctions[i].transformComposeColor(transformedColor)
         }
         return transformedColor
     }
@@ -144,18 +170,75 @@ private constructor(
         return result
     }
 
+    /**
+     * Returns the minimum required [Version] for this [BrushPaint].
+     *
+     * By default, decoding a [BrushFamily] containing a [BrushPaint] with a minimum required
+     * version higher than [Version.MAX_SUPPORTED] will fail.
+     */
+    @ExperimentalInkCustomBrushApi
+    public fun calculateMinimumRequiredVersion(): Version =
+        Version.fromInt(BrushPaintNative.calculateMinimumRequiredVersion(nativePointer))
+
     /** Whether the given [MeshFormat] has sufficient attributes to render this [BrushPaint]. */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+    @InkInternalOnlyApi
     public fun isCompatibleWithMeshFormat(meshFormat: MeshFormat): Boolean =
         BrushPaintNative.isCompatibleWithMeshFormat(nativePointer, meshFormat.nativePointer)
+
+    /** Specifies what should happen when a brush paint animation repeats. */
+    @ExperimentalInkAnimationApi
+    public class AnimationRepeatMode
+    private constructor(internal val value: Int, private val name: String) {
+        init {
+            check(value !in VALUE_TO_INSTANCE) { "Duplicate AnimationRepeatMode value: $value." }
+            VALUE_TO_INSTANCE[value] = this
+        }
+
+        override fun toString(): String = "AnimationRepeatMode.$name"
+
+        /**
+         * Returns the minimum required [Version] for this [AnimationRepeatMode].
+         *
+         * By default, decoding a [BrushFamily] containing an [AnimationRepeatMode] with a minimum
+         * required version higher than [Version.MAX_SUPPORTED] will fail.
+         */
+        @ExperimentalInkAnimationApi
+        public fun calculateMinimumRequiredVersion(): Version =
+            Version.fromInt(BrushPaintNative.getAnimationRepeatModeMinimumRequiredVersion(value))
+
+        public companion object {
+            private val VALUE_TO_INSTANCE = MutableIntObjectMap<AnimationRepeatMode>()
+
+            internal fun fromInt(value: Int): AnimationRepeatMode =
+                checkNotNull(VALUE_TO_INSTANCE.get(value)) {
+                    "Invalid AnimationRepeatMode value: $value"
+                }
+
+            /** Return to the start of the animation for the next repetition. */
+            @JvmField public val RESTART: AnimationRepeatMode = AnimationRepeatMode(0, "RESTART")
+            /** Reverse animation direction for the next repetition. */
+            @JvmField public val REVERSE: AnimationRepeatMode = AnimationRepeatMode(1, "REVERSE")
+        }
+    }
 
     // Abstract base class for a texture layer.
     public abstract class TextureLayer internal constructor(nativeAlloc: () -> Long) {
         internal val nativePointer: Long by NativePointer(nativeAlloc, TextureLayerNative::free)
 
-        @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-        public val mappingInt: Int
-            get() = TextureLayerNative.getMappingInt(nativePointer)
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+        @InkInternalOnlyApi
+        public fun mappingInt(): Int = TextureLayerNative.getMappingInt(nativePointer)
+
+        /**
+         * Returns the minimum required [Version] for this [TextureLayer].
+         *
+         * By default, decoding a [BrushFamily] containing a [TextureLayer] with a minimum required
+         * version higher than [Version.MAX_SUPPORTED] will fail.
+         */
+        @ExperimentalInkCustomBrushApi
+        public fun calculateMinimumRequiredVersion(): Version =
+            Version.fromInt(TextureLayerNative.calculateMinimumRequiredVersion(nativePointer))
 
         /**
          * The rule by which the texture layers up to and including this one are combined with the
@@ -172,11 +255,14 @@ private constructor(
             )
 
         public companion object {
-            @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+
+            @field:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
             @JvmField
             public val MAPPING_TILING: Int = 0
 
-            @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @field:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
             @JvmField
             public val MAPPING_STAMPING: Int = 1
 
@@ -184,7 +270,9 @@ private constructor(
              * Constructs a [TextureLayer], taking a callback that heap-allocates a C++
              * `BrushPaint::TextureLayer` with the given mapping mode integer.
              */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("MissingJvmstatic") // Internal-only API
             public fun wrapNative(mappingInt: Int, nativeAlloc: () -> Long): TextureLayer =
                 when (mappingInt) {
                     MAPPING_TILING -> TilingTexture.wrapNative(nativeAlloc)
@@ -202,6 +290,16 @@ private constructor(
             }
 
             override fun toString(): String = "TextureLayer.SizeUnit.$name"
+
+            /**
+             * Returns the minimum required [Version] for this [SizeUnit].
+             *
+             * By default, decoding a [BrushFamily] containing a [SizeUnit] with a minimum required
+             * version higher than [Version.MAX_SUPPORTED] will fail.
+             */
+            @ExperimentalInkCustomBrushApi
+            public fun calculateMinimumRequiredVersion(): Version =
+                Version.fromInt(BrushPaintNative.getTextureSizeUnitMinimumRequiredVersion(value))
 
             public companion object {
                 private val VALUE_TO_INSTANCE = MutableIntObjectMap<SizeUnit>()
@@ -225,6 +323,16 @@ private constructor(
             }
 
             override fun toString(): String = "TextureLayer.Wrap.$name"
+
+            /**
+             * Returns the minimum required [Version] for this [Wrap].
+             *
+             * By default, decoding a [BrushFamily] containing a [Wrap] with a minimum required
+             * version higher than [Version.MAX_SUPPORTED] will fail.
+             */
+            @ExperimentalInkCustomBrushApi
+            public fun calculateMinimumRequiredVersion(): Version =
+                Version.fromInt(BrushPaintNative.getTextureWrapMinimumRequiredVersion(value))
 
             public companion object {
                 private val VALUE_TO_INSTANCE = MutableIntObjectMap<Wrap>()
@@ -262,6 +370,16 @@ private constructor(
             }
 
             override fun toString(): String = "TextureLayer.BlendMode.$name"
+
+            /**
+             * Returns the minimum required [Version] for this [BlendMode].
+             *
+             * By default, decoding a [BrushFamily] containing a [BlendMode] with a minimum required
+             * version higher than [Version.MAX_SUPPORTED] will fail.
+             */
+            @ExperimentalInkCustomBrushApi
+            public fun calculateMinimumRequiredVersion(): Version =
+                Version.fromInt(BrushPaintNative.getBlendModeMinimumRequiredVersion(value))
 
             public companion object {
                 private val VALUE_TO_INSTANCE = MutableIntObjectMap<BlendMode>()
@@ -756,7 +874,9 @@ private constructor(
              * Constructs a [TilingTexture], taking a callback that heap-allocates a C++
              * `BrushPaint::TextureLayer` that holds a `BrushPaint::TilingTexture`.
              */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("MissingJvmstatic") // Internal-only API
             public fun wrapNative(nativeAlloc: () -> Long): TilingTexture =
                 TilingTexture(nativeAlloc)
         }
@@ -769,6 +889,16 @@ private constructor(
             }
 
             override fun toString(): String = "TilingTexture.Origin.$name"
+
+            /**
+             * Returns the minimum required [Version] for this [Origin].
+             *
+             * By default, decoding a [BrushFamily] containing an [Origin] with a minimum required
+             * version higher than [Version.MAX_SUPPORTED] will fail.
+             */
+            @ExperimentalInkCustomBrushApi
+            public fun calculateMinimumRequiredVersion(): Version =
+                Version.fromInt(BrushPaintNative.getTextureOriginMinimumRequiredVersion(value))
 
             public companion object {
                 private val VALUE_TO_INSTANCE = MutableIntObjectMap<Origin>()
@@ -821,6 +951,7 @@ private constructor(
                 animationRows = 1,
                 animationColumns = 1,
                 animationDurationMillis = 1000L,
+                animationRepeatMode = AnimationRepeatMode.RESTART.value,
                 blendMode = blendMode.value,
             )
         })
@@ -850,15 +981,20 @@ private constructor(
          *   are close to each other, but just large enough such that [animationFrames] <=
          *   [animationRows] * [animationColumns].
          * @param animationColumns Like [animationRows], but for columns.
-         * @param animationDurationMillis The length of time that it takes to loop through all of
-         *   the [animationFrames] frames in the texture (in which case each frame will be displayed
-         *   for [animationDurationMillis] / [animationFrames] milliseconds on average), or zero to
-         *   disable looping animations (in which case the animation frame is controlled solely by
-         *   any `TEXTURE_ANIMATION_PROGRESS_OFFSET` behavior targets). Must be between 0 and 2^24
-         *   (inclusive). Ignored if [animationFrames] is 1 (its default value), because that
+         * @param animationDurationMillis The duration of one complete animation loop for this
+         *   texture (either passing through each frame once if [animationRepeatMode] is
+         *   [AnimationRepeatMode.RESTART], or passing back and forth through each frame if
+         *   [animationRepeatMode] is [AnimationRepeatMode.REVERSE]), or zero to disable automatic
+         *   looping animations (in which case the current animation frame will be controlled solely
+         *   by any [androidx.ink.brush.behavior.TargetNode.Target.PAINT_ANIMATION_PROGRESS_OFFSET]
+         *   behavior targets). Must be between 0 and 2^24 (inclusive). Ignored if [animationFrames]
+         *   is 1 (its default value), because that indicates that animation is disabled.
+         * @param animationRepeatMode Specifies what should happen when the animation reaches the
+         *   last frame: either it can immediately restart back at the first frame, or it can
+         *   reverse direction. Ignored if [animationFrames] is 1 (its default value), because that
          *   indicates that animation is disabled.
          */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+        @ExperimentalInkAnimationApi
         public constructor(
             clientTextureId: String,
             blendMode: BlendMode = BlendMode.MODULATE,
@@ -866,6 +1002,7 @@ private constructor(
             @IntRange(from = 1, to = 1 shl 12) animationRows: Int = 1,
             @IntRange(from = 1, to = 1 shl 12) animationColumns: Int = 1,
             @IntRange(from = 0, to = 1 shl 24) animationDurationMillis: Long = 1000L,
+            animationRepeatMode: AnimationRepeatMode = AnimationRepeatMode.RESTART,
         ) : this({
             StampingTextureNative.create(
                 clientTextureId = clientTextureId,
@@ -873,6 +1010,7 @@ private constructor(
                 animationRows = animationRows,
                 animationColumns = animationColumns,
                 animationDurationMillis = animationDurationMillis,
+                animationRepeatMode = animationRepeatMode.value,
                 blendMode = blendMode.value,
             )
         })
@@ -882,24 +1020,71 @@ private constructor(
 
         // Caching the native accessors here even for primitive fields because these are accessed
         // mostly
-        // in Kotlin.
+        // Kotlin. Uses lazy to avoid the opt-in annotation not applying to Java callers (can't be
+        // applied to getters, and just applies to the backing field if there is one).
 
-        @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-        @IntRange(from = 1, to = 1 shl 24)
-        public val animationFrames: Int = StampingTextureNative.getAnimationFrames(nativePointer)
+        /**
+         * The number of animation frames in this texture, or 1 for no animation. If greater than 1,
+         * then the texture image is treated as a grid of animation frame images, with dimensions of
+         * [animationRows] by [animationColumns] frames. The frames will be indexed in row-major
+         * order, where row=0 and column=0 is frame index 0, then row=0 and column=1 is frame index
+         * 1, and so on. [animationFrames] must be at most the product of [animationRows] and
+         * [animationColumns], and there may be unused frame cells in the final row.
+         */
+        @ExperimentalInkAnimationApi
+        @get:IntRange(from = 1, to = 1 shl 24)
+        public val animationFrames: Int by lazy {
+            StampingTextureNative.getAnimationFrames(nativePointer)
+        }
 
-        @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-        @IntRange(from = 1, to = 1 shl 12)
-        public val animationRows: Int = StampingTextureNative.getAnimationRows(nativePointer)
+        /**
+         * The number of frame rows in this texture. See [animationFrames] for more detail. When
+         * constructing an animation texture image, avoid making it too large in any one dimension
+         * by choosing values for [animationRows] and [animationColumns] that are close to each
+         * other, but just large enough such that [animationFrames] <=
+         * [animationRows] * [animationColumns].
+         */
+        @ExperimentalInkAnimationApi
+        @get:IntRange(from = 1, to = 1 shl 12)
+        public val animationRows: Int by lazy {
+            StampingTextureNative.getAnimationRows(nativePointer)
+        }
 
-        @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-        @IntRange(from = 1, to = 1 shl 12)
-        public val animationColumns: Int = StampingTextureNative.getAnimationColumns(nativePointer)
+        /** Like [animationRows], but for columns. */
+        @ExperimentalInkAnimationApi
+        @get:IntRange(from = 1, to = 1 shl 12)
+        public val animationColumns: Int by lazy {
+            StampingTextureNative.getAnimationColumns(nativePointer)
+        }
 
-        @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-        @IntRange(from = 0, to = 1 shl 24)
-        public val animationDurationMillis: Long =
+        /**
+         * The duration of one complete animation loop for this texture (either passing through each
+         * frame once if [animationRepeatMode] is [AnimationRepeatMode.RESTART], or passing back and
+         * forth through each frame if [animationRepeatMode] is [AnimationRepeatMode.REVERSE]), or
+         * zero to disable automatic looping animations (in which case the current animation frame
+         * will be controlled solely by any
+         * [androidx.ink.brush.behavior.TargetNode.Target.PAINT_ANIMATION_PROGRESS_OFFSET] behavior
+         * targets). Must be between 0 and 2^24 (inclusive). Ignored if [animationFrames] is 1 (its
+         * default value), because that indicates that animation is disabled.
+         */
+        @ExperimentalInkAnimationApi
+        @get:IntRange(from = 0, to = 1 shl 24)
+        public val animationDurationMillis: Long by lazy {
             StampingTextureNative.getAnimationDurationMillis(nativePointer)
+        }
+
+        /**
+         * Specifies what should happen when the animation reaches the last frame: either it can
+         * immediately restart back at the first frame, or it can reverse direction. Ignored if
+         * [animationFrames] is 1 (its default value), because that indicates that animation is
+         * disabled.
+         */
+        @ExperimentalInkAnimationApi
+        public val animationRepeatMode: AnimationRepeatMode by lazy {
+            AnimationRepeatMode.fromInt(
+                StampingTextureNative.getAnimationRepeatModeInt(nativePointer)
+            )
+        }
 
         init {
             require(animationFrames <= animationRows * animationColumns) {
@@ -929,6 +1114,7 @@ private constructor(
                 animationRows = this.animationRows,
                 animationColumns = this.animationColumns,
                 animationDurationMillis = this.animationDurationMillis,
+                animationRepeatMode = this.animationRepeatMode,
             )
         }
 
@@ -938,7 +1124,7 @@ private constructor(
          *
          * Java callers should use [Builder] instead.
          */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+        @ExperimentalInkAnimationApi
         @Suppress("MissingJvmstatic") // no @JvmOverloads; not intended for Java callers
         public fun copy(
             clientTextureId: String = this.clientTextureId,
@@ -948,6 +1134,7 @@ private constructor(
             @IntRange(from = 1, to = 1 shl 12) animationColumns: Int = this.animationColumns,
             @IntRange(from = 0, to = 1 shl 24)
             animationDurationMillis: Long = this.animationDurationMillis,
+            animationRepeatMode: AnimationRepeatMode = this.animationRepeatMode,
         ): StampingTexture {
             if (
                 clientTextureId == this.clientTextureId &&
@@ -955,7 +1142,8 @@ private constructor(
                     animationFrames == this.animationFrames &&
                     animationRows == this.animationRows &&
                     animationColumns == this.animationColumns &&
-                    animationDurationMillis == this.animationDurationMillis
+                    animationDurationMillis == this.animationDurationMillis &&
+                    animationRepeatMode == this.animationRepeatMode
             ) {
                 return this
             }
@@ -966,6 +1154,7 @@ private constructor(
                 animationRows = animationRows,
                 animationColumns = animationColumns,
                 animationDurationMillis = animationDurationMillis,
+                animationRepeatMode = animationRepeatMode,
             )
         }
 
@@ -981,6 +1170,7 @@ private constructor(
                 animationRows = this.animationRows,
                 animationColumns = this.animationColumns,
                 animationDurationMillis = this.animationDurationMillis,
+                animationRepeatMode = this.animationRepeatMode,
                 blendMode = this.blendMode,
             )
 
@@ -991,6 +1181,7 @@ private constructor(
                 animationRows == other.animationRows &&
                 animationColumns == other.animationColumns &&
                 animationDurationMillis == other.animationDurationMillis &&
+                animationRepeatMode == other.animationRepeatMode &&
                 blendMode == other.blendMode
         }
 
@@ -998,7 +1189,7 @@ private constructor(
             "BrushPaint.StampingTexture(clientTextureId=$clientTextureId, " +
                 "animationFrames=$animationFrames, animationRows=$animationRows, " +
                 "animationColumns=$animationColumns, animationDurationMillis=$animationDurationMillis, " +
-                "blendMode=$blendMode)"
+                "animationRepeatMode=$animationRepeatMode, blendMode=$blendMode)"
 
         override fun hashCode(): Int {
             var result = clientTextureId.hashCode()
@@ -1006,6 +1197,7 @@ private constructor(
             result = 31 * result + animationRows.hashCode()
             result = 31 * result + animationColumns.hashCode()
             result = 31 * result + animationDurationMillis.hashCode()
+            result = 31 * result + animationRepeatMode.hashCode()
             result = 31 * result + blendMode.hashCode()
             return result
         }
@@ -1027,6 +1219,7 @@ private constructor(
             @IntRange(from = 1, to = 1 shl 12) private var animationRows: Int = 1,
             @IntRange(from = 1, to = 1 shl 12) private var animationColumns: Int = 1,
             @IntRange(from = 0, to = 1 shl 24) private var animationDurationMillis: Long = 1000L,
+            private var animationRepeatMode: AnimationRepeatMode = AnimationRepeatMode.RESTART,
             private var blendMode: BlendMode = BlendMode.MODULATE,
         ) {
             /** Sets the client texture ID for this texture layer. */
@@ -1035,28 +1228,37 @@ private constructor(
             }
 
             /** Sets the number of animation frames in this texture layer. */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+            @ExperimentalInkAnimationApi
             public fun setAnimationFrames(
                 @IntRange(from = 1, to = 1 shl 24) animationFrames: Int
             ): Builder = apply { this.animationFrames = animationFrames }
 
             /** Sets the number of animation rows in this texture layer. */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+            @ExperimentalInkAnimationApi
             public fun setAnimationRows(
                 @IntRange(from = 1, to = 1 shl 12) animationRows: Int
-            ): Builder = apply { this.animationRows = animationRows }
+            ): Builder = apply {
+                this.animationRows = animationRows
+            }
 
             /** Sets the number of animation columns in this texture layer. */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+            @ExperimentalInkAnimationApi
             public fun setAnimationColumns(
                 @IntRange(from = 1, to = 1 shl 12) animationColumns: Int
             ): Builder = apply { this.animationColumns = animationColumns }
 
             /** Sets the duration of the animation for this texture layer. */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+            @ExperimentalInkAnimationApi
             public fun setAnimationDurationMillis(
                 @IntRange(from = 0, to = 1 shl 24) animationDurationMillis: Long
             ): Builder = apply { this.animationDurationMillis = animationDurationMillis }
+
+            /** Sets what should happen when this texture layer's animation repeats. */
+            @ExperimentalInkAnimationApi
+            public fun setAnimationRepeatMode(animationRepeatMode: AnimationRepeatMode): Builder =
+                apply {
+                    this.animationRepeatMode = animationRepeatMode
+                }
 
             /**
              * Sets the blend mode used for blending this and all previous texture layers with the
@@ -1084,6 +1286,7 @@ private constructor(
                     animationRows = animationRows,
                     animationColumns = animationColumns,
                     animationDurationMillis = animationDurationMillis,
+                    animationRepeatMode = animationRepeatMode,
                     blendMode = blendMode,
                 )
             }
@@ -1097,7 +1300,9 @@ private constructor(
              * Constructs a [StampingTexture], taking a callback that heap-allocates a C++
              * `BrushPaint::TextureLayer` that holds a `BrushPaint::StampingTexture`.
              */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("MissingJvmstatic") // Internal-only API
             public fun wrapNative(nativeAlloc: () -> Long): StampingTexture =
                 StampingTexture(nativeAlloc)
         }
@@ -1108,9 +1313,35 @@ private constructor(
 
         internal val nativePointer: Long by NativePointer(nativeAlloc, ColorFunctionNative::free)
 
-        /** Transforms the input color into a new color. */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-        public abstract fun transformComposeColor(color: ComposeColor): ComposeColor
+        /**
+         * Returns the minimum required [Version] for this [ColorFunction].
+         *
+         * By default, decoding a [BrushFamily] containing a [ColorFunction] with a minimum required
+         * version higher than [Version.MAX_SUPPORTED] will fail.
+         */
+        @ExperimentalInkCustomBrushApi
+        public fun calculateMinimumRequiredVersion(): Version =
+            Version.fromInt(ColorFunctionNative.calculateMinimumRequiredVersion(nativePointer))
+
+        /**
+         * Transforms the input color into a new color. [color] must be in an Ink-supported color
+         * space (this is guaranteed to be the case if [color] is coming from a [Brush]).
+         */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+        @InkInternalOnlyApi
+        @Suppress("ValueClassUsageWithoutJvmName") // Internal-only API
+        public open fun transformComposeColor(color: ComposeColor): ComposeColor =
+            ComposeColor(
+                ColorFunctionNative.computeTransformedColorLong(
+                        nativePointer,
+                        color.red,
+                        color.green,
+                        color.blue,
+                        color.alpha,
+                        color.colorSpace.toInkColorSpaceId(),
+                    )
+                    .toULong()
+            )
 
         /** Transforms the input color into a new color. */
         @ColorInt
@@ -1122,11 +1353,16 @@ private constructor(
              * Constructs a [ColorFunction], taking a callback that heap-allocates a C++
              * `ColorFunction`.
              */
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("MissingJvmstatic") // Internal-only API
             public fun wrapNative(parametersType: Int, nativeAlloc: () -> Long): ColorFunction =
                 when (parametersType) {
                     0 -> OpacityMultiplier(nativeAlloc)
-                    1 -> ReplaceColor(nativeAlloc)
+                    1 -> HueOffset(nativeAlloc)
+                    2 -> ChromaMultiplier(nativeAlloc)
+                    3 -> LightnessOffset(nativeAlloc)
+                    4 -> ReplaceColor(nativeAlloc)
                     else -> throw IllegalArgumentException("Invalid color function type")
                 }
         }
@@ -1135,7 +1371,11 @@ private constructor(
         public class OpacityMultiplier internal constructor(nativeAlloc: () -> Long) :
             ColorFunction(nativeAlloc) {
 
-            /** Constructs a color function that applies the specified opacity multiplier. */
+            /**
+             * Constructs a color function that applies the specified opacity multiplier.
+             *
+             * @param multiplier The opacity multiplier to apply.
+             */
             public constructor(
                 @FloatRange(from = 0.0) multiplier: Float
             ) : this({ ColorFunctionNative.createOpacityMultiplier(multiplier) })
@@ -1145,7 +1385,12 @@ private constructor(
             public val multiplier: Float
                 get() = ColorFunctionNative.getOpacityMultiplier(nativePointer)
 
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            // This override is functionally equivalent to the base class implementation, but faster
+            // since
+            // it avoids converting between [ComposeColor] and the C++ `ink::Color` type.
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("ValueClassUsageWithoutJvmName") // Internal-only API
             override fun transformComposeColor(color: ComposeColor): ComposeColor =
                 color.copy(alpha = color.alpha * multiplier)
 
@@ -1165,14 +1410,111 @@ private constructor(
         }
 
         /**
+         * A [ColorFunction] that shifts the color hue by a specified offset, while maintaining the
+         * same level of perceived lightness.
+         */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+        @ExperimentalInkCustomBrushApi
+        public class HueOffset internal constructor(nativeAlloc: () -> Long) :
+            ColorFunction(nativeAlloc) {
+
+            /** Constructs a color function that applies the specified hue offset. */
+            public constructor(
+                @AngleDegreesFloat offsetDegrees: Float
+            ) : this({ ColorFunctionNative.createHueOffset(offsetDegrees) })
+
+            /** The hue offset to apply. */
+            @get:AngleDegreesFloat
+            public val offsetDegrees: Float
+                get() = ColorFunctionNative.getHueOffsetDegrees(nativePointer)
+
+            override fun equals(other: Any?): Boolean {
+                if (other == null || other !is HueOffset) {
+                    return false
+                }
+                return offsetDegrees == other.offsetDegrees
+            }
+
+            override fun hashCode(): Int = offsetDegrees.hashCode()
+
+            override fun toString(): String = "ColorFunction.HueOffset($offsetDegrees)"
+
+            // Declared to make extension functions available.
+            @ExperimentalInkCustomBrushApi public companion object
+        }
+
+        /** A [ColorFunction] that scales the color chroma by a specified multiplier. */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+        @ExperimentalInkCustomBrushApi
+        public class ChromaMultiplier internal constructor(nativeAlloc: () -> Long) :
+            ColorFunction(nativeAlloc) {
+
+            /**
+             * Constructs a color function that applies the specified chroma multiplier. A value
+             * greater than 1 makes the color more saturated, a value less than 1 makes the color
+             * less saturated, and a value of 0 makes the color grayscale.
+             */
+            public constructor(
+                @FloatRange(from = 0.0) multiplier: Float
+            ) : this({ ColorFunctionNative.createChromaMultiplier(multiplier) })
+
+            /** The chroma multiplier to apply. */
+            @get:FloatRange(from = 0.0)
+            public val multiplier: Float
+                get() = ColorFunctionNative.getChromaMultiplier(nativePointer)
+
+            override fun equals(other: Any?): Boolean {
+                if (other == null || other !is ChromaMultiplier) {
+                    return false
+                }
+                return multiplier == other.multiplier
+            }
+
+            override fun hashCode(): Int = multiplier.hashCode()
+
+            override fun toString(): String = "ColorFunction.ChromaMultiplier($multiplier)"
+
+            // Declared to make extension functions available.
+            @ExperimentalInkCustomBrushApi public companion object
+        }
+
+        /** A [ColorFunction] that shifts the color perceived lightness by a specified offset. */
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
+        @ExperimentalInkCustomBrushApi
+        public class LightnessOffset internal constructor(nativeAlloc: () -> Long) :
+            ColorFunction(nativeAlloc) {
+
+            /** Constructs a color function that applies the specified lightness offset. */
+            public constructor(
+                offset: Float
+            ) : this({ ColorFunctionNative.createLightnessOffset(offset) })
+
+            /** The lightness offset to apply. */
+            public val offset: Float
+                get() = ColorFunctionNative.getLightnessOffset(nativePointer)
+
+            override fun equals(other: Any?): Boolean {
+                if (other == null || other !is LightnessOffset) {
+                    return false
+                }
+                return offset == other.offset
+            }
+
+            override fun hashCode(): Int = offset.hashCode()
+
+            override fun toString(): String = "ColorFunction.LightnessOffset($offset)"
+
+            // Declared to make extension functions available.
+            @ExperimentalInkCustomBrushApi public companion object
+        }
+
+        /**
          * A [ColorFunction] that ignores the input color and replaces it with the specified color.
          */
         public class ReplaceColor internal constructor(nativeAlloc: () -> Long) :
             ColorFunction(nativeAlloc) {
 
-            @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-            @Suppress("HiddenTypeParameter") // Internal API.
-            public val internalColor: ComposeColor =
+            internal val internalColor: ComposeColor =
                 // Caching this because the native call is slow. Still doing the round-trip on
                 // construction
                 // to ensure this is exercised by tests and that deserialized color functions are
@@ -1188,7 +1530,12 @@ private constructor(
             public val colorIntArgb: Int
                 @ColorInt get(): Int = internalColor.toArgb()
 
-            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+            // This override is functionally equivalent to the base class implementation, but faster
+            // since
+            // it avoids converting between [ComposeColor] and the C++ `ink::Color` type.
+            @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+            @InkInternalOnlyApi
+            @Suppress("ValueClassUsageWithoutJvmName") // Internal-only API
             override fun transformComposeColor(color: ComposeColor): ComposeColor =
                 this.internalColor
 
@@ -1208,7 +1555,9 @@ private constructor(
                  * Returns a color function that will replace its input color with the given color.
                  */
                 @JvmStatic
-                @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+                @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+                @InkInternalOnlyApi
+                @Suppress("ValueClassUsageWithoutJvmName") // Internal-only API
                 public fun withComposeColor(color: ComposeColor): ReplaceColor = ReplaceColor {
                     color.toColorInInkSupportedColorSpace().let { convertedColor ->
                         ColorFunctionNative.createReplaceColor(
@@ -1241,7 +1590,9 @@ private constructor(
     // To be extended by extension methods.
     public companion object {
         /** Construct a [BrushPaint], taking a callback that heap-allocates a C++ `BrushPaint`. */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+        @InkInternalOnlyApi
+        @Suppress("MissingJvmstatic") // Internal-only API
         public fun wrapNative(nativeAlloc: () -> Long): BrushPaint = BrushPaint(nativeAlloc)
     }
 }
@@ -1280,7 +1631,21 @@ expect internal object BrushPaintNative {
 
     fun getSelfOverlapInt(nativePointer: Long): Int
 
+    fun getPaintAnimationLoopDurationMillis(nativePointer: Long): Long
+
     fun isCompatibleWithMeshFormat(nativePointer: Long, meshFormatNativePointer: Long): Boolean
+
+    fun calculateMinimumRequiredVersion(nativePointer: Long): Int
+
+    fun getBlendModeMinimumRequiredVersion(blendModeInt: Int): Int
+
+    fun getTextureWrapMinimumRequiredVersion(wrapInt: Int): Int
+
+    fun getTextureOriginMinimumRequiredVersion(originInt: Int): Int
+
+    fun getTextureSizeUnitMinimumRequiredVersion(sizeUnitInt: Int): Int
+
+    fun getAnimationRepeatModeMinimumRequiredVersion(animationRepeatModeInt: Int): Int
 }
 
 expect internal object TextureLayerNative {
@@ -1289,6 +1654,8 @@ expect internal object TextureLayerNative {
     fun getBlendModeInt(nativePointer: Long): Int
 
     fun free(nativePointer: Long)
+
+    fun calculateMinimumRequiredVersion(nativePointer: Long): Int
 }
 
 expect internal object TilingTextureNative {
@@ -1334,6 +1701,7 @@ expect internal object StampingTextureNative {
         animationRows: Int,
         animationColumns: Int,
         animationDurationMillis: Long,
+        animationRepeatMode: Int,
         blendMode: Int,
     ): Long
 
@@ -1346,11 +1714,19 @@ expect internal object StampingTextureNative {
     fun getAnimationColumns(nativePointer: Long): Int
 
     fun getAnimationDurationMillis(nativePointer: Long): Long
+
+    fun getAnimationRepeatModeInt(nativePointer: Long): Int
 }
 
 expect internal object ColorFunctionNative {
 
     fun createOpacityMultiplier(multiplier: Float): Long
+
+    fun createHueOffset(offsetDegrees: Float): Long
+
+    fun createChromaMultiplier(multiplier: Float): Long
+
+    fun createLightnessOffset(offset: Float): Long
 
     fun createReplaceColor(
         colorRed: Float,
@@ -1364,5 +1740,22 @@ expect internal object ColorFunctionNative {
 
     fun getOpacityMultiplier(nativePointer: Long): Float
 
+    fun getHueOffsetDegrees(nativePointer: Long): Float
+
+    fun getChromaMultiplier(nativePointer: Long): Float
+
+    fun getLightnessOffset(nativePointer: Long): Float
+
     fun computeReplaceColorLong(nativePointer: Long): Long
+
+    fun computeTransformedColorLong(
+        nativePointer: Long,
+        colorRed: Float,
+        colorGreen: Float,
+        colorBlue: Float,
+        colorAlpha: Float,
+        colorSpace: Int,
+    ): Long
+
+    fun calculateMinimumRequiredVersion(nativePointer: Long): Int
 }

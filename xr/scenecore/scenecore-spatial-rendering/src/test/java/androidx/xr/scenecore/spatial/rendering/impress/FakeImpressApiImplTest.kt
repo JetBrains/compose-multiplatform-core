@@ -19,6 +19,7 @@ package androidx.xr.scenecore.spatial.rendering.impress
 import androidx.xr.runtime.math.Matrix4
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
+import androidx.xr.runtime.testing.math.assertRotation
 import androidx.xr.scenecore.runtime.KhronosPbrMaterialSpec
 import androidx.xr.scenecore.runtime.TextureSampler
 import androidx.xr.scenecore.spatial.rendering.impress.FakeImpressApiImpl.StereoSurfaceEntityData
@@ -29,6 +30,7 @@ import androidx.xr.scenecore.spatial.rendering.impress.ImpressApi.StereoMode
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
@@ -48,6 +50,15 @@ class FakeImpressApiImplTest {
     fun setUp() {
         fakeImpressApi = FakeImpressApiImpl()
         resourceManager = Mockito.mock(BindingsResourceManager::class.java)
+    }
+
+    @After
+    fun tearDown() {
+        // This will force the ImpressAPI to release everything between testcases.
+        // Specifically we want to be sure that it tears down Surfaces, since in a normal
+        // application this happens as a result of JXR lifecycle management which isn't
+        // covered in these tests.
+        fakeImpressApi.disposeAllResources()
     }
 
     @Test
@@ -282,6 +293,24 @@ class FakeImpressApiImplTest {
         val channelAnimations = fakeImpressApi.getChannelAnimations(entityNode)
         val animation = channelAnimations!![channel]
         assertThat(animation!!.speed).isEqualTo(speed)
+    }
+
+    @Test
+    fun setGltfModelAnimationLoop_setsLoop() = runBlocking {
+        val entityNode = fakeImpressApi.createImpressNode()
+        val channel = 1
+        fakeImpressApi.animateGltfModel(
+            entityNode,
+            "animation_name",
+            looping = true,
+            speed = 1.0f,
+            startTime = 0.0f,
+            channel = channel,
+        )
+        fakeImpressApi.setGltfModelAnimationLoop(entityNode, false, channel)
+        val channelAnimations = fakeImpressApi.getChannelAnimations(entityNode)
+        val animation = channelAnimations!![channel]
+        assertThat(animation!!.looping).isFalse()
     }
 
     @Test
@@ -577,6 +606,16 @@ class FakeImpressApiImplTest {
             val texture = fakeImpressApi.loadTexture("FakeAsset.png")
 
             assertThat(texture).isNotNull()
+        }
+    }
+
+    @Test
+    fun loadTexture_withByteArrayAndKey_loadsTexture() {
+        runBlocking {
+            val texture = fakeImpressApi.loadTexture(byteArrayOf(1, 2, 3), "FakeKey")
+
+            assertThat(fakeImpressApi.getTextureImages())
+                .containsExactly(texture.nativeHandle, texture)
         }
     }
 
@@ -1256,5 +1295,96 @@ class FakeImpressApiImplTest {
         val nodeData = nodes.keys.firstOrNull { it.entityId == node.handle }
         assertNotNull(nodeData)
         assertThat(nodeData.nodeMaterialOverrides).doesNotContainKey(primIndex)
+    }
+
+    @Test
+    fun setReformAffordanceEnabled_setsMaskInNodeData() {
+        val node = fakeImpressApi.createImpressNode()
+        val mask = 0b0101
+
+        fakeImpressApi.setReformAffordanceEnabled(node, mask)
+
+        val nodeData =
+            fakeImpressApi.getImpressNodes().keys.firstOrNull { it.entityId == node.handle }
+        assertNotNull(nodeData)
+        assertThat(nodeData.reformAffordanceMask).isEqualTo(mask)
+    }
+
+    @Test
+    fun getReformAffordanceState_returnsStateFromNodeData() {
+        val node = fakeImpressApi.createImpressNode()
+        val nodeData = fakeImpressApi.getImpressNodes().keys.first { it.entityId == node.handle }
+        assertThat(fakeImpressApi.getReformAffordanceState(node)).isEqualTo(-1)
+
+        nodeData.reformAffordanceState = 2 // IDLE
+        assertThat(fakeImpressApi.getReformAffordanceState(node)).isEqualTo(2)
+    }
+
+    @Test
+    fun setReformAffordanceSizeLimits_setsMinAndMaxSizeInNodeData() {
+        val node = fakeImpressApi.createImpressNode()
+
+        fakeImpressApi.setReformAffordanceSizeLimits(node, minSize = 0.25f, maxSize = 1f)
+
+        val nodeData =
+            fakeImpressApi.getImpressNodes().keys.firstOrNull { it.entityId == node.handle }
+        assertNotNull(nodeData)
+        assertThat(nodeData.reformAffordanceMinSize).isEqualTo(0.25f)
+        assertThat(nodeData.reformAffordanceMaxSize).isEqualTo(1f)
+    }
+
+    @Test
+    fun getRecommendedAffordanceTransform_returnsTransformFromNodeData() {
+        val node = fakeImpressApi.createImpressNode()
+        assertThat(fakeImpressApi.getRecommendedAffordanceTransform(node))
+            .isEqualTo(Matrix4.Identity)
+
+        val expectedTransform =
+            Matrix4.fromTrs(
+                Vector3(1f, 2f, 3f),
+                Quaternion(0f, 0f, 0f, 1f),
+                Vector3(2f, 2f, 2f),
+            )
+        val nodeData = fakeImpressApi.getImpressNodes().keys.first { it.entityId == node.handle }
+        nodeData.recommendedAffordanceTransform = expectedTransform
+
+        assertThat(fakeImpressApi.getRecommendedAffordanceTransform(node))
+            .isEqualTo(expectedTransform)
+    }
+
+    @Test
+    fun reformAffordanceMethods_throwWhenNodeNotFound() {
+        val invalidNode = ImpressNode(-1)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            fakeImpressApi.setReformAffordanceEnabled(invalidNode, 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            fakeImpressApi.getReformAffordanceState(invalidNode)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            fakeImpressApi.setReformAffordanceSizeLimits(invalidNode, 0.1f, 1.0f)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            fakeImpressApi.getRecommendedAffordanceTransform(invalidNode)
+        }
+    }
+
+    @Test
+    fun getRecommendedAffordanceTransform_preservesNonIdentityRotation() {
+        val node = fakeImpressApi.createImpressNode()
+        val expectedRotation = Quaternion.fromAxisAngle(Vector3.Up, 60f)
+        val expectedTransform =
+            Matrix4.fromTrs(
+                Vector3(1f, 2f, 3f),
+                expectedRotation,
+                Vector3(2f, 2f, 2f),
+            )
+        val nodeData = fakeImpressApi.getImpressNodes().keys.first { it.entityId == node.handle }
+        nodeData.recommendedAffordanceTransform = expectedTransform
+
+        val actualTransform = fakeImpressApi.getRecommendedAffordanceTransform(node)
+        assertThat(actualTransform).isEqualTo(expectedTransform)
+        assertRotation(actualTransform.rotation, expectedRotation)
     }
 }

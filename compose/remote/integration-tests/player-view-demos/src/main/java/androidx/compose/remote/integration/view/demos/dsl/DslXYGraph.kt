@@ -16,7 +16,6 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.creation.RcPaint
 import androidx.compose.remote.creation.RemoteComposeContextAndroid
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.dsl.RcCanvasScope
@@ -25,17 +24,16 @@ import androidx.compose.remote.creation.dsl.RcFloat
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcPathType
 import androidx.compose.remote.creation.dsl.RcScope
+import androidx.compose.remote.creation.dsl.arrayLength
+import androidx.compose.remote.creation.dsl.arrayMax
+import androidx.compose.remote.creation.dsl.arrayMin
+import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.rcColor
 import androidx.compose.remote.integration.view.demos.examples.Plot
 import androidx.compose.remote.integration.view.demos.examples.XYGraphProperties
 import androidx.compose.remote.integration.view.demos.examples.rcPlotXY
 
-@Suppress("RestrictedApiAndroidX")
-fun RcPaint.setStyle(style: RcPaintStyle): RcPaint {
-    return this.setStyle(style.value)
-}
-
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 fun RcCanvasScope.translate(dx: Float, dy: Float) {
     // If we can't get writer, we can't easily implement it here without modifying RcScope.
     // For now we will try to use scale(1f, 1f, dx, dy) as a very rough alternative if needed
@@ -45,7 +43,7 @@ fun RcCanvasScope.translate(dx: Float, dy: Float) {
     // we can try to find another way.
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class PlotParams(
     val scope: RcScope,
     val prop: XYGraphProperties,
@@ -73,7 +71,7 @@ class PlotParams(
     val insertBottom = scope.remoteFloat(50f)
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class XYGraphProperties {
     var minorVAxisColor: RcColorValue = 0xFF444444.rcColor()
     var minorHAxisColor: RcColorValue = 0xFF444444.rcColor()
@@ -89,17 +87,17 @@ class XYGraphProperties {
     var plotColor: RcColorValue = 0xFF000000.rcColor()
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class Range(val minX: RcFloat, val maxX: RcFloat, val minY: RcFloat, val maxY: RcFloat)
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 interface PlotBase {
     fun plot(scope: RcCanvasScope, params: PlotParams)
 
     fun calcRange(scope: RcScope): Range
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class FunctionPlot(
     val function: RcFloat,
     val startX: RcFloat,
@@ -113,19 +111,19 @@ class FunctionPlot(
 
     override fun plot(scope: RcCanvasScope, params: PlotParams) {
         scope.apply {
-            applyPaint {
-                setColor(params.prop.plotColor)
-                setStrokeWidth(2f)
-                setStyle(RcPaintStyle.Stroke)
+            paint {
+                color(params.prop.plotColor)
+                strokeWidth(2f)
+                style(RcPaintStyle.Stroke)
             }
             debug("params.scaleX", params.scaleX)
             debug("params.offsetX", params.offsetX)
             debug("params.left", params.left)
             debug("params.scaleY", params.scaleY)
-            val xExpr = rFun { x -> (x * params.scaleX + params.offsetX + params.left) }
+            val xExpr = remoteFunction { x -> (x * params.scaleX + params.offsetX + params.left) }
 
             val path =
-                remoteXYPath(
+                remoteXyPath(
                     xExpr,
                     function * params.scaleY + params.offsetY,
                     params.dataXMin.toFloat(),
@@ -138,7 +136,7 @@ class FunctionPlot(
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class DataPlot(val data: RcFloat) : PlotBase {
     override fun calcRange(scope: RcScope): Range {
         return Range(
@@ -166,18 +164,18 @@ class DataPlot(val data: RcFloat) : PlotBase {
                 path.lineTo(px.toFloat(), py.toFloat())
             }
 
-            applyPaint {
-                setColor(params.prop.plotColor)
-                setStyle(RcPaintStyle.Stroke)
-                setStrokeWidth(2f)
+            paint {
+                color(params.prop.plotColor)
+                style(RcPaintStyle.Stroke)
+                strokeWidth(2f)
             }
-            drawPath(path.getPath())
+            drawPath(path.toPath())
         }
     }
 }
 
 /** Simple xy Plotter */
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 fun RcCanvasScope.rcPlotXY(
     left: RcFloat,
     top: RcFloat,
@@ -207,7 +205,7 @@ fun RcCanvasScope.rcPlotXY(
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to remote-creation
 private fun RcCanvasScope.drawAxis(params: PlotParams) {
     val w = params.right - params.left
     val h = params.bottom - params.top
@@ -219,15 +217,15 @@ private fun RcCanvasScope.drawAxis(params: PlotParams) {
     params.scaleY = ((params.insertTop + params.insertBottom - h) / yRange).flush()
     params.offsetY = ((h - params.insertBottom) - (params.scaleY * params.dataYMin)).flush()
 
-    applyPaint {
-        setColor(params.prop.vAxisColor)
-        setStrokeWidth(params.prop.axisSize)
+    paint {
+        color(params.prop.vAxisColor)
+        strokeWidth(params.prop.axisSize)
     }
     drawLine(params.left + params.offsetX, params.top, params.left + params.offsetX, params.top + h)
     drawLine(params.left, params.top + params.offsetY, params.left + w, params.top + params.offsetY)
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to drawPath, remote-creation
 class Plot(val data: RcFloat) : PlotBase {
 
     override fun plot(scope: RcCanvasScope, params: PlotParams) {

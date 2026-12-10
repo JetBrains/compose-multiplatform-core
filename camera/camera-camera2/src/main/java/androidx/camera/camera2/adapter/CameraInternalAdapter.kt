@@ -23,16 +23,20 @@ import androidx.camera.camera2.impl.UseCaseManager
 import androidx.camera.camera2.impl.UseCaseThreads
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraPipe
+import androidx.camera.core.CameraControl
 import androidx.camera.core.UseCase
 import androidx.camera.core.impl.CameraConfigs
 import androidx.camera.core.impl.CameraControlInternal
 import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.core.impl.CameraInternal
+import androidx.camera.core.impl.Config
 import androidx.camera.core.impl.Observable
 import androidx.camera.core.impl.SessionProcessor
+import androidx.camera.core.impl.utils.futures.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import javax.inject.Inject
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
@@ -90,14 +94,20 @@ constructor(
         useCaseManager.setActiveResumeMode(enabled)
     }
 
-    override fun release(): ListenableFuture<Void> {
-        return threads.scope
-            .launch {
-                useCaseManager.close()
-                threads.scope.cancel()
-            }
-            .asListenableFuture()
+    private val releaseJob: Job by lazy {
+        val job = threads.scope.launch { useCaseManager.close() }
+        job.invokeOnCompletion { threads.scope.cancel() }
+        job
     }
+
+    /**
+     * Permanently closes this camera instance.
+     *
+     * Repeated calls share the single [UseCaseManager.close] job so [threads]'s scope is cancelled
+     * only after teardown completes, while returning an independent [ListenableFuture] per caller
+     * so cancelling one caller's future does not affect other waiters.
+     */
+    override fun release(): ListenableFuture<Void> = releaseJob.asListenableFuture()
 
     override fun getCameraInfoInternal(): CameraInfoInternal = cameraInfo
 
@@ -113,6 +123,19 @@ constructor(
 
     override fun detachUseCases(useCasesToRemove: MutableCollection<UseCase>) {
         useCaseManager.detach(useCasesToRemove.toList())
+    }
+
+    override fun setEnabledUseCases(useCases: MutableCollection<UseCase>?): ListenableFuture<Void> {
+        val switchResult =
+            useCaseManager.setEnabledUseCases(useCases?.toSet())
+                ?: return Futures.immediateFailedFuture(
+                    CameraControl.OperationCanceledException("Camera is not active.")
+                )
+        return Futures.nonCancellationPropagating(switchResult.asVoidListenableFuture())
+    }
+
+    override fun setSessionInteropConfig(sessionInteropConfig: Config?) {
+        useCaseManager.setSessionInteropConfig(sessionInteropConfig)
     }
 
     // UseCase state callbacks

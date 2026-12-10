@@ -36,8 +36,8 @@ dependencies {
     implementation(libs.kotlinCoroutinesAndroid)
     implementation("androidx.annotation:annotation-experimental:1.4.1")
     implementation("androidx.arch.core:core-common:2.2.0")
-    implementation("androidx.media3:media3-container:1.9.0")
-    implementation("androidx.media3:media3-muxer:1.9.0")
+    implementation("androidx.media3:media3-container:1.11.1")
+    implementation("androidx.media3:media3-muxer:1.11.1")
 
     annotationProcessor(libs.autoValue)
 
@@ -68,7 +68,7 @@ dependencies {
     androidTestImplementation("androidx.concurrent:concurrent-futures-ktx:1.1.0")
     androidTestImplementation(project(":internal-testutils-truth"))
     androidTestImplementation libs.mockitoKotlin, {
-        exclude group: 'org.mockito' // to keep control on the mockito version
+        exclude group: "org.mockito" // to keep control on the mockito version
     }
     androidTestAnnotationProcessor(libs.autoValue)
     androidTestImplementation("androidx.lifecycle:lifecycle-common:2.3.1")
@@ -79,7 +79,7 @@ dependencies {
 }
 
 android {
-    compileSdk { version = release(36) }
+    compileSdk { version = release(37) }
 
     lint {
         enable.add("CameraXQuirksClassDetector")

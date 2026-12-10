@@ -16,6 +16,7 @@
 
 package androidx.xr.scenecore.runtime
 
+import android.net.Uri
 import androidx.annotation.RestrictTo
 import androidx.xr.runtime.internal.JxrRuntime
 import androidx.xr.runtime.math.BoundingBox
@@ -57,10 +58,30 @@ public interface RenderingRuntime : JxrRuntime {
      */
     // TODO(b/397746548): Add InputStream support for loading glTFs.
     // Suppressed to allow CompletableFuture.
+    @Deprecated(
+        message =
+            "Use loadGltfByByteArray(assetData) instead, which always loads a new resource " +
+                "without caching by assetKey.",
+        replaceWith = ReplaceWith("loadGltfByByteArray(assetData)"),
+    )
     public suspend fun loadGltfByByteArray(
         assetData: ByteArray,
         assetKey: String,
     ): GltfModelResource
+
+    /**
+     * Loads a glTF model from a byte array.
+     *
+     * Each call loads a new, independent resource, even if [assetData] has the same contents as the
+     * data of an earlier call.
+     *
+     * Implementations must copy [assetData] before suspending, so changing the array afterwards
+     * doesn't affect the loaded resource.
+     *
+     * @param assetData The contents of a self-contained binary glTF (`.glb`) file.
+     * @return The loaded glTF model.
+     */
+    public suspend fun loadGltfByByteArray(assetData: ByteArray): GltfModelResource
 
     /**
      * Destroys the given glTF model resource.
@@ -84,10 +105,30 @@ public interface RenderingRuntime : JxrRuntime {
      * @param assetKey The name of the asset to load from the cache.
      * @return An ExrImage. Will be null if the asset was not found.
      */
+    @Deprecated(
+        message =
+            "Use loadExrImageByByteArray(assetData) instead, which always loads a new resource " +
+                "without caching by assetKey.",
+        replaceWith = ReplaceWith("loadExrImageByByteArray(assetData)"),
+    )
     public suspend fun loadExrImageByByteArray(
         assetData: ByteArray,
         assetKey: String,
     ): ExrImageResource
+
+    /**
+     * Loads a preprocessed image based lighting asset from a byte array.
+     *
+     * Each call loads a new, independent resource, even if [assetData] has the same contents as the
+     * data of an earlier call.
+     *
+     * Implementations must copy [assetData] before suspending, so changing the array afterwards
+     * doesn't affect the loaded resource.
+     *
+     * @param assetData The contents of a preprocessed image based lighting `.zip` file.
+     * @return The loaded image based lighting asset.
+     */
+    public suspend fun loadExrImageByByteArray(assetData: ByteArray): ExrImageResource
 
     /**
      * Destroys the given EXR image resource.
@@ -97,13 +138,36 @@ public interface RenderingRuntime : JxrRuntime {
     public fun destroyExrImage(exrImage: ExrImageResource)
 
     /**
-     * Loads a texture resource for the given asset name or URL. The Coroutine returned by this
-     * method will fire listeners on the UI thread if Runnable::run is supplied.
+     * Loads a texture resource from the application's `assets/` folder.
      *
-     * @param assetName The name of the texture file to load or the URL of the remote texture.
-     * @return A texture.
+     * @param assetName The path of the texture file to load, relative to `assets/`.
+     * @return The loaded texture.
      */
     public suspend fun loadTexture(assetName: String): TextureResource
+
+    /**
+     * Loads a texture resource from a [Uri].
+     *
+     * The URI is handed to the loader as is. Currently, only `http` and `https` URIs are supported.
+     *
+     * @param uri The [Uri] of the image to load.
+     * @return The loaded texture.
+     */
+    public suspend fun loadTextureByUri(uri: Uri): TextureResource
+
+    /**
+     * Loads a texture resource from a byte array.
+     *
+     * Each call loads a new, independent resource, even if [assetData] has the same contents as the
+     * data of an earlier call.
+     *
+     * Implementations must copy [assetData] before suspending, so changing the array afterwards
+     * doesn't affect the loaded resource.
+     *
+     * @param assetData The contents of an encoded image file, such as a PNG, JPEG or WebP file.
+     * @return The loaded texture.
+     */
+    public suspend fun loadTextureByByteArray(assetData: ByteArray): TextureResource
 
     /** Borrows the reflection texture from the currently set environment IBL. */
     public fun borrowReflectionTexture(): TextureResource?
@@ -667,6 +731,44 @@ public interface RenderingRuntime : JxrRuntime {
     public fun destroyMeshBuffer(meshBuffer: MeshBufferResource)
 
     /**
+     * Dynamically updates vertex data for a specific buffer index in the MeshBuffer.
+     *
+     * @param meshBuffer The MeshBuffer resource to update.
+     * @param bufferIndex The index of the vertex buffer to update.
+     * @param vertexData The ByteBuffer containing the new vertex data.
+     * @param vertexDataOffset The starting offset in the ByteBuffer.
+     * @param vertexDataSize The size of the data in the ByteBuffer to update.
+     * @param destOffsetInBytes The starting offset in bytes in the target buffer where the data
+     *   should be written.
+     */
+    public fun updateMeshBufferVertexData(
+        meshBuffer: MeshBufferResource,
+        bufferIndex: Int,
+        vertexData: ByteBuffer,
+        vertexDataOffset: Int,
+        vertexDataSize: Int,
+        destOffsetInBytes: Int,
+    )
+
+    /**
+     * Dynamically updates index data in the MeshBuffer.
+     *
+     * @param meshBuffer The MeshBuffer resource to update.
+     * @param indexData The ByteBuffer containing the new index data.
+     * @param indexDataOffset The starting offset in the ByteBuffer.
+     * @param indexDataSize The size of the data in the ByteBuffer to update.
+     * @param destOffsetInBytes The starting offset in bytes in the target buffer where the data
+     *   should be written.
+     */
+    public fun updateMeshBufferIndexData(
+        meshBuffer: MeshBufferResource,
+        indexData: ByteBuffer,
+        indexDataOffset: Int,
+        indexDataSize: Int,
+        destOffsetInBytes: Int,
+    )
+
+    /**
      * Creates a CustomMesh resource.
      *
      * @param meshBuffer The MeshBuffer resource.
@@ -695,12 +797,20 @@ public interface RenderingRuntime : JxrRuntime {
     ): CustomMeshResource
 
     /**
-     * Gets the bounding box of the given CustomMesh resource.
+     * Gets the axis-aligned bounding box of the given CustomMesh resource.
      *
      * @param customMesh The CustomMesh resource.
      * @return The BoundingBox of the CustomMesh.
      */
     public fun getCustomMeshBoundingBox(customMesh: CustomMeshResource): BoundingBox
+
+    /**
+     * Sets the axis-aligned bounding box of the given CustomMesh resource.
+     *
+     * @param customMesh The CustomMesh resource.
+     * @param bounds The new BoundingBox of the CustomMesh.
+     */
+    public fun setCustomMeshBoundingBox(customMesh: CustomMeshResource, bounds: BoundingBox)
 
     /**
      * Destroys the given CustomMesh resource.

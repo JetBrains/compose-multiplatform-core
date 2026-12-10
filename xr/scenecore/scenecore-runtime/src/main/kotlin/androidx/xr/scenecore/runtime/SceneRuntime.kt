@@ -162,12 +162,6 @@ public interface SceneRuntime : JxrRuntime {
      */
     public fun createEntity(pose: Pose, name: String?, parent: Entity?): Entity
 
-    @Deprecated(message = "Use createEntity instead.")
-    public fun createGroupEntity(pose: Pose, name: String, parent: Entity?): Entity
-
-    /** A function to create a XR Runtime Entity. */
-    public fun createLoggingEntity(pose: Pose): LoggingEntity
-
     /**
      * A factory function to create a SubspaceNodeEntity.
      *
@@ -341,18 +335,19 @@ public interface SceneRuntime : JxrRuntime {
     public fun setFullSpaceModeWithEnvironmentInherited(bundle: Bundle): Bundle
 
     /**
-     * Sets a preferred main panel aspect ratio for home space mode.
+     * Sets a preferred main panel aspect ratio for Home Space.
      *
-     * The ratio is only applied to the activity. If the activity launches another activity in the
-     * same task, the ratio is not applied to the new activity. Also, while the activity is in full
-     * space mode, the preference is temporarily removed.
+     * The ratio is only applied to the [Activity]. If the activity launches another activity in the
+     * same task, the ratio is not applied to the new activity. Also, while the activity is in Full
+     * Space, the preference is temporarily removed.
      *
-     * If the activity's current aspect ratio differs from the {@code preferredRatio}, the panel is
-     * automatically resized. This resizing preserves the panel's area. To avoid runtime resizing,
-     * consider specifying the desired aspect ratio in your {@code AndroidManifest.xml}. This
-     * ensures your activity launches with the preferred aspect ratio from the start.
+     * If the activity's current aspect ratio differs from the [preferredRatio], the panel is
+     * automatically resized. This resizing prioritizes preserving the panel's height while
+     * adjusting the width to match the new aspect ratio. To avoid runtime resizing, consider
+     * specifying the desired aspect ratio in your `AndroidManifest.xml`. This ensures your activity
+     * launches with the preferred aspect ratio from the start.
      *
-     * @param activity the activity to set the preference.
+     * @param activity the activity for which to set the preference.
      * @param preferredRatio the aspect ratio determined by taking the panel's width over its
      *   height. A value <= 0.0f means there are no preferences.
      */
@@ -464,6 +459,17 @@ public interface SceneRuntime : JxrRuntime {
         minimumSize: Dimensions,
         maximumSize: Dimensions,
     ): ResizableComponent
+
+    /**
+     * Create an instance of [RotatableComponent]. This component allows the user to rotate the
+     * entity by grabbing and dragging it.
+     *
+     * The rotation gesture is interpreted by the rendering runtime and the resulting rotation is
+     * applied to the entity by the component. Supported on [GltfEntity] and [MeshEntity].
+     *
+     * @return [RotatableComponent] instance.
+     */
+    public fun createRotatableComponent(): RotatableComponent
 
     /**
      * Create an instance of {@link PointerCaptureComponent}. This component allows the user to

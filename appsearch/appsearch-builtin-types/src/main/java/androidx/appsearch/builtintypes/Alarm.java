@@ -45,7 +45,9 @@ public class Alarm extends Thing {
             ORIGINATING_DEVICE_SMART_PHONE,
             ORIGINATING_DEVICE_SMART_WATCH})
     @Retention(RetentionPolicy.SOURCE)
-    public @interface OriginatingDevice {}
+    public @interface OriginatingDevice {
+    }
+
     /** The {@link Alarm} belongs to an unknown device. */
     public static final int ORIGINATING_DEVICE_UNKNOWN = 0;
     /** The {@link Alarm} belongs to a smart phone device. */
@@ -91,30 +93,46 @@ public class Alarm extends Thing {
     @Document.LongProperty(name = "computingDevice")
     private final int mOriginatingDevice;
 
+    /**
+     * Constructor for {@link Alarm}.
+     *
+     * @param builder The builder to construct the {@link Alarm} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    Alarm(@NonNull String namespace, @NonNull String id, int documentScore,
-            long creationTimestampMillis, long documentTtlMillis, @Nullable String name,
-            @Nullable List<String> alternateNames, @Nullable String description,
-            @Nullable String image, @Nullable String url,
-            @NonNull List<PotentialAction> potentialActions,
-            boolean enabled, int @Nullable [] daysOfWeek, int hour, int minute,
-            @Nullable String blackoutPeriodStartDate, @Nullable String blackoutPeriodEndDate,
-            @Nullable String ringtone, boolean shouldVibrate,
-            @Nullable AlarmInstance previousInstance, @Nullable AlarmInstance nextInstance,
-            int originatingDevice) {
-        super(namespace, id, documentScore, creationTimestampMillis, documentTtlMillis, name,
-                alternateNames, description, image, url, potentialActions);
-        mEnabled = enabled;
-        mDaysOfWeek = daysOfWeek;
-        mHour = hour;
-        mMinute = minute;
-        mBlackoutPeriodStartDate = blackoutPeriodStartDate;
-        mBlackoutPeriodEndDate = blackoutPeriodEndDate;
-        mRingtone = ringtone;
-        mShouldVibrate = shouldVibrate;
-        mPreviousInstance = previousInstance;
-        mNextInstance = nextInstance;
-        mOriginatingDevice = originatingDevice;
+    Alarm(@NonNull Builder builder) {
+        super(builder.mThingBuilder);
+        mEnabled = builder.mEnabled;
+        mDaysOfWeek = builder.mDaysOfWeek;
+        mHour = builder.mHour;
+        mMinute = builder.mMinute;
+        mBlackoutPeriodStartDate = builder.mBlackoutPeriodStartDate;
+        mBlackoutPeriodEndDate = builder.mBlackoutPeriodEndDate;
+        mRingtone = builder.mRingtone;
+        mShouldVibrate = builder.mShouldVibrate;
+        mPreviousInstance = builder.mPreviousInstance;
+        mNextInstance = builder.mNextInstance;
+        mOriginatingDevice = builder.mOriginatingDevice;
+    }
+
+    /**
+     * Copy constructor for {@link Alarm}.
+     *
+     * @param alarm The existing {@link Alarm} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public Alarm(@NonNull Alarm alarm) {
+        super(Preconditions.checkNotNull(alarm));
+        mEnabled = alarm.mEnabled;
+        mDaysOfWeek = alarm.mDaysOfWeek;
+        mHour = alarm.mHour;
+        mMinute = alarm.mMinute;
+        mBlackoutPeriodStartDate = alarm.mBlackoutPeriodStartDate;
+        mBlackoutPeriodEndDate = alarm.mBlackoutPeriodEndDate;
+        mRingtone = alarm.mRingtone;
+        mShouldVibrate = alarm.mShouldVibrate;
+        mPreviousInstance = alarm.mPreviousInstance;
+        mNextInstance = alarm.mNextInstance;
+        mOriginatingDevice = alarm.mOriginatingDevice;
     }
 
     /** Returns whether or not the {@link Alarm} is active. */
@@ -231,46 +249,38 @@ public class Alarm extends Thing {
 
     /** Builder for {@link Alarm}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final Thing.Builder mThingBuilder;
+        private boolean mEnabled;
+        private int[] mDaysOfWeek;
+        private int mHour;
+        private int mMinute;
+        private String mBlackoutPeriodStartDate;
+        private String mBlackoutPeriodEndDate;
+        private String mRingtone;
+        private boolean mShouldVibrate;
+        private AlarmInstance mPreviousInstance;
+        private AlarmInstance mNextInstance;
+        private int mOriginatingDevice;
+
         /**
          * Constructor for {@link Alarm.Builder}.
          *
          * @param namespace Namespace for the Document. See
-         * {@link Document.Namespace}.
-         * @param id Unique identifier for the Document. See {@link Document.Id}.
+         *                  {@link Document.Namespace}.
+         * @param id        Unique identifier for the Document. See {@link Document.Id}.
          */
         public Builder(@NonNull String namespace, @NonNull String id) {
-            super(namespace, id);
+            mThingBuilder = new Thing.Builder(namespace, id);
         }
 
         /**
          * Constructor with all the existing values.
+         *
+         * @param alarm The existing {@link Alarm} to copy values from.
          */
         public Builder(@NonNull Alarm alarm) {
-            super(alarm);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends Thing.BuilderImpl<T> {
-        protected boolean mEnabled;
-        protected int[] mDaysOfWeek;
-        protected int mHour;
-        protected int mMinute;
-        protected String mBlackoutPeriodStartDate;
-        protected String mBlackoutPeriodEndDate;
-        protected String mRingtone;
-        protected boolean mShouldVibrate;
-        protected AlarmInstance mPreviousInstance;
-        protected AlarmInstance mNextInstance;
-        protected int mOriginatingDevice;
-
-        BuilderImpl(@NonNull String namespace, @NonNull String id) {
-            super(namespace, id);
-        }
-
-        BuilderImpl(@NonNull Alarm alarm) {
-            super(new Thing.Builder(alarm).build());
+            mThingBuilder = new Thing.Builder(alarm);
             mEnabled = alarm.isEnabled();
             mDaysOfWeek = alarm.getDaysOfWeek();
             mHour = alarm.getHour();
@@ -284,10 +294,139 @@ public class Alarm extends Thing {
             mOriginatingDevice = alarm.getOriginatingDevice();
         }
 
+        /**
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.Score} for more information on
+         * score.
+         */
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mThingBuilder.setDocumentScore(documentScore);
+            return this;
+        }
+
+        /**
+         * Sets the creation timestamp for the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mThingBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
+        }
+
+        /**
+         * Sets the time-to-live (TTL) for the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mThingBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mThingBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mThingBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mThingBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases, if any, for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mThingBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets the description for the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mThingBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets the URL for an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mThingBuilder.setImage(image);
+            return this;
+        }
+
+        /**
+         * Sets the deeplink URL of the item.
+         *
+         * <p>If this item can be displayed by any system UI surface, or can be read by another
+         * Android package, through one of the
+         * {@link androidx.appsearch.app.SetSchemaRequest.Builder} methods, this {@code url}
+         * should act as a deeplink into the activity that can open it. Callers should be able to
+         * construct an {@link android.content.Intent#ACTION_VIEW} intent with the {@code url} as
+         * the {@link android.content.Intent#setData(android.net.Uri)} to view the item inside your
+         * application.
+         *
+         * <p>See <a href="//training/basics/intents/filters">Allowing Other Apps to Start Your
+         * Activity</a> for more details on how to make activities in your app open for use by other
+         * apps by defining intent filters.
+         */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mThingBuilder.setUrl(url);
+            return this;
+        }
+
+        /**
+         * Add a new action to the list of potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction newPotentialAction) {
+            mThingBuilder.addPotentialAction(newPotentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for this document. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> newPotentialActions) {
+            mThingBuilder.setPotentialActions(newPotentialActions);
+            return this;
+        }
+
+        /**
+         * Clear all the potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mThingBuilder.clearPotentialActions();
+            return this;
+        }
+
         /** Sets whether or not the {@link Alarm} is active. */
-        public @NonNull T setEnabled(boolean enabled) {
+        public @NonNull Builder setEnabled(boolean enabled) {
             mEnabled = enabled;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -300,7 +439,7 @@ public class Alarm extends Thing {
          *
          * <p>If not set, or if the list is empty, then the {@link Alarm} does not repeat.
          */
-        public @NonNull T setDaysOfWeek(
+        public @NonNull Builder setDaysOfWeek(
                 @IntRange(from = Calendar.SUNDAY, to = Calendar.SATURDAY)
                 int @Nullable ... daysOfWeek) {
             if (daysOfWeek != null) {
@@ -310,7 +449,7 @@ public class Alarm extends Thing {
                 }
             }
             mDaysOfWeek = daysOfWeek;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -318,9 +457,9 @@ public class Alarm extends Thing {
          *
          * <p>Hours are specified by integers from 0 to 23.
          */
-        public @NonNull T setHour(@IntRange(from = 0, to = 23) int hour) {
+        public @NonNull Builder setHour(@IntRange(from = 0, to = 23) int hour) {
             mHour = Preconditions.checkArgumentInRange(hour, 0, 23, "hour");
-            return (T) this;
+            return this;
         }
 
         /**
@@ -328,9 +467,9 @@ public class Alarm extends Thing {
          *
          * <p>Minutes are specified by integers from 0 to 59.
          */
-        public @NonNull T setMinute(@IntRange(from = 0, to = 59) int minute) {
+        public @NonNull Builder setMinute(@IntRange(from = 0, to = 59) int minute) {
             mMinute = Preconditions.checkArgumentInRange(minute, 0, 59, "minute");
-            return (T) this;
+            return this;
         }
 
         /**
@@ -344,7 +483,7 @@ public class Alarm extends Thing {
          * <p>If neither blackoutPeriodStartDate and blackoutPeriodEndDate are set, then
          * the blackout period is not defined.
          */
-        public @NonNull T setBlackoutPeriodStartDate(
+        public @NonNull Builder setBlackoutPeriodStartDate(
                 @Nullable String blackoutPeriodStartDate) {
             if (blackoutPeriodStartDate != null) {
                 Preconditions.checkArgument(
@@ -352,7 +491,7 @@ public class Alarm extends Thing {
                         "blackoutPeriodStartDate must be in the format: yyyy-MM-dd");
             }
             mBlackoutPeriodStartDate = blackoutPeriodStartDate;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -366,29 +505,29 @@ public class Alarm extends Thing {
          * <p>If neither blackoutPeriodStartDate and blackoutPeriodEndDate are set, then
          * the blackout period is not defined.
          */
-        public @NonNull T setBlackoutPeriodEndDate(@Nullable String blackoutPeriodEndDate) {
+        public @NonNull Builder setBlackoutPeriodEndDate(@Nullable String blackoutPeriodEndDate) {
             if (blackoutPeriodEndDate != null) {
                 Preconditions.checkArgument(
                         DateTimeFormatValidator.validateISO8601Date(blackoutPeriodEndDate),
                         "blackoutPeriodEndDate must be in the format: yyyy-MM-dd");
             }
             mBlackoutPeriodEndDate = blackoutPeriodEndDate;
-            return (T) this;
+            return this;
         }
 
         /**
          * Sets the content URI for the ringtone to be played, or
          * {@link android.provider.AlarmClock#VALUE_RINGTONE_SILENT} if no ringtone will be played.
          */
-        public @NonNull T setRingtone(@Nullable String ringtone) {
+        public @NonNull Builder setRingtone(@Nullable String ringtone) {
             mRingtone = ringtone;
-            return (T) this;
+            return this;
         }
 
         /** Sets whether or not to activate the device vibrator when the {@link Alarm} fires. */
-        public @NonNull T setShouldVibrate(boolean shouldVibrate) {
+        public @NonNull Builder setShouldVibrate(boolean shouldVibrate) {
             mShouldVibrate = shouldVibrate;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -399,9 +538,9 @@ public class Alarm extends Thing {
          *
          * <p>See {@link AlarmInstance}.
          */
-        public @NonNull T setPreviousInstance(@Nullable AlarmInstance previousInstance) {
+        public @NonNull Builder setPreviousInstance(@Nullable AlarmInstance previousInstance) {
             mPreviousInstance = previousInstance;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -412,26 +551,20 @@ public class Alarm extends Thing {
          *
          * <p>See {@link AlarmInstance}.
          */
-        public @NonNull T setNextInstance(@Nullable AlarmInstance nextInstance) {
+        public @NonNull Builder setNextInstance(@Nullable AlarmInstance nextInstance) {
             mNextInstance = nextInstance;
-            return (T) this;
+            return this;
         }
 
         /** Sets the {@link OriginatingDevice} this alarm belongs to. */
-        public @NonNull T setOriginatingDevice(@OriginatingDevice int originatingDevice) {
+        public @NonNull Builder setOriginatingDevice(@OriginatingDevice int originatingDevice) {
             mOriginatingDevice = originatingDevice;
-            return (T) this;
+            return this;
         }
 
         /** Builds the {@link Alarm}. */
-        @Override
         public @NonNull Alarm build() {
-            return new Alarm(mNamespace, mId, mDocumentScore, mCreationTimestampMillis,
-                    mDocumentTtlMillis, mName, mAlternateNames, mDescription, mImage, mUrl,
-                    mPotentialActions,
-                    mEnabled, mDaysOfWeek, mHour, mMinute, mBlackoutPeriodStartDate,
-                    mBlackoutPeriodEndDate, mRingtone, mShouldVibrate, mPreviousInstance,
-                    mNextInstance, mOriginatingDevice);
+            return new Alarm(this);
         }
     }
 }

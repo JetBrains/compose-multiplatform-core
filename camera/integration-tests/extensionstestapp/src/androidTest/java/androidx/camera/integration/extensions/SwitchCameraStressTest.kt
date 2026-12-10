@@ -25,6 +25,7 @@ import androidx.camera.integration.extensions.util.CameraXExtensionsTestUtil
 import androidx.camera.integration.extensions.util.CameraXExtensionsTestUtil.launchCameraExtensionsActivity
 import androidx.camera.integration.extensions.util.takePictureAndWaitForImageSavedIdle
 import androidx.camera.integration.extensions.util.waitForPreviewViewStreaming
+import androidx.camera.integration.extensions.utils.CameraSelectorUtil
 import androidx.camera.integration.extensions.utils.ExtensionModeUtil
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
@@ -70,47 +71,57 @@ class SwitchCameraStressTest(private val extensionMode: Int) {
             .add(
                 3,
                 RequireForegroundRule {
-                        assumeTrue(CameraUtil.deviceHasCamera())
-                        assumeTrue(CameraXExtensionsTestUtil.isTargetDeviceAvailableForExtensions())
-                        assumePcsSupportedForImageCapture(context)
+                    assumeTrue(CameraUtil.deviceHasCamera())
+                    assumeTrue(CameraXExtensionsTestUtil.isTargetDeviceAvailableForExtensions())
+                    assumePcsSupportedForImageCapture(context)
 
-                        cameraProvider =
-                            ProcessCameraProvider.getInstance(context)[10, TimeUnit.SECONDS]
+                    cameraProvider =
+                        ProcessCameraProvider.getInstance(context)[10, TimeUnit.SECONDS]
 
-                        val extensionsManager =
-                            ExtensionsManager.getInstance(context, cameraProvider)
+                    val extensionsManager = ExtensionsManager.getInstance(context, cameraProvider)
 
-                        val isBackCameraSupported =
-                            extensionsManager.isExtensionAvailable(
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                extensionMode,
+                    val isBackCameraSupported =
+                        extensionsManager.isExtensionAvailable(
+                            CameraSelectorUtil.createCameraSelectorById(DEFAULT_BACK_CAMERA_ID),
+                            extensionMode,
+                        )
+                    val isFrontCameraSupported =
+                        extensionsManager.isExtensionAvailable(
+                            CameraSelector.DEFAULT_FRONT_CAMERA,
+                            extensionMode,
+                        )
+
+                    // Checks whether the extension mode can be supported first before launching
+                    // the activity.
+                    // Only runs the test when at least one of the back or front cameras support
+                    // the target testing extension mode
+                    assumeTrue(isBackCameraSupported || isFrontCameraSupported)
+
+                    if (!isBackCameraSupported) {
+                        startingExtensionMode =
+                            CameraXExtensionsTestUtil.getFirstSupportedExtensionMode(
+                                extensionsManager,
+                                DEFAULT_BACK_CAMERA_ID,
                             )
-                        val isFrontCameraSupported =
-                            extensionsManager.isExtensionAvailable(
-                                CameraSelector.DEFAULT_FRONT_CAMERA,
-                                extensionMode,
-                            )
-
-                        // Checks whether the extension mode can be supported first before launching
-                        // the activity.
-                        // Only runs the test when at least one of the back or front cameras support
-                        // the target testing extension mode
-                        assumeTrue(isBackCameraSupported || isFrontCameraSupported)
-
-                        if (!isBackCameraSupported) {
-                            startingExtensionMode =
-                                CameraXExtensionsTestUtil.getFirstSupportedExtensionMode(
-                                    extensionsManager,
-                                    DEFAULT_BACK_CAMERA_ID,
-                                )
-                        }
                     }
+                }
                     .withCleanup {
                         if (::cameraProvider.isInitialized) {
-                            cameraProvider.shutdownAsync()[10, TimeUnit.SECONDS]
-                            val extensionsManager =
-                                ExtensionsManager.getInstance(context, cameraProvider)
-                            extensionsManager.shutdown()
+                            // Isolates the two shutdown steps and waits beyond CameraPipe's ~14s
+                            // stuck-session/device close timeout chain so a wedged HAL teardown
+                            // neither skips extensionsManager.shutdown() nor leaves CameraX
+                            // shutdown in flight into the next test's getInstance() call.
+                            try {
+                                cameraProvider
+                                    .shutdownAsync()[
+                                        CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS,
+                                        TimeUnit.SECONDS,
+                                    ]
+                            } finally {
+                                val extensionsManager =
+                                    ExtensionsManager.getInstance(context, cameraProvider)
+                                extensionsManager.shutdown()
+                            }
                         }
                     },
             )
@@ -123,6 +134,8 @@ class SwitchCameraStressTest(private val extensionMode: Int) {
 
     companion object {
         @ClassRule @JvmField val stressTest = StressTestRule()
+
+        private const val CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS = 30L
 
         @Parameterized.Parameters(name = "extensionMode = {0}")
         @JvmStatic

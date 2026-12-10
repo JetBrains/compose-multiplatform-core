@@ -23,7 +23,6 @@ import static java.util.Objects.requireNonNull;
 import android.annotation.SuppressLint;
 
 import androidx.car.app.annotations.CarProtocol;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.KeepFields;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.constraints.CarIconConstraints;
@@ -40,7 +39,6 @@ import java.util.Objects;
  * clicked on. A chip's style, content, and selected state can be changed in response to a user
  * click.
  */
-@ExperimentalCarApi
 @CarProtocol
 @RequiresCarApi(9)
 @KeepFields
@@ -180,7 +178,6 @@ public final class Chip implements Item {
         ChipStyle mStyle;
 
 
-
         /**
          * Sets the title of the chip.
          *
@@ -212,7 +209,7 @@ public final class Chip implements Item {
          * <p>The text must conform to
          * {@link androidx.car.app.model.constraints.CarTextConstraints#TEXT_WITH_COLORS}.
          *
-         * <p>Developers can provide a shorter {@link CarText#addVariant(CharSequence)}
+         * <p>Developers can provide a shorter {@link CarText.Builder#addVariant(CharSequence)}
          * variant in case their title length exceeds the chip width limit enforced by the host.
          *
          * @throws NullPointerException     if {@code title} is {@code null}
@@ -243,7 +240,11 @@ public final class Chip implements Item {
          *
          * <p>The icon will attempt to use the most specific tint supplied; this is, it will try to
          * use the first tint found in the following priority:
-         * 1. {@link CarIcon.Builder#setTint}
+         * 1. {@link CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat, CarColor)
+         * CarIcon.createTintedIcon(IconCompat, CarColor)} or {@link CarIconStyle.Builder#setTint}
+         * passed to {@link
+         * CarIcon.Builder#Builder(androidx.core.graphics.drawable.IconCompat, CarIconStyle)
+         * CarIcon.Builder(IconCompat, CarIconStyle)} for the {@code startIcon} property
          * 2. {@link Chip.Builder#setStyle(ChipStyle)}
          * {@link ChipStyle.Builder#setContentColor(CarColor)}
          * 3. {@link ChipSection.Builder#setStyle(ChipStyle)} content color
@@ -254,7 +255,7 @@ public final class Chip implements Item {
          * <p>Rasterized images such as
          * ({@link androidx.core.graphics.drawable.IconCompat#TYPE_BITMAP}) images
          * will not have any tints <strong>unless explicitly supplied through
-         * {@link CarIcon.Builder#setTint}.</strong>.
+         * {@link CarIconStyle.Builder#setTint}.</strong>.
          *
          * @throws NullPointerException if {@code startIcon} is {@code null}
          */
@@ -278,7 +279,11 @@ public final class Chip implements Item {
          *
          * <p>The icon will attempt to use the most specific tint supplied; this is, it will try to
          * use the first tint found in the following priority:
-         * 1. {@link CarIcon.Builder#setTint}
+         * 1. {@link CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat, CarColor)
+         * CarIcon.createTintedIcon(IconCompat, CarColor)} or {@link CarIconStyle.Builder#setTint}
+         * passed to {@link
+         * CarIcon.Builder#Builder(androidx.core.graphics.drawable.IconCompat, CarIconStyle)
+         * CarIcon.Builder(IconCompat, CarIconStyle)} for the {@code endIcon} property
          * 2. {@link Chip.Builder#setStyle(ChipStyle)}
          * {@link ChipStyle.Builder#setContentColor(CarColor)}
          * 3. {@link ChipSection.Builder#setStyle(ChipStyle)} content color
@@ -289,7 +294,7 @@ public final class Chip implements Item {
          * <p>Rasterized images such as
          * ({@link androidx.core.graphics.drawable.IconCompat#TYPE_BITMAP}) images
          * will not have any tints <strong>unless explicitly supplied through
-         * {@link CarIcon.Builder#setTint}.</strong>.
+         * {@link CarIconStyle.Builder#setTint}.</strong>.
          *
          * @throws NullPointerException if {@code endIcon} is {@code null}
          */

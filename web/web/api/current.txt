@@ -1,0 +1,44 @@
+// Signature format: 5.0
+// - surface=public
+package androidx.web {
+
+  public final class DetachedWebContentView extends androidx.web.WebContentView {
+  }
+
+  public final class WebContent implements java.lang.AutoCloseable {
+    method @UiThread public <T extends androidx.web.WebContentView> T attach(android.content.Context context, java.util.function.Function<android.content.Context,T> factory);
+    method @UiThread public void close();
+    method @UiThread public void detach();
+  }
+
+  public static final class WebContent.Builder {
+    ctor @RequiresFeature(name=androidx.web.WebFeature.WEB_CONTENT, enforcement="androidx.web.WebFeature#isFeatureSupported") public WebContent.Builder();
+    method public androidx.web.WebContent build();
+    method public androidx.web.WebContent.Builder setInitialUrl(String? url);
+  }
+
+  public final class WebContentKt {
+    method @InaccessibleFromJava @RequiresFeature(name=androidx.web.WebFeature.WEB_CONTENT, enforcement="androidx.web.WebFeature#isFeatureSupported") @kotlin.jvm.JvmSynthetic public static androidx.web.WebContent WebContent(optional String? initialUrl, optional kotlin.jvm.functions.Function1<androidx.web.WebContentScope,kotlin.Unit> block);
+    method @BytecodeOnly @RequiresFeature(name=androidx.web.WebFeature.WEB_CONTENT, enforcement="androidx.web.WebFeature#isFeatureSupported") @kotlin.jvm.JvmSynthetic public static androidx.web.WebContent! WebContent$default(String!, kotlin.jvm.functions.Function1!, int, Object!);
+  }
+
+  public sealed nonexhaustive interface WebContentScope {
+  }
+
+  public class WebContentView extends android.webkit.WebView {
+    ctor public WebContentView(android.content.Context context);
+    ctor public WebContentView(android.content.Context context, android.util.AttributeSet? attrs);
+    ctor public WebContentView(android.content.Context context, android.util.AttributeSet? attrs, int defStyleAttr);
+  }
+
+  public final class WebFeature {
+    method public static boolean isFeatureSupported(String feature);
+    property public static String WEB_CONTENT;
+    property public static String WEB_SURFACE;
+    field public static final androidx.web.WebFeature INSTANCE;
+    field public static final String WEB_CONTENT = "WEB_CONTENT";
+    field public static final String WEB_SURFACE = "WEB_SURFACE";
+  }
+
+}
+

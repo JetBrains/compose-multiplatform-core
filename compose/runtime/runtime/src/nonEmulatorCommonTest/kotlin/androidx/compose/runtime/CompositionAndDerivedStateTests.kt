@@ -664,6 +664,108 @@ class CompositionAndDerivedStateTests {
         expectChanges()
         validate { Text("evenActiveNumber = 8") }
     }
+
+    @Test
+    fun derivedStateChangesDependencies() = compositionTest {
+        var a by mutableIntStateOf(10)
+        var b by mutableIntStateOf(20)
+        var c by mutableIntStateOf(30)
+        var cond by mutableStateOf(true)
+        val derived by derivedStateOf { if (cond) a + b else c }
+        var compositionCount = 0
+
+        compose {
+            compositionCount++
+            Text("Value is $derived")
+        }
+
+        validate { Text("Value is 30") }
+        assertEquals(1, compositionCount)
+
+        cond = false
+        expectNoChanges()
+        revalidate()
+        assertEquals(1, compositionCount)
+
+        a = 30
+        expectNoChanges()
+        revalidate()
+        assertEquals(1, compositionCount)
+
+        c = 0
+        expectChanges()
+        validate { Text("Value is 0") }
+        assertEquals(2, compositionCount)
+
+        Snapshot.withMutableSnapshot {
+            cond = true
+            a = -20
+        }
+        expectNoChanges()
+        revalidate()
+        assertEquals(2, compositionCount)
+
+        a = 0
+        expectChanges()
+        validate { Text("Value is 20") }
+        assertEquals(3, compositionCount)
+    }
+
+    @Test
+    fun onlyInvalidatesIfResultIsDifferentInMovableContent() = compositionTest {
+        var a by mutableIntStateOf(32)
+        var b by mutableIntStateOf(10)
+        val answer by derivedStateOf { a + b }
+        var compositionCount = 0
+        val content = movableContentOf {
+            compositionCount++
+            Text("The answer is $answer")
+        }
+
+        compose { content() }
+
+        validate { Text("The answer is ${a + b}") }
+        assertEquals(1, compositionCount)
+
+        Snapshot.withMutableSnapshot {
+            a += 1
+            b -= 1
+        }
+
+        expectNoChanges()
+        revalidate()
+        assertEquals(1, compositionCount)
+
+        a += 1
+
+        expectChanges()
+        revalidate()
+        assertEquals(2, compositionCount)
+    }
+
+    @Test // b/565042559
+    fun derivedStateSkippedScopeInvalidationsAreCleared() = compositionTest {
+        var a by mutableIntStateOf(1)
+        var b by mutableIntStateOf(1)
+        val derived by derivedStateOf { a + b }
+
+        compose { Wrap { Text("Derived: $derived") } }
+
+        validate { Text("Derived: 2") }
+
+        val composer = (composition as CompositionImpl).composer
+        assertEquals(0, composer.stacksSize())
+
+        // derivedStateOf dependency changes, but derived result is unchanged.
+        // The scope invalidation is skipped in recomposeToGroupEnd and must be removed.
+        Snapshot.withMutableSnapshot {
+            a += 1
+            b -= 1
+        }
+        expectNoChanges()
+        revalidate()
+        assertEquals(0, composer.stacksSize())
+    }
 }
 
 private class NestedItem(val number: Int) {

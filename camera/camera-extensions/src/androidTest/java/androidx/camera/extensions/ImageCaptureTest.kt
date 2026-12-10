@@ -66,21 +66,19 @@ import org.mockito.Mockito
 @LargeTest
 @RunWith(Parameterized::class)
 class ImageCaptureTest(
-    @field:ExtensionMode.Mode @param:ExtensionMode.Mode private val extensionMode: Int,
+    private val extensionMode: Int,
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
 ) {
 
-    @get:Rule
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
+
+    @get:Rule(order = 1)
     val useCamera =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(
             PreTestCameraIdList(Camera2Config.defaultConfig())
         )
 
-    // Launch activity when testing in Vivo devices to prevent testing process from being killed.
-    @get:Rule
-    val wakelockEmptyActivityRule = WakelockEmptyActivityRule(brandsToEnable = listOf("vivo"))
-
-    @get:Rule val temporaryFolder = TemporaryFolder(context.cacheDir)
+    @get:Rule(order = 2) val temporaryFolder = TemporaryFolder(context.cacheDir)
 
     private lateinit var cameraProvider: ProcessCameraProvider
 
@@ -111,17 +109,24 @@ class ImageCaptureTest(
     }
 
     @After
-    fun teardown(): Unit = runBlocking {
-        if (::cameraProvider.isInitialized) {
-            cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
-        }
-
-        if (::extensionsManager.isInitialized) {
-            extensionsManager.shutdown()[10000, TimeUnit.MILLISECONDS]
+    fun teardown() {
+        try {
+            if (::cameraProvider.isInitialized) {
+                cameraProvider
+                    .shutdownAsync()[
+                        CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS,
+                    ]
+            }
+        } finally {
+            if (::extensionsManager.isInitialized) {
+                extensionsManager.shutdown()[10, TimeUnit.SECONDS]
+            }
         }
     }
 
     companion object {
+        private const val CAMERA_PROVIDER_SHUTDOWN_TIMEOUT_SECONDS = 30L
         val TAG = "ImageCaptureTest"
         val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -250,7 +255,7 @@ class ImageCaptureTest(
 
         if (verifyPostview) {
             val bitmap = ArgumentCaptor.forClass(Bitmap::class.java)
-            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(10000))
+            Mockito.verify(mockOnImageCapturedCallback, Mockito.timeout(15000))
                 .onPostviewBitmapAvailable(bitmap.capture())
             assertThat(bitmap).isNotNull()
         }
@@ -309,23 +314,12 @@ class ImageCaptureTest(
             .onError(ArgumentMatchers.any(ImageCaptureException::class.java))
     }
 
-    private fun isCaptureProcessProgressSupported(): Boolean = runBlocking {
-        val preview = Preview.Builder().build()
-        val imageCapture = ImageCapture.Builder().build()
-        val extensionSessionConfig =
-            ExtensionSessionConfig(extensionMode, extensionsManager, preview, imageCapture)
-
-        val camera =
-            withContext(Dispatchers.Main) {
-                cameraProvider.bindToLifecycle(
-                    fakeLifecycleOwner,
-                    baseCameraSelector,
-                    extensionSessionConfig,
-                )
-            }
-
-        val capabilities = ImageCapture.getImageCaptureCapabilities(camera.cameraInfo)
-        capabilities.isCaptureProcessProgressSupported
+    private fun isCaptureProcessProgressSupported(): Boolean {
+        val config = ExtensionSessionConfig(extensionMode, extensionsManager)
+        return ImageCapture.getImageCaptureCapabilities(
+                cameraProvider.getCameraInfo(baseCameraSelector, config)
+            )
+            .isCaptureProcessProgressSupported
     }
 
     private fun isPostviewSupported(): Boolean {

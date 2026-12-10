@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=public
 package androidx.window {
 
   @kotlin.annotation.MustBeDocumented @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.PROPERTY_SETTER, kotlin.annotation.AnnotationTarget.CONSTRUCTOR, kotlin.annotation.AnnotationTarget.FIELD, kotlin.annotation.AnnotationTarget.PROPERTY}) public @interface RequiresWindowSdkExtension {
@@ -42,9 +43,11 @@ package androidx.window.area {
 
   public final class WindowArea {
     method public androidx.window.area.WindowAreaCapability getCapability(androidx.window.area.WindowAreaCapability.Operation operation);
+    method @InaccessibleFromKotlin public java.util.Map<androidx.window.area.WindowAreaCapability.Operation,androidx.window.area.WindowAreaCapability> getCapabilityMap();
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaToken getToken();
     method @InaccessibleFromKotlin public androidx.window.area.WindowArea.Type getType();
     method @InaccessibleFromKotlin public androidx.window.layout.WindowMetrics getWindowMetrics();
+    property public java.util.Map<androidx.window.area.WindowAreaCapability.Operation,androidx.window.area.WindowAreaCapability> capabilityMap;
     property public androidx.window.area.WindowAreaToken token;
     property public androidx.window.area.WindowArea.Type type;
     property public androidx.window.layout.WindowMetrics windowMetrics;
@@ -60,6 +63,7 @@ package androidx.window.area {
   }
 
   public final class WindowAreaCapability {
+    ctor public WindowAreaCapability(androidx.window.area.WindowAreaCapability.Operation operation, androidx.window.area.WindowAreaCapability.Status status);
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaCapability.Operation getOperation();
     method @InaccessibleFromKotlin public androidx.window.area.WindowAreaCapability.Status getStatus();
     property public androidx.window.area.WindowAreaCapability.Operation operation;
@@ -94,9 +98,9 @@ package androidx.window.area {
 
   public abstract class WindowAreaController {
     method public abstract void addWindowAreasListener(java.util.concurrent.Executor executor, androidx.core.util.Consumer<java.util.List<androidx.window.area.WindowArea>> listener);
-    method @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public abstract androidx.window.area.WindowAreaSessionPresenter? getActivePresentationSession(androidx.window.area.WindowAreaToken windowAreaToken);
+    method public abstract androidx.window.area.WindowAreaSessionPresenter? getActivePresentationSession(androidx.window.area.WindowAreaToken windowAreaToken);
     method @InaccessibleFromKotlin public static final androidx.window.area.WindowAreaController getOrCreate();
-    method @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public abstract void presentContentOnWindowArea(androidx.window.area.WindowAreaToken windowAreaToken, android.app.Activity activity, java.util.concurrent.Executor executor, androidx.window.area.WindowAreaPresentationSessionCallback windowAreaPresentationSessionCallback);
+    method public abstract void presentContentOnWindowArea(androidx.window.area.WindowAreaToken windowAreaToken, android.app.Activity activity, java.util.concurrent.Executor executor, androidx.window.area.WindowAreaPresentationSessionCallback windowAreaPresentationSessionCallback);
     method public abstract void removeWindowAreasListener(androidx.core.util.Consumer<java.util.List<androidx.window.area.WindowArea>> listener);
     method public abstract void transferToWindowArea(androidx.window.area.WindowAreaToken? windowAreaToken, android.app.Activity activity);
     field public static final androidx.window.area.WindowAreaController.Companion Companion;
@@ -106,13 +110,13 @@ package androidx.window.area {
     method public androidx.window.area.WindowAreaController getOrCreate();
   }
 
-  @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public interface WindowAreaPresentationSessionCallback {
+  public interface WindowAreaPresentationSessionCallback {
     method public void onContainerVisibilityChanged(boolean isVisible);
     method public void onSessionEnded(Throwable? t);
     method public void onSessionStarted(androidx.window.area.WindowAreaSessionPresenter session);
   }
 
-  @SuppressCompatibility @androidx.window.core.ExperimentalWindowApi public interface WindowAreaSessionPresenter extends java.lang.AutoCloseable {
+  public interface WindowAreaSessionPresenter extends java.lang.AutoCloseable {
     method public void close();
     method @InaccessibleFromKotlin public android.content.Context getContext();
     method @InaccessibleFromKotlin public android.view.Window? getWindow();

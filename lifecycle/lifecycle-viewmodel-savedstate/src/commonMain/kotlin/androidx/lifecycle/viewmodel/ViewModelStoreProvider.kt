@@ -35,10 +35,11 @@ import androidx.savedstate.savedState
 import kotlin.jvm.JvmOverloads
 
 /**
- * Manages a set of [ViewModelStore] instances scoped to a parent [ViewModelStore].
+ * Manages a set of child [ViewModelStore] instances scoped to a parent [ViewModelStore].
  *
- * This class allows the creation of "child" scopes that survive configuration changes (via the
- * parent) but can be independently cleared when no longer needed.
+ * This class allows the creation of child [ViewModelStore] instances that survive configuration
+ * changes (retained via the parent [ViewModelStore]) but can be independently cleared when no
+ * longer needed.
  *
  * **Important:** This class prevents a child [ViewModel] from being cleared while they are still in
  * use (e.g., during exit animations). Consumers must call [acquireToken] to mark a child
@@ -50,8 +51,8 @@ import kotlin.jvm.JvmOverloads
  * that runs independently. It manages its own state and will not be automatically cleared by
  * configuration changes; you must manually call [clearAllKeys] to clean it up.
  *
- * @param parentStore The parent [ViewModelStore] to bind to, or `null` for an independent root
- *   provider.
+ * @param parentStore The parent [ViewModelStore] used to retain child [ViewModelStore] instances
+ *   across configuration changes, or `null` for an independent root provider.
  * @param parentKey A unique identifier used to scope this provider and its underlying state within
  *   the [parentStore]. Providers sharing the same key will share the same internal state. A `null`
  *   key is valid and acts as its own distinct shared scope. Defaults to `null`.
@@ -74,7 +75,8 @@ public constructor(
     /**
      * Constructs a [ViewModelStoreProvider] bound to a parent [ViewModelStoreOwner].
      *
-     * @param parentOwner The parent [ViewModelStoreOwner] to bind to, or `null` for an independent
+     * @param parentOwner The parent [ViewModelStoreOwner] whose [ViewModelStore] is used to retain
+     *   child [ViewModelStore] instances across configuration changes, or `null` for an independent
      *   root provider.
      * @param parentKey A unique identifier used to scope this provider and its underlying state
      *   within the [parentOwner]. Providers sharing the same key will share the same internal
@@ -108,6 +110,8 @@ public constructor(
         parentStore?.getOrPut(parentKey) { StateHolder() } ?: StateHolder()
     }
 
+    private val owners = mutableScatterMapOf<Any?, ViewModelStoreOwner>()
+
     /**
      * Increments the reference count for the [ViewModelStore] associated with the given [key],
      * ensuring it is not cleared until the returned [ReferenceToken] is released.
@@ -122,8 +126,13 @@ public constructor(
         entry.refCount++
         return ReferenceToken {
             entry.refCount--
-            if (entry.isDisposable && entry.refCount <= 0) {
-                stateHolder.remove(key)
+            if (entry.refCount <= 0) {
+                // Evict cached owner when no active tokens remain so a disposed
+                // SavedStateRegistryOwner is not pinned while the store stays alive.
+                owners.remove(key)
+                if (entry.isDisposable) {
+                    stateHolder.remove(key)
+                }
             }
         }
     }
@@ -145,7 +154,9 @@ public constructor(
     /**
      * Retrieves or creates a [ViewModelStoreOwner] associated with the given [key].
      *
-     * This method creates a new lightweight wrapper around the [ViewModelStore].
+     * This method caches a lightweight wrapper around the [ViewModelStore] while active. The
+     * wrapper is recreated if [savedStateRegistryOwner] changes, and evicted once all
+     * [ReferenceToken]s for [key] are released.
      *
      * **Important:** This does *not* automatically increment the reference count. If you are
      * holding onto this owner asynchronously or across recompositions, you should call
@@ -178,24 +189,32 @@ public constructor(
         defaultCreationExtras: CreationExtras = this.defaultCreationExtras,
         defaultFactory: Factory = this.defaultFactory,
     ): ViewModelStoreOwner {
-        val viewModelStore = getOrCreate(key)
-        return if (savedStateRegistryOwner == null) {
-            // If no saved state is required, return a basic owner.
-            ViewModelStoreOwner(
-                viewModelStore = viewModelStore,
-                defaultArgs = defaultArgs,
-                defaultFactory = defaultFactory,
-                defaultCreationExtras = defaultCreationExtras,
-            )
-        } else {
-            // If saved state is required, return the full delegate owner.
-            ViewModelStoreOwner(
-                viewModelStore = viewModelStore,
-                savedStateRegistryOwner = savedStateRegistryOwner,
-                defaultArgs = defaultArgs,
-                defaultFactory = defaultFactory,
-                defaultCreationExtras = defaultCreationExtras,
-            )
+        // Evict cached owner when SavedStateRegistry changes so SavedStateHandleController
+        // attaches to the new registry.
+        val previous = owners[key] as? SavedStateRegistryOwner
+        if (previous?.savedStateRegistry !== savedStateRegistryOwner?.savedStateRegistry) {
+            owners.remove(key)
+        }
+        return owners.getOrPut(key) {
+            val viewModelStore = getOrCreate(key)
+            if (savedStateRegistryOwner == null) {
+                // If no saved state is required, return a basic owner.
+                ViewModelStoreOwner(
+                    viewModelStore = viewModelStore,
+                    defaultArgs = defaultArgs,
+                    defaultFactory = defaultFactory,
+                    defaultCreationExtras = defaultCreationExtras,
+                )
+            } else {
+                // If saved state is required, return the full delegate owner.
+                ViewModelStoreOwner(
+                    viewModelStore = viewModelStore,
+                    savedStateRegistryOwner = savedStateRegistryOwner,
+                    defaultArgs = defaultArgs,
+                    defaultFactory = defaultFactory,
+                    defaultCreationExtras = defaultCreationExtras,
+                )
+            }
         }
     }
 
@@ -209,6 +228,7 @@ public constructor(
      *   scope associated with the `null` key.
      */
     public fun clearKey(key: Any?) {
+        owners.remove(key)
         stateHolder.clearKey(key)
     }
 
@@ -226,6 +246,7 @@ public constructor(
             // Cleanup is deferred until the last ProviderMarkerKey token is released.
             return
         }
+        owners.clear()
         stateHolder.onCleared()
     }
 

@@ -24,7 +24,7 @@ plugins {
 
 dependencies {
     api(project(":xr:glimmer:glimmer"))
-    implementation(project(":compose:ui:ui-text-google-fonts"))
+    implementation("androidx.compose.ui:ui-text-google-fonts:1.12.0")
 
     androidTestImplementation(project(":compose:ui:ui-test"))
     androidTestImplementation(project(":compose:ui:ui-test-junit4"))
@@ -40,7 +40,7 @@ dependencies {
 
 android {
     namespace = "androidx.xr.glimmer.googlefonts"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 }
 
 androidx {
@@ -50,4 +50,7 @@ androidx {
     description = "Jetpack Compose Glimmer integration with fonts"
     addGoldenImageAssets()
     samples(project(":xr:glimmer:glimmer-google-fonts:glimmer-google-fonts-samples"))
+    deviceTests {
+        maxShardCount = 1
+    }
 }

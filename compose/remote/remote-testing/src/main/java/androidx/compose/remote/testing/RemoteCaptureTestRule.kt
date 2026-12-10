@@ -23,7 +23,9 @@ import androidx.compose.remote.core.RemoteClock
 import androidx.compose.remote.core.RemoteComposeBuffer
 import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.toRemoteClock
+import androidx.compose.remote.creation.compose.capture.toRemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
@@ -49,26 +51,66 @@ public class RemoteCaptureTestRule : TestRule {
      */
     public suspend fun captureDocument(
         context: Context,
-        creationDisplayInfo: RemoteCreationDisplayInfo = createCreationDisplayInfo(context),
+        creationDisplayInfo: RemoteCreationDisplayInfo = createRemoteCreationDisplayInfo(context),
         profile: Profile = RcPlatformProfiles.ANDROIDX,
         clock: RemoteClock = RemoteClock.SYSTEM,
         content: @Composable @RemoteComposable () -> Unit,
-    ): CoreDocument {
-        val document: ByteArray =
-            captureSingleRemoteDocument(
-                    context = context,
-                    creationDisplayInfo = creationDisplayInfo,
-                    profile = profile,
-                    content = content,
-                )
-                .bytes
+    ): CoreDocument =
+        captureRecordedDocument(context, creationDisplayInfo, profile, clock, content).coreDocument
 
-        val remoteComposeDocument =
-            CoreDocument(clock).apply {
-                ByteArrayInputStream(document).use {
-                    initFromBuffer(RemoteComposeBuffer.fromInputStream(it))
-                }
-            }
-        return remoteComposeDocument
+    /**
+     * Capture a RemoteCompose document by rendering the specified [content] Composable and
+     * returning it as a [RecordedDocument].
+     *
+     * Use this instead of [captureDocument] when the serialized document is needed, for example to
+     * play the document or to measure its size: [CoreDocument] does not retain its serialized
+     * bytes, and re-serializing its inflated operations does not round-trip.
+     *
+     * @param context the Android [Context] to use for the capture.
+     * @param clock the [RemoteClock] used for the capture and by the decoded document.
+     * @param content the Composable content to render and capture.
+     * @return the captured document, as serialized bytes and decoded on demand.
+     */
+    public suspend fun captureRecordedDocument(
+        context: Context,
+        creationDisplayInfo: RemoteCreationDisplayInfo = createRemoteCreationDisplayInfo(context),
+        profile: Profile = RcPlatformProfiles.ANDROIDX,
+        clock: RemoteClock = RemoteClock.SYSTEM,
+        content: @Composable @RemoteComposable () -> Unit,
+    ): RecordedDocument {
+        val captured =
+            captureSingleRemoteDocument(
+                context = context,
+                creationDisplayInfo = creationDisplayInfo,
+                clock = clock.toRemoteClock(),
+                profile = profile.toRemoteProfile(),
+                content = content,
+            )
+        return RecordedDocument(
+            bytes = captured.bytes,
+            profile = profile,
+            clock = clock,
+            pendingIntents = captured.pendingIntents,
+        )
     }
 }
+
+/** Decodes the serialized document [bytes] into a [CoreDocument] for the given [profile]. */
+internal fun decodeDocument(
+    bytes: ByteArray,
+    profile: Profile?,
+    clock: RemoteClock,
+): CoreDocument =
+    CoreDocument(clock).apply {
+        ByteArrayInputStream(bytes).use {
+            val buffer = RemoteComposeBuffer.fromInputStream(it)
+            if (profile != null) {
+                buffer.setVersion(
+                    profile.apiLevel,
+                    profile.operationsProfiles,
+                    profile.supportedOperations,
+                )
+            }
+            initFromBuffer(buffer)
+        }
+    }

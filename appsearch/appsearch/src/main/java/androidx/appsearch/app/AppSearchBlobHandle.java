@@ -16,12 +16,15 @@
 
 package androidx.appsearch.app;
 
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable.Creator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.safeparcel.AbstractSafeParcelable;
 import androidx.appsearch.safeparcel.SafeParcelable;
 import androidx.appsearch.safeparcel.stub.StubCreators.AppSearchBlobHandleCreator;
@@ -55,6 +58,7 @@ import java.util.Objects;
 //  Do not switch until this is resolved.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
 @SafeParcelable.Class(creator = "AppSearchBlobHandleCreator")
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class AppSearchBlobHandle extends AbstractSafeParcelable {
     /** The length of the SHA-256 digest in bytes. SHA-256 produces a 256-bit (32-byte) digest. */
     private static final int SHA_256_DIGEST_BYTE_LENGTH = 32;
@@ -78,8 +82,8 @@ public final class AppSearchBlobHandle extends AbstractSafeParcelable {
 
     /**
      * Build an {@link AppSearchBlobHandle}.
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @Constructor
     AppSearchBlobHandle(

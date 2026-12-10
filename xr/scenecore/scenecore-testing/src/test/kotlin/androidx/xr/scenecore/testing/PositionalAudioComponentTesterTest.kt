@@ -24,6 +24,7 @@ import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.scenecore.PointSourceParams
 import androidx.xr.scenecore.PositionalAudioComponent
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
@@ -42,7 +43,7 @@ class PositionalAudioComponentTesterTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         val testDispatcher = StandardTestDispatcher()
         val result =
             Session.create(activity, testDispatcher, lifecycleOwner = activity as LifecycleOwner)
@@ -54,7 +55,7 @@ class PositionalAudioComponentTesterTest {
 
     @Test
     fun equalsAndHashCode_behaveCorrectly() {
-        val params = PointSourceParams()
+        val params = PointSourceParams.Builder().build()
         val component = PositionalAudioComponent.create(session, params)
         val tester1 = PositionalAudioComponentTester.create(component)
         val tester2 = PositionalAudioComponentTester.create(component)
@@ -65,8 +66,8 @@ class PositionalAudioComponentTesterTest {
 
     @Test
     fun pointSourceParams_returnsCorrectValue() {
-        val params1 = PointSourceParams()
-        val params2 = PointSourceParams()
+        val params1 = PointSourceParams.Builder().build()
+        val params2 = PointSourceParams.Builder().setSpread(180f).build()
         val component = PositionalAudioComponent.create(session, params1)
         val tester = testRule.createTester<PositionalAudioComponentTester>(component)
 
@@ -79,7 +80,7 @@ class PositionalAudioComponentTesterTest {
 
     @Test
     fun audioOutputProvider_delegatesToInternalFake() {
-        val params = PointSourceParams()
+        val params = PointSourceParams.Builder().build()
         val component = PositionalAudioComponent.create(session, params)
         val tester = testRule.createTester<PositionalAudioComponentTester>(component)
         val fakeProvider = AudioTrackAudioOutputProvider.Builder(activity).build()

@@ -38,7 +38,7 @@ import androidx.compose.ui.tooling.preview.Preview
  */
 @Suppress("RestrictedApiAndroidX")
 public fun dslDrawWithContentDemo(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         Column(
             modifier = Modifier.fillMaxSize().background(0xFF0B0E14.toInt()).padding(32.rdp),
             horizontal = RcHorizontalPositioning.Center,
@@ -47,7 +47,7 @@ public fun dslDrawWithContentDemo(): ByteArray {
             // Title
             Text(
                 text = "Draw Interception \n& Ripple",
-                weight = RcWeight.Bold,
+                fontWeight = RcFontWeight.Bold,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 120.rsp,
                 textAlign = RcTextAlign.Center,
@@ -60,7 +60,7 @@ public fun dslDrawWithContentDemo(): ByteArray {
             Text(
                 text =
                     "Below is an interactive card.\n Click to trigger Ripple. The custom borders and background are painted dynamically using drawWithContent.",
-                weight = RcWeight.Normal,
+                fontWeight = RcFontWeight.Normal,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 60.rsp,
                 textAlign = RcTextAlign.Center,
@@ -129,7 +129,7 @@ public fun dslDrawWithContentDemo(): ByteArray {
                 ) {
                     Text(
                         text = "INTERACTIVE HUD",
-                        weight = RcWeight.Bold,
+                        fontWeight = RcFontWeight.Bold,
                         fontSize = 28.rsp,
                         textAlign = RcTextAlign.Center,
                         color = 0xFF00FFCC.toInt(),
@@ -139,7 +139,7 @@ public fun dslDrawWithContentDemo(): ByteArray {
 
                     Text(
                         text = "TAP TO TRIGGER RIPPLE",
-                        weight = RcWeight.Medium,
+                        fontWeight = RcFontWeight.Medium,
                         fontSize = 18.rsp,
                         textAlign = RcTextAlign.Center,
                         color = 0xFFE2E8F0.toInt(),

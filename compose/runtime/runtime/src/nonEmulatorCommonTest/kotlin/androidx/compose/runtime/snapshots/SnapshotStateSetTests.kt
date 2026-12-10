@@ -93,11 +93,11 @@ class SnapshotStateSetTests {
         assertFailsWith(IllegalStateException::class) {
             validate(mutableStateSetOf(0, 1, 2, 3, 4)) { normalSet ->
                 val iterator = normalSet.iterator()
-                iterator.next()
-                iterator.next()
+                val _ = iterator.next()
+                val _ = iterator.next()
                 iterator.remove()
                 iterator.remove()
-                iterator.next()
+                val _ = iterator.next()
                 iterator.remove()
             }
         }
@@ -186,7 +186,7 @@ class SnapshotStateSetTests {
     @IgnoreJsTarget // Not relevant in a single threaded environment
     fun concurrentMixingWriteApply_add() =
         runTest(timeout = 30.seconds) {
-            repeat(10) {
+            repeat(2) {
                 val sets = Array(100) { mutableStateSetOf<Int>() }.toList()
                 val channel = Channel<Unit>(Channel.CONFLATED)
                 coroutineScope {
@@ -230,7 +230,9 @@ class SnapshotStateSetTests {
         val state = mutableStateSetOf(0)
         val normalReads = readsOf { state.readable }
         assertEquals(1, normalReads)
-        val toStringReads = readsOf { state.toString() }
+        val toStringReads = readsOf {
+            val _ = state.toString()
+        }
         assertEquals(0, toStringReads)
     }
 

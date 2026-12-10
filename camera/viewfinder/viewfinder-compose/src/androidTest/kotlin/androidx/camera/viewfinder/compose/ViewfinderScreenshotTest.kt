@@ -16,6 +16,7 @@
 
 package androidx.camera.viewfinder.compose
 
+import androidx.camera.testing.impl.RequireForegroundRule
 import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.camera.viewfinder.core.TransformationInfo
 import androidx.camera.viewfinder.core.TransformationMode
@@ -25,7 +26,6 @@ import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
@@ -37,9 +37,14 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ViewfinderScreenshotTest {
 
-    @get:Rule val composeTestRule = createComposeRule(StandardTestDispatcher())
+    // Evaluate screenshotRule before requireForegroundRule and composeTestRule so non-supported
+    // devices skip without UI preparation or launching ComponentActivity.
+    @get:Rule(order = 0)
+    val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_CAMERA_VIEWFINDER_COMPOSE)
 
-    @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_CAMERA_VIEWFINDER_COMPOSE)
+    @get:Rule(order = 1) val requireForegroundRule = RequireForegroundRule()
+
+    @get:Rule(order = 2) val composeTestRule = createComposeRule()
 
     @Test
     fun embeddedImplementationDrawsUpright_from0DegreeSource() = runBlocking {
@@ -246,6 +251,59 @@ class ViewfinderScreenshotTest {
                 ViewfinderTestParams(
                     sourceRotation = 0,
                     implementationMode = ImplementationMode.EMBEDDED,
+                    transformationMode = TransformationMode.PRE_APPLIED,
+                )
+
+            drawUprightFaceAndAssert(testParams)
+        }
+
+    @Test
+    fun embeddedImplementationDrawsUpright_from90DegreeSource_preAppliedTransformation() =
+        runBlocking {
+            val testParams =
+                ViewfinderTestParams(
+                    sourceRotation = 90,
+                    implementationMode = ImplementationMode.EMBEDDED,
+                    transformationMode = TransformationMode.PRE_APPLIED,
+                )
+
+            drawUprightFaceAndAssert(testParams)
+        }
+
+    @Test
+    fun embeddedImplementationDrawsUpright_from180DegreeSource_preAppliedTransformation() =
+        runBlocking {
+            val testParams =
+                ViewfinderTestParams(
+                    sourceRotation = 180,
+                    implementationMode = ImplementationMode.EMBEDDED,
+                    transformationMode = TransformationMode.PRE_APPLIED,
+                )
+
+            drawUprightFaceAndAssert(testParams)
+        }
+
+    @Test
+    fun embeddedImplementationDrawsUpright_from270DegreeSource_preAppliedTransformation() =
+        runBlocking {
+            val testParams =
+                ViewfinderTestParams(
+                    sourceRotation = 270,
+                    implementationMode = ImplementationMode.EMBEDDED,
+                    transformationMode = TransformationMode.PRE_APPLIED,
+                )
+
+            drawUprightFaceAndAssert(testParams)
+        }
+
+    @Test
+    fun embeddedImplementationDrawsUpright_from90Degree_HorizontallyMirrored_preApplied() =
+        runBlocking {
+            val testParams =
+                ViewfinderTestParams(
+                    sourceRotation = 90,
+                    implementationMode = ImplementationMode.EMBEDDED,
+                    isMirroredHorizontally = true,
                     transformationMode = TransformationMode.PRE_APPLIED,
                 )
 

@@ -37,13 +37,16 @@ import androidx.core.telecom.internal.utils.EndpointUtils
 import androidx.core.telecom.internal.utils.EndpointUtils.Companion.getSpeakerEndpoint
 import androidx.core.telecom.internal.utils.EndpointUtils.Companion.isEarpieceEndpoint
 import androidx.core.telecom.internal.utils.EndpointUtils.Companion.isSpeakerEndpoint
-import androidx.core.telecom.internal.utils.EndpointUtils.Companion.isWiredHeadsetOrBtEndpoint
+import androidx.core.telecom.internal.utils.EndpointUtils.Companion.isUnexpectedSwitchFromPreferredToSpeaker
 import androidx.core.telecom.internal.utils.EndpointUtils.Companion.maybeRemoveEarpieceIfWiredEndpointPresent
+import androidx.core.telecom.internal.utils.Utils.Companion.toCallTypeCompat
 import java.util.function.Consumer
 import kotlin.Int
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -94,6 +97,9 @@ internal open class CallSession(
      * been processed.
      */
     private var mWasPreferredOverrideChecked: Boolean = false
+    // Stores the job responsible for disarming the preferred starting endpoint guard after
+    // the initial call setup stabilization window has elapsed.
+    private var mStartingEndpointStabilizationJob: Job? = null
     /**
      * Flag to ensure that the logic to switch the starting call endpoint is only attempted once.
      */
@@ -164,33 +170,31 @@ internal open class CallSession(
                 platformEndpoint.endpointType,
                 jetpackUuid,
             )
-        Log.i(TAG, " n=[${platformEndpoint.endpointName}]  plat=[${platformEndpoint}] --> jet=[$j]")
+        Log.d(TAG, " n=[${platformEndpoint.endpointName}]  plat=[${platformEndpoint}] --> jet=[$j]")
         return j
     }
 
     override fun onCallEndpointChanged(endpoint: CallEndpoint) {
-        // cache the previous call endpoint for maybeSwitchToSpeakerOnHeadsetDisconnect. This
-        // is used to determine if the last endpoint was BT and the new endpoint is EARPIECE.
         val previousCallEndpoint = mCurrentCallEndpoint
         // due to the [CallsManager#getAvailableStartingCallEndpoints] API, endpoints the client
         // has can be different from the ones coming from the platform. Hence, a remapping is needed
         mCurrentCallEndpoint = toRemappedCallEndpointCompat(endpoint)
         // send the current call endpoint out to the client
         callChannels.currentEndpointChannel.trySend(mCurrentCallEndpoint!!).getOrThrow()
-        Log.i(TAG, "onCallEndpointChanged: endpoint=[$endpoint]")
+        Log.d(TAG, "onCallEndpointChanged: endpoint=[$endpoint]")
         // maybeSwitchToSpeakerOnCallStart needs to know when the initial current endpoint is set
         if (!mIsCurrentEndpointSet.isCompleted) {
             mIsCurrentEndpointSet.complete(Unit)
             Log.i(TAG, "onCallEndpointChanged: mCurrentCallEndpoint was set")
         }
-        maybeSwitchToSpeakerOnHeadsetDisconnect(mCurrentCallEndpoint!!, previousCallEndpoint)
+
         avoidSpeakerOverrideOnCallStart(previousCallEndpoint, mCurrentCallEndpoint)
 
         enforceVideoCallSpeakerFallback(mCurrentCallEndpoint!!)
         maybeRerouteToEarpiece(isEndpointChange = true)
 
         // clear out the last user requested CallEndpoint. It's only used to determine if the
-        // change in current endpoints was intentional for maybeSwitchToSpeakerOnHeadsetDisconnect
+        // change in current endpoints was intentional.
         if (mLastClientRequestedEndpoint?.type == endpoint.endpointType) {
             mLastClientRequestedEndpoint = null
         }
@@ -199,16 +203,21 @@ internal open class CallSession(
     /**
      * A strict enforcer that ensures video calls never linger on the earpiece. If the platform
      * routes to the earpiece unexpectedly, this immediately forces it to the speaker, UNLESS a
-     * Bluetooth headset is available or the user explicitly requested the earpiece.
+     * Bluetooth or wired headset is available or the user explicitly requested the earpiece.
      */
-    private fun enforceVideoCallSpeakerFallback(endpoint: CallEndpointCompat) {
+    @VisibleForTesting
+    internal fun enforceVideoCallSpeakerFallback(endpoint: CallEndpointCompat) {
         // We only care about video calls
         if (mCallType != CallAttributesCompat.CALL_TYPE_VIDEO_CALL) {
             return
         }
 
-        // If the client explicitly requested the earpiece, respect their choice
-        if (isEarpieceEndpoint(mLastClientRequestedEndpoint)) {
+        // If the client explicitly requested the earpiece or preferred it as the starting
+        // endpoint, respect their choice
+        if (
+            isEarpieceEndpoint(mLastClientRequestedEndpoint) ||
+                isEarpieceEndpoint(mPreferredStartingCallEndpoint)
+        ) {
             return
         }
 
@@ -277,13 +286,14 @@ internal open class CallSession(
                 isSpeakerEndpoint(mLastClientRequestedEndpoint) &&
                 isSpeakerEndpoint(nextEndpoint)
         ) {
-            Log.i(
+            Log.d(
                 TAG,
                 "avoidSpeakerOverrideOnCallStart: User explicitly requested SPEAKER " +
                     "($mLastClientRequestedEndpoint). Current endpoint is $nextEndpoint. " +
                     "Assuming intentional. No override.",
             )
             mWasPreferredOverrideChecked = true
+            mStartingEndpointStabilizationJob?.cancel()
             return
         }
 
@@ -297,11 +307,7 @@ internal open class CallSession(
             return
         }
 
-        // Since prevEndpoint is now non-null, we are proceeding with the one-time check.
-        // Set the flag to true immediately to ensure this block of logic runs at most once
-        // under these stable conditions (prevEndpoint is known).
-        mWasPreferredOverrideChecked = true
-        Log.i(
+        Log.d(
             TAG,
             "avoidSpeakerOverrideOnCallStart: Evaluating. " +
                 "mPreferredStartingCallEndpoint=[$mPreferredStartingCallEndpoint], " +
@@ -313,13 +319,16 @@ internal open class CallSession(
         // Check 2: bug fix logic - an unexpected switch from PreferredStartingCallEndpoint
         // to SPEAKER.
         if (
-            mPreferredStartingCallEndpoint != null &&
-                mPreferredStartingCallEndpoint == prevEndpoint &&
-                mPreferredStartingCallEndpoint != nextEndpoint &&
-                isSpeakerEndpoint(nextEndpoint) // Current endpoint is SPEAKER
+            isUnexpectedSwitchFromPreferredToSpeaker(
+                preferredEndpoint = mPreferredStartingCallEndpoint,
+                prevEndpoint = prevEndpoint,
+                currentEndpoint = nextEndpoint,
+            )
         ) {
+            mWasPreferredOverrideChecked = true
+            mStartingEndpointStabilizationJob?.cancel()
             CoroutineScope(coroutineContext).launch {
-                Log.i(
+                Log.d(
                     TAG,
                     "avoidSpeakerOverrideOnCallStart: Unwanted switch from preferred" +
                         "starting endpoint to SPEAKER detected. " +
@@ -341,12 +350,17 @@ internal open class CallSession(
         maybeRemoveEarpieceIfWiredEndpointPresent(mAvailableEndpoints)
         // send the current call endpoints out to the client
         callChannels.availableEndpointChannel.trySend(mAvailableEndpoints).getOrThrow()
-        Log.i(TAG, "onAvailableCallEndpointsChanged: endpoints=[$endpoints]")
+        Log.d(TAG, "onAvailableCallEndpointsChanged: endpoints=[$endpoints]")
         // maybeSwitchToSpeakerOnCallStart needs to know when the initial current endpoints are set
         if (!mIsAvailableEndpointsSet.isCompleted) {
             mIsAvailableEndpointsSet.complete(Unit)
             Log.i(TAG, "onAvailableCallEndpointsChanged: mAvailableEndpoints was set")
         }
+
+        // Re-evaluate video speaker fallback when the available endpoints list changes (e.g., if
+        // onCallEndpointChanged(EARPIECE) arrived before onAvailableCallEndpointsChanged removed
+        // a disconnected Bluetooth or wired headset).
+        mCurrentCallEndpoint?.let { enforceVideoCallSpeakerFallback(it) }
     }
 
     override fun onMuteStateChanged(isMuted: Boolean) {
@@ -360,6 +374,32 @@ internal open class CallSession(
         callChannels.isMutedChannel.trySend(isMuted).getOrThrow()
     }
 
+    @VisibleForTesting internal var mStartingEndpointJob: Job? = null
+
+    /**
+     * Non-blocking entry point to launch starting endpoint resolution in the background.
+     *
+     * Clients executing logic inside their [androidx.core.telecom.CallsManager.addCall] blocks
+     * should never be blocked by initial audio route setup or waiting on platform audio state
+     * callback emissions before entering [androidx.core.telecom.CallControlScope].
+     *
+     * Previously, executing this logic synchronously on the main setup path caused notable setup
+     * regressions for client apps, stalling [androidx.core.telecom.CallsManager.addCall] execution.
+     * Furthermore, if platform or Jetpack call initialization took more than a few seconds and was
+     * further delayed by starting audio route settlement (e.g., Bluetooth connection delays), it
+     * could cause the call setup transaction to hit the platform timeout threshold and fail with a
+     * timeout error.
+     *
+     * Starting audio route setup can safely execute in the background after unpausing execution and
+     * exposing the [androidx.core.telecom.CallControlScope] to the client.
+     */
+    fun launchStartingEndpointSwitch(preferredStartingCallEndpoint: CallEndpointCompat?) {
+        mStartingEndpointJob =
+            CoroutineScope(coroutineContext).launch {
+                maybeSwitchStartingEndpoint(preferredStartingCallEndpoint)
+            }
+    }
+
     /**
      * This function should only be run once at the start of CallSession to determine if the
      * starting CallEndpointCompat should be switched based on the call properties or user request.
@@ -367,10 +407,31 @@ internal open class CallSession(
     suspend fun maybeSwitchStartingEndpoint(preferredStartingCallEndpoint: CallEndpointCompat?) {
         mPreferredStartingCallEndpoint = preferredStartingCallEndpoint
         if (preferredStartingCallEndpoint != null) {
+            startPreferredEndpointStabilizationTimer()
             switchStartingCallEndpointOnCallStart(preferredStartingCallEndpoint)
         } else {
             switchToSpeakerForVideoCallIfNeeded()
         }
+    }
+
+    @VisibleForTesting
+    internal fun startPreferredEndpointStabilizationTimer() {
+        mStartingEndpointStabilizationJob?.cancel()
+        mStartingEndpointStabilizationJob =
+            CoroutineScope(coroutineContext).launch {
+                try {
+                    delay(INITIAL_ENDPOINT_SWITCH_TIMEOUT)
+                    Log.i(
+                        TAG,
+                        "startPreferredEndpointStabilizationTimer: Call-start stabilization " +
+                            "window elapsed. Disarming preferred override guard.",
+                    )
+                    mWasPreferredOverrideChecked = true
+                    mPreferredStartingCallEndpoint = null
+                } catch (e: CancellationException) {
+                    // Normal cancellation when call ends or route stabilizes early
+                }
+            }
     }
 
     internal suspend fun switchToSpeakerForVideoCallIfNeeded(): Boolean {
@@ -435,45 +496,6 @@ internal open class CallSession(
     }
 
     /**
-     * Due to the fact that OEMs may diverge from AOSP telecom platform behavior, Core-Telecom needs
-     * to ensure that if a video calls headset disconnects, the speakerphone is defaulted instead of
-     * the earpiece route.
-     */
-    @VisibleForTesting
-    fun maybeSwitchToSpeakerOnHeadsetDisconnect(
-        newEndpoint: CallEndpointCompat,
-        previousEndpoint: CallEndpointCompat?,
-    ) {
-        try {
-            if (
-                (mCallType == CallAttributesCompat.CALL_TYPE_VIDEO_CALL) &&
-                    /* Only switch if the users headset disconnects & earpiece is defaulted */
-                    isEarpieceEndpoint(newEndpoint) &&
-                    isWiredHeadsetOrBtEndpoint(previousEndpoint) &&
-                    /* Do not switch request a switch to speaker if the client specifically requested
-                     * to switch from the headset from an earpiece */
-                    !isEarpieceEndpoint(mLastClientRequestedEndpoint)
-            ) {
-                val speakerCompat = getSpeakerEndpoint(mAvailableEndpoints)
-                if (speakerCompat != null) {
-                    Log.i(
-                        TAG,
-                        "maybeSwitchToSpeakerOnHeadsetDisconnect: headset disconnected while" +
-                            " in a video call. requesting switch to speaker.",
-                    )
-                    mPlatformInterface?.requestCallEndpointChange(
-                        EndpointUtils.Api34PlusImpl.toCallEndpoint(speakerCompat),
-                        Runnable::run,
-                        {},
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "maybeSwitchToSpeakerOnHeadsetDisconnect: exception=[$e]")
-        }
-    }
-
-    /**
      * =========================================================================================
      * Call Event Updates
      * =========================================================================================
@@ -493,6 +515,10 @@ internal open class CallSession(
                 mCallType,
             ) {
                 maybeRerouteToEarpiece(isEndpointChange = false)
+            }
+        } else if (mUnrequestedVideoManager.isUnrequestedVideoDowngradeBug(mCallType, videoState)) {
+            mUnrequestedVideoManager.handleUnrequestedVideoStateDowngrade(mPlatformInterface) {
+                mCurrentCallEndpoint?.let { enforceVideoCallSpeakerFallback(it) }
             }
         } else {
             mCallType = videoState
@@ -581,6 +607,12 @@ internal open class CallSession(
         mPlatformInterface?.answer(videoState, Runnable::run, CallControlReceiver(result))
         val callControlResult = result.await()
         moveState(callControlResult, CallStateEvent.ACTIVE)
+        if (callControlResult is CallControlResult.Success) {
+            if (VERSION.SDK_INT < VERSION_CODES.VANILLA_ICE_CREAM) {
+                mCallType = videoState
+                callChannels.callTypeChannel.trySend(videoState)
+            }
+        }
         return callControlResult
     }
 
@@ -615,14 +647,31 @@ internal open class CallSession(
             CallControlReceiver(job),
         )
         val platformResult = job.await()
-        if (platformResult != CallControlResult.Success()) {
+        clearStaleRequestedEndpoint(platformResult, endpoint)
+        return platformResult
+    }
+
+    /**
+     * Clears [mLastClientRequestedEndpoint] when an endpoint change fails or succeeds as a no-op on
+     * the already-active endpoint, since Telecom skips emitting `onCallEndpointChanged` when the
+     * endpoint does not change.
+     */
+    @VisibleForTesting
+    internal fun clearStaleRequestedEndpoint(
+        platformResult: CallControlResult,
+        requestedEndpoint: CallEndpointCompat,
+    ) {
+        val isNoOpSuccess =
+            mCurrentCallEndpoint == requestedEndpoint &&
+                mLastClientRequestedEndpoint == requestedEndpoint
+        if (platformResult != CallControlResult.Success() || isNoOpSuccess) {
             mLastClientRequestedEndpoint = null
         }
-        return platformResult
     }
 
     @SuppressLint("NewApi")
     suspend fun requestVideoState(videoState: Int): CallControlResult {
+        mUnrequestedVideoManager.onClientRequestedVideoState(videoState)
         mCallType = videoState
         return if (VERSION.SDK_INT >= VERSION_CODES.VANILLA_ICE_CREAM) {
             val platformInterface = mPlatformInterface
@@ -652,7 +701,19 @@ internal open class CallSession(
 
     suspend fun disconnect(disconnectCause: DisconnectCause): CallControlResult {
         val result: CompletableDeferred<CallControlResult> = CompletableDeferred()
-        mPlatformInterface?.disconnect(disconnectCause, Runnable::run, CallControlReceiver(result))
+        val remappedCause =
+            if (VERSION.SDK_INT < 38 && disconnectCause.code == DisconnectCause.ERROR) {
+                DisconnectCause(
+                    DisconnectCause.LOCAL,
+                    disconnectCause.label,
+                    disconnectCause.description,
+                    disconnectCause.reason,
+                    disconnectCause.tone,
+                )
+            } else {
+                disconnectCause
+            }
+        mPlatformInterface?.disconnect(remappedCause, Runnable::run, CallControlReceiver(result))
         val callControlResult = result.await()
         moveState(callControlResult, CallStateEvent.DISCONNECTED)
         return callControlResult
@@ -686,7 +747,17 @@ internal open class CallSession(
     override fun onAnswer(videoState: Int, wasCompleted: Consumer<Boolean>) {
         CoroutineScope(coroutineContext).launch {
             try {
-                onAnswerCallback(videoState)
+                val jetpackCallType = toCallTypeCompat(videoState)
+                mCallType = jetpackCallType
+                callChannels.callTypeChannel.trySend(jetpackCallType)
+                onAnswerCallback(jetpackCallType)
+                // Work around a Telecom bug (b/587122593) where answering a video call fires an
+                // immediate AUDIO_CALL downgrade once wasCompleted.accept(true) runs. See
+                // UnrequestedVideoManager.onPlatformAnswered for post-callback guard rules.
+                mUnrequestedVideoManager.onPlatformAnswered(
+                    answeredCallType = jetpackCallType,
+                    currentCallType = mCallType,
+                )
                 wasCompleted.accept(true)
                 onStateChangedCallback.emit(CallStateEvent.ACTIVE)
             } catch (e: Exception) {
@@ -698,7 +769,19 @@ internal open class CallSession(
     override fun onDisconnect(cause: DisconnectCause, wasCompleted: Consumer<Boolean>) {
         CoroutineScope(coroutineContext).launch {
             try {
-                onDisconnectCallback(cause)
+                val normalizedCause =
+                    if (cause.code == DisconnectCause.UNKNOWN) {
+                        DisconnectCause(
+                            DisconnectCause.LOCAL,
+                            cause.label,
+                            cause.description,
+                            cause.reason,
+                            cause.tone,
+                        )
+                    } else {
+                        cause
+                    }
+                onDisconnectCallback(normalizedCause)
                 wasCompleted.accept(true)
                 onStateChangedCallback.emit(CallStateEvent.DISCONNECTED)
             } catch (e: Exception) {
@@ -784,6 +867,7 @@ internal open class CallSession(
 
     override fun close() {
         Log.i(TAG, "close: CallSessionId=[$mCallSessionId]")
+        mStartingEndpointStabilizationJob?.cancel()
         CallEndpointUuidTracker.endSession(mCallSessionId)
     }
 }

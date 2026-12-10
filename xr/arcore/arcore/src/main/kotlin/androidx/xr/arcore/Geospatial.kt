@@ -19,7 +19,6 @@ package androidx.xr.arcore
 import androidx.xr.arcore.runtime.AnchorNotAuthorizedException as RtAnchorNotAuthorizedException
 import androidx.xr.arcore.runtime.AnchorNotTrackingException
 import androidx.xr.arcore.runtime.AnchorResourcesExhaustedException
-import androidx.xr.arcore.runtime.AnchorUnsupportedLocationException
 import androidx.xr.arcore.runtime.Geospatial as RuntimeGeospatial
 import androidx.xr.arcore.runtime.GeospatialPoseNotTrackingException
 import androidx.xr.runtime.GeospatialMode
@@ -32,7 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Provides localization ability in Earth-relative coordinates.
+ * Localization ability in Earth-relative coordinates.
  *
  * To use the Geospatial object, configure the session with
  * [androidx.xr.runtime.GeospatialMode.SPATIAL].
@@ -67,7 +66,17 @@ internal constructor(
         }
     }
 
-    private val _state = MutableStateFlow(State(GeospatialTrackingState.NOT_RUNNING, owner = this))
+    private val _state =
+        MutableStateFlow(
+            State(
+                GeospatialTrackingState.NOT_RUNNING,
+                GeospatialPose(),
+                horizontalAccuracy = 0.0,
+                verticalAccuracy = 0.0,
+                orientationYawAccuracy = 0.0,
+                owner = this,
+            )
+        )
 
     public val state: StateFlow<State> = _state.asStateFlow()
 
@@ -84,8 +93,7 @@ internal constructor(
      * called without calling [Session.configure].
      *
      * Your app must be properly set up to communicate with the Google Cloud ARCore API in order to
-     * obtain a result from this call, otherwise the result will be
-     * [androidx.xr.arcore.runtime.VpsAvailabilityNotAuthorized].
+     * obtain a result from this call, otherwise the result will be [VpsAvailabilityNotAuthorized].
      *
      * @param latitude the latitude in degrees
      * @param longitude the longitude in degrees
@@ -99,8 +107,8 @@ internal constructor(
     }
 
     /**
-     * Converts the input geospatial location and orientation relative to the Earth to a [Pose] in
-     * the same position.
+     * Converts a geospatial location and orientation relative to the Earth to a [Pose] in the same
+     * position.
      *
      * This method may return a [CreatePoseFromGeospatialPoseNotTracking] result if Geospatial is
      * not currently tracking.
@@ -130,8 +138,8 @@ internal constructor(
     /**
      * Converts the input [Pose] to a [GeospatialPose] in the same position as the original pose.
      *
-     * This method may return a [GeospatialPoseNotTrackingException] result if Geospatial is not
-     * currently tracking.
+     * This method may return a [CreateGeospatialPoseFromPoseNotTracking] result if Geospatial is
+     * not currently tracking.
      *
      * @param pose the [Pose] to be converted into a [GeospatialPose]
      * @return a [CreateGeospatialPoseFromPoseResult] with the result of the conversion
@@ -201,8 +209,7 @@ internal constructor(
     }
 
     /**
-     * Asynchronously creates a new [Anchor] at a specified horizontal position and altitude
-     * relative to the horizontal position's surface (Terrain or Rooftop).
+     * Creates a new [Anchor] at a specified geospatial location.
      *
      * The specified [altitudeAboveSurface] is interpreted to be relative to the given surface at
      * the specified latitude/longitude geospatial coordinates, rather than relative to the WGS84
@@ -244,7 +251,7 @@ internal constructor(
      * @param eastUpSouthQuaternion the rotation quaternion of the anchor
      * @param surface the [GeospatialSurface] on which to create the anchor
      * @return an [AnchorResult] with the result of the anchor creation
-     * @throws IllegalArgumentException if the latitude is outside the allowable range
+     * @throws [IllegalArgumentException] if the latitude is outside the allowable range
      * @throws [AnchorUnsupportedLocationException] if there is no information at the provided
      *   location
      */
@@ -280,7 +287,14 @@ internal constructor(
 
     override suspend fun update() {
         _state.emit(
-            State(runtimeStateToGeospatialTrackingState(runtimeGeospatial.state), owner = this)
+            State(
+                runtimeStateToGeospatialTrackingState(runtimeGeospatial.state),
+                runtimeGeospatial.geospatialPose,
+                runtimeGeospatial.horizontalAccuracy,
+                runtimeGeospatial.verticalAccuracy,
+                runtimeGeospatial.orientationYawAccuracy,
+                owner = this,
+            )
         )
     }
 
@@ -321,6 +335,13 @@ internal constructor(
     }
 
     public override fun hashCode(): Int = runtimeGeospatial.hashCode()
+
+    /**
+     * Returns a string representation of [Geospatial] for debugging.
+     *
+     * Note: Not intended for production use.
+     */
+    override fun toString(): String = "Geospatial(state=${state.value})"
 
     /** Describes the state of Geospatial. */
     public class GeospatialTrackingState private constructor(internal val value: Int) {
@@ -380,29 +401,77 @@ internal constructor(
              */
             @JvmField public val PAUSED: GeospatialTrackingState = GeospatialTrackingState(2)
         }
+
+        /**
+         * Returns a string representation of [GeospatialTrackingState] for debugging.
+         *
+         * Note: Not intended for production use.
+         */
+        override fun toString(): String =
+            when (value) {
+                1 -> "RUNNING"
+                0 -> "NOT_RUNNING"
+                -1 -> "ERROR_INTERNAL"
+                -2 -> "ERROR_NOT_AUTHORIZED"
+                -3 -> "ERROR_RESOURCE_EXHAUSTED"
+                2 -> "PAUSED"
+                else -> "UNKNOWN($value)"
+            }
     }
 
     /**
-     * Represents the state of Geospatial at a specific point in time.
+     * State of Geospatial at a specific point in time.
      *
      * @property geospatialTrackingState the current [GeospatialTrackingState] of [Geospatial]
-     * @property owner self-reference to the object that owns this state.
+     * @property geospatialPose the current [GeospatialPose] of [Geospatial]
+     * @property horizontalAccuracy the estimated horizontal accuracy in meters with respect to
+     *   latitude and longitude
+     * @property verticalAccuracy the estimated altitude accuracy in meters
+     * @property orientationYawAccuracy the estimated orientation yaw angle accuracy in degrees
+     * @property owner self-reference to the object that owns this state
      */
     public class State
     internal constructor(
         public val geospatialTrackingState: GeospatialTrackingState,
+        public val geospatialPose: GeospatialPose,
+        public val horizontalAccuracy: Double,
+        public val verticalAccuracy: Double,
+        public val orientationYawAccuracy: Double,
         public val owner: Geospatial,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is State) return false
-            return geospatialTrackingState == other.geospatialTrackingState && owner == other.owner
+            return geospatialTrackingState == other.geospatialTrackingState &&
+                geospatialPose == other.geospatialPose &&
+                horizontalAccuracy == other.horizontalAccuracy &&
+                verticalAccuracy == other.verticalAccuracy &&
+                orientationYawAccuracy == other.orientationYawAccuracy &&
+                owner == other.owner
         }
 
         override fun hashCode(): Int {
             var result = geospatialTrackingState.hashCode()
+            result = 31 * result + geospatialPose.hashCode()
+            result = 31 * result + horizontalAccuracy.hashCode()
+            result = 31 * result + verticalAccuracy.hashCode()
+            result = 31 * result + orientationYawAccuracy.hashCode()
             result = 31 * result + owner.hashCode()
             return result
         }
+
+        /**
+         * Returns a string representation of [State] for debugging.
+         *
+         * Note: Not intended for production use.
+         */
+        override fun toString(): String =
+            "State(" +
+                "geospatialTrackingState=$geospatialTrackingState, " +
+                "geospatialPose=$geospatialPose, " +
+                "horizontalAccuracy=$horizontalAccuracy, " +
+                "verticalAccuracy=$verticalAccuracy, " +
+                "orientationYawAccuracy=$orientationYawAccuracy" +
+                ")"
     }
 }

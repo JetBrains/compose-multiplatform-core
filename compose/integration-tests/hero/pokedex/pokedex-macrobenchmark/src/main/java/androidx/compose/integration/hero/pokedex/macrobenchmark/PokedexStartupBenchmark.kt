@@ -14,14 +14,20 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalBenchmarkConfigApi::class, ExperimentalPerfettoCaptureApi::class)
+
 package androidx.compose.integration.hero.pokedex.macrobenchmark
 
 import android.content.Intent
+import androidx.benchmark.ExperimentalBenchmarkConfigApi
+import androidx.benchmark.ExperimentalConfig
+import androidx.benchmark.MemoryProfilingConfig
+import androidx.benchmark.StartupInsightsConfig
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.StartupMode
+import androidx.benchmark.perfetto.ExperimentalPerfettoCaptureApi
 import androidx.compose.integration.hero.common.macrobenchmark.HeroMacrobenchmarkDefaults
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.POKEDEX_TARGET_PACKAGE_NAME
-import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.waitOrThrow
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -30,6 +36,7 @@ import androidx.testutils.CpuFrequencyChangeMetric
 import androidx.testutils.createStartupCompilationParams
 import androidx.testutils.getStartupMetrics
 import androidx.testutils.measureStartup
+import androidx.testutils.waitOrThrow
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -47,13 +54,23 @@ class PokedexStartupBenchmark(
         action: String,
         contentSelector: BySelector,
         setupIntent: Intent.() -> Unit = {},
-    ) =
+    ) {
+
         benchmarkRule.measureStartup(
             compilationMode = compilation,
             startupMode = startupMode,
             packageName = POKEDEX_TARGET_PACKAGE_NAME,
             iterations = HeroMacrobenchmarkDefaults.ITERATIONS,
             metrics = getStartupMetrics() + CpuFrequencyChangeMetric(),
+            experimentalConfig =
+                ExperimentalConfig(
+                    startupInsightsConfig = StartupInsightsConfig(true),
+                    memoryProfilingConfig =
+                        MemoryProfilingConfig(
+                            isSampleArtHeapEnabled = true,
+                            isSampleNativeHeapEnabled = true,
+                        ),
+                ),
             waitForContent = {
                 device.waitForIdle()
                 val searchCondition = Until.hasObject(contentSelector)
@@ -68,6 +85,7 @@ class PokedexStartupBenchmark(
                 setupIntent()
             },
         )
+    }
 
     @Test
     fun startupCompose() =

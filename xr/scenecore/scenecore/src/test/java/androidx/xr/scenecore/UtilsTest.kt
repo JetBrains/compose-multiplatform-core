@@ -33,6 +33,7 @@ import androidx.xr.scenecore.runtime.HitTestResult as RuntimeHitTestResult
 import androidx.xr.scenecore.runtime.InputEvent as RuntimeInputEvent
 import androidx.xr.scenecore.runtime.InputEvent.HitInfo as RuntimeHitInfo
 import androidx.xr.scenecore.runtime.MoveEvent as RuntimeMoveEvent
+import androidx.xr.scenecore.runtime.PanelEntity as RtPanelEntity
 import androidx.xr.scenecore.runtime.PerceivedResolutionResult as RuntimePerceivedResolutionResult
 import androidx.xr.scenecore.runtime.PixelDimensions as RuntimePixelDimensions
 import androidx.xr.scenecore.runtime.PlaneSemantic as RtPlaneSemantic
@@ -123,21 +124,24 @@ class UtilsTest {
         val currentInputRay = Ray(vector1, vector2)
         val entityRegistry = EntityRegistry()
         val activitySpace = mock<RtActivitySpace>()
-        entityRegistry.setEntityForRtEntity(activitySpace, mock<Entity>())
+        val mockEntity = mock<Entity>()
+        entityRegistry.setEntityForRtEntity(activitySpace, mockEntity)
         val moveEvent =
-            RuntimeMoveEvent(
-                    RuntimeMoveEvent.MOVE_STATE_ONGOING,
-                    initialInputRay,
-                    currentInputRay,
-                    Pose(),
-                    Pose(vector1, Quaternion.Identity),
-                    vector1,
-                    vector1,
-                    activitySpace,
-                    null,
-                    null,
-                )
-                .toMoveEvent(entityRegistry)
+            requireNotNull(
+                RuntimeMoveEvent(
+                        RuntimeMoveEvent.MOVE_STATE_ONGOING,
+                        initialInputRay,
+                        currentInputRay,
+                        Pose(),
+                        Pose(vector1, Quaternion.Identity),
+                        vector1,
+                        vector1,
+                        activitySpace,
+                        null,
+                        null,
+                    )
+                    .toMoveEvent(entityRegistry)
+            )
 
         assertThat(moveEvent.moveState).isEqualTo(MoveEvent.MOVE_STATE_ONGOING)
 
@@ -177,10 +181,40 @@ class UtilsTest {
     }
 
     @Test
+    fun toMoveEvent_returnsNull_whenParentNotRegistered() {
+        val vector0 = Vector3(0f, 0f, 0f)
+        val vector1 = Vector3(1f, 1f, 1f)
+        val vector2 = Vector3(2f, 2f, 2f)
+
+        val initialInputRay = Ray(vector0, vector1)
+        val currentInputRay = Ray(vector1, vector2)
+        val entityRegistry = EntityRegistry()
+        val activitySpace = mock<RtActivitySpace>()
+
+        val moveEvent =
+            RuntimeMoveEvent(
+                    RuntimeMoveEvent.MOVE_STATE_ONGOING,
+                    initialInputRay,
+                    currentInputRay,
+                    Pose(),
+                    Pose(vector1, Quaternion.Identity),
+                    vector1,
+                    vector1,
+                    activitySpace,
+                    null,
+                    null,
+                )
+                .toMoveEvent(entityRegistry)
+
+        assertThat(moveEvent).isNull()
+    }
+
+    @Test
     fun verifyRtInputEventToInputEventConversion() {
         val entityRegistry = EntityRegistry()
         val activitySpace = mock<RtActivitySpace>()
-        entityRegistry.setEntityForRtEntity(activitySpace, mock<Entity>())
+        val mockEntity = mock<Entity>()
+        entityRegistry.setEntityForRtEntity(activitySpace, mockEntity)
         val inputEvent =
             RuntimeInputEvent(
                     RuntimeInputEvent.Source.HANDS,
@@ -740,6 +774,43 @@ class UtilsTest {
                 SpatialPointerIcon.CIRCLE,
             )
             .inOrder()
+    }
+
+    @Test
+    fun panelBlendingModeToRtPanelBlendingMode_convertsCorrectly() {
+        assertThat(
+                listOf(
+                        PanelEntity.BlendingMode.TRANSPARENT,
+                        PanelEntity.BlendingMode.OPAQUE,
+                    )
+                    .map { it.toRtBlendingMode() }
+            )
+            .containsExactly(
+                RtPanelEntity.BlendingMode.TRANSPARENT,
+                RtPanelEntity.BlendingMode.OPAQUE,
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun rtPanelBlendingModeToPanelBlendingMode_convertsCorrectly() {
+        assertThat(
+                listOf(
+                        RtPanelEntity.BlendingMode.TRANSPARENT,
+                        RtPanelEntity.BlendingMode.OPAQUE,
+                    )
+                    .map { it.toPanelEntityBlendingMode() }
+            )
+            .containsExactly(
+                PanelEntity.BlendingMode.TRANSPARENT,
+                PanelEntity.BlendingMode.OPAQUE,
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun rtPanelBlendingModeToPanelBlendingMode_invalidValue_throwsError() {
+        assertFailsWith<IllegalStateException> { 100.toPanelEntityBlendingMode() }
     }
 
     @Test

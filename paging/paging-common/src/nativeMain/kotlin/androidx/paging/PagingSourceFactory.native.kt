@@ -16,11 +16,13 @@
 
 package androidx.paging
 
-actual fun interface PagingSourceFactory<Key : Any, Value : Any> : () -> PagingSource<Key, Value> {
+public actual fun interface PagingSourceFactory<Key : Any, Value : Any> :
+    () -> PagingSource<Key, Value> {
     /**
      * Returns a new PagingSource instance.
      *
      * This function can be invoked by calling pagingSourceFactory() or pagingSourceFactory::invoke.
      */
+    @Suppress("ACTUAL_IGNORABILITY_NOT_MATCH_EXPECT")
     public actual override operator fun invoke(): PagingSource<Key, Value>
 }

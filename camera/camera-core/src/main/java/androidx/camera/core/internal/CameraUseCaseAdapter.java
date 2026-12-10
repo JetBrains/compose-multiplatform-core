@@ -24,10 +24,15 @@ import static androidx.camera.core.DynamicRange.ENCODING_SDR;
 import static androidx.camera.core.DynamicRange.ENCODING_UNSPECIFIED;
 import static androidx.camera.core.ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR;
 import static androidx.camera.core.ImageCapture.OUTPUT_FORMAT_RAW;
+import static androidx.camera.core.ImageCapture.OUTPUT_FORMAT_RAW_JPEG;
 import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_OUTPUT_FORMAT;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_RESOLUTION_SELECTOR;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO;
 import static androidx.camera.core.impl.SessionConfig.SESSION_TYPE_HIGH_SPEED;
 import static androidx.camera.core.impl.SessionConfig.SESSION_TYPE_REGULAR;
 import static androidx.camera.core.impl.StreamSpec.FRAME_RATE_RANGE_UNSPECIFIED;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_COLOR_SPACE;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_EFFECT_RESOLUTION_VALIDATOR;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_IS_STRICT_FRAME_RATE_REQUIRED;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_SESSION_TYPE;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_TARGET_FRAME_RATE;
@@ -44,18 +49,21 @@ import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
+import android.os.Build;
 import android.util.Range;
 import android.util.Size;
 import android.view.Surface;
 
 import androidx.annotation.GuardedBy;
 import androidx.annotation.VisibleForTesting;
+import androidx.camera.core.AspectRatio;
 import androidx.camera.core.Camera;
 import androidx.camera.core.CameraControl;
 import androidx.camera.core.CameraEffect;
 import androidx.camera.core.CameraIdentifier;
 import androidx.camera.core.CameraInfo;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ColorSpace;
 import androidx.camera.core.CompositionSettings;
 import androidx.camera.core.DynamicRange;
 import androidx.camera.core.ImageCapture;
@@ -66,6 +74,7 @@ import androidx.camera.core.ViewPort;
 import androidx.camera.core.concurrent.CameraCoordinator;
 import androidx.camera.core.featuregroup.GroupableFeature;
 import androidx.camera.core.featuregroup.impl.ResolvedFeatureGroup;
+import androidx.camera.core.impl.AdapterCameraControl;
 import androidx.camera.core.impl.AdapterCameraInfo;
 import androidx.camera.core.impl.AdapterCameraInternal;
 import androidx.camera.core.impl.CameraConfig;
@@ -73,18 +82,30 @@ import androidx.camera.core.impl.CameraConfigs;
 import androidx.camera.core.impl.CameraControlInternal;
 import androidx.camera.core.impl.CameraInternal;
 import androidx.camera.core.impl.CameraMode;
+import androidx.camera.core.impl.CaptureConfig;
 import androidx.camera.core.impl.Config;
+import androidx.camera.core.impl.DeferrableSurface;
 import androidx.camera.core.impl.MutableOptionsBundle;
 import androidx.camera.core.impl.SessionConfig;
 import androidx.camera.core.impl.SessionProcessor;
 import androidx.camera.core.impl.StreamSpec;
 import androidx.camera.core.impl.UseCaseConfig;
 import androidx.camera.core.impl.UseCaseConfigFactory;
+import androidx.camera.core.impl.stabilization.StabilizationMode;
 import androidx.camera.core.impl.utils.UseCaseUtil;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.impl.utils.futures.Futures;
+import androidx.camera.core.internal.compat.quirk.DeviceQuirks;
+import androidx.camera.core.internal.compat.quirk.FastSessionSwitchDisablerQuirk;
+import androidx.camera.core.internal.compat.workaround.HdrVideoAspectRatioWorkaround;
 import androidx.camera.core.internal.compat.workaround.StreamSharingForceEnabler;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
 import androidx.camera.core.streamsharing.StreamSharing;
 import androidx.core.util.Preconditions;
+import androidx.core.util.Predicate;
+
+import com.google.common.util.concurrent.ListenableFuture;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -99,6 +120,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 
 /**
  * A {@link CameraInternal} adapter which checks that the UseCases to make sure that the resolutions
@@ -135,6 +158,9 @@ public final class CameraUseCaseAdapter implements Camera {
     @GuardedBy("mLock")
     private @NonNull Range<Integer> mFrameRate = FRAME_RATE_RANGE_UNSPECIFIED;
 
+    @GuardedBy("mLock")
+    private @NonNull ColorSpace mColorSpace = ColorSpace.UNSPECIFIED;
+
     // Additional configs to apply onto the UseCases when added to this Camera
     @GuardedBy("mLock")
     private final @NonNull CameraConfig mCameraConfig;
@@ -149,6 +175,19 @@ public final class CameraUseCaseAdapter implements Camera {
     // This holds the cached Interop config from CameraControlInternal.
     @GuardedBy("mLock")
     private Config mInteropConfig = null;
+
+    // This holds the session Interop config from public SessionConfig.
+    @GuardedBy("mLock")
+    private Config mSessionInteropConfig = null;
+
+    // This holds the bound non-legacy SessionConfig for dynamic UseCase switching.
+    @GuardedBy("mLock")
+    private androidx.camera.core.@Nullable SessionConfig mBoundSessionConfig = null;
+
+    // The currently enabled app UseCases for dynamic UseCase switching, or null if dynamic
+    // switching has not been activated for the current session.
+    @GuardedBy("mLock")
+    private @Nullable List<UseCase> mEnabledUseCases = null;
 
     // The placeholder UseCase created to meet combination criteria for Extensions. e.g. When
     // Extensions require both Preview and ImageCapture and app only provides one of them,
@@ -221,6 +260,20 @@ public final class CameraUseCaseAdapter implements Camera {
             @NonNull UseCaseConfigFactory useCaseConfigFactory) {
         mCameraConfig = adapterCameraInfo.getCameraConfig();
         mCameraInternal = new AdapterCameraInternal(camera, adapterCameraInfo);
+        ((AdapterCameraControl) mCameraInternal.getCameraControlInternal())
+                .setEnabledUseCasesHandler(new AdapterCameraControl.EnabledUseCasesHandler() {
+                    @Override
+                    public @NonNull ListenableFuture<Void> setEnabledUseCasesAsync(
+                            @NonNull List<UseCase> useCases) {
+                        return CameraUseCaseAdapter.this.setEnabledUseCasesAsync(useCases);
+                    }
+
+                    @Override
+                    public boolean areCaptureRequestsEnabled(
+                            @NonNull List<CaptureConfig> captureConfigs) {
+                        return CameraUseCaseAdapter.this.areCaptureRequestsEnabled(captureConfigs);
+                    }
+                });
         if (secondaryCamera != null && secondaryAdapterCameraInfo != null) {
             mSecondaryCameraInternal = new AdapterCameraInternal(secondaryCamera,
                     secondaryAdapterCameraInfo);
@@ -300,6 +353,15 @@ public final class CameraUseCaseAdapter implements Camera {
     }
 
     /**
+     * Sets the session interop config that will be applied to the camera session.
+     */
+    public void setSessionInteropConfig(@Nullable Config config) {
+        synchronized (mLock) {
+            mSessionInteropConfig = config;
+        }
+    }
+
+    /**
      * Gets the {@link ViewPort} that is attached to the camera.
      */
     @Nullable
@@ -355,6 +417,24 @@ public final class CameraUseCaseAdapter implements Camera {
     public Range<Integer> getFrameRate() {
         synchronized (mLock) {
             return mFrameRate;
+        }
+    }
+
+    /**
+     * Sets the {@link ColorSpace} that will be used for the camera session.
+     */
+    public void setColorSpace(@NonNull ColorSpace colorSpace) {
+        synchronized (mLock) {
+            mColorSpace = colorSpace;
+        }
+    }
+
+    /**
+     * Gets the {@link ColorSpace} configured on this adapter.
+     */
+    public @NonNull ColorSpace getColorSpace() {
+        synchronized (mLock) {
+            return mColorSpace;
         }
     }
 
@@ -434,13 +514,14 @@ public final class CameraUseCaseAdapter implements Camera {
      * @param featureGroup              A {@link ResolvedFeatureGroup} to use for all the use cases
      *                                  after adding these use cases. A null value represents
      *                                  that the feature combination API is not being used.
-     * @param findMaxSupportedFrameRate whether to find the maximum supported frame rates. If true,
-     *                                  the {@link StreamSpecQueryResult#maxSupportedFrameRate} in
-     *                                  returned {@link CalculatedUseCaseInfo} will contain the
-     *                                  maximum supported frame rate. However, the calculation of
-     *                                  {@link StreamSpecQueryResult} will ignore the target
-     *                                  frame rate settings in SessionConfig and UseCases. So the
-     *                                  flag shouldn't be set for normal flow of adding UseCases.
+     * @param findSupportedFrameRateRanges whether to find the supported frame rate ranges. If true,
+     *                                     the
+     *                                   {@link StreamSpecQueryResult#getSupportedFrameRateRanges()}
+     *                                     in returned {@link CalculatedUseCaseInfo} will contain
+     *                                     the supported frame rate ranges. However, the calculation
+     *                                     of {@link StreamSpecQueryResult} will ignore the target
+     *                                     frame rate settings in SessionConfig and UseCases. So the
+     *                                     flag shouldn't be set for normal flow of adding UseCases.
      * @return the CalculatedUseCaseInfo
      * @throws CameraException Thrown if the combination of newly added UseCases and the
      *                         currently added UseCases exceed the capability of the camera.
@@ -449,29 +530,28 @@ public final class CameraUseCaseAdapter implements Camera {
     public CalculatedUseCaseInfo simulateAddUseCases(
             @NonNull Collection<UseCase> appUseCasesToAdd,
             @Nullable ResolvedFeatureGroup featureGroup,
-            boolean findMaxSupportedFrameRate)
+            boolean findSupportedFrameRateRanges)
             throws CameraException {
         Logger.d(TAG, "simulateAddUseCases: appUseCasesToAdd = " + appUseCasesToAdd
                 + ", featureGroup = " + featureGroup);
 
         synchronized (mLock) {
-            applyCameraConfig();
             Set<UseCase> appUseCases = new LinkedHashSet<>(mAppUseCases);
             appUseCases.addAll(appUseCasesToAdd);
 
-            Map<UseCase, Set<GroupableFeature>> previousFeatureGRoupMap =
+            Map<UseCase, Set<GroupableFeature>> previousFeatureGroupMap =
                     applyFeatureGroup(appUseCases, featureGroup);
 
             try {
                 return calculateAndValidateUseCases(
                         appUseCases,
                         mSecondaryCameraInternal != null,
-                        findMaxSupportedFrameRate
+                        findSupportedFrameRateRanges
                 );
             } catch (IllegalArgumentException e) {
                 throw new CameraException(e);
             } finally {
-                restoreFeatureGroup(previousFeatureGRoupMap);
+                restoreFeatureGroup(previousFeatureGroupMap);
             }
         }
     }
@@ -488,7 +568,7 @@ public final class CameraUseCaseAdapter implements Camera {
             applyCalculatedUseCaseChanges(calculateAndValidateUseCases(
                     appUseCases,
                     mSecondaryCameraInternal != null,
-                    /*findMaxSupportedFrameRate=*/false
+                    /*findSupportedFrameRateRanges=*/false
             ));
         }
     }
@@ -504,7 +584,7 @@ public final class CameraUseCaseAdapter implements Camera {
     private CalculatedUseCaseInfo calculateAndValidateUseCases(
             @NonNull Collection<UseCase> appUseCases,
             boolean applyStreamSharing,
-            boolean findMaxSupportedFrameRate)
+            boolean findSupportedFrameRateRanges)
             throws IllegalArgumentException {
         checkUnsupportedFeatureCombinationAndThrow(appUseCases);
 
@@ -513,13 +593,18 @@ public final class CameraUseCaseAdapter implements Camera {
         // VideoCapture and Extensions is enabled.
         if (!applyStreamSharing && shouldForceEnableStreamSharing(appUseCases)) {
             return calculateAndValidateUseCases(appUseCases, /*applyStreamSharing*/true,
-                    findMaxSupportedFrameRate);
+                    findSupportedFrameRateRanges);
         }
 
         // Calculate camera UseCases and keep the result in local variables in case they don't
         // meet the stream combination rules.
         StreamSharing streamSharing = createOrReuseStreamSharing(appUseCases,
                 applyStreamSharing);
+        if (streamSharing != null
+                && hasUltraHighResolutionSensorEnabled(streamSharing.getChildren())) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with StreamSharing.");
+        }
         UseCase placeholderForExtensions = calculatePlaceholderForExtensions(appUseCases,
                 streamSharing);
         Collection<UseCase> cameraUseCases =
@@ -535,18 +620,25 @@ public final class CameraUseCaseAdapter implements Camera {
 
         // Calculate suggested resolutions. This step throws exception if the camera UseCases
         // fails the supported stream combination rules.
+        // Only a color space set explicitly through SessionConfig is plumbed and validated. A
+        // Camera2Interop session color space is passed through to the camera unchanged so that
+        // existing interop users keep their current behavior.
+        ColorSpace effectiveColorSpace = mColorSpace;
+        Map<UseCase, Predicate<Size>> effectResolutionValidators =
+                resolveEffectResolutionValidators(mEffects, cameraUseCases, appUseCases);
         Map<UseCase, ConfigPair> configs = getConfigs(cameraUseCasesToAttach,
                 mCameraConfig.getUseCaseConfigFactory(), mUseCaseConfigFactory,
-                mSessionType, mFrameRate);
-        StreamSpecQueryResult primaryStreamSpecResult;
-        StreamSpecQueryResult secondaryStreamSpecResult = null;
+                mSessionType, mFrameRate, effectResolutionValidators, effectiveColorSpace);
 
         boolean isFeatureComboInvocation = isFeatureComboInvocation(cameraUseCasesToAttach,
                 cameraUseCasesToKeep);
 
+        int cameraMode = getCameraMode(cameraUseCases);
+        StreamSpecQueryResult primaryStreamSpecResult;
+        StreamSpecQueryResult secondaryStreamSpecResult = null;
         try {
             primaryStreamSpecResult = mStreamSpecsCalculator.calculateSuggestedStreamSpecs(
-                    getCameraMode(),
+                    cameraMode,
                     mCameraInternal.getCameraInfoInternal(),
                     /* newUseCases = */ cameraUseCasesToAttach,
                     /* attachedUseCases = */ cameraUseCasesToKeep,
@@ -554,10 +646,12 @@ public final class CameraUseCaseAdapter implements Camera {
                     mSessionType,
                     mFrameRate,
                     isFeatureComboInvocation,
-                    findMaxSupportedFrameRate);
+                    findSupportedFrameRateRanges,
+                    effectResolutionValidators,
+                    effectiveColorSpace);
             if (mSecondaryCameraInternal != null) {
                 secondaryStreamSpecResult = mStreamSpecsCalculator.calculateSuggestedStreamSpecs(
-                        getCameraMode(),
+                        cameraMode,
                         requireNonNull(mSecondaryCameraInternal).getCameraInfoInternal(),
                         /* newUseCases = */ cameraUseCasesToAttach,
                         /* attachedUseCases = */ cameraUseCasesToKeep,
@@ -565,7 +659,9 @@ public final class CameraUseCaseAdapter implements Camera {
                         mSessionType,
                         mFrameRate,
                         isFeatureComboInvocation,
-                        findMaxSupportedFrameRate);
+                        findSupportedFrameRateRanges,
+                        effectResolutionValidators,
+                        effectiveColorSpace);
             }
             // TODO(b/265704882): enable stream sharing for LEVEL_3 and high preview
             //  resolution. Throw exception here if (applyStreamSharing == false), both video
@@ -578,12 +674,14 @@ public final class CameraUseCaseAdapter implements Camera {
             if (!applyStreamSharing && isStreamSharingAllowed()) {
                 // Try again and see if StreamSharing resolves the issue.
                 return calculateAndValidateUseCases(appUseCases, /*applyStreamSharing*/true,
-                        findMaxSupportedFrameRate);
+                        findSupportedFrameRateRanges);
             } else {
                 // If StreamSharing already on or not enabled, throw exception.
                 throw exception;
             }
         }
+
+        applySurfaceProcessingWorkaround(configs, primaryStreamSpecResult.getStreamSpecs());
 
         return new CalculatedUseCaseInfo(
                 appUseCases,
@@ -595,7 +693,8 @@ public final class CameraUseCaseAdapter implements Camera {
                 placeholderForExtensions,
                 configs,
                 primaryStreamSpecResult,
-                secondaryStreamSpecResult
+                secondaryStreamSpecResult,
+                cameraMode
         );
     }
 
@@ -606,6 +705,12 @@ public final class CameraUseCaseAdapter implements Camera {
                 info.getPrimaryStreamSpecResult().getStreamSpecs(),
                 info.getCameraUseCases());
         updateEffects(mEffects, info.getCameraUseCases(), info.getAppUseCases());
+        // Don't retain CameraEffect references in UseCases that are no longer bound.
+        for (UseCase useCase : mAppUseCases) {
+            if (!info.getAppUseCases().contains(useCase)) {
+                useCase.setEffect(null);
+            }
+        }
 
         // Detach unused UseCases.
         for (UseCase useCase : info.getCameraUseCasesToDetach()) {
@@ -620,6 +725,18 @@ public final class CameraUseCaseAdapter implements Camera {
             }
             requireNonNull(mSecondaryCameraInternal)
                     .detachUseCases(info.getCameraUseCasesToDetach());
+        }
+
+        boolean hadAppUseCases = !mAppUseCases.isEmpty();
+        if (info.getAppUseCases().isEmpty()) {
+            mBoundSessionConfig = null;
+            mEnabledUseCases = null;
+            mSessionInteropConfig = null;
+            mColorSpace = ColorSpace.UNSPECIFIED;
+            if (mAttached && hadAppUseCases) {
+                syncSessionInteropConfigToCamera();
+                syncEnabledUseCasesToCamera(null);
+            }
         }
 
         // Update StreamSpec for UseCases to keep.
@@ -649,6 +766,10 @@ public final class CameraUseCaseAdapter implements Camera {
         }
 
         // Attach new UseCases.
+        UseCase placeholder = info.getPlaceholderForExtensions();
+        if (placeholder instanceof Preview && placeholder != mPlaceholderForExtensions) {
+            setPlaceholderSurfaceProvider((Preview) placeholder);
+        }
         for (UseCase useCase : info.getCameraUseCasesToAttach()) {
             ConfigPair configPair = requireNonNull(info.getUseCaseConfigs().get(useCase));
             if (mSecondaryCameraInternal != null) {
@@ -671,6 +792,9 @@ public final class CameraUseCaseAdapter implements Camera {
             }
         }
         if (mAttached) {
+            if (!info.getCameraUseCases().isEmpty()) {
+                syncEnabledUseCasesToCamera(info.getStreamSharing());
+            }
             mCameraInternal.attachUseCases(info.getCameraUseCasesToAttach());
             if (mSecondaryCameraInternal != null) {
                 requireNonNull(mSecondaryCameraInternal)
@@ -728,10 +852,10 @@ public final class CameraUseCaseAdapter implements Camera {
 
     @SafeVarargs
     private static boolean isFeatureComboInvocation(
-            @NonNull List<@NonNull UseCase>... useCaseLists) {
+            @NonNull Collection<@NonNull UseCase>... useCaseCollections) {
         boolean isFeatureComboInvocation = false;
 
-        for (List<UseCase> useCases : useCaseLists) {
+        for (Collection<UseCase> useCases : useCaseCollections) {
             for (UseCase useCase : useCases) {
                 if (useCase.getFeatureGroup() != null) {
                     isFeatureComboInvocation = true;
@@ -762,6 +886,28 @@ public final class CameraUseCaseAdapter implements Camera {
         return !hasExtension()
                 && mSecondaryCameraInternal == null
                 && mSessionType != SESSION_TYPE_HIGH_SPEED;
+    }
+
+    /**
+     * Force enables surface processing in the camera default configs of the use cases that need
+     * it after their stream specs are decided.
+     */
+    private void applySurfaceProcessingWorkaround(@NonNull Map<UseCase, ConfigPair> configs,
+            @NonNull Map<UseCase, StreamSpec> streamSpecs) {
+        for (Map.Entry<UseCase, ConfigPair> entry : configs.entrySet()) {
+            UseCase useCase = entry.getKey();
+            if (!HdrVideoAspectRatioWorkaround.shouldForceEnableSurfaceProcessing(useCase,
+                    streamSpecs)) {
+                continue;
+            }
+            ConfigPair configPair = entry.getValue();
+            MutableOptionsBundle cameraConfig = configPair.mCameraConfig != null
+                    ? MutableOptionsBundle.from(configPair.mCameraConfig)
+                    : MutableOptionsBundle.create();
+            HdrVideoAspectRatioWorkaround.applySurfaceProcessingToVideoDefaultConfig(cameraConfig);
+            configPair.mCameraConfig = useCase.getUseCaseConfigBuilder(
+                    cameraConfig).getUseCaseConfig();
+        }
     }
 
     private boolean shouldForceEnableStreamSharing(@NonNull Collection<UseCase> appUseCases) {
@@ -796,18 +942,111 @@ public final class CameraUseCaseAdapter implements Camera {
         return false;
     }
 
-    private @CameraMode.Mode int getCameraMode() {
+    @CameraMode.Mode
+    private int getCameraMode(@NonNull Collection<UseCase> useCases) {
         synchronized (mLock) {
             if (mCameraCoordinator.getCameraOperatingMode()
                     == CameraCoordinator.CAMERA_OPERATING_MODE_CONCURRENT) {
                 return CameraMode.CONCURRENT_CAMERA;
             }
+            if (hasUltraHighResolutionSensorEnabled(useCases)) {
+                return CameraMode.ULTRA_HIGH_RESOLUTION_CAMERA;
+            }
         }
 
-        // TODO(b/271199876): return ULTRA_HIGH_RESOLUTION_CAMERA when it can be enabled via
-        //  Camera2Interop
-
         return CameraMode.DEFAULT;
+    }
+
+    @GuardedBy("mLock")
+    private void checkUltraHighResolutionConstraintsAndThrow(
+            @NonNull Collection<UseCase> useCases) {
+        if (!hasUltraHighResolutionSensorEnabled(useCases)) {
+            return;
+        }
+        if (mCameraCoordinator.getCameraOperatingMode()
+                == CameraCoordinator.CAMERA_OPERATING_MODE_CONCURRENT) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported in concurrent camera mode.");
+        }
+        if (mSecondaryCameraInternal != null) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported in dual camera mode.");
+        }
+        if (mSessionType == SESSION_TYPE_HIGH_SPEED) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported in high-speed sessions.");
+        }
+        if (hasExtension()) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with Camera Extensions.");
+        }
+        if (hasPhysicalCameraId(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported on physical cameras.");
+        }
+        if (!mCameraInternal.getCameraInfoInternal().isUltraHighResolutionSensorSupported()) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported on this camera.");
+        }
+        if (isFeatureComboInvocation(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with feature groups.");
+        }
+        if (hasUltraHdrImageCapture(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with Ultra HDR image capture.");
+        }
+        if (hasRawJpegImageCapture(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with simultaneous RAW and JPEG"
+                            + " capture.");
+        }
+        if (hasPreviewStabilization(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is not supported with preview stabilization.");
+        }
+        if (hasNonSdrConfig(useCases)) {
+            throw new IllegalArgumentException(
+                    "Ultra-high-resolution sensor is only supported with standard dynamic range.");
+        }
+    }
+
+    private static boolean hasPreviewStabilization(@NonNull Collection<UseCase> useCases) {
+        for (UseCase useCase : useCases) {
+            if (useCase.getCurrentConfig().getPreviewStabilizationMode()
+                    == StabilizationMode.ON) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @GuardedBy("mLock")
+    private boolean hasPhysicalCameraId(@NonNull Collection<UseCase> useCases) {
+        CameraInfo cameraInfo = mCameraInternal.getCameraInfoInternal();
+        if (cameraInfo instanceof AdapterCameraInfo
+                && ((AdapterCameraInfo) cameraInfo).getPhysicalCameraId() != null) {
+            return true;
+        }
+        for (UseCase useCase : useCases) {
+            if (isImageCapture(useCase)
+                    && ((ImageCapture) useCase).isUltraHighResolutionSensorEnabled()
+                    && useCase.getPhysicalCameraId() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasUltraHighResolutionSensorEnabled(
+            @NonNull Collection<UseCase> useCases) {
+        for (UseCase useCase : useCases) {
+            if (isImageCapture(useCase)
+                    && ((ImageCapture) useCase).isUltraHighResolutionSensorEnabled()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasExtension() {
@@ -822,7 +1061,7 @@ public final class CameraUseCaseAdapter implements Camera {
     private @NonNull Set<UseCase> getStreamSharingChildren(@NonNull Collection<UseCase> appUseCases,
             boolean forceSharingToPreviewAndVideo) {
         Set<UseCase> children = new HashSet<>();
-        int sharingTargets = getSharingTargets(forceSharingToPreviewAndVideo);
+        int sharingTargets = getSharingTargets(forceSharingToPreviewAndVideo, appUseCases);
         for (UseCase useCase : appUseCases) {
             checkArgument(!isStreamSharing(useCase), "Only support one level of sharing for now.");
             if (useCase.isEffectTargetsSupported(sharingTargets)) {
@@ -833,12 +1072,13 @@ public final class CameraUseCaseAdapter implements Camera {
     }
 
     @CameraEffect.Targets
-    private int getSharingTargets(boolean forceSharingToPreviewAndVideo) {
+    private int getSharingTargets(boolean forceSharingToPreviewAndVideo,
+            @NonNull Collection<UseCase> appUseCases) {
         synchronized (mLock) {
-            // Find the only effect that has more than one targets.
+            // Find the only effect that requires sharing across multiple targets/use cases.
             CameraEffect sharingEffect = null;
             for (CameraEffect effect : mEffects) {
-                if (getNumberOfTargets(effect.getTargets()) > 1) {
+                if (isSharingEffect(effect, appUseCases)) {
                     checkState(sharingEffect == null, "Can only have one sharing effect.");
                     sharingEffect = effect;
                 }
@@ -851,6 +1091,20 @@ public final class CameraUseCaseAdapter implements Camera {
             }
             return sharingTargets;
         }
+    }
+
+    private static boolean isSharingEffect(@NonNull CameraEffect effect,
+            @NonNull Collection<UseCase> appUseCases) {
+        if (getNumberOfTargets(effect.getTargets()) > 1) {
+            return true;
+        }
+        int matchingUseCases = 0;
+        for (UseCase useCase : appUseCases) {
+            if (useCase.isEffectTargetsSupported(effect.getTargets())) {
+                matchingUseCases++;
+            }
+        }
+        return matchingUseCases > 1;
     }
 
     /**
@@ -874,8 +1128,13 @@ public final class CameraUseCaseAdapter implements Camera {
                     return null;
                 }
             }
-            if (mStreamSharing != null && mStreamSharing.getChildren().equals(newChildren)) {
-                // Returns the current instance if the new children equals the old.
+            String physicalCameraId = resolvePhysicalCameraIdForUseCases(newChildren);
+            if (mStreamSharing != null
+                    && mStreamSharing.getChildren().equals(newChildren)
+                    && Objects.equals(mStreamSharing.getPhysicalCameraId(), physicalCameraId)
+                    && mStreamSharing.hasSameChildrenEffectResolutionValidators(mEffects)) {
+                // Returns the current instance if the new children, physical camera ID and child
+                // effect validators equal the old.
                 mStreamSharing.updateFeatureGroup(newChildren);
                 return requireNonNull(mStreamSharing);
             }
@@ -884,13 +1143,38 @@ public final class CameraUseCaseAdapter implements Camera {
                 return null;
             }
 
-            return new StreamSharing(mCameraInternal,
+            StreamSharing streamSharing = new StreamSharing(mCameraInternal,
                     mSecondaryCameraInternal,
                     mCompositionSettings,
                     mSecondaryCompositionSettings,
                     newChildren,
+                    mEffects,
                     mUseCaseConfigFactory);
+            if (physicalCameraId != null) {
+                streamSharing.setPhysicalCameraId(physicalCameraId);
+            }
+            return streamSharing;
         }
+    }
+
+    private @Nullable String resolvePhysicalCameraIdForUseCases(
+            @NonNull Collection<UseCase> useCases) {
+        if (mSecondaryCameraInternal != null) {
+            return null;
+        }
+        String commonPhysicalCameraId = null;
+        for (UseCase useCase : useCases) {
+            String id = useCase.getPhysicalCameraId();
+            if (id == null) {
+                return null;
+            }
+            if (commonPhysicalCameraId == null) {
+                commonPhysicalCameraId = id;
+            } else if (!commonPhysicalCameraId.equals(id)) {
+                return null;
+            }
+        }
+        return commonPhysicalCameraId;
     }
 
     /**
@@ -904,8 +1188,9 @@ public final class CameraUseCaseAdapter implements Camera {
         for (UseCase child : children) {
             for (int type : validChildrenTypes) {
                 if (child.isEffectTargetsSupported(type)) {
-                    if (childrenTypes.contains(type)) {
-                        // Return false if there are 2 use case supporting the same type.
+                    if (type != PREVIEW && childrenTypes.contains(type)) {
+                        // Return false if there are 2 use case supporting the same type except
+                        // Preview.
                         return false;
                     }
                     childrenTypes.add(type);
@@ -968,6 +1253,7 @@ public final class CameraUseCaseAdapter implements Camera {
                     if (mSecondaryCameraInternal != null) {
                         mSecondaryCameraInternal.setExtendedConfig(mCameraConfig);
                     }
+                    syncEnabledUseCasesToCamera(mStreamSharing);
                 }
                 mCameraInternal.attachUseCases(mCameraUseCases);
                 if (mSecondaryCameraInternal != null) {
@@ -1045,37 +1331,97 @@ public final class CameraUseCaseAdapter implements Camera {
     static void updateEffects(@NonNull List<CameraEffect> effects,
             @NonNull Collection<UseCase> cameraUseCases,
             @NonNull Collection<UseCase> appUseCases) {
-        // Match camera UseCases first. Apply the effect early in the pipeline if possible.
-        List<CameraEffect> unusedEffects = setEffectsOnUseCases(effects, cameraUseCases);
+        Map<UseCase, CameraEffect> resolvedEffects =
+                resolveEffects(effects, cameraUseCases, appUseCases);
+        Set<UseCase> useCases = new LinkedHashSet<>(cameraUseCases);
+        useCases.addAll(appUseCases);
+        setEffectsOnUseCases(resolvedEffects, useCases);
 
-        // Match unused effects with app only UseCases.
-        List<UseCase> appOnlyUseCases = new ArrayList<>(appUseCases);
-        appOnlyUseCases.removeAll(cameraUseCases);
-        unusedEffects = setEffectsOnUseCases(unusedEffects, appOnlyUseCases);
-
+        List<CameraEffect> unusedEffects = new ArrayList<>(effects);
+        unusedEffects.removeAll(resolvedEffects.values());
         if (!unusedEffects.isEmpty()) {
             Logger.w(TAG, "Unused effects: " + unusedEffects);
         }
     }
 
     /**
-     * Sets effects on the given {@link UseCase} list and returns unused effects.
+     * Sets the resolved effect, or {@code null} if none, on each of the given {@link UseCase}s.
      */
-    private static @NonNull List<CameraEffect> setEffectsOnUseCases(
-            @NonNull List<CameraEffect> effects, @NonNull Collection<UseCase> useCases) {
-        List<CameraEffect> unusedEffects = new ArrayList<>(effects);
+    private static void setEffectsOnUseCases(
+            @NonNull Map<UseCase, CameraEffect> resolvedEffects,
+            @NonNull Collection<UseCase> useCases) {
         for (UseCase useCase : useCases) {
-            useCase.setEffect(null);
-            for (CameraEffect effect : effects) {
+            useCase.setEffect(resolvedEffects.get(useCase));
+        }
+    }
+
+    /**
+     * Resolves which {@link CameraEffect} applies to each {@link UseCase} without mutating any
+     * {@link UseCase}.
+     *
+     * <p>Camera {@link UseCase}s are matched first so that effects are applied as early in the
+     * pipeline as possible. Effects not used by any camera {@link UseCase} are then matched with
+     * app-only {@link UseCase}s, such as the children of {@link StreamSharing}.
+     *
+     * @return a map from each matched {@link UseCase} to its effect. {@link UseCase}s without a
+     * matching effect are not included.
+     * @throws IllegalStateException if a {@link UseCase} matches more than one effect.
+     */
+    public static @NonNull Map<UseCase, CameraEffect> resolveEffects(
+            @NonNull List<CameraEffect> effects,
+            @NonNull Collection<UseCase> cameraUseCases,
+            @NonNull Collection<UseCase> appUseCases) {
+        Map<UseCase, CameraEffect> resolvedEffects = new HashMap<>();
+        if (effects.isEmpty()) {
+            return resolvedEffects;
+        }
+        // Match camera UseCases first. Apply the effect early in the pipeline if possible.
+        List<CameraEffect> unusedEffects = new ArrayList<>(effects);
+        matchEffects(effects, cameraUseCases, resolvedEffects, unusedEffects);
+
+        // Match unused effects with app only UseCases.
+        List<UseCase> appOnlyUseCases = new ArrayList<>(appUseCases);
+        appOnlyUseCases.removeAll(cameraUseCases);
+        matchEffects(new ArrayList<>(unusedEffects), appOnlyUseCases, resolvedEffects,
+                unusedEffects);
+        return resolvedEffects;
+    }
+
+    private static void matchEffects(@NonNull List<CameraEffect> candidateEffects,
+            @NonNull Collection<UseCase> useCases,
+            @NonNull Map<UseCase, CameraEffect> resolvedEffects,
+            @NonNull List<CameraEffect> unusedEffects) {
+        for (UseCase useCase : useCases) {
+            for (CameraEffect effect : candidateEffects) {
                 if (useCase.isEffectTargetsSupported(effect.getTargets())) {
-                    checkState(useCase.getEffect() == null,
-                            useCase + " already has effect" + useCase.getEffect());
-                    useCase.setEffect(effect);
+                    checkState(!resolvedEffects.containsKey(useCase),
+                            useCase + " already has effect" + resolvedEffects.get(useCase));
+                    resolvedEffects.put(useCase, effect);
                     unusedEffects.remove(effect);
                 }
             }
         }
-        return unusedEffects;
+    }
+
+    /**
+     * Resolves the resolution validator of the {@link CameraEffect} applied to each camera
+     * {@link UseCase}, using the same effect assignment as {@link #updateEffects}.
+     */
+    static @NonNull Map<UseCase, Predicate<Size>> resolveEffectResolutionValidators(
+            @NonNull List<CameraEffect> effects,
+            @NonNull Collection<UseCase> cameraUseCases,
+            @NonNull Collection<UseCase> appUseCases) {
+        Map<UseCase, Predicate<Size>> validators = new HashMap<>();
+        Map<UseCase, CameraEffect> resolvedEffects =
+                resolveEffects(effects, cameraUseCases, appUseCases);
+        for (UseCase useCase : cameraUseCases) {
+            CameraEffect effect = resolvedEffects.get(useCase);
+            Predicate<Size> validator = effect != null ? effect.getResolutionValidator() : null;
+            if (validator != null) {
+                validators.put(useCase, validator);
+            }
+        }
+        return validators;
     }
 
     private void updateViewPortAndSensorToBufferMatrix(
@@ -1148,8 +1494,28 @@ public final class CameraUseCaseAdapter implements Camera {
             @NonNull UseCaseConfigFactory extendedFactory,
             @NonNull UseCaseConfigFactory cameraFactory,
             int sessionType,
-            @NonNull Range<Integer> targetFrameRate) {
+            @NonNull Range<Integer> targetFrameRate,
+            @NonNull Map<UseCase, Predicate<Size>> effectResolutionValidators) {
+        return getConfigs(useCases, extendedFactory, cameraFactory, sessionType, targetFrameRate,
+                effectResolutionValidators, ColorSpace.UNSPECIFIED);
+    }
+
+    /**
+     * Gets a map of the configs for the use cases from the respective factories, including the
+     * session {@link ColorSpace}.
+     */
+    static Map<UseCase, ConfigPair> getConfigs(@NonNull Collection<UseCase> useCases,
+            @NonNull UseCaseConfigFactory extendedFactory,
+            @NonNull UseCaseConfigFactory cameraFactory,
+            int sessionType,
+            @NonNull Range<Integer> targetFrameRate,
+            @NonNull Map<UseCase, Predicate<Size>> effectResolutionValidators,
+            @NonNull ColorSpace colorSpace) {
         Map<UseCase, ConfigPair> configs = new HashMap<>();
+        @AspectRatio.Ratio
+        int defaultPreviewAspectRatio =
+                HdrVideoAspectRatioWorkaround.getDefaultPreviewAspectRatio(useCases);
+
         for (UseCase useCase : useCases) {
             UseCaseConfig<?> extendedConfig;
             if (isStreamSharing(useCase)) {
@@ -1160,10 +1526,51 @@ public final class CameraUseCaseAdapter implements Camera {
             }
             UseCaseConfig<?> cameraConfig = useCase.getDefaultConfig(true, cameraFactory);
             cameraConfig = attachUseCaseSharedConfigs(useCase, cameraConfig, sessionType,
-                    targetFrameRate);
+                    targetFrameRate, effectResolutionValidators.get(useCase), colorSpace);
+            if (isPreview(useCase) && defaultPreviewAspectRatio != AspectRatio.RATIO_DEFAULT) {
+                cameraConfig = overrideDefaultAspectRatio(useCase, cameraConfig,
+                        defaultPreviewAspectRatio);
+            }
             configs.put(useCase, new ConfigPair(extendedConfig, cameraConfig));
         }
         return configs;
+    }
+
+    /**
+     * Overrides the default aspect ratio in {@code useCaseConfig} (the camera default config).
+     *
+     * <p>Only updates options that are already present in the default config, so configs without
+     * default resolution settings are left unchanged. App-level resolution settings have higher
+     * priority during {@link UseCase#mergeConfigs} and are not affected.
+     */
+    @NonNull
+    private static UseCaseConfig<?> overrideDefaultAspectRatio(
+            @NonNull UseCase useCase,
+            @NonNull UseCaseConfig<?> useCaseConfig,
+            @AspectRatio.Ratio int defaultAspectRatio) {
+        ResolutionSelector resolutionSelector =
+                useCaseConfig.retrieveOption(OPTION_RESOLUTION_SELECTOR, null);
+        boolean hasTargetAspectRatio = useCaseConfig.containsOption(OPTION_TARGET_ASPECT_RATIO);
+        if (resolutionSelector == null && !hasTargetAspectRatio) {
+            return useCaseConfig;
+        }
+        MutableOptionsBundle mutableConfig = MutableOptionsBundle.from(useCaseConfig);
+        // ResolutionSelector takes precedence over the legacy OPTION_TARGET_ASPECT_RATIO in
+        // SupportedOutputSizesSorter, so update its AspectRatioStrategy while preserving other
+        // default strategies (e.g. ResolutionStrategy).
+        if (resolutionSelector != null) {
+            AspectRatioStrategy aspectRatioStrategy = new AspectRatioStrategy(
+                    defaultAspectRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO);
+            mutableConfig.insertOption(OPTION_RESOLUTION_SELECTOR,
+                    ResolutionSelector.Builder.fromResolutionSelector(resolutionSelector)
+                            .setAspectRatioStrategy(aspectRatioStrategy)
+                            .build());
+        }
+        // Keep the legacy OPTION_TARGET_ASPECT_RATIO consistent when present in the default config.
+        if (hasTargetAspectRatio) {
+            mutableConfig.insertOption(OPTION_TARGET_ASPECT_RATIO, defaultAspectRatio);
+        }
+        return useCase.getUseCaseConfigBuilder(mutableConfig).getUseCaseConfig();
     }
 
     @NonNull
@@ -1171,7 +1578,9 @@ public final class CameraUseCaseAdapter implements Camera {
             @NonNull UseCase useCase,
             @Nullable UseCaseConfig<?> useCaseConfig,
             int sessionType,
-            @NonNull Range<Integer> targetFrameRate) {
+            @NonNull Range<Integer> targetFrameRate,
+            @Nullable Predicate<Size> effectResolutionValidator,
+            @NonNull ColorSpace colorSpace) {
         MutableOptionsBundle mutableConfig = useCaseConfig != null
                 ? MutableOptionsBundle.from(useCaseConfig) : MutableOptionsBundle.create();
 
@@ -1186,6 +1595,15 @@ public final class CameraUseCaseAdapter implements Camera {
 
             // If the frame rate is from SessionConfig, enable strict frame rate.
             mutableConfig.insertOption(OPTION_IS_STRICT_FRAME_RATE_REQUIRED, true);
+        }
+
+        if (effectResolutionValidator != null) {
+            mutableConfig.insertOption(OPTION_EFFECT_RESOLUTION_VALIDATOR,
+                    effectResolutionValidator);
+        }
+
+        if (!ColorSpace.UNSPECIFIED.equals(colorSpace)) {
+            mutableConfig.insertOption(OPTION_COLOR_SPACE, colorSpace);
         }
 
         return useCase.getUseCaseConfigBuilder(mutableConfig).getUseCaseConfig();
@@ -1231,12 +1649,58 @@ public final class CameraUseCaseAdapter implements Camera {
         // TODO(b/322311893): throw exception to block feature combination of effect with Ultra
         //  HDR, until ImageProcessor and SurfaceProcessor can support JPEG/R format.
         synchronized (mLock) {
+            checkUltraHighResolutionConstraintsAndThrow(useCases);
+
             if (!mEffects.isEmpty() && (hasUltraHdrImageCapture(useCases)
                     || hasRawImageCapture(useCases))) {
                 throw new IllegalArgumentException("Ultra HDR image and Raw capture does not "
                         + "support for use with CameraEffect.");
             }
+
+            if (!useCases.isEmpty()) {
+                ColorSpace effectiveColorSpace = mColorSpace;
+                if (!ColorSpace.UNSPECIFIED.equals(effectiveColorSpace)) {
+                    if (UseCaseUtil.containsVideoCapture(useCases)
+                            && !isVideoCaptureSupportedColorSpace(effectiveColorSpace)) {
+                        throw new IllegalArgumentException(
+                                "VideoCapture does not support explicit session color space "
+                                        + effectiveColorSpace + ".");
+                    }
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        if (!ColorSpace.SRGB.equals(effectiveColorSpace)) {
+                            throw new IllegalArgumentException("Color space " + effectiveColorSpace
+                                    + " requires Android 14 (API 34) or higher.");
+                        }
+                    } else if (effectiveColorSpace.toNamed() == null) {
+                        throw new IllegalArgumentException(
+                                "Unsupported color space: " + effectiveColorSpace);
+                    }
+                    if (hasExtension() && !ColorSpace.SRGB.equals(effectiveColorSpace)) {
+                        throw new IllegalArgumentException(
+                                "Extensions do not support non-sRGB color space "
+                                        + effectiveColorSpace + ".");
+                    }
+                    if (mSessionType == SESSION_TYPE_HIGH_SPEED
+                            && !ColorSpace.SRGB.equals(effectiveColorSpace)) {
+                        throw new IllegalArgumentException(
+                                "High-speed sessions do not support non-sRGB color space "
+                                        + effectiveColorSpace + ".");
+                    }
+                    for (CameraEffect effect : mEffects) {
+                        if (!effect.isColorSpaceSupported(effectiveColorSpace)) {
+                            throw new IllegalArgumentException("CameraEffect " + effect
+                                    + " does not support color space " + effectiveColorSpace + ".");
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private static boolean isVideoCaptureSupportedColorSpace(@NonNull ColorSpace colorSpace) {
+        return ColorSpace.SRGB.equals(colorSpace)
+                || ColorSpace.BT2020_HLG.equals(colorSpace)
+                || ColorSpace.BT2020_PQ.equals(colorSpace);
     }
 
     private static boolean hasNonSdrConfig(@NonNull Collection<UseCase> useCases) {
@@ -1290,6 +1754,22 @@ public final class CameraUseCaseAdapter implements Camera {
         return false;
     }
 
+    private static boolean hasRawJpegImageCapture(@NonNull Collection<UseCase> useCases) {
+        for (UseCase useCase : useCases) {
+            if (!isImageCapture(useCase)) {
+                continue;
+            }
+
+            UseCaseConfig<?> config = useCase.getCurrentConfig();
+            if (config.containsOption(OPTION_OUTPUT_FORMAT)
+                    && checkNotNull(config.retrieveOption(OPTION_OUTPUT_FORMAT))
+                            == OUTPUT_FORMAT_RAW_JPEG) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * An exception thrown when the {@link CameraUseCaseAdapter} errors in one of its operations.
      */
@@ -1307,9 +1787,7 @@ public final class CameraUseCaseAdapter implements Camera {
         }
     }
 
-    ////////////////////////////////////////////////////////////////////////////////////////////////
     // Camera interface
-    ////////////////////////////////////////////////////////////////////////////////////////////////
     @Override
     public @NonNull CameraControl getCameraControl() {
         return mCameraInternal.getCameraControl();
@@ -1334,23 +1812,33 @@ public final class CameraUseCaseAdapter implements Camera {
     @Override
     public boolean isUseCasesCombinationSupported(boolean withStreamSharing,
             UseCase @NonNull ... useCases) {
-        Collection<UseCase> useCasesToVerify = Arrays.asList(useCases);
+        Collection<UseCase> appUseCases = Arrays.asList(useCases);
+        Collection<UseCase> useCasesToVerify = appUseCases;
         if (withStreamSharing) {
             try {
                 StreamSharing streamSharing = createOrReuseStreamSharing(useCasesToVerify, true);
+                if (streamSharing != null
+                        && hasUltraHighResolutionSensorEnabled(streamSharing.getChildren())) {
+                    return false;
+                }
                 useCasesToVerify = calculateCameraUseCases(useCasesToVerify, null, streamSharing);
             } catch (IllegalArgumentException e) {
                 Logger.d(TAG, "Unable to apply StreamSharing", e);
                 return false;
             }
         }
-        boolean isSupported;
         synchronized (mLock) {
-            isSupported = mCameraInternal.getCameraInfoInternal().isUseCaseCombinationSupported(
-                    new ArrayList<>(useCasesToVerify), getCameraMode(), false, mCameraConfig);
+            try {
+                checkUltraHighResolutionConstraintsAndThrow(appUseCases);
+            } catch (IllegalArgumentException e) {
+                Logger.d(TAG, "Unsupported ultra-high-resolution combination", e);
+                return false;
+            }
+            int cameraMode = getCameraMode(useCasesToVerify);
+            return mCameraInternal.getCameraInfoInternal().isUseCaseCombinationSupported(
+                    new ArrayList<>(useCasesToVerify), cameraMode, false,
+                    mCameraConfig);
         }
-
-        return isSupported;
     }
 
     /**
@@ -1449,8 +1937,13 @@ public final class CameraUseCaseAdapter implements Camera {
     }
 
     private Preview createExtraPreview() {
-        Preview preview = new Preview.Builder().setTargetName("Preview-Extra").build();
+        // Also used by dry-run simulations (e.g. CameraInfo#isSessionConfigSupported), which may
+        // run on any thread. Keep placeholder creation free of main-thread-only calls and attach
+        // the SurfaceProvider in applyCalculatedUseCaseChanges() when actually binding.
+        return new Preview.Builder().setTargetName("Preview-Extra").build();
+    }
 
+    private static void setPlaceholderSurfaceProvider(@NonNull Preview preview) {
         // Sets a SurfaceProvider to provide the needed surface and release it
         preview.setSurfaceProvider((surfaceRequest) -> {
             SurfaceTexture surfaceTexture = new SurfaceTexture(0);
@@ -1465,8 +1958,6 @@ public final class CameraUseCaseAdapter implements Camera {
                         surfaceTexture.release();
                     });
         });
-
-        return preview;
     }
 
     /**
@@ -1481,5 +1972,193 @@ public final class CameraUseCaseAdapter implements Camera {
 
     private ImageCapture createExtraImageCapture() {
         return new ImageCapture.Builder().setTargetName("ImageCapture-Extra").build();
+    }
+
+    /**
+     * Checks that the given {@link androidx.camera.core.SessionConfig} and current camera state
+     * support dynamic {@link UseCase} switching.
+     *
+     * @throws IllegalArgumentException if dynamic {@link UseCase} switching is not supported
+     *                                  because the camera is in dual or concurrent mode, an
+     *                                  extension, camera filter, or feature group is enabled, or
+     *                                  the session is not a regular session.
+     */
+    public void checkDynamicUseCaseSwitchingSupported(
+            androidx.camera.core.@NonNull SessionConfig sessionConfig) {
+        synchronized (mLock) {
+            checkArgument(DeviceQuirks.get(FastSessionSwitchDisablerQuirk.class) == null,
+                    "Dynamic UseCase switching is disabled on this device due to hardware"
+                            + " limitations.");
+            checkArgument(mSecondaryCameraInternal == null,
+                    "Dynamic UseCase switching is not supported for dual cameras.");
+            checkArgument(mCameraCoordinator.getCameraOperatingMode()
+                            != CameraCoordinator.CAMERA_OPERATING_MODE_CONCURRENT,
+                    "Dynamic UseCase switching is not supported for concurrent cameras.");
+            checkArgument(!hasExtension(),
+                    "Dynamic UseCase switching is not supported with extensions.");
+            checkArgument(sessionConfig.getCameraFilter() == null,
+                    "Dynamic UseCase switching is not supported with a camera filter.");
+            checkArgument(FastSwitchSupportChecker.isRegularSession(sessionConfig),
+                    "Dynamic UseCase switching is only supported for regular sessions.");
+            checkArgument(
+                    sessionConfig.getRequiredFeatureGroup().isEmpty()
+                            && sessionConfig.getPreferredFeatureGroup().isEmpty(),
+                    "Dynamic UseCase switching is not supported with feature groups.");
+            for (UseCase useCase : sessionConfig.getUseCases()) {
+                checkArgument(!FastSwitchSupportChecker.isZeroShutterLagEnabled(useCase),
+                        "Dynamic UseCase switching is not supported with zero-shutter lag.");
+            }
+        }
+    }
+
+    /**
+     * Sets the bound {@link androidx.camera.core.SessionConfig} for dynamic UseCase switching, or
+     * {@code null} to clear it.
+     *
+     * <p>This must be called before the use cases of the config are added, so the capture session
+     * is configured with {@link androidx.camera.core.SessionConfig#getInitialEnabledUseCases()}
+     * from the start.
+     *
+     * @throws IllegalArgumentException if a config with a subset of initial enabled use cases is
+     *                                  set for a concurrent or dual camera, while an extension,
+     *                                  camera filter, or feature group is enabled, or for a
+     *                                  non-regular session.
+     */
+    public void setBoundSessionConfig(
+            androidx.camera.core.@Nullable SessionConfig sessionConfig) {
+        synchronized (mLock) {
+            if (sessionConfig == null || sessionConfig.isLegacy()) {
+                mBoundSessionConfig = null;
+                mEnabledUseCases = null;
+                if (mAttached && !mCameraUseCases.isEmpty()) {
+                    syncEnabledUseCasesToCamera(mStreamSharing);
+                }
+                return;
+            }
+            if (sessionConfig.isInitialEnabledUseCasesSet()) {
+                checkDynamicUseCaseSwitchingSupported(sessionConfig);
+                mEnabledUseCases = new ArrayList<>(sessionConfig.getInitialEnabledUseCases());
+            } else {
+                mEnabledUseCases = null;
+            }
+            mBoundSessionConfig = sessionConfig;
+        }
+    }
+
+    @GuardedBy("mLock")
+    private void syncSessionInteropConfigToCamera() {
+        mCameraInternal.setSessionInteropConfig(mSessionInteropConfig);
+        if (mSecondaryCameraInternal != null) {
+            mSecondaryCameraInternal.setSessionInteropConfig(mSessionInteropConfig);
+        }
+    }
+
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private void syncEnabledUseCasesToCamera(@Nullable StreamSharing streamSharing) {
+        synchronized (mLock) {
+            syncSessionInteropConfigToCamera();
+            mCameraInternal.setEnabledUseCases(toCameraUseCases(mEnabledUseCases, streamSharing));
+        }
+    }
+
+    /**
+     * Returns the bound non-legacy {@link androidx.camera.core.SessionConfig}, or {@code null} if
+     * none is bound.
+     */
+    @VisibleForTesting
+    public androidx.camera.core.@Nullable SessionConfig getBoundSessionConfig() {
+        synchronized (mLock) {
+            return mBoundSessionConfig;
+        }
+    }
+
+    @NonNull ListenableFuture<Void> setEnabledUseCasesAsync(@NonNull List<UseCase> useCases) {
+        synchronized (mLock) {
+            if (mBoundSessionConfig == null) {
+                return Futures.immediateFailedFuture(
+                        new IllegalStateException("No SessionConfig bound"));
+            }
+            // Re-validate in case the SessionConfig was bound without initialEnabledUseCases or
+            // the camera operating mode changed after binding.
+            try {
+                checkDynamicUseCaseSwitchingSupported(mBoundSessionConfig);
+            } catch (IllegalArgumentException e) {
+                return Futures.immediateFailedFuture(
+                        new IllegalStateException(e.getMessage(), e));
+            }
+            if (useCases.isEmpty()) {
+                return Futures.immediateFailedFuture(
+                        new IllegalArgumentException("useCases cannot be empty"));
+            }
+            if (!mBoundSessionConfig.getUseCases().containsAll(useCases)) {
+                return Futures.immediateFailedFuture(new IllegalArgumentException(
+                        "All useCases (" + useCases + ") must be part of the bound SessionConfig ("
+                                + mBoundSessionConfig.getUseCases() + ")"));
+            }
+            if (!mAttached) {
+                return Futures.immediateFailedFuture(
+                        new CameraControl.OperationCanceledException("Camera is not active."));
+            }
+            Set<UseCase> cameraUseCases = toCameraUseCases(useCases, mStreamSharing);
+            ListenableFuture<Void> future;
+            try {
+                future = mCameraInternal.setEnabledUseCases(cameraUseCases);
+            } catch (IllegalStateException | IllegalArgumentException e) {
+                return Futures.immediateFailedFuture(e);
+            }
+            if (future.isDone()) {
+                try {
+                    future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return future;
+                } catch (ExecutionException | CancellationException e) {
+                    return future;
+                }
+            }
+            mEnabledUseCases = new ArrayList<>(useCases);
+            return future;
+        }
+    }
+
+    boolean areCaptureRequestsEnabled(@NonNull List<CaptureConfig> captureConfigs) {
+        synchronized (mLock) {
+            if (mBoundSessionConfig == null || mEnabledUseCases == null) {
+                return true;
+            }
+            Set<UseCase> disabledUseCases = new HashSet<>(mBoundSessionConfig.getUseCases());
+            disabledUseCases.removeAll(mEnabledUseCases);
+            if (disabledUseCases.isEmpty()) {
+                return true;
+            }
+            Set<DeferrableSurface> disabledSurfaces = new HashSet<>();
+            for (UseCase useCase : disabledUseCases) {
+                disabledSurfaces.addAll(useCase.getSessionConfig().getSurfaces());
+            }
+            for (CaptureConfig config : captureConfigs) {
+                for (DeferrableSurface surface : config.getSurfaces()) {
+                    if (disabledSurfaces.contains(surface)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
+    private static @Nullable Set<UseCase> toCameraUseCases(
+            @Nullable Collection<UseCase> appUseCases, @Nullable StreamSharing streamSharing) {
+        if (appUseCases == null) {
+            return null;
+        }
+        Set<UseCase> result = new LinkedHashSet<>();
+        for (UseCase useCase : appUseCases) {
+            if (streamSharing != null && streamSharing.getChildren().contains(useCase)) {
+                result.add(streamSharing);
+            } else {
+                result.add(useCase);
+            }
+        }
+        return result;
     }
 }

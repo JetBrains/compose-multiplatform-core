@@ -27,6 +27,7 @@ import androidx.camera.extensions.internal.sessionprocessor.Camera2ExtensionsSes
 import androidx.camera.extensions.util.ExtensionsTestUtil
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
+import androidx.camera.testing.impl.WakelockEmptyActivityRule
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
 import androidx.camera.testing.impl.fakes.FakeUseCase
 import androidx.test.core.app.ApplicationProvider
@@ -43,6 +44,7 @@ import org.junit.After
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -51,9 +53,11 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 @Suppress("DEPRECATION")
 class ExtensionsManagerTest(
-    @field:ExtensionMode.Mode @param:ExtensionMode.Mode private val extensionMode: Int,
+    private val extensionMode: Int,
     @field:CameraSelector.LensFacing @param:CameraSelector.LensFacing private val lensFacing: Int,
 ) {
+
+    @get:Rule(order = 0) val wakelockEmptyActivityRule = WakelockEmptyActivityRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().context
 
@@ -194,7 +198,7 @@ class ExtensionsManagerTest(
             camera = cameraProvider.bindToLifecycle(FakeLifecycleOwner(), extensionCameraSelector)
         }
 
-        var extensionsConfig = camera.extendedConfig as ExtensionsConfig
+        val extensionsConfig = camera.extendedConfig as ExtensionsConfig
         assertThat(extensionsConfig.extensionMode).isEqualTo(extensionMode)
     }
 
@@ -427,7 +431,7 @@ class ExtensionsManagerTest(
     @SdkSuppress(minSdkVersion = 31)
     @Test
     fun canProvideCorrectTypeOfSessionProcessor(): Unit = runBlocking {
-        var extensionCameraSelector = checkExtensionAvailabilityAndInit()
+        val extensionCameraSelector = checkExtensionAvailabilityAndInit()
 
         // Get and check the session processor type is correct
         (cameraProvider.getCameraInfo(extensionCameraSelector) as AdapterCameraInfo)
@@ -436,8 +440,8 @@ class ExtensionsManagerTest(
     }
 
     private fun isExtensionAvailableByCameraInfo(cameraInfo: CameraInfo): Boolean {
-        var vendorExtender = ExtensionsTestUtil.createVendorExtender(context, extensionMode)
-        val cameraId = (cameraInfo as CameraInfoInternal).cameraId
+        val vendorExtender = ExtensionsTestUtil.createVendorExtender(context, extensionMode)
+        (cameraInfo as CameraInfoInternal).cameraId
 
         return vendorExtender.isExtensionAvailable(cameraInfo)
     }

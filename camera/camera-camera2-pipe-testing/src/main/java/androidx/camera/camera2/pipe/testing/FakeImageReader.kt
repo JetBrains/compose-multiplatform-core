@@ -23,7 +23,7 @@ import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.media.ImageReaderWrapper
-import androidx.camera.camera2.pipe.media.ImageWrapper
+import androidx.camera.common.ImageWrapper
 import java.lang.Class
 import kotlinx.atomicfu.atomic
 
@@ -62,7 +62,14 @@ private constructor(
         val output = outputId ?: outputs.keys.single()
         val size =
             checkNotNull(outputs[output]) { "Unexpected $output! Available outputs are $outputs" }
-        val image = FakeImage(size.width, size.height, format.value, imageTimestamp, hardwareBuffer)
+        val image =
+            FakeImage(
+                size.width,
+                size.height,
+                format.value,
+                imageTimestamp,
+                hardwareBuffer = hardwareBuffer,
+            )
         simulateImage(image, output)
         return image
     }

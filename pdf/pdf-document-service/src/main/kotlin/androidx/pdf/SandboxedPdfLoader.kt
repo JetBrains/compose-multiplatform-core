@@ -76,6 +76,20 @@ public class SandboxedPdfLoader(
         }
     }
 
+    @ExperimentalPdfApi
+    override suspend fun openDocument(
+        uri: Uri,
+        password: String?,
+        renderParams: RenderParams,
+    ): PdfDocument {
+        val connection = connect(uri)
+
+        return withContext(resolveCoroutineContext(coroutineContext)) {
+            val pfd = openFileDescriptor(context, uri, "r")
+            openDocumentInternal(uri, pfd, password, connection, renderParams)
+        }
+    }
+
     override suspend fun openDocument(
         uri: Uri,
         fileDescriptor: ParcelFileDescriptor,
@@ -122,7 +136,6 @@ public class SandboxedPdfLoader(
             } catch (_: UnsupportedOperationException) {
                 PdfDocument.LINEARIZATION_STATUS_UNKNOWN
             }
-        val isPdfLinearized = linearizationStatus == PdfRenderer.DOCUMENT_LINEARIZED_TYPE_LINEARIZED
 
         val formType: Int =
             try {
@@ -141,7 +154,6 @@ public class SandboxedPdfLoader(
             linearizationStatus,
             formType,
             renderParams = renderParams,
-            isPdfLinearized,
         )
     }
 
@@ -194,7 +206,6 @@ public class SandboxedPdfLoader(
 }
 
 /** Represents the loading status of a PDF file. */
-// TODO(b/425827955): Clean up status codes and handle runtime exceptions directly
 internal enum class PdfLoadingStatus {
     SUCCESS, // The PDF was loaded successfully.
     WRONG_PASSWORD, // Incorrect password was provided for a password-protected PDF.

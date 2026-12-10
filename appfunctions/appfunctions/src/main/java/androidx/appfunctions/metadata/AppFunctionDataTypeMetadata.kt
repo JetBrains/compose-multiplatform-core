@@ -18,7 +18,16 @@ package androidx.appfunctions.metadata
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.os.Bundle
+import android.os.PatternMatcher
 import androidx.annotation.IntDef
+import androidx.annotation.RestrictTo
+import androidx.appfunctions.internal.PatternMatchers
+import androidx.appfunctions.internal.getNonNullStringList
+import androidx.appfunctions.internal.requireBundle
+import androidx.appfunctions.internal.requireBundleList
+import androidx.appfunctions.internal.requireNonNullStringList
+import androidx.appfunctions.internal.requireString
 import androidx.appsearch.annotation.Document
 import java.util.Objects
 
@@ -49,9 +58,27 @@ internal constructor(
     /** A description of the data type and its intended use. */
     public val description: String,
 ) {
-    /** Converts this [AppFunctionDataTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    internal abstract fun toAppFunctionDataTypeMetadataDocument():
-        AppFunctionDataTypeMetadataDocument
+
+    /**
+     * Converts this [AppFunctionDataTypeMetadata] to a [Bundle].
+     *
+     * @throws IllegalArgumentException if this metadata is nested deeper than [MAX_BUNDLE_DEPTH].
+     */
+    internal fun toBundle(): Bundle = toBundle(depth = 0)
+
+    internal fun toBundle(depth: Int): Bundle {
+        require(depth < MAX_BUNDLE_DEPTH) {
+            "Data type metadata is nested deeper than $MAX_BUNDLE_DEPTH"
+        }
+        return Bundle().apply {
+            putBoolean(KEY_IS_NULLABLE, isNullable)
+            putString(KEY_DESCRIPTION, description)
+            writeToBundle(this, depth)
+        }
+    }
+
+    /** Writes [KEY_TYPE] and subclass-specific properties into [bundle]. */
+    internal abstract fun writeToBundle(bundle: Bundle, depth: Int)
 
     /**
      * Checks if this metadata is semantically equivalent to [other].
@@ -64,6 +91,9 @@ internal constructor(
         otherComponent: AppFunctionComponentsMetadata,
         visitingPairs: MutableSet<Pair<String, String>> = mutableSetOf(),
     ) {
+        if (this === other && thisComponent === otherComponent) {
+            return
+        }
         require(this.isNullable == other.isNullable) {
             "Nullable mismatch. Expected: ${this.isNullable}, actual: ${other.isNullable}"
         }
@@ -98,6 +128,60 @@ internal constructor(
     }
 
     public companion object {
+        /**
+         * Creates an [AppFunctionDataTypeMetadata] from a [Bundle] created by [toBundle].
+         *
+         * @throws IllegalArgumentException if [bundle] is malformed or nested deeper than
+         *   [MAX_BUNDLE_DEPTH].
+         */
+        internal fun fromBundle(bundle: Bundle): AppFunctionDataTypeMetadata =
+            try {
+                fromBundle(bundle, depth = 0)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Malformed data type metadata bundle", e)
+            }
+
+        internal fun fromBundle(bundle: Bundle, depth: Int): AppFunctionDataTypeMetadata {
+            require(depth < MAX_BUNDLE_DEPTH) {
+                "Data type metadata is nested deeper than $MAX_BUNDLE_DEPTH"
+            }
+            require(bundle.containsKey(KEY_TYPE)) { "Missing data type" }
+            val isNullable = bundle.getBoolean(KEY_IS_NULLABLE, false)
+            val description = bundle.getString(KEY_DESCRIPTION) ?: ""
+            return when (val type = bundle.getInt(KEY_TYPE, -1)) {
+                TYPE_UNIT -> AppFunctionUnitTypeMetadata.fromBundle(isNullable, description)
+                TYPE_BOOLEAN -> AppFunctionBooleanTypeMetadata.fromBundle(isNullable, description)
+                TYPE_BYTES -> AppFunctionBytesTypeMetadata.fromBundle(isNullable, description)
+                TYPE_DOUBLE -> AppFunctionDoubleTypeMetadata.fromBundle(isNullable, description)
+                TYPE_FLOAT -> AppFunctionFloatTypeMetadata.fromBundle(isNullable, description)
+                TYPE_LONG -> AppFunctionLongTypeMetadata.fromBundle(isNullable, description)
+                TYPE_INT -> AppFunctionIntTypeMetadata.fromBundle(bundle, isNullable, description)
+                TYPE_STRING ->
+                    AppFunctionStringTypeMetadata.fromBundle(bundle, isNullable, description)
+                TYPE_PARCELABLE ->
+                    AppFunctionParcelableTypeMetadata.fromBundle(bundle, isNullable, description)
+                TYPE_REFERENCE ->
+                    AppFunctionReferenceTypeMetadata.fromBundle(bundle, isNullable, description)
+                TYPE_ARRAY ->
+                    AppFunctionArrayTypeMetadata.fromBundle(bundle, isNullable, description, depth)
+                TYPE_OBJECT ->
+                    AppFunctionObjectTypeMetadata.fromBundle(bundle, isNullable, description, depth)
+                TYPE_ALL_OF ->
+                    AppFunctionAllOfTypeMetadata.fromBundle(bundle, isNullable, description, depth)
+                TYPE_ONE_OF ->
+                    AppFunctionOneOfTypeMetadata.fromBundle(bundle, isNullable, description, depth)
+                else -> throw IllegalArgumentException("Unknown data type: $type")
+            }
+        }
+
+        private const val MAX_BUNDLE_DEPTH = 64
+
+        internal const val KEY_TYPE = "type"
+        private const val KEY_IS_NULLABLE = "isNullable"
+        private const val KEY_DESCRIPTION = "description"
+
         /** Void type. */
         internal const val TYPE_UNIT: Int = 0
         /** Boolean type. */
@@ -211,19 +295,32 @@ constructor(
         }
     }
 
-    /** Converts this [AppFunctionArrayTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            itemType = itemType.toAppFunctionDataTypeMetadataDocument(),
-            type = TYPE,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_ARRAY)
+        bundle.putBundle(KEY_ITEM_TYPE, itemType.toBundle(depth + 1))
     }
 
     public companion object {
         /** Array type. The schema of the array is defined in a [AppFunctionArrayTypeMetadata] */
         internal const val TYPE: Int = TYPE_ARRAY
+
+        private const val KEY_ITEM_TYPE = "itemType"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+            depth: Int,
+        ): AppFunctionArrayTypeMetadata =
+            AppFunctionArrayTypeMetadata(
+                itemType =
+                    AppFunctionDataTypeMetadata.fromBundle(
+                        bundle.requireBundle(KEY_ITEM_TYPE),
+                        depth + 1,
+                    ),
+                isNullable = isNullable,
+                description = description,
+            )
     }
 }
 
@@ -331,19 +428,22 @@ constructor(
         return "AppFunctionAllOfTypeMetadata(matchAll=$matchAll, isNullable=$isNullable, description=$description)"
     }
 
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        val allOfDocuments = matchAll.map { it.toAppFunctionDataTypeMetadataDocument() }
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE,
-            allOf = allOfDocuments,
-            isNullable = isNullable,
-            objectQualifiedName = qualifiedName,
-            description = description.ifEmpty { null },
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_ALL_OF)
+        bundle.putParcelableArrayList(
+            KEY_ALL_OF,
+            ArrayList(matchAll.map { it.toBundle(depth + 1) }),
         )
+        if (qualifiedName != null) {
+            bundle.putString(KEY_QUALIFIED_NAME, qualifiedName)
+        }
     }
 
     /** Gets a pseudo [AppFunctionObjectTypeMetadata] by merging the [matchAll] data types. */
-    internal fun getPseudoObjectTypeMetadata(
+    // This cannot be internal since integration-test needs to use it to verify the AllOf type
+    // serialization validation.
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun getPseudoObjectTypeMetadata(
         componentsMetadata: AppFunctionComponentsMetadata
     ): AppFunctionObjectTypeMetadata {
         val allProperties = mutableMapOf<String, AppFunctionDataTypeMetadata>()
@@ -418,6 +518,25 @@ constructor(
          * * An [AppFunctionReferenceTypeMetadata] to an outer object metadata.
          */
         internal const val TYPE: Int = TYPE_ALL_OF
+
+        private const val KEY_ALL_OF = "allOf"
+        private const val KEY_QUALIFIED_NAME = "qualifiedName"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+            depth: Int,
+        ): AppFunctionAllOfTypeMetadata =
+            AppFunctionAllOfTypeMetadata(
+                matchAll =
+                    bundle.requireBundleList(KEY_ALL_OF).map {
+                        AppFunctionDataTypeMetadata.fromBundle(it, depth + 1)
+                    },
+                qualifiedName = bundle.getString(KEY_QUALIFIED_NAME),
+                isNullable = isNullable,
+                description = description,
+            )
     }
 }
 
@@ -499,14 +618,14 @@ constructor(
     /** A description of the data type and its intended use. */
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
-    override fun toAppFunctionDataTypeMetadataDocument() =
-        AppFunctionDataTypeMetadataDocument(
-            type = TYPE,
-            oneOf = matchOneOf.map { it.toAppFunctionDataTypeMetadataDocument() },
-            isNullable = isNullable,
-            objectQualifiedName = qualifiedName,
-            description = description.ifEmpty { null },
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_ONE_OF)
+        bundle.putParcelableArrayList(
+            KEY_ONE_OF,
+            ArrayList(matchOneOf.map { it.toBundle(depth + 1) }),
         )
+        bundle.putString(KEY_QUALIFIED_NAME, qualifiedName)
+    }
 
     override fun equals(other: Any?): Boolean {
         if (!super.equals(other)) return false
@@ -526,15 +645,49 @@ constructor(
         return "AppFunctionOneOfTypeMetadata(matchOneOf=$matchOneOf, isNullable=$isNullable, description=$description)"
     }
 
-    internal fun getObjectMetadataForOneOfType(qualifiedName: String): AppFunctionDataTypeMetadata {
-        return matchOneOf.singleOrNull {
-            when (it) {
-                is AppFunctionObjectTypeMetadata -> it.qualifiedName == qualifiedName
-                is AppFunctionReferenceTypeMetadata -> it.referenceDataType == qualifiedName
-                is AppFunctionAllOfTypeMetadata -> it.qualifiedName == qualifiedName
-                else -> throw IllegalArgumentException("Unexpected data type $it for one of type")
+    internal fun getObjectMetadataForOneOfType(
+        qualifiedName: String,
+        componentsMetadata: AppFunctionComponentsMetadata,
+    ): AppFunctionObjectTypeMetadata {
+        fun resolveObjectType(
+            dataTypeMetadata: AppFunctionDataTypeMetadata
+        ): AppFunctionObjectTypeMetadata {
+            return when (dataTypeMetadata) {
+                is AppFunctionObjectTypeMetadata -> {
+                    dataTypeMetadata
+                }
+                is AppFunctionReferenceTypeMetadata -> {
+                    val resolved =
+                        componentsMetadata.dataTypes[dataTypeMetadata.referenceDataType]
+                            ?: throw IllegalArgumentException(
+                                "Unable to resolve ${dataTypeMetadata.referenceDataType}"
+                            )
+                    resolveObjectType(resolved)
+                }
+                is AppFunctionAllOfTypeMetadata -> {
+                    dataTypeMetadata.getPseudoObjectTypeMetadata(componentsMetadata)
+                }
+                else ->
+                    throw IllegalArgumentException(
+                        "Unable to resolve $dataTypeMetadata to object type"
+                    )
             }
-        } ?: throw IllegalArgumentException("$qualifiedName does not match any of the oneOf types")
+        }
+
+        val target =
+            matchOneOf.singleOrNull {
+                when (it) {
+                    is AppFunctionObjectTypeMetadata -> it.qualifiedName == qualifiedName
+                    is AppFunctionReferenceTypeMetadata -> it.referenceDataType == qualifiedName
+                    is AppFunctionAllOfTypeMetadata -> it.qualifiedName == qualifiedName
+                    else ->
+                        throw IllegalArgumentException("Unexpected data type $it for one of type")
+                }
+            }
+                ?: throw IllegalArgumentException(
+                    "$qualifiedName does not match any of the oneOf types"
+                )
+        return resolveObjectType(target)
     }
 
     override fun internalRequireSemanticallyEquivalentTo(
@@ -592,6 +745,25 @@ constructor(
 
     public companion object {
         internal const val TYPE: Int = TYPE_ONE_OF
+
+        private const val KEY_ONE_OF = "oneOf"
+        private const val KEY_QUALIFIED_NAME = "qualifiedName"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+            depth: Int,
+        ): AppFunctionOneOfTypeMetadata =
+            AppFunctionOneOfTypeMetadata(
+                matchOneOf =
+                    bundle.requireBundleList(KEY_ONE_OF).map {
+                        AppFunctionDataTypeMetadata.fromBundle(it, depth + 1)
+                    },
+                qualifiedName = bundle.requireString(KEY_QUALIFIED_NAME),
+                isNullable = isNullable,
+                description = description,
+            )
     }
 }
 
@@ -646,25 +818,18 @@ constructor(
             ")"
     }
 
-    /**
-     * Converts this [AppFunctionObjectTypeMetadata] to an [AppFunctionDataTypeMetadataDocument].
-     */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        val properties =
-            properties.map { (name, dataType) ->
-                AppFunctionNamedDataTypeMetadataDocument(
-                    name = checkNotNull(name),
-                    dataTypeMetadata = dataType.toAppFunctionDataTypeMetadataDocument(),
-                )
-            }
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE,
-            properties = properties,
-            required = required,
-            objectQualifiedName = qualifiedName,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_OBJECT)
+        bundle.putStringArray(KEY_PROPERTY_NAMES, properties.keys.toTypedArray())
+        val propertiesBundle = Bundle()
+        for ((name, dataType) in properties) {
+            propertiesBundle.putBundle(name, dataType.toBundle(depth + 1))
+        }
+        bundle.putBundle(KEY_PROPERTIES, propertiesBundle)
+        bundle.putStringArray(KEY_REQUIRED, required.toTypedArray())
+        if (qualifiedName != null) {
+            bundle.putString(KEY_QUALIFIED_NAME, qualifiedName)
+        }
     }
 
     override fun internalRequireSemanticallyEquivalentTo(
@@ -712,6 +877,35 @@ constructor(
          * Object type. The schema of the object is defined in a [AppFunctionObjectTypeMetadata].
          */
         internal const val TYPE: Int = TYPE_OBJECT
+
+        private const val KEY_PROPERTY_NAMES = "propertyNames"
+        private const val KEY_PROPERTIES = "properties"
+        private const val KEY_REQUIRED = "required"
+        private const val KEY_QUALIFIED_NAME = "qualifiedName"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+            depth: Int,
+        ): AppFunctionObjectTypeMetadata {
+            val propertyNames = bundle.requireNonNullStringList(KEY_PROPERTY_NAMES)
+            val propertiesBundle = bundle.requireBundle(KEY_PROPERTIES)
+            val properties = propertyNames.associateWith { name ->
+                AppFunctionDataTypeMetadata.fromBundle(
+                    propertiesBundle.requireBundle(name),
+                    depth + 1,
+                )
+            }
+            val required = bundle.getNonNullStringList(KEY_REQUIRED) ?: emptyList()
+            return AppFunctionObjectTypeMetadata(
+                properties = properties,
+                required = required,
+                qualifiedName = bundle.getString(KEY_QUALIFIED_NAME),
+                isNullable = isNullable,
+                description = description,
+            )
+        }
     }
 }
 
@@ -748,13 +942,9 @@ constructor(
             ")"
     }
 
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE,
-            dataTypeReference = referenceDataType,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_REFERENCE)
+        bundle.putString(KEY_DATA_TYPE_REFERENCE, referenceDataType)
     }
 
     override fun internalRequireSemanticallyEquivalentTo(
@@ -786,6 +976,19 @@ constructor(
          * Object type. The schema of the object is defined in a [AppFunctionObjectTypeMetadata].
          */
         internal const val TYPE: Int = TYPE_REFERENCE
+
+        private const val KEY_DATA_TYPE_REFERENCE = "dataTypeReference"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+        ): AppFunctionReferenceTypeMetadata =
+            AppFunctionReferenceTypeMetadata(
+                referenceDataType = bundle.requireString(KEY_DATA_TYPE_REFERENCE),
+                isNullable = isNullable,
+                description = description,
+            )
     }
 }
 
@@ -823,13 +1026,11 @@ constructor(
         }
     }
 
-    /** Converts this [AppFunctionIntTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_INT,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_INT)
+        if (enumValues != null) {
+            bundle.putIntArray(KEY_ENUM_VALUES, enumValues.toIntArray())
+        }
     }
 
     override fun internalRequireSemanticallyEquivalentTo(
@@ -860,6 +1061,21 @@ constructor(
     override fun toString(): String {
         return "AppFunctionIntTypeMetadata(isNullable=$isNullable, description=$description, enumValues=$enumValues)"
     }
+
+    internal companion object {
+        private const val KEY_ENUM_VALUES = "enumValues"
+
+        fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+        ): AppFunctionIntTypeMetadata =
+            AppFunctionIntTypeMetadata(
+                isNullable = isNullable,
+                description = description,
+                enumValues = bundle.getIntArray(KEY_ENUM_VALUES)?.toSet(),
+            )
+    }
 }
 
 /**
@@ -876,13 +1092,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /** Converts this [AppFunctionLongTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_LONG,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_LONG)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -910,6 +1121,11 @@ constructor(
             "Expect ${AppFunctionLongTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
     }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionLongTypeMetadata =
+            AppFunctionLongTypeMetadata(isNullable, description)
+    }
 }
 
 /**
@@ -926,13 +1142,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /** Converts this [AppFunctionFloatTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_FLOAT,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_FLOAT)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -960,6 +1171,11 @@ constructor(
             "Expect ${AppFunctionFloatTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
     }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionFloatTypeMetadata =
+            AppFunctionFloatTypeMetadata(isNullable, description)
+    }
 }
 
 /**
@@ -970,6 +1186,7 @@ constructor(
 public class AppFunctionUnitTypeMetadata
 @JvmOverloads
 constructor(
+    /** Whether the data type is nullable. */
     // Unit types are inherently not nullable in the same way other types are,
     // but the `isNullable` property is part of the base class.
     // Typically, for Unit, this would be false.
@@ -978,13 +1195,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /** Converts this [AppFunctionUnitTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_UNIT,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_UNIT)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -1012,6 +1224,11 @@ constructor(
             "Expect ${AppFunctionUnitTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
     }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionUnitTypeMetadata =
+            AppFunctionUnitTypeMetadata(isNullable, description)
+    }
 }
 
 /**
@@ -1028,15 +1245,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /**
-     * Converts this [AppFunctionBooleanTypeMetadata] to an [AppFunctionDataTypeMetadataDocument].
-     */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_BOOLEAN,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_BOOLEAN)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -1064,6 +1274,11 @@ constructor(
             "Expect ${AppFunctionBooleanTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
     }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionBooleanTypeMetadata =
+            AppFunctionBooleanTypeMetadata(isNullable, description)
+    }
 }
 
 /**
@@ -1080,13 +1295,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /** Converts this [AppFunctionBytesTypeMetadata] to an [AppFunctionDataTypeMetadataDocument]. */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_BYTES,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_BYTES)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -1114,6 +1324,11 @@ constructor(
             "Expect ${AppFunctionBytesTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
     }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionBytesTypeMetadata =
+            AppFunctionBytesTypeMetadata(isNullable, description)
+    }
 }
 
 /**
@@ -1130,15 +1345,8 @@ constructor(
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
-    /**
-     * Converts this [AppFunctionDoubleTypeMetadata] to an [AppFunctionDataTypeMetadataDocument].
-     */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_DOUBLE,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_DOUBLE)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -1165,6 +1373,11 @@ constructor(
         require(otherResolved is AppFunctionDoubleTypeMetadata) {
             "Expect ${AppFunctionDoubleTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
+    }
+
+    internal companion object {
+        fun fromBundle(isNullable: Boolean, description: String): AppFunctionDoubleTypeMetadata =
+            AppFunctionDoubleTypeMetadata(isNullable, description)
     }
 }
 
@@ -1194,37 +1407,138 @@ constructor(
         "NullableCollection"
     )
     public val enumValues: Set<String>? = null,
+    /**
+     * The patternMatchers that string values must match.
+     *
+     * If null, no pattern constraint is applied, otherwise it must be non-empty and string values
+     * accepted by this data type must match at least one of these [PatternMatcher]s.
+     */
+    @get:Suppress(
+        // Null value is used to specify that the value was not set by the caller.
+        "NullableCollection"
+    )
+    public val patternMatchers: List<PatternMatcher>? = null,
+    /**
+     * The semantic format description for string values (e.g., `"uri"`).
+     *
+     * Provides a hint describing the expected format or semantic representation of the string
+     * values. A `null` value indicates that no format description is set.
+     */
+    public val format: String? = null,
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
 
     init {
         require(enumValues == null || enumValues.isNotEmpty()) {
             "If specified, enumValues cannot be empty."
         }
+        require(patternMatchers == null || patternMatchers.isNotEmpty()) {
+            "If specified, patternMatchers cannot be empty."
+        }
     }
 
     /**
-     * Converts this [AppFunctionStringTypeMetadata] to an [AppFunctionDataTypeMetadataDocument].
+     * [PatternMatcher] does not implement equals, so compare by (path, type) regardless of order.
      */
-    override fun toAppFunctionDataTypeMetadataDocument(): AppFunctionDataTypeMetadataDocument {
-        return AppFunctionDataTypeMetadataDocument(
-            type = TYPE_STRING,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-        )
+    private val patternKeys: Set<Pair<String, Int>>
+        get() = patternMatchers.orEmpty().mapTo(mutableSetOf()) { it.path to it.type }
+
+    /**
+     * A regular expression equivalent to [patternMatchers], or `null` if [patternMatchers] is null
+     * or contains a type that this library version cannot convert (for example, a type added in a
+     * newer SDK).
+     *
+     * Combines all [patternMatchers] into a single expression joined as alternatives (logical OR),
+     * so it matches a string value if and only if at least one of [patternMatchers] matches it. The
+     * expression uses ECMA-262 regular expression syntax and is derived from [patternMatchers]
+     * rather than stored.
+     *
+     * This is intended for describing the constraint to non-Android consumers. Do not use it to
+     * validate values: evaluating a regular expression derived from untrusted metadata risks
+     * catastrophic backtracking (ReDoS) and regex dialect mismatches. An
+     * [androidx.appfunctions.AppFunctionData] built with this metadata already validates string
+     * values against [patternMatchers].
+     */
+    public val regexPattern: String? by lazy { patternMatchers?.toRegexPatternOrNull() }
+
+    /**
+     * Legacy name of [regexPattern].
+     *
+     * Kept temporarily so that existing callers compiled against both older and newer library
+     * versions keep working during the migration. Use [regexPattern] instead.
+     *
+     * This returns the regular expression derived from [patternMatchers] (for example, a
+     * [PatternMatcher.PATTERN_PREFIX] matcher for `"content:"` yields `"^content:"`), not the
+     * original string a caller passed to older library versions.
+     */
+    // TODO: b/487929963 - Remove before the first beta release.
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public val pattern: String?
+        get() = regexPattern
+
+    /**
+     * Legacy constructor that accepts a regex [pattern] for source compatibility only.
+     *
+     * Kept temporarily so that callers compiled against both older and newer library versions keep
+     * compiling during the migration. [pattern] is **ignored**: the resulting metadata has no
+     * pattern constraint ([patternMatchers] is `null`). Use the primary constructor with
+     * [patternMatchers] instead.
+     */
+    // TODO: b/487929963 - Remove before the first beta release.
+    @Suppress("UNUSED_PARAMETER")
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public constructor(
+        isNullable: Boolean,
+        description: String = "",
+        enumValues: Set<String>? = null,
+        pattern: String,
+        format: String? = null,
+    ) : this(
+        isNullable = isNullable,
+        description = description,
+        enumValues = enumValues,
+        patternMatchers = null,
+        format = format,
+    )
+
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_STRING)
+        if (enumValues != null) {
+            bundle.putStringArray(KEY_ENUM_VALUES, enumValues.toTypedArray())
+        }
+        if (format != null) {
+            bundle.putString(KEY_FORMAT, format)
+        }
+        if (patternMatchers != null) {
+            bundle.putStringArray(
+                KEY_PATTERN_PATHS,
+                Array(patternMatchers.size) { patternMatchers[it].path },
+            )
+            bundle.putIntArray(
+                KEY_PATTERN_TYPES,
+                IntArray(patternMatchers.size) { patternMatchers[it].type },
+            )
+        }
     }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is AppFunctionStringTypeMetadata) return false
-        return super.equals(other)
+        return super.equals(other) &&
+            patternKeys == other.patternKeys &&
+            format == other.format &&
+            enumValues == other.enumValues
     }
 
     override fun hashCode(): Int {
-        return super.hashCode()
+        var result = super.hashCode()
+        result = 31 * result + patternKeys.hashCode()
+        result = 31 * result + (format?.hashCode() ?: 0)
+        result = 31 * result + (enumValues?.hashCode() ?: 0)
+        return result
     }
 
     override fun toString(): String {
-        return "AppFunctionStringTypeMetadata(isNullable=$isNullable, description=$description)"
+        return "AppFunctionStringTypeMetadata(isNullable=$isNullable, description=$description, patternMatchers=$patternMatchers, format=$format, enumValues=$enumValues)"
     }
 
     override fun internalRequireSemanticallyEquivalentTo(
@@ -1237,10 +1551,56 @@ constructor(
         require(otherResolved is AppFunctionStringTypeMetadata) {
             "Expect ${AppFunctionStringTypeMetadata::class.java} but found ${otherResolved.javaClass}"
         }
+        require(this.patternKeys == otherResolved.patternKeys) {
+            "Patterns mismatch for String type. Expected: ${this.patternMatchers}, actual: ${otherResolved.patternMatchers}"
+        }
+        require(this.format == otherResolved.format) {
+            "Format mismatch for String type. Expected: ${this.format}, actual: ${otherResolved.format}"
+        }
         require(this.enumValues == otherResolved.enumValues) {
             "Enum values mismatch for String type. " +
                 "Expected: ${this.enumValues}, " +
                 "actual: ${otherResolved.enumValues}"
+        }
+    }
+
+    public companion object {
+        /** The format string representing a URI value. */
+        public const val FORMAT_URI: String = "uri"
+
+        private const val KEY_ENUM_VALUES = "enumValues"
+        private const val KEY_FORMAT = "format"
+        private const val KEY_PATTERN_PATHS = "patternPaths"
+        private const val KEY_PATTERN_TYPES = "patternTypes"
+
+        internal fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+        ): AppFunctionStringTypeMetadata {
+            val patternPaths = bundle.getNonNullStringList(KEY_PATTERN_PATHS)
+            val patternTypes = bundle.getIntArray(KEY_PATTERN_TYPES)
+            val patternMatchers =
+                if (patternPaths == null && patternTypes == null) {
+                    null
+                } else {
+                    require(patternPaths != null && patternTypes != null) {
+                        "Pattern paths and types must both be present"
+                    }
+                    require(patternPaths.size == patternTypes.size) {
+                        "Pattern paths and types must have the same length"
+                    }
+                    List(patternPaths.size) { index ->
+                        PatternMatchers.create(patternPaths[index], patternTypes[index])
+                    }
+                }
+            return AppFunctionStringTypeMetadata(
+                isNullable = isNullable,
+                description = description,
+                enumValues = bundle.getNonNullStringList(KEY_ENUM_VALUES)?.toSet(),
+                patternMatchers = patternMatchers,
+                format = bundle.getString(KEY_FORMAT),
+            )
         }
     }
 }
@@ -1260,13 +1620,10 @@ constructor(
     /** A description of the data type and its intended use. */
     description: String = "",
 ) : AppFunctionDataTypeMetadata(isNullable = isNullable, description = description) {
-    override fun toAppFunctionDataTypeMetadataDocument() =
-        AppFunctionDataTypeMetadataDocument(
-            type = TYPE_PARCELABLE,
-            isNullable = isNullable,
-            description = description.ifEmpty { null },
-            objectQualifiedName = qualifiedName,
-        )
+    override fun writeToBundle(bundle: Bundle, depth: Int) {
+        bundle.putInt(KEY_TYPE, TYPE_PARCELABLE)
+        bundle.putString(KEY_QUALIFIED_NAME, qualifiedName)
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -1302,6 +1659,21 @@ constructor(
                 "actual: ${otherResolved.qualifiedName}"
         }
     }
+
+    internal companion object {
+        private const val KEY_QUALIFIED_NAME = "qualifiedName"
+
+        fun fromBundle(
+            bundle: Bundle,
+            isNullable: Boolean,
+            description: String,
+        ): AppFunctionParcelableTypeMetadata =
+            AppFunctionParcelableTypeMetadata(
+                qualifiedName = bundle.requireString(KEY_QUALIFIED_NAME),
+                isNullable = isNullable,
+                description = description,
+            )
+    }
 }
 
 /** Represents the persistent storage format of the schema of a data type and its name. */
@@ -1315,6 +1687,30 @@ internal data class AppFunctionNamedDataTypeMetadataDocument(
     /** The data type metadata. */
     @Document.DocumentProperty val dataTypeMetadata: AppFunctionDataTypeMetadataDocument,
 )
+
+/** Represents the persistent storage format of a single [PatternMatcher]. */
+@Document
+internal data class AppFunctionStringPatternDocument(
+    @Document.Namespace val namespace: String = APP_FUNCTION_NAMESPACE,
+    /** The id of the pattern. */
+    @Document.Id val id: String = APP_FUNCTION_ID_EMPTY,
+    /** The pattern string, i.e. [PatternMatcher.getPath]. */
+    @Document.StringProperty val value: String,
+    /** The pattern type, i.e. [PatternMatcher.getType]. */
+    @Document.LongProperty val type: Long,
+)
+
+/**
+ * Converts indexed patterns to [PatternMatcher]s, or null if there are none.
+ *
+ * @throws androidx.appfunctions.internal.InvalidPatternMatcherException if [PatternMatcher] rejects
+ *   any of the patterns.
+ */
+private fun List<AppFunctionStringPatternDocument>.toPatternMatchersOrNull():
+    List<PatternMatcher>? {
+    val matchers = map { PatternMatchers.create(it.value, it.type.toInt()) }
+    return matchers.ifEmpty { null }
+}
 
 /** Represents the persistent storage format of [AppFunctionDataTypeMetadata]. */
 @Document
@@ -1369,6 +1765,10 @@ internal data class AppFunctionDataTypeMetadataDocument(
     @Document.StringProperty val description: String? = null,
     /** Enum values, that this data type is restricted to use. */
     @Document.StringProperty val enumValues: List<String> = emptyList(),
+    /** Pattern restrictions for String data type, matched with [PatternMatcher]. */
+    @Document.DocumentProperty val patterns: List<AppFunctionStringPatternDocument> = emptyList(),
+    /** Format restriction for String data type. */
+    @Document.StringProperty val format: String? = null,
 ) {
     @SuppressLint(
         // When doesn't handle @IntDef correctly.
@@ -1388,10 +1788,9 @@ internal data class AppFunctionDataTypeMetadataDocument(
                 check(properties.isNotEmpty()) {
                     "Properties must be present for object type can't be empty"
                 }
-                val propertiesMap =
-                    properties.associate {
-                        it.name to it.dataTypeMetadata.toAppFunctionDataTypeMetadata()
-                    }
+                val propertiesMap = properties.associate {
+                    it.name to it.dataTypeMetadata.toAppFunctionDataTypeMetadata()
+                }
                 AppFunctionObjectTypeMetadata(
                     properties = propertiesMap,
                     required = required,
@@ -1461,9 +1860,11 @@ internal data class AppFunctionDataTypeMetadataDocument(
                 )
             AppFunctionDataTypeMetadata.TYPE_STRING ->
                 AppFunctionStringTypeMetadata(
+                    patternMatchers = patterns.toPatternMatchersOrNull(),
+                    format = format,
+                    enumValues = enumValues.toSet().ifEmpty { null },
                     isNullable = isNullable,
                     description = description ?: "",
-                    enumValues = enumValues.toSet().ifEmpty { null },
                 )
             AppFunctionDataTypeMetadata.TYPE_PARCELABLE ->
                 AppFunctionParcelableTypeMetadata(

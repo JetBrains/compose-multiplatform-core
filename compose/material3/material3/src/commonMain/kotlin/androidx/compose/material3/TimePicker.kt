@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 @file:OptIn(ExperimentalMaterial3Api::class)
+@file:Suppress("DEPRECATION") // b/552879150
 
 package androidx.compose.material3
 
@@ -47,21 +48,34 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.delete
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material3.internal.Strings
+import androidx.compose.material3.internal.formatString
 import androidx.compose.material3.internal.getString
 import androidx.compose.material3.internal.rememberAccessibilityServiceState
+import androidx.compose.material3.tokens.ColorSchemeKeyTokens
 import androidx.compose.material3.tokens.MotionSchemeKeyTokens
 import androidx.compose.material3.tokens.ShapeKeyTokens
 import androidx.compose.material3.tokens.TimeInputTokens
@@ -99,6 +113,8 @@ import androidx.compose.material3.tokens.TimePickerTokens.TimeSelectorSelectedCo
 import androidx.compose.material3.tokens.TimePickerTokens.TimeSelectorSelectedLabelTextColor
 import androidx.compose.material3.tokens.TimePickerTokens.TimeSelectorUnselectedContainerColor
 import androidx.compose.material3.tokens.TimePickerTokens.TimeSelectorUnselectedLabelTextColor
+import androidx.compose.material3.tokens.TypeScaleTokens
+import androidx.compose.material3.tokens.TypographyKeyTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -182,25 +198,35 @@ import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastFirst
 import androidx.compose.ui.util.fastFirstOrNull
+import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastMap
+import androidx.compose.ui.util.fastMaxOfOrNull
 import androidx.compose.ui.zIndex
 import kotlin.jvm.JvmInline
 import kotlin.math.PI
@@ -226,24 +252,232 @@ import kotlinx.coroutines.launch
  *
  * @sample androidx.compose.material3.samples.TimePickerSample
  * @sample androidx.compose.material3.samples.TimePickerSwitchableSample
- *
- * [state] state for this timepicker, allows to subscribe to changes to [TimePickerState.hour] and
- * [TimePickerState.minute], and set the initial time for this picker.
- *
- * @param state state for this time input, allows to subscribe to changes to [TimePickerState.hour]
- *   and [TimePickerState.minute], and set the initial time for this input.
- * @param modifier the [Modifier] to be applied to this time input
+ * @sample androidx.compose.material3.samples.VibrantTimePickerSample
+ * @sample androidx.compose.material3.samples.VibrantTimePickerSwitchableSample
+ * @param state state for this time picker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker
+ * @param modifier the [Modifier] to be applied to this time picker
  * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
  *   time picker in different states. See [TimePickerDefaults.colors].
- * @param layoutType, the different [TimePickerLayoutType] supported by this time picker, it will
- *   change the position and sizing of different components of the timepicker.
+ * @param layoutType the different [TimePickerLayoutType] supported by this time picker, it will
+ *   change the position and sizing of different components of the time picker
  */
 @Composable
-fun TimePicker(
+public fun TimePicker(
     state: TimePickerState,
     modifier: Modifier = Modifier,
     colors: TimePickerColors = TimePickerDefaults.colors(),
     layoutType: TimePickerLayoutType = TimePickerDefaults.layoutType(),
+) {
+    TimePickerImpl(state, modifier, colors, layoutType)
+}
+
+/**
+ * [Material Design time picker](https://m3.material.io/components/time-pickers/overview)
+ *
+ * Time pickers help users select and set a specific time.
+ *
+ * Vibrant time pickers have a more prominent layout and are suitable for larger screens or
+ * situations where the time picker is the main focus of the UI.
+ *
+ * @sample androidx.compose.material3.samples.VibrantTimePickerSample
+ * @sample androidx.compose.material3.samples.VibrantTimePickerSwitchableSample
+ * @param state state for this time picker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker
+ * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
+ *   picker in different states
+ * @param modifier the [Modifier] to be applied to this time picker
+ * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
+ *   time picker in different states. See [TimePickerDefaults.vibrantColors].
+ * @param layoutType the different [TimePickerLayoutType] supported by this time picker, it will
+ *   change the position and sizing of different components of the time picker
+ *
+ * @material3expressive
+ */
+@Composable
+public fun TimePicker(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.vibrantColors(),
+    layoutType: TimePickerLayoutType = TimePickerDefaults.layoutType(),
+) {
+    TimePickerImpl(state, modifier, colors, layoutType, shapes)
+}
+
+/**
+ * Time pickers help users select and set a specific time.
+ *
+ * Shows a time input that allows the user to enter the time via two text fields, one for minutes
+ * and one for hours. Subscribe to updates through [TimePickerState]
+ *
+ * @sample androidx.compose.material3.samples.TimeInputSample
+ * @param state state for this time picker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker
+ * @param modifier the [Modifier] to be applied to this time input
+ * @param colors colors [TimeInputColors] that will be used to resolve the colors used for this time
+ *   input in different states. See [TimeInputDefaults.colors].
+ */
+@Composable
+public fun TimeInput(
+    state: TimePickerState,
+    modifier: Modifier = Modifier,
+    colors: TimeInputColors = TimeInputDefaults.colors(),
+) {
+    TimeInputImpl(modifier, colors, state)
+}
+
+// TODO(b/507469007): Remove deprecated TimeInput overload taking TimePickerColors
+@Deprecated(message = "Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
+@Composable
+public fun TimeInput(
+    state: TimePickerState,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.colors(),
+) {
+    TimeInputImpl(modifier, colors.toTimeInputColors(), state)
+}
+
+/**
+ * Time pickers help users select and set a specific time.
+ *
+ * Shows a vibrant time input that allows the user to enter the time via two text fields, one for
+ * minutes and one for hours. Subscribe to updates through [TimePickerState]
+ *
+ * @sample androidx.compose.material3.samples.VibrantTimeInputSample
+ * @param state state for this time picker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker
+ * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
+ *   input in different states
+ * @param modifier the [Modifier] to be applied to this time input
+ * @param colors colors [TimeInputColors] that will be used to resolve the colors used for this time
+ *   input in different states. See [TimeInputDefaults.vibrantColors].
+ *
+ * @material3expressive
+ */
+@Composable
+public fun TimeInput(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    modifier: Modifier = Modifier,
+    colors: TimeInputColors = TimeInputDefaults.vibrantColors(),
+) {
+    TimeInputImpl(modifier, colors, state, shapes)
+}
+
+/**
+ * Time pickers help users select and set a specific time.
+ *
+ * Shows an uncontained vibrant time input that allows the user to enter the time via two text
+ * fields, one for minutes and one for hours Subscribe to updates through [TimePickerState]. Use
+ * this variant to implement time input with an input mode toggle, otherwise use the variant without
+ * toggle parameter.
+ *
+ * @sample androidx.compose.material3.samples.UncontainedTimePickerSample
+ * @param state state for this timepicker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker.
+ * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
+ *   input in different states.
+ * @param toggle toggle to switch between different picker modes, e.g., switching between
+ *   [TimeInput] and [TimeScroll].
+ * @param modifier the [Modifier] to be applied to this time input
+ * @param colors colors [TimeInputColors] that will be used to resolve the colors used for this time
+ *   input in different states. See [TimeInputDefaults.vibrantColors].
+ *
+ * @material3expressive
+ */
+@Composable
+public fun TimeInput(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    toggle: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    colors: TimeInputColors = TimeInputDefaults.vibrantColors(),
+) {
+    TimeInputImpl(modifier, colors, state, shapes, toggle)
+}
+
+// TODO(b/507469007): Remove deprecated TimeInput overload taking TimePickerColors and
+// TimePickerShapes
+@Deprecated(message = "Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
+@Composable
+public fun TimeInput(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.vibrantColors(),
+) {
+    TimeInputImpl(modifier, colors.toTimeInputColors(), state, shapes)
+}
+
+/**
+ * Time pickers help users select and set a specific time.
+ *
+ * Shows a vibrant time scroll picker that allows the user to enter the time via two
+ * [ScrollField's], one for minutes and one for hours. Subscribe to updates through
+ * [TimePickerState]
+ *
+ * @sample androidx.compose.material3.samples.VibrantTimePickerScrollSample
+ * @param state state for this time picker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker
+ * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
+ *   input in different states
+ * @param modifier the [Modifier] to be applied to this time scroll picker
+ * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
+ *   time input in different states. See [TimePickerDefaults.vibrantColors].
+ *
+ * @material3expressive
+ */
+@Composable
+public fun TimeScroll(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.vibrantColors(),
+) {
+    TimeScrollImpl(modifier, colors, state, shapes, null)
+}
+
+/**
+ * Time pickers help users select and set a specific time.
+ *
+ * Shows an uncontained vibrant time scroll picker that allows the user to enter the time via two
+ * [ScrollField's], one for minutes and one for hours Subscribe to updates through
+ * [TimePickerState]. Use this variant to implement time scroll with an input mode toggle, otherwise
+ * use the variant without toggle parameter.
+ *
+ * @sample androidx.compose.material3.samples.UncontainedTimePickerSample
+ * @param state state for this timepicker, allows to subscribe to changes to [TimePickerState.hour]
+ *   and [TimePickerState.minute], and set the initial time for this picker.
+ * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
+ *   input in different states.
+ * @param toggle optional toggle to switch between different picker modes, e.g., switching between
+ *   [TimeInput] and [TimeScroll].
+ * @param modifier the [Modifier] to be applied to this time input
+ * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
+ *   time input in different states. See [TimePickerDefaults.vibrantColors].
+ *
+ * @material3expressive
+ */
+@Composable
+public fun TimeScroll(
+    state: TimePickerState,
+    shapes: TimePickerShapes,
+    toggle: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.vibrantColors(),
+) {
+    TimeScrollImpl(modifier, colors, state, shapes, toggle)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TimePickerImpl(
+    state: TimePickerState,
+    modifier: Modifier = Modifier,
+    colors: TimePickerColors = TimePickerDefaults.colors(),
+    layoutType: TimePickerLayoutType = TimePickerDefaults.layoutType(),
+    shapes: TimePickerShapes? = null,
 ) {
     val a11yServicesEnabled by rememberAccessibilityServiceState()
     val isKeyboardMode = LocalInputModeManager.current.inputMode == InputMode.Keyboard
@@ -253,9 +487,15 @@ fun TimePicker(
 
     val analogState = remember(state) { AnalogTimePickerState(state, userOverride) }
 
-    LaunchedEffect(state.hour, state.minute) {
+    LaunchedEffect(state.hour) {
         if (userOverride.value == true) {
             analogState.hour = state.hour
+        }
+        userOverride.value = true
+    }
+
+    LaunchedEffect(state.minute) {
+        if (userOverride.value == true) {
             analogState.minute = state.minute
         }
         userOverride.value = true
@@ -267,6 +507,7 @@ fun TimePicker(
             modifier = modifier,
             colors = colors,
             autoSwitchToMinute = autoSwitch,
+            shapes = shapes,
         )
     } else {
         HorizontalTimePicker(
@@ -274,125 +515,144 @@ fun TimePicker(
             modifier = modifier,
             colors = colors,
             autoSwitchToMinute = autoSwitch,
+            shapes = shapes,
         )
     }
 }
 
-/**
- * Time pickers help users select and set a specific time.
- *
- * Shows a time input that allows the user to enter the time via two text fields, one for minutes
- * and one for hours Subscribe to updates through [TimePickerState]
- *
- * @sample androidx.compose.material3.samples.TimeInputSample
- * @param state state for this timepicker, allows to subscribe to changes to [TimePickerState.hour]
- *   and [TimePickerState.minute], and set the initial time for this picker.
- * @param modifier the [Modifier] to be applied to this time input
- * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
- *   time input in different states. See [TimePickerDefaults.colors].
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun TimeInput(
-    state: TimePickerState,
-    modifier: Modifier = Modifier,
-    colors: TimePickerColors = TimePickerDefaults.colors(),
-) {
-    TimeInputImpl(modifier, colors, state)
-}
-
-/**
- * Time pickers help users select and set a specific time.
- *
- * Shows a rich time input that allows the user to enter the time via two text fields, one for
- * minutes and one for hours Subscribe to updates through [TimePickerState]
- *
- * @param state state for this timepicker, allows to subscribe to changes to [TimePickerState.hour]
- *   and [TimePickerState.minute], and set the initial time for this picker.
- * @param shapes the [TimePickerShapes] that will be used to resolve the shapes used for this time
- *   input in different states.
- * @param modifier the [Modifier] to be applied to this time input
- * @param colors colors [TimePickerColors] that will be used to resolve the colors used for this
- *   time input in different states. See [TimePickerDefaults.colors].
- */
-@Composable
-@ExperimentalMaterial3ExpressiveApi
-fun TimeInput(
-    state: TimePickerState,
-    shapes: TimePickerShapes,
-    modifier: Modifier = Modifier,
-    colors: TimePickerColors = TimePickerDefaults.colors(),
-) {
-    TimeInputImpl(modifier, colors, state, shapes)
-}
-
 /** Contains the default values used by [TimePicker] */
 @Stable
-object TimePickerDefaults {
+public object TimePickerDefaults {
 
     /** Default colors used by a [TimePicker] in different states */
-    @Composable fun colors() = MaterialTheme.colorScheme.defaultTimePickerColors
+    @Composable
+    public fun colors(): TimePickerColors = MaterialTheme.colorScheme.defaultTimePickerColors
 
     /**
      * Default colors used by a [TimePicker] in different states
      *
-     * @param clockDialColor The color of the clock dial.
+     * @param clockDialColor the color of the clock dial
      * @param clockDialSelectedContentColor the color of the numbers of the clock dial when they are
      *   selected or overlapping with the selector
-     * @param clockDialUnselectedContentColor the color of the numbers of the clock dial when they
-     *   are unselected
-     * @param selectorColor The color of the clock dial selector.
-     * @param containerColor The container color of the time picker.
-     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle.
+     * @param clockDialContentColor the color of the numbers of the clock dial when they are
+     *   unselected
+     * @param selectorColor the color of the clock dial selector
+     * @param containerColor the container color of the time picker
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
      * @param periodSelectorSelectedContainerColor the color used for the selected container of the
      *   AM/PM toggle
-     * @param periodSelectorUnselectedContainerColor the color used for the unselected container of
-     *   the AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
      * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
      *   toggle
-     * @param periodSelectorUnselectedContentColor color used for the unselected content of the
-     *   AM/PM toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
      * @param timeSelectorSelectedContainerColor color used for the selected container of the
      *   display buttons to switch between hour and minutes
-     * @param timeSelectorUnselectedContainerColor color used for the unselected container of the
-     *   display buttons to switch between hour and minutes
+     * @param timeSelectorContainerColor color used for the container of the display buttons to
+     *   switch between hour and minutes
      * @param timeSelectorSelectedContentColor color used for the selected content of the display
      *   buttons to switch between hour and minutes
-     * @param timeSelectorUnselectedContentColor color used for the unselected content of the
-     *   display buttons to switch between hour and minutes
+     * @param timeSelectorContentColor color used for the content of the display buttons to switch
+     *   between hour and minutes
+     * @return [TimePickerColors] with specified color overrides
      */
     @Composable
-    fun colors(
+    public fun colors(
         clockDialColor: Color = Color.Unspecified,
         clockDialSelectedContentColor: Color = Color.Unspecified,
-        clockDialUnselectedContentColor: Color = Color.Unspecified,
+        clockDialContentColor: Color = Color.Unspecified,
         selectorColor: Color = Color.Unspecified,
         containerColor: Color = Color.Unspecified,
         periodSelectorBorderColor: Color = Color.Unspecified,
         periodSelectorSelectedContainerColor: Color = Color.Unspecified,
-        periodSelectorUnselectedContainerColor: Color = Color.Unspecified,
+        periodSelectorContainerColor: Color = Color.Unspecified,
         periodSelectorSelectedContentColor: Color = Color.Unspecified,
-        periodSelectorUnselectedContentColor: Color = Color.Unspecified,
+        periodSelectorContentColor: Color = Color.Unspecified,
         timeSelectorSelectedContainerColor: Color = Color.Unspecified,
-        timeSelectorUnselectedContainerColor: Color = Color.Unspecified,
+        timeSelectorContainerColor: Color = Color.Unspecified,
         timeSelectorSelectedContentColor: Color = Color.Unspecified,
-        timeSelectorUnselectedContentColor: Color = Color.Unspecified,
-    ) =
+        timeSelectorContentColor: Color = Color.Unspecified,
+    ): TimePickerColors =
         MaterialTheme.colorScheme.defaultTimePickerColors.copy(
             clockDialColor = clockDialColor,
             clockDialSelectedContentColor = clockDialSelectedContentColor,
-            clockDialUnselectedContentColor = clockDialUnselectedContentColor,
+            clockDialContentColor = clockDialContentColor,
             selectorColor = selectorColor,
             containerColor = containerColor,
             periodSelectorBorderColor = periodSelectorBorderColor,
             periodSelectorSelectedContainerColor = periodSelectorSelectedContainerColor,
-            periodSelectorUnselectedContainerColor = periodSelectorUnselectedContainerColor,
+            periodSelectorContainerColor = periodSelectorContainerColor,
             periodSelectorSelectedContentColor = periodSelectorSelectedContentColor,
-            periodSelectorUnselectedContentColor = periodSelectorUnselectedContentColor,
+            periodSelectorContentColor = periodSelectorContentColor,
             timeSelectorSelectedContainerColor = timeSelectorSelectedContainerColor,
-            timeSelectorUnselectedContainerColor = timeSelectorUnselectedContainerColor,
+            timeSelectorContainerColor = timeSelectorContainerColor,
             timeSelectorSelectedContentColor = timeSelectorSelectedContentColor,
-            timeSelectorUnselectedContentColor = timeSelectorUnselectedContentColor,
+            timeSelectorContentColor = timeSelectorContentColor,
+        )
+
+    /** Default colors used by a vibrant [TimePicker] in different states */
+    @Composable
+    public fun vibrantColors(): TimePickerColors =
+        MaterialTheme.colorScheme.defaultVibrantTimePickerColors
+
+    /**
+     * Default colors used by a vibrant [TimePicker] in different states
+     *
+     * @param clockDialColor the color of the clock dial
+     * @param clockDialSelectedContentColor the color of the numbers of the clock dial when they are
+     *   selected or overlapping with the selector
+     * @param clockDialContentColor the color of the numbers of the clock dial when they are
+     *   unselected
+     * @param selectorColor the color of the clock dial selector
+     * @param containerColor the container color of the time picker
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
+     * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+     *   AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
+     * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+     *   toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
+     * @param timeSelectorSelectedContainerColor color used for the selected container of the
+     *   display buttons to switch between hour and minutes
+     * @param timeSelectorContainerColor color used for the container of the display buttons to
+     *   switch between hour and minutes
+     * @param timeSelectorSelectedContentColor color used for the selected content of the display
+     *   buttons to switch between hour and minutes
+     * @param timeSelectorContentColor color used for the content of the display buttons to switch
+     *   between hour and minutes
+     * @return [TimePickerColors] with specified color overrides
+     */
+    @Composable
+    public fun vibrantColors(
+        clockDialColor: Color = Color.Unspecified,
+        clockDialSelectedContentColor: Color = Color.Unspecified,
+        clockDialContentColor: Color = Color.Unspecified,
+        selectorColor: Color = Color.Unspecified,
+        containerColor: Color = Color.Unspecified,
+        periodSelectorBorderColor: Color = Color.Unspecified,
+        periodSelectorSelectedContainerColor: Color = Color.Unspecified,
+        periodSelectorContainerColor: Color = Color.Unspecified,
+        periodSelectorSelectedContentColor: Color = Color.Unspecified,
+        periodSelectorContentColor: Color = Color.Unspecified,
+        timeSelectorSelectedContainerColor: Color = Color.Unspecified,
+        timeSelectorContainerColor: Color = Color.Unspecified,
+        timeSelectorSelectedContentColor: Color = Color.Unspecified,
+        timeSelectorContentColor: Color = Color.Unspecified,
+    ): TimePickerColors =
+        MaterialTheme.colorScheme.defaultVibrantTimePickerColors.copy(
+            clockDialColor = clockDialColor,
+            clockDialSelectedContentColor = clockDialSelectedContentColor,
+            clockDialContentColor = clockDialContentColor,
+            selectorColor = selectorColor,
+            containerColor = containerColor,
+            periodSelectorBorderColor = periodSelectorBorderColor,
+            periodSelectorSelectedContainerColor = periodSelectorSelectedContainerColor,
+            periodSelectorContainerColor = periodSelectorContainerColor,
+            periodSelectorSelectedContentColor = periodSelectorSelectedContentColor,
+            periodSelectorContentColor = periodSelectorContentColor,
+            timeSelectorSelectedContainerColor = timeSelectorSelectedContainerColor,
+            timeSelectorContainerColor = timeSelectorContainerColor,
+            timeSelectorSelectedContentColor = timeSelectorSelectedContentColor,
+            timeSelectorContentColor = timeSelectorContentColor,
         )
 
     internal val ColorScheme.defaultTimePickerColors: TimePickerColors
@@ -401,49 +661,88 @@ object TimePickerDefaults {
                 ?: TimePickerColors(
                         clockDialColor = fromToken(ClockDialColor),
                         clockDialSelectedContentColor = fromToken(ClockDialSelectedLabelTextColor),
-                        clockDialUnselectedContentColor =
-                            fromToken(ClockDialUnselectedLabelTextColor),
+                        clockDialContentColor = fromToken(ClockDialUnselectedLabelTextColor),
                         selectorColor = fromToken(ClockDialSelectorHandleContainerColor),
                         containerColor = fromToken(ContainerColor),
                         periodSelectorBorderColor = fromToken(PeriodSelectorOutlineColor),
                         periodSelectorSelectedContainerColor =
-                            fromToken(PeriodSelectorSelectedContainerColor),
-                        periodSelectorUnselectedContainerColor = Color.Transparent,
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.PrimaryContainer)
+                            } else {
+                                fromToken(PeriodSelectorSelectedContainerColor)
+                            },
+                        periodSelectorContainerColor =
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest)
+                            } else {
+                                Color.Transparent
+                            },
                         periodSelectorSelectedContentColor =
-                            fromToken(PeriodSelectorSelectedLabelTextColor),
-                        periodSelectorUnselectedContentColor =
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.OnPrimaryContainer)
+                            } else {
+                                fromToken(PeriodSelectorSelectedLabelTextColor)
+                            },
+                        periodSelectorContentColor =
                             fromToken(PeriodSelectorUnselectedLabelTextColor),
                         timeSelectorSelectedContainerColor =
                             fromToken(TimeSelectorSelectedContainerColor),
-                        timeSelectorUnselectedContainerColor =
+                        timeSelectorContainerColor =
                             fromToken(TimeSelectorUnselectedContainerColor),
                         timeSelectorSelectedContentColor =
                             fromToken(TimeSelectorSelectedLabelTextColor),
-                        timeSelectorUnselectedContentColor =
-                            fromToken(TimeSelectorUnselectedLabelTextColor),
+                        timeSelectorContentColor = fromToken(TimeSelectorUnselectedLabelTextColor),
                     )
                     .also { defaultTimePickerColorsCached = it }
+        }
+
+    internal val ColorScheme.defaultVibrantTimePickerColors: TimePickerColors
+        get() {
+            return defaultVibrantTimePickerColorsCached
+                ?: TimePickerColors(
+                        clockDialColor = fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                        clockDialSelectedContentColor = fromToken(ClockDialSelectedLabelTextColor),
+                        clockDialContentColor = fromToken(ClockDialUnselectedLabelTextColor),
+                        selectorColor = fromToken(ClockDialSelectorHandleContainerColor),
+                        containerColor = fromToken(ColorSchemeKeyTokens.SurfaceContainer),
+                        periodSelectorBorderColor = fromToken(PeriodSelectorOutlineColor),
+                        periodSelectorSelectedContainerColor =
+                            fromToken(ColorSchemeKeyTokens.PrimaryContainer),
+                        periodSelectorContainerColor =
+                            fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                        periodSelectorSelectedContentColor =
+                            fromToken(ColorSchemeKeyTokens.OnPrimaryContainer),
+                        periodSelectorContentColor =
+                            fromToken(PeriodSelectorUnselectedLabelTextColor),
+                        timeSelectorSelectedContainerColor =
+                            fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                        timeSelectorContainerColor =
+                            fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                        timeSelectorSelectedContentColor = fromToken(ColorSchemeKeyTokens.Primary),
+                        timeSelectorContentColor = fromToken(ColorSchemeKeyTokens.OnSurface),
+                    )
+                    .also { defaultVibrantTimePickerColorsCached = it }
         }
 
     /** Default layout type, uses the screen dimensions to choose an appropriate layout. */
     @ReadOnlyComposable
     @Composable
-    fun layoutType(): TimePickerLayoutType = defaultTimePickerLayoutType
+    public fun layoutType(): TimePickerLayoutType = defaultTimePickerLayoutType
 
     /** Default shapes used by a [TimePicker] */
-    @Composable
-    @ExperimentalMaterial3ExpressiveApi
-    fun shapes() = MaterialTheme.shapes.defaultTimePickerShapes
+    @Composable public fun shapes(): TimePickerShapes = MaterialTheme.shapes.defaultTimePickerShapes
 
     /**
      * Default shapes used by a [TimePicker]
      *
-     * @param timeFieldShape the shape used for the time fields.
-     * @param periodSelectorShape the shape used for the AM/PM toggle.
+     * @param timeFieldShape the shape used for the time fields. If null, the default shape will be
+     *   used.
+     * @param periodSelectorShape the shape used for the AM/PM toggle. If null, the default shape
+     *   will be used.
+     * @return [TimePickerShapes] with specified shape overrides
      */
     @Composable
-    @ExperimentalMaterial3ExpressiveApi
-    fun shapes(
+    public fun shapes(
         timeFieldShape: Shape? = null,
         periodSelectorShape: Shape? = null,
     ): TimePickerShapes =
@@ -452,7 +751,6 @@ object TimePickerDefaults {
             periodSelectorShape = periodSelectorShape,
         )
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     internal val Shapes.defaultTimePickerShapes: TimePickerShapes
         get() {
             return defaultTimePickerShapesCached
@@ -464,20 +762,213 @@ object TimePickerDefaults {
         }
 }
 
+/** Default values used by [TimeInput] */
+@Stable
+public object TimeInputDefaults {
+    /** Default colors used by a [TimeInput] in different states */
+    @Composable
+    public fun colors(): TimeInputColors = MaterialTheme.colorScheme.defaultTimeInputColors
+
+    /**
+     * Default colors used by a [TimeInput] in different states
+     *
+     * @param containerColor the container color of the time input
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
+     * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+     *   AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
+     * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+     *   toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
+     * @param timeTextFieldColors the [TextFieldColors] used for the hour and minute text fields
+     * @return [TimeInputColors] with specified color overrides
+     */
+    @Composable
+    public fun colors(
+        containerColor: Color = Color.Unspecified,
+        periodSelectorBorderColor: Color = Color.Unspecified,
+        periodSelectorSelectedContainerColor: Color = Color.Unspecified,
+        periodSelectorContainerColor: Color = Color.Unspecified,
+        periodSelectorSelectedContentColor: Color = Color.Unspecified,
+        periodSelectorContentColor: Color = Color.Unspecified,
+        timeTextFieldColors: TextFieldColors? = null,
+    ): TimeInputColors =
+        MaterialTheme.colorScheme.defaultTimeInputColors.copy(
+            containerColor = containerColor,
+            periodSelectorBorderColor = periodSelectorBorderColor,
+            periodSelectorSelectedContainerColor = periodSelectorSelectedContainerColor,
+            periodSelectorContainerColor = periodSelectorContainerColor,
+            periodSelectorSelectedContentColor = periodSelectorSelectedContentColor,
+            periodSelectorContentColor = periodSelectorContentColor,
+            timeTextFieldColors = timeTextFieldColors,
+        )
+
+    /** Default colors used by a vibrant [TimeInput] in different states */
+    @Composable
+    public fun vibrantColors(): TimeInputColors =
+        MaterialTheme.colorScheme.defaultVibrantTimeInputColors
+
+    /**
+     * Default colors used by a vibrant [TimeInput] in different states
+     *
+     * @param containerColor the container color of the time input
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
+     * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+     *   AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
+     * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+     *   toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
+     * @param timeTextFieldColors the [TextFieldColors] used for the hour and minute text fields
+     * @return [TimeInputColors] with specified color overrides
+     */
+    @Composable
+    public fun vibrantColors(
+        containerColor: Color = Color.Unspecified,
+        periodSelectorBorderColor: Color = Color.Unspecified,
+        periodSelectorSelectedContainerColor: Color = Color.Unspecified,
+        periodSelectorContainerColor: Color = Color.Unspecified,
+        periodSelectorSelectedContentColor: Color = Color.Unspecified,
+        periodSelectorContentColor: Color = Color.Unspecified,
+        timeTextFieldColors: TextFieldColors? = null,
+    ): TimeInputColors =
+        MaterialTheme.colorScheme.defaultVibrantTimeInputColors.copy(
+            containerColor = containerColor,
+            periodSelectorBorderColor = periodSelectorBorderColor,
+            periodSelectorSelectedContainerColor = periodSelectorSelectedContainerColor,
+            periodSelectorContainerColor = periodSelectorContainerColor,
+            periodSelectorSelectedContentColor = periodSelectorSelectedContentColor,
+            periodSelectorContentColor = periodSelectorContentColor,
+            timeTextFieldColors = timeTextFieldColors,
+        )
+
+    /** Default shapes used by a [TimeInput] */
+    @Composable public fun shapes(): TimePickerShapes = TimePickerDefaults.shapes()
+
+    /**
+     * Default shapes used by a [TimeInput]
+     *
+     * @param timeFieldShape the shape used for the time fields. If null, the default shape will be
+     *   used.
+     * @param periodSelectorShape the shape used for the AM/PM toggle. If null, the default shape
+     *   will be used.
+     * @return [TimePickerShapes] with specified shape overrides
+     */
+    @Composable
+    public fun shapes(
+        timeFieldShape: Shape? = null,
+        periodSelectorShape: Shape? = null,
+    ): TimePickerShapes = TimePickerDefaults.shapes(timeFieldShape, periodSelectorShape)
+
+    internal val ColorScheme.defaultTimeInputColors: TimeInputColors
+        @Composable
+        get() {
+            return defaultTimeInputColorsCached
+                ?: TimeInputColors(
+                        containerColor = fromToken(ContainerColor),
+                        periodSelectorBorderColor = fromToken(PeriodSelectorOutlineColor),
+                        periodSelectorSelectedContainerColor =
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.PrimaryContainer)
+                            } else {
+                                fromToken(PeriodSelectorSelectedContainerColor)
+                            },
+                        periodSelectorContainerColor =
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest)
+                            } else {
+                                Color.Transparent
+                            },
+                        periodSelectorSelectedContentColor =
+                            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) {
+                                fromToken(ColorSchemeKeyTokens.OnPrimaryContainer)
+                            } else {
+                                fromToken(PeriodSelectorSelectedLabelTextColor)
+                            },
+                        periodSelectorContentColor =
+                            fromToken(PeriodSelectorUnselectedLabelTextColor),
+                        timeTextFieldColors =
+                            OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor =
+                                    fromToken(TimeSelectorSelectedContainerColor),
+                                unfocusedContainerColor =
+                                    fromToken(TimeSelectorUnselectedContainerColor),
+                                focusedTextColor = fromToken(TimeSelectorSelectedLabelTextColor),
+                                unfocusedTextColor =
+                                    fromToken(TimeSelectorUnselectedLabelTextColor),
+                                focusedBorderColor = fromToken(ColorSchemeKeyTokens.Outline),
+                                unfocusedBorderColor = fromToken(ColorSchemeKeyTokens.Outline),
+                                errorContainerColor =
+                                    fromToken(ColorSchemeKeyTokens.ErrorContainer),
+                                errorBorderColor = fromToken(ColorSchemeKeyTokens.Error),
+                            ),
+                    )
+                    .also { defaultTimeInputColorsCached = it }
+        }
+
+    internal val ColorScheme.defaultVibrantTimeInputColors: TimeInputColors
+        @Composable
+        get() {
+            return defaultVibrantTimeInputColorsCached
+                ?: TimeInputColors(
+                        containerColor = fromToken(ColorSchemeKeyTokens.SurfaceContainer),
+                        periodSelectorBorderColor = fromToken(PeriodSelectorOutlineColor),
+                        periodSelectorSelectedContainerColor =
+                            fromToken(ColorSchemeKeyTokens.PrimaryContainer),
+                        periodSelectorContainerColor =
+                            fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                        periodSelectorSelectedContentColor =
+                            fromToken(ColorSchemeKeyTokens.OnPrimaryContainer),
+                        periodSelectorContentColor =
+                            fromToken(PeriodSelectorUnselectedLabelTextColor),
+                        timeTextFieldColors =
+                            OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor =
+                                    fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                                unfocusedContainerColor =
+                                    fromToken(ColorSchemeKeyTokens.SurfaceContainerLowest),
+                                focusedTextColor = fromToken(ColorSchemeKeyTokens.Primary),
+                                unfocusedTextColor = fromToken(ColorSchemeKeyTokens.OnSurface),
+                                focusedBorderColor = fromToken(ColorSchemeKeyTokens.Primary),
+                                unfocusedBorderColor = Color.Transparent,
+                                errorContainerColor =
+                                    fromToken(ColorSchemeKeyTokens.ErrorContainer),
+                                errorBorderColor = fromToken(ColorSchemeKeyTokens.Error),
+                            ),
+                    )
+                    .also { defaultVibrantTimeInputColorsCached = it }
+        }
+}
+
 /**
  * The shapes that will be used in time pickers.
  *
- * @property timeFieldShape is the shape used for the time fields.
- * @property periodSelectorShape is the shape used for the AM/PM toggle.
+ * @property timeFieldShape shape used for the time fields
+ * @property periodSelectorShape shape used for the AM/PM toggle
+ * @param timeFieldShape shape used for the time fields
+ * @param periodSelectorShape shape used for the AM/PM toggle
+ * @constructor create an instance with arbitrary shapes
  */
-@ExperimentalMaterial3ExpressiveApi
 @Immutable
-class TimePickerShapes(val timeFieldShape: Shape, val periodSelectorShape: Shape) {
-    /** Returns a copy of this TimePickerShapes, optionally overriding some of the values. */
-    fun copy(
+public class TimePickerShapes(
+    /** Shape used for the time fields. */
+    public val timeFieldShape: Shape,
+    /** Shape used for the AM/PM toggle. */
+    public val periodSelectorShape: Shape,
+) {
+    /**
+     * Returns a copy of this TimePickerShapes, optionally overriding some of the values.
+     *
+     * @param timeFieldShape shape used for the time fields. If null, the existing [timeFieldShape]
+     *   will be used.
+     * @param periodSelectorShape shape used for the AM/PM toggle. If null, the existing
+     *   [periodSelectorShape] will be used.
+     * @return a copy of this [TimePickerShapes]
+     */
+    public fun copy(
         timeFieldShape: Shape? = this.timeFieldShape,
         periodSelectorShape: Shape? = this.periodSelectorShape,
-    ) =
+    ): TimePickerShapes =
         TimePickerShapes(
             timeFieldShape = timeFieldShape ?: this.timeFieldShape,
             periodSelectorShape = periodSelectorShape ?: this.periodSelectorShape,
@@ -499,109 +990,189 @@ class TimePickerShapes(val timeFieldShape: Shape, val periodSelectorShape: Shape
 }
 
 /**
- * Represents the colors used by a [TimePicker] in different states
+ * Represents the colors used by a [TimePicker] in different states.
  *
- * @param clockDialColor The color of the clock dial.
- * @param clockDialSelectedContentColor the color of the numbers of the clock dial when they are
+ * @property clockDialColor the color of the clock dial
+ * @property selectorColor the color of the clock dial selector
+ * @property containerColor the container color of the time picker
+ * @property periodSelectorBorderColor the color used for the border of the AM/PM toggle
+ * @property clockDialSelectedContentColor the color of the numbers of the clock dial when they are
  *   selected or overlapping with the selector
- * @param clockDialUnselectedContentColor the color of the numbers of the clock dial when they are
+ * @property clockDialContentColor the color of the numbers of the clock dial when they are
  *   unselected
- * @param selectorColor The color of the clock dial selector.
- * @param containerColor The container color of the time picker.
- * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle.
- * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+ * @property periodSelectorSelectedContainerColor the color used for the selected container of the
  *   AM/PM toggle
- * @param periodSelectorUnselectedContainerColor the color used for the unselected container of the
- *   AM/PM toggle
- * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM toggle
- * @param periodSelectorUnselectedContentColor color used for the unselected content of the AM/PM
+ * @property periodSelectorContainerColor the color used for the container of the AM/PM toggle
+ * @property periodSelectorSelectedContentColor color used for the selected content of the AM/PM
  *   toggle
- * @param timeSelectorSelectedContainerColor color used for the selected container of the display
+ * @property periodSelectorContentColor color used for the content of the AM/PM toggle
+ * @property timeSelectorSelectedContainerColor color used for the selected container of the display
  *   buttons to switch between hour and minutes
- * @param timeSelectorUnselectedContainerColor color used for the unselected container of the
- *   display buttons to switch between hour and minutes
- * @param timeSelectorSelectedContentColor color used for the selected content of the display
+ * @property timeSelectorContainerColor color used for the container of the display buttons to
+ *   switch between hour and minutes
+ * @property timeSelectorSelectedContentColor color used for the selected content of the display
  *   buttons to switch between hour and minutes
- * @param timeSelectorUnselectedContentColor color used for the unselected content of the display
- *   buttons to switch between hour and minutes
+ * @property timeSelectorContentColor color used for the content of the display buttons to switch
+ *   between hour and minutes
  * @constructor create an instance with arbitrary colors. See [TimePickerDefaults.colors] for the
  *   default implementation that follows Material specifications.
  */
 @Immutable
-class TimePickerColors
-constructor(
-    val clockDialColor: Color,
-    val selectorColor: Color,
-    val containerColor: Color,
-    val periodSelectorBorderColor: Color,
-    val clockDialSelectedContentColor: Color,
-    val clockDialUnselectedContentColor: Color,
-    val periodSelectorSelectedContainerColor: Color,
-    val periodSelectorUnselectedContainerColor: Color,
-    val periodSelectorSelectedContentColor: Color,
-    val periodSelectorUnselectedContentColor: Color,
-    val timeSelectorSelectedContainerColor: Color,
-    val timeSelectorUnselectedContainerColor: Color,
-    val timeSelectorSelectedContentColor: Color,
-    val timeSelectorUnselectedContentColor: Color,
+public class TimePickerColors
+public constructor(
+    /** The color of the clock dial. */
+    public val clockDialColor: Color,
+    /** The color of the clock dial selector. */
+    public val selectorColor: Color,
+    /** The container color of the time picker. */
+    public val containerColor: Color,
+    /** The color used for the border of the AM/PM toggle. */
+    public val periodSelectorBorderColor: Color,
+    /**
+     * The color of the numbers of the clock dial when they are selected or overlapping with the
+     * selector.
+     */
+    public val clockDialSelectedContentColor: Color,
+    /** The color of the numbers of the clock dial when they are unselected. */
+    public val clockDialContentColor: Color,
+    /** The color used for the selected container of the AM/PM toggle. */
+    public val periodSelectorSelectedContainerColor: Color,
+    /** The color used for the container of the AM/PM toggle. */
+    public val periodSelectorContainerColor: Color,
+    /** The color used for the selected content of the AM/PM toggle. */
+    public val periodSelectorSelectedContentColor: Color,
+    /** The color used for the content of the AM/PM toggle. */
+    public val periodSelectorContentColor: Color,
+    /**
+     * The color used for the selected container of the display buttons to switch between hour and
+     * minutes.
+     */
+    public val timeSelectorSelectedContainerColor: Color,
+    /**
+     * The color used for the container of the display buttons to switch between hour and minutes.
+     */
+    public val timeSelectorContainerColor: Color,
+    /**
+     * The color used for the selected content of the display buttons to switch between hour and
+     * minutes.
+     */
+    public val timeSelectorSelectedContentColor: Color,
+    /** The color used for the content of the display buttons to switch between hour and minutes. */
+    public val timeSelectorContentColor: Color,
 ) {
     /**
      * Returns a copy of this TimePickerColors, optionally overriding some of the values. This uses
-     * the Color.Unspecified to mean “use the value from the source”
+     * [Color.Unspecified] to mean “use the value from the source”.
+     *
+     * @param clockDialColor the color of the clock dial
+     * @param selectorColor the color of the clock dial selector
+     * @param containerColor the container color of the time picker
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
+     * @param clockDialSelectedContentColor the color of the numbers of the clock dial when they are
+     *   selected or overlapping with the selector
+     * @param clockDialContentColor the color of the numbers of the clock dial when they are
+     *   unselected
+     * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+     *   AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
+     * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+     *   toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
+     * @param timeSelectorSelectedContainerColor color used for the selected container of the
+     *   display buttons to switch between hour and minutes
+     * @param timeSelectorContainerColor color used for the container of the display buttons to
+     *   switch between hour and minutes
+     * @param timeSelectorSelectedContentColor color used for the selected content of the display
+     *   buttons to switch between hour and minutes
+     * @param timeSelectorContentColor color used for the content of the display buttons to switch
+     *   between hour and minutes
+     * @return a copy of this [TimePickerColors]
      */
-    fun copy(
+    public fun copy(
         clockDialColor: Color = this.containerColor,
         selectorColor: Color = this.selectorColor,
         containerColor: Color = this.containerColor,
         periodSelectorBorderColor: Color = this.periodSelectorBorderColor,
         clockDialSelectedContentColor: Color = this.clockDialSelectedContentColor,
-        clockDialUnselectedContentColor: Color = this.clockDialUnselectedContentColor,
+        clockDialContentColor: Color = this.clockDialContentColor,
         periodSelectorSelectedContainerColor: Color = this.periodSelectorSelectedContainerColor,
-        periodSelectorUnselectedContainerColor: Color = this.periodSelectorUnselectedContainerColor,
+        periodSelectorContainerColor: Color = this.periodSelectorContainerColor,
         periodSelectorSelectedContentColor: Color = this.periodSelectorSelectedContentColor,
-        periodSelectorUnselectedContentColor: Color = this.periodSelectorUnselectedContentColor,
+        periodSelectorContentColor: Color = this.periodSelectorContentColor,
         timeSelectorSelectedContainerColor: Color = this.timeSelectorSelectedContainerColor,
-        timeSelectorUnselectedContainerColor: Color = this.timeSelectorUnselectedContainerColor,
+        timeSelectorContainerColor: Color = this.timeSelectorContainerColor,
         timeSelectorSelectedContentColor: Color = this.timeSelectorSelectedContentColor,
-        timeSelectorUnselectedContentColor: Color = this.timeSelectorUnselectedContentColor,
-    ) =
+        timeSelectorContentColor: Color = this.timeSelectorContentColor,
+    ): TimePickerColors =
         TimePickerColors(
             clockDialColor.takeOrElse { this.clockDialColor },
             selectorColor.takeOrElse { this.selectorColor },
             containerColor.takeOrElse { this.containerColor },
             periodSelectorBorderColor.takeOrElse { this.periodSelectorBorderColor },
             clockDialSelectedContentColor.takeOrElse { this.clockDialSelectedContentColor },
-            clockDialUnselectedContentColor.takeOrElse { this.clockDialUnselectedContentColor },
+            clockDialContentColor.takeOrElse { this.clockDialContentColor },
             periodSelectorSelectedContainerColor.takeOrElse {
                 this.periodSelectorSelectedContainerColor
             },
-            periodSelectorUnselectedContainerColor.takeOrElse {
-                this.periodSelectorUnselectedContainerColor
-            },
+            periodSelectorContainerColor.takeOrElse { this.periodSelectorContainerColor },
             periodSelectorSelectedContentColor.takeOrElse {
                 this.periodSelectorSelectedContentColor
             },
-            periodSelectorUnselectedContentColor.takeOrElse {
-                this.periodSelectorUnselectedContentColor
-            },
+            periodSelectorContentColor.takeOrElse { this.periodSelectorContentColor },
             timeSelectorSelectedContainerColor.takeOrElse {
                 this.timeSelectorSelectedContainerColor
             },
-            timeSelectorUnselectedContainerColor.takeOrElse {
-                this.timeSelectorUnselectedContainerColor
-            },
+            timeSelectorContainerColor.takeOrElse { this.timeSelectorContainerColor },
             timeSelectorSelectedContentColor.takeOrElse { this.timeSelectorSelectedContentColor },
-            timeSelectorUnselectedContentColor.takeOrElse {
-                this.timeSelectorUnselectedContentColor
-            },
+            timeSelectorContentColor.takeOrElse { this.timeSelectorContentColor },
         )
+
+    @Deprecated(
+        message = "Use clockDialContentColor instead",
+        replaceWith = ReplaceWith("clockDialContentColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val clockDialUnselectedContentColor: Color
+        get() = clockDialContentColor
+
+    @Deprecated(
+        message = "Use periodSelectorContainerColor instead",
+        replaceWith = ReplaceWith("periodSelectorContainerColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val periodSelectorUnselectedContainerColor: Color
+        get() = periodSelectorContainerColor
+
+    @Deprecated(
+        message = "Use periodSelectorContentColor instead",
+        replaceWith = ReplaceWith("periodSelectorContentColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val periodSelectorUnselectedContentColor: Color
+        get() = periodSelectorContentColor
+
+    @Deprecated(
+        message = "Use timeSelectorContainerColor instead",
+        replaceWith = ReplaceWith("timeSelectorContainerColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val timeSelectorUnselectedContainerColor: Color
+        get() = timeSelectorContainerColor
+
+    @Deprecated(
+        message = "Use timeSelectorContentColor instead",
+        replaceWith = ReplaceWith("timeSelectorContentColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val timeSelectorUnselectedContentColor: Color
+        get() = timeSelectorContentColor
 
     @Stable
     internal fun periodSelectorContainerColor(selected: Boolean) =
         if (selected) {
             periodSelectorSelectedContainerColor
         } else {
-            periodSelectorUnselectedContainerColor
+            periodSelectorContainerColor
         }
 
     @Stable
@@ -609,7 +1180,7 @@ constructor(
         if (selected) {
             periodSelectorSelectedContentColor
         } else {
-            periodSelectorUnselectedContentColor
+            periodSelectorContentColor
         }
 
     @Stable
@@ -617,7 +1188,7 @@ constructor(
         if (selected) {
             timeSelectorSelectedContainerColor
         } else {
-            timeSelectorUnselectedContainerColor
+            timeSelectorContainerColor
         }
 
     @Stable
@@ -625,7 +1196,7 @@ constructor(
         if (selected) {
             timeSelectorSelectedContentColor
         } else {
-            timeSelectorUnselectedContentColor
+            timeSelectorContentColor
         }
 
     @Stable
@@ -633,7 +1204,7 @@ constructor(
         if (selected) {
             clockDialSelectedContentColor
         } else {
-            clockDialUnselectedContentColor
+            clockDialContentColor
         }
 
     override fun equals(other: Any?): Boolean {
@@ -649,19 +1220,15 @@ constructor(
         if (periodSelectorBorderColor != other.periodSelectorBorderColor) return false
         if (periodSelectorSelectedContainerColor != other.periodSelectorSelectedContainerColor)
             return false
-        if (periodSelectorUnselectedContainerColor != other.periodSelectorUnselectedContainerColor)
-            return false
+        if (periodSelectorContainerColor != other.periodSelectorContainerColor) return false
         if (periodSelectorSelectedContentColor != other.periodSelectorSelectedContentColor)
             return false
-        if (periodSelectorUnselectedContentColor != other.periodSelectorUnselectedContentColor)
-            return false
+        if (periodSelectorContentColor != other.periodSelectorContentColor) return false
         if (timeSelectorSelectedContainerColor != other.timeSelectorSelectedContainerColor)
             return false
-        if (timeSelectorUnselectedContainerColor != other.timeSelectorUnselectedContainerColor)
-            return false
+        if (timeSelectorContainerColor != other.timeSelectorContainerColor) return false
         if (timeSelectorSelectedContentColor != other.timeSelectorSelectedContentColor) return false
-        if (timeSelectorUnselectedContentColor != other.timeSelectorUnselectedContentColor)
-            return false
+        if (timeSelectorContentColor != other.timeSelectorContentColor) return false
 
         return true
     }
@@ -672,15 +1239,177 @@ constructor(
         result = 31 * result + containerColor.hashCode()
         result = 31 * result + periodSelectorBorderColor.hashCode()
         result = 31 * result + periodSelectorSelectedContainerColor.hashCode()
-        result = 31 * result + periodSelectorUnselectedContainerColor.hashCode()
+        result = 31 * result + periodSelectorContainerColor.hashCode()
         result = 31 * result + periodSelectorSelectedContentColor.hashCode()
-        result = 31 * result + periodSelectorUnselectedContentColor.hashCode()
+        result = 31 * result + periodSelectorContentColor.hashCode()
         result = 31 * result + timeSelectorSelectedContainerColor.hashCode()
-        result = 31 * result + timeSelectorUnselectedContainerColor.hashCode()
+        result = 31 * result + timeSelectorContainerColor.hashCode()
         result = 31 * result + timeSelectorSelectedContentColor.hashCode()
-        result = 31 * result + timeSelectorUnselectedContentColor.hashCode()
+        result = 31 * result + timeSelectorContentColor.hashCode()
         return result
     }
+}
+
+/**
+ * Represents the colors used by a [TimeInput] in different states.
+ *
+ * @property containerColor the container color of the time input
+ * @property periodSelectorBorderColor the color used for the border of the AM/PM toggle
+ * @property periodSelectorSelectedContainerColor the color used for the selected container of the
+ *   AM/PM toggle
+ * @property periodSelectorContainerColor the color used for the container of the AM/PM toggle
+ * @property periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+ *   toggle
+ * @property periodSelectorContentColor color used for the content of the AM/PM toggle
+ * @property timeTextFieldColors the [TextFieldColors] used for the hour and minute text fields
+ * @constructor create an instance with arbitrary colors. See [TimeInputDefaults.colors] for the
+ *   default implementation that follows Material specifications.
+ */
+@Immutable
+public class TimeInputColors
+public constructor(
+    /** The container color of the time input. */
+    public val containerColor: Color,
+    /** The color used for the border of the AM/PM toggle. */
+    public val periodSelectorBorderColor: Color,
+    /** The color used for the selected container of the AM/PM toggle. */
+    public val periodSelectorSelectedContainerColor: Color,
+    /** The color used for the container of the AM/PM toggle. */
+    public val periodSelectorContainerColor: Color,
+    /** The color used for the selected content of the AM/PM toggle. */
+    public val periodSelectorSelectedContentColor: Color,
+    /** The color used for the content of the AM/PM toggle. */
+    public val periodSelectorContentColor: Color,
+    /** The [TextFieldColors] used for the hour and minute text fields. */
+    public val timeTextFieldColors: TextFieldColors,
+) {
+    /**
+     * Returns a copy of this TimeInputColors, optionally overriding some of the values.
+     *
+     * @param containerColor the container color of the time input
+     * @param periodSelectorBorderColor the color used for the border of the AM/PM toggle
+     * @param periodSelectorSelectedContainerColor the color used for the selected container of the
+     *   AM/PM toggle
+     * @param periodSelectorContainerColor the color used for the container of the AM/PM toggle
+     * @param periodSelectorSelectedContentColor color used for the selected content of the AM/PM
+     *   toggle
+     * @param periodSelectorContentColor color used for the content of the AM/PM toggle
+     * @param timeTextFieldColors the [TextFieldColors] used for the hour and minute text fields
+     * @return a copy of this [TimeInputColors]
+     */
+    public fun copy(
+        containerColor: Color = this.containerColor,
+        periodSelectorBorderColor: Color = this.periodSelectorBorderColor,
+        periodSelectorSelectedContainerColor: Color = this.periodSelectorSelectedContainerColor,
+        periodSelectorContainerColor: Color = this.periodSelectorContainerColor,
+        periodSelectorSelectedContentColor: Color = this.periodSelectorSelectedContentColor,
+        periodSelectorContentColor: Color = this.periodSelectorContentColor,
+        timeTextFieldColors: TextFieldColors? = this.timeTextFieldColors,
+    ): TimeInputColors =
+        TimeInputColors(
+            containerColor = containerColor.takeOrElse { this.containerColor },
+            periodSelectorBorderColor =
+                periodSelectorBorderColor.takeOrElse { this.periodSelectorBorderColor },
+            periodSelectorSelectedContainerColor =
+                periodSelectorSelectedContainerColor.takeOrElse {
+                    this.periodSelectorSelectedContainerColor
+                },
+            periodSelectorContainerColor =
+                periodSelectorContainerColor.takeOrElse { this.periodSelectorContainerColor },
+            periodSelectorSelectedContentColor =
+                periodSelectorSelectedContentColor.takeOrElse {
+                    this.periodSelectorSelectedContentColor
+                },
+            periodSelectorContentColor =
+                periodSelectorContentColor.takeOrElse { this.periodSelectorContentColor },
+            timeTextFieldColors = timeTextFieldColors ?: this.timeTextFieldColors,
+        )
+
+    @Deprecated(
+        message = "Use periodSelectorContainerColor instead",
+        replaceWith = ReplaceWith("periodSelectorContainerColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val periodSelectorUnselectedContainerColor: Color
+        get() = periodSelectorContainerColor
+
+    @Deprecated(
+        message = "Use periodSelectorContentColor instead",
+        replaceWith = ReplaceWith("periodSelectorContentColor"),
+        level = DeprecationLevel.HIDDEN,
+    )
+    public val periodSelectorUnselectedContentColor: Color
+        get() = periodSelectorContentColor
+
+    @Stable
+    internal fun periodSelectorContainerColor(selected: Boolean) =
+        if (selected) {
+            periodSelectorSelectedContainerColor
+        } else {
+            periodSelectorContainerColor
+        }
+
+    @Stable
+    internal fun periodSelectorContentColor(selected: Boolean) =
+        if (selected) {
+            periodSelectorSelectedContentColor
+        } else {
+            periodSelectorContentColor
+        }
+
+    @Stable
+    internal fun timeSelectorContainerColor(selected: Boolean): Color =
+        timeTextFieldColors.containerColor(enabled = true, isError = false, focused = selected)
+
+    @Stable
+    internal fun timeSelectorContentColor(selected: Boolean): Color =
+        timeTextFieldColors.textColor(enabled = true, isError = false, focused = selected)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other == null || other !is TimeInputColors) return false
+        if (containerColor != other.containerColor) return false
+        if (periodSelectorBorderColor != other.periodSelectorBorderColor) return false
+        if (periodSelectorSelectedContainerColor != other.periodSelectorSelectedContainerColor)
+            return false
+        if (periodSelectorContainerColor != other.periodSelectorContainerColor) return false
+        if (periodSelectorSelectedContentColor != other.periodSelectorSelectedContentColor)
+            return false
+        if (periodSelectorContentColor != other.periodSelectorContentColor) return false
+        if (timeTextFieldColors != other.timeTextFieldColors) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = containerColor.hashCode()
+        result = 31 * result + periodSelectorBorderColor.hashCode()
+        result = 31 * result + periodSelectorSelectedContainerColor.hashCode()
+        result = 31 * result + periodSelectorContainerColor.hashCode()
+        result = 31 * result + periodSelectorSelectedContentColor.hashCode()
+        result = 31 * result + periodSelectorContentColor.hashCode()
+        result = 31 * result + timeTextFieldColors.hashCode()
+        return result
+    }
+}
+
+@Composable
+internal fun TimePickerColors.toTimeInputColors(): TimeInputColors {
+    val textFieldColors =
+        OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = timeSelectorSelectedContainerColor,
+            unfocusedContainerColor = timeSelectorContainerColor,
+            focusedTextColor = timeSelectorSelectedContentColor,
+            unfocusedTextColor = timeSelectorContentColor,
+        )
+    return TimeInputColors(
+        containerColor = containerColor,
+        periodSelectorBorderColor = periodSelectorBorderColor,
+        periodSelectorSelectedContainerColor = periodSelectorSelectedContainerColor,
+        periodSelectorContainerColor = periodSelectorContainerColor,
+        periodSelectorSelectedContentColor = periodSelectorSelectedContentColor,
+        periodSelectorContentColor = periodSelectorContentColor,
+        timeTextFieldColors = textFieldColors,
+    )
 }
 
 /**
@@ -695,7 +1424,7 @@ constructor(
  *   or `true` for 24 hour format without toggle. Defaults to follow system setting.
  */
 @Composable
-fun rememberTimePickerState(
+public fun rememberTimePickerState(
     initialHour: Int = 0,
     initialMinute: Int = 0,
     is24Hour: Boolean = is24HourFormat,
@@ -715,17 +1444,19 @@ fun rememberTimePickerState(
 /** Represents the different configurations for the layout of the Time Picker */
 @Immutable
 @JvmInline
-value class TimePickerLayoutType internal constructor(internal val value: Int) {
+public value class TimePickerLayoutType internal constructor(internal val value: Int) {
 
-    companion object {
+    public companion object {
         /** Displays the Time picker with a horizontal layout. Should be used in landscape mode. */
-        val Horizontal = TimePickerLayoutType(0)
+        public val Horizontal: TimePickerLayoutType
+            get() = TimePickerLayoutType(0)
 
         /** Displays the Time picker with a vertical layout. Should be used in portrait mode. */
-        val Vertical = TimePickerLayoutType(1)
+        public val Vertical: TimePickerLayoutType
+            get() = TimePickerLayoutType(1)
     }
 
-    override fun toString() =
+    public override fun toString(): String =
         when (this) {
             Horizontal -> "Horizontal"
             Vertical -> "Vertical"
@@ -734,8 +1465,35 @@ value class TimePickerLayoutType internal constructor(internal val value: Int) {
 }
 
 private const val MaxHourValue = 23
-
 private const val MaxMinuteValue = 59
+private val VibrantTimeFieldWidth
+    get() = 100.dp
+private val VibrantTimeFieldWidthPortrait
+    get() = 132.dp
+private val VibrantTimeFieldHeight
+    get() = 120.dp
+private val VibrantSeparatorWidth
+    get() = 16.dp
+private val VibrantPeriodToggleWidth
+    get() = 56.dp
+private val VibrantPeriodToggleHeight
+    get() = 120.dp
+private val UncontainedTimeFieldHeight
+    get() = 136.dp
+private val UncontainedScrollFieldItemHeight
+    get() = 60.dp
+private val UncontainedToggleHeight
+    get() = 140.dp
+private val VibrantPeriodToggleHorizontalHeight
+    get() = 40.dp
+private val VibrantPeriodTogglePadding
+    get() = 8.dp
+private val VibrantPeriodToggleLargePadding
+    get() = 16.dp
+private val VibrantHorizontalTimePickerGap
+    get() = 52.dp
+private val VibrantVerticalTimePickerGap
+    get() = 12.dp
 
 /**
  * A state object that can be hoisted to observe the time picker state. It holds the current values
@@ -743,7 +1501,7 @@ private const val MaxMinuteValue = 59
  *
  * @see rememberTimePickerState to construct the default implementation.
  */
-interface TimePickerState {
+public interface TimePickerState {
 
     /**
      * The currently selected minute (0-59).
@@ -752,7 +1510,7 @@ interface TimePickerState {
      * (e.g. mid-typing in [TimeInput]) without changing the behavior of this property, which always
      * guarantees a valid value.
      */
-    @get:IntRange(from = 0, to = 59) @setparam:IntRange(from = 0, to = 59) var minute: Int
+    @get:IntRange(from = 0, to = 59) @setparam:IntRange(from = 0, to = 59) public var minute: Int
 
     /**
      * The currently selected hour (0-23).
@@ -761,7 +1519,7 @@ interface TimePickerState {
      * mid-typing in [TimeInput]) without changing the behavior of this property, which always
      * guarantees a valid value.
      */
-    @get:IntRange(from = 0, to = 23) @setparam:IntRange(from = 0, to = 23) var hour: Int
+    @get:IntRange(from = 0, to = 23) @setparam:IntRange(from = 0, to = 23) public var hour: Int
 
     /**
      * The input for the hour.
@@ -771,10 +1529,10 @@ interface TimePickerState {
      * without polluting [hour] with invalid values.
      */
     @get:IntRange(from = 0)
-    var hourInput: Int
+    public var hourInput: Int
         get() = hour
         set(value) {
-            if (value in 0..MaxHourValue) {
+            if (isValidHour(value)) {
                 hour = value
             }
         }
@@ -787,7 +1545,7 @@ interface TimePickerState {
      * [TimeInput] without polluting [minute] with invalid values.
      */
     @get:IntRange(from = 0)
-    var minuteInput: Int
+    public var minuteInput: Int
         get() = minute
         set(value) {
             if (value in 0..MaxMinuteValue) {
@@ -799,29 +1557,42 @@ interface TimePickerState {
      * Indicates whether the time picker uses 24-hour format (`true`) or 12-hour format with AM/PM
      * (`false`).
      */
-    var is24hour: Boolean
+    public var is24hour: Boolean
 
     /** Specifies whether the hour or minute component is being actively selected by the user. */
-    var selection: TimePickerSelectionMode
+    public var selection: TimePickerSelectionMode
 }
 
 /**
  * Indicates whether the selected time falls within the period from 12 PM inclusive to 12 AM non
  * inclusive.
  */
-val TimePickerState.isPm
+public val TimePickerState.isPm: Boolean
     get() = hour >= 12
 
-/** `true` if the current `hourInput` represents a valid hour (0-23). */
-val TimePickerState.isHourInputValid: Boolean
-    get() = hourInput in 0..MaxHourValue
+/**
+ * `true` if the current `hourInput` represents a valid hour (0-23 for 24h, 0-11 for 12h AM, 12-23
+ * for 12h PM).
+ */
+public val TimePickerState.isHourInputValid: Boolean
+    get() = isValidHour(hourInput)
+
+private fun TimePickerState.isValidHour(hour: Int): Boolean {
+    return if (is24hour) {
+        hour in 0..MaxHourValue
+    } else if (isPm) {
+        hour in 12..MaxHourValue
+    } else {
+        hour in 0..11
+    }
+}
 
 /** `true` if the current `minuteInput` represents a valid minute (0-59). */
-val TimePickerState.isMinuteInputValid: Boolean
+public val TimePickerState.isMinuteInputValid: Boolean
     get() = minuteInput in 0..MaxMinuteValue
 
 /** `true` if the time input values are valid. */
-val TimePickerState.isInputValid
+public val TimePickerState.isInputValid: Boolean
     get() = isMinuteInputValid && isHourInputValid
 
 /**
@@ -835,18 +1606,54 @@ val TimePickerState.isInputValid
  * @param is24Hour The format for this time picker. `false` for 12 hour format with an AM/PM toggle
  *   or `true` for 24 hour format without toggle. Defaults to follow system setting.
  */
-fun TimePickerState(initialHour: Int, initialMinute: Int, is24Hour: Boolean): TimePickerState =
-    TimePickerStateImpl(initialHour, initialMinute, is24Hour)
+// TODO(b/507469007): Remove deprecated TimePickerState factory function without initialSelection
+// parameter
+@Deprecated(message = "Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
+public fun TimePickerState(
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+): TimePickerState =
+    TimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = is24Hour,
+        initialSelection = TimePickerSelectionMode.Hour,
+    )
+
+/**
+ * Factory function for the default implementation of [TimePickerState] [rememberTimePickerState]
+ * should be used in most cases.
+ *
+ * @param initialHour starting hour for this state, will be displayed in the time picker when
+ *   launched Ranges from 0 to 23
+ * @param initialMinute starting minute for this state, will be displayed in the time picker when
+ *   launched. Ranges from 0 to 59
+ * @param is24Hour The format for this time picker. `false` for 12 hour format with an AM/PM toggle
+ *   or `true` for 24 hour format without toggle. Defaults to follow system setting.
+ * @param initialSelection starting selection mode for this state.
+ */
+public fun TimePickerState(
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+    initialSelection: TimePickerSelectionMode = TimePickerSelectionMode.Hour,
+): TimePickerState = TimePickerStateImpl(initialHour, initialMinute, is24Hour, initialSelection)
 
 /** The selection mode for the time picker */
 @JvmInline
-value class TimePickerSelectionMode private constructor(val value: Int) {
-    companion object {
-        val Hour = TimePickerSelectionMode(0)
-        val Minute = TimePickerSelectionMode(1)
+public value class TimePickerSelectionMode private constructor(public val value: Int) {
+    public companion object {
+        /** Time picker selection mode for selecting the hour. */
+        public val Hour: TimePickerSelectionMode
+            get() = TimePickerSelectionMode(0)
+
+        /** Time picker selection mode for selecting the minute. */
+        public val Minute: TimePickerSelectionMode
+            get() = TimePickerSelectionMode(1)
     }
 
-    override fun toString(): String =
+    public override fun toString(): String =
         when (this) {
             Hour -> "Hour"
             Minute -> "Minute"
@@ -854,8 +1661,12 @@ value class TimePickerSelectionMode private constructor(val value: Int) {
         }
 }
 
-private class TimePickerStateImpl(initialHour: Int, initialMinute: Int, is24Hour: Boolean) :
-    TimePickerState {
+private class TimePickerStateImpl(
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+    initialSelection: TimePickerSelectionMode = TimePickerSelectionMode.Hour,
+) : TimePickerState {
     init {
         require(initialHour in 0..MaxHourValue) { "initialHour should in [0..23] range" }
         require(initialMinute in 0..MaxMinuteValue) { "initialMinute should be in [0..59] range" }
@@ -863,7 +1674,7 @@ private class TimePickerStateImpl(initialHour: Int, initialMinute: Int, is24Hour
 
     override var is24hour: Boolean = is24Hour
 
-    override var selection by mutableStateOf(TimePickerSelectionMode.Hour)
+    override var selection by mutableStateOf(initialSelection)
 
     val hourState = mutableIntStateOf(initialHour)
 
@@ -905,12 +1716,19 @@ private class TimePickerStateImpl(initialHour: Int, initialMinute: Int, is24Hour
         /** The default [Saver] implementation for [TimePickerState]. */
         fun Saver(): Saver<TimePickerStateImpl, *> =
             Saver(
-                save = { listOf(it.hour, it.minute, it.is24hour) },
+                save = { listOf(it.hour, it.minute, it.is24hour, it.selection.value) },
                 restore = { value ->
+                    val initialSelection =
+                        if (value.size > 3 && value[3] == TimePickerSelectionMode.Minute.value) {
+                            TimePickerSelectionMode.Minute
+                        } else {
+                            TimePickerSelectionMode.Hour
+                        }
                     TimePickerStateImpl(
                         initialHour = value[0] as Int,
                         initialMinute = value[1] as Int,
                         is24Hour = value[2] as Boolean,
+                        initialSelection = initialSelection,
                     )
                 },
             )
@@ -984,7 +1802,7 @@ internal class AnalogTimePickerState(
         return anim.value - diff
     }
 
-    private var anim = Animatable(hourAngle)
+    private var anim by mutableStateOf(Animatable(hourAngle))
 
     suspend fun onGestureEnd(animationSpec: AnimationSpec<Float>) {
         val end =
@@ -1023,7 +1841,7 @@ internal class AnalogTimePickerState(
         }
     }
 
-    override var minuteInput: Int
+    override var minute: Int
         get() = state.minute
         set(value) {
             minuteAngle = RadiansPerMinute * value - FullCircle / 4
@@ -1033,7 +1851,13 @@ internal class AnalogTimePickerState(
             }
         }
 
-    override var hourInput: Int
+    override var minuteInput: Int
+        get() = state.minuteInput
+        set(value) {
+            minute = value
+        }
+
+    override var hour: Int
         get() = state.hour
         set(value) {
             hourAngle = RadiansPerHour * (value % 12) - FullCircle / 4
@@ -1041,6 +1865,12 @@ internal class AnalogTimePickerState(
             if (selection == TimePickerSelectionMode.Hour) {
                 anim = Animatable(hourAngle)
             }
+        }
+
+    override var hourInput: Int
+        get() = state.hourInput
+        set(value) {
+            hour = value
         }
 
     private fun Float.normalize(): Float {
@@ -1159,20 +1989,26 @@ internal fun VerticalTimePicker(
     modifier: Modifier = Modifier,
     colors: TimePickerColors = TimePickerDefaults.colors(),
     autoSwitchToMinute: Boolean,
+    shapes: TimePickerShapes? = null,
 ) {
     Column(
         modifier = modifier.semantics { isTraversalGroup = true },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VerticalClockDisplay(state = state, colors = colors)
-        Spacer(modifier = Modifier.height(ClockDisplayBottomMargin))
+        VerticalClockDisplay(state = state, colors = colors, shapes = shapes)
+        Spacer(
+            modifier =
+                Modifier.height(
+                    shapes.orVibrant(ClockDisplayBottomMargin, VibrantVerticalTimePickerGap)
+                )
+        )
         ClockFace(
             modifier = Modifier.size(ClockDialContainerSize),
             state = state,
             colors = colors,
             autoSwitchToMinute = autoSwitchToMinute,
         )
-        Spacer(modifier = Modifier.height(ClockFaceBottomMargin))
+        Spacer(modifier = Modifier.height(shapes.orVibrant(ClockFaceBottomMargin, 0.dp)))
     }
 }
 
@@ -1182,15 +2018,22 @@ internal fun HorizontalTimePicker(
     modifier: Modifier = Modifier,
     colors: TimePickerColors = TimePickerDefaults.colors(),
     autoSwitchToMinute: Boolean,
+    shapes: TimePickerShapes? = null,
 ) {
     Row(
         modifier = modifier.semantics { isTraversalGroup = true },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HorizontalClockDisplay(state, colors)
-        Spacer(modifier = Modifier.width(ClockDisplayBottomMargin))
+        HorizontalClockDisplay(state, colors, shapes)
+        Spacer(
+            modifier =
+                Modifier.width(
+                    shapes.orVibrant(ClockDisplayBottomMargin, VibrantHorizontalTimePickerGap)
+                )
+        )
         ClockFace(
-            modifier = Modifier.then(ClockFaceSizeModifier()),
+            if (shapes != null) Modifier.size(ClockDialContainerSize)
+            else Modifier.then(ClockFaceSizeModifier()),
             state,
             colors,
             autoSwitchToMinute,
@@ -1198,60 +2041,118 @@ internal fun HorizontalTimePicker(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun shouldSwitchFocusToMinute(
+    event: KeyEvent,
+    hourState: TextFieldState,
+    timePickerState: TimePickerState,
+): Boolean {
+    // Zero == 48, Nine == 57
+    val isDigit = event.utf16CodePoint in 48..57
+    val isCursorAtEnd = hourState.selection.start == 2 && hourState.text.length == 2
+    val hourInt = hourState.text.toString().toIntOrNull()
+    val isValidHour =
+        hourInt?.let {
+            (timePickerState.is24hour && it in 0..23) || (!timePickerState.is24hour && it in 1..12)
+        } ?: false
+
+    return isDigit && isCursorAtEnd && isValidHour
+}
+
 @Composable
 private fun TimeInputImpl(
     modifier: Modifier,
-    colors: TimePickerColors,
-    state: TimePickerState,
+    colors: TimeInputColors,
+    timePickerState: TimePickerState,
     shapes: TimePickerShapes? = null,
+    toggle: @Composable (() -> Unit)? = null,
 ) {
     fun hourTextValue() =
-        if (state.isHourInputValid) {
-            TextFieldValue(state.hourForDisplay.toLocalString(minDigits = 2))
+        if (timePickerState.isHourInputValid) {
+            timePickerState.hourForDisplay.toLocalString(minDigits = 2)
         } else {
-            TextFieldValue(state.hourInput.toLocalString(minDigits = 2))
+            timePickerState.hourInput.toLocalString(minDigits = 2)
         }
 
     fun minuteTextValue() =
-        if (state.isMinuteInputValid) {
-            TextFieldValue(state.minute.toLocalString(minDigits = 2))
+        if (timePickerState.isMinuteInputValid) {
+            timePickerState.minute.toLocalString(minDigits = 2)
         } else {
-            TextFieldValue(state.minuteInput.toLocalString(minDigits = 2))
+            timePickerState.minuteInput.toLocalString(minDigits = 2)
         }
 
-    var hourValue by
-        rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(hourTextValue()) }
+    val hourState = rememberTextFieldState(hourTextValue(), initialSelection = TextRange.Zero)
+    val minuteState = rememberTextFieldState(minuteTextValue(), initialSelection = TextRange.Zero)
 
-    var minuteValue by
-        rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(minuteTextValue()) }
-
-    val userOverride = remember { Ref<Boolean>() }
+    val hourUserOverride = remember { Ref<Boolean>() }
+    val minuteUserOverride = remember { Ref<Boolean>() }
     // This is for manual overrides of the hour field
-    LaunchedEffect(state.hour) {
-        if (userOverride.value == true) {
-            hourValue = hourTextValue()
+    LaunchedEffect(timePickerState.hour) {
+        if (hourUserOverride.value == true) {
+            val text = hourTextValue()
+            if (hourState.text.toString() != text) {
+                hourState.edit {
+                    replace(0, length, text)
+                    placeCursorBeforeCharAt(0)
+                }
+            }
         }
-        userOverride.value = true
+        hourUserOverride.value = true
     }
 
     // This is for manual overrides of the minute field
-    LaunchedEffect(state.minute) {
-        if (userOverride.value == true) {
-            minuteValue = minuteTextValue()
+    LaunchedEffect(timePickerState.minute) {
+        if (minuteUserOverride.value == true) {
+            val text = minuteTextValue()
+            if (minuteState.text.toString() != text) {
+                minuteState.edit {
+                    replace(0, length, text)
+                    placeCursorBeforeCharAt(0)
+                }
+            }
         }
-        userOverride.value = true
+        minuteUserOverride.value = true
     }
 
-    Row(modifier = modifier, verticalAlignment = Alignment.Top) {
+    val hasSideControlColumn = toggle != null
+    val fieldHeight =
+        if (hasSideControlColumn) UncontainedTimeFieldHeight else VibrantTimeFieldHeight
+
+    Row(
+        modifier = modifier.semantics { isTraversalGroup = true },
+        verticalAlignment = Alignment.Top,
+    ) {
         val textStyle =
-            TimeInputTokens.TimeFieldLabelTextFont.value.copy(
-                textAlign = TextAlign.Center,
-                color = colors.timeSelectorContentColor(true),
-            )
+            shapes
+                .orVibrant(
+                    TimeInputTokens.TimeFieldLabelTextFont.value,
+                    TypographyKeyTokens.DisplayLarge.value,
+                )
+                .copy(textAlign = TextAlign.Center, color = colors.timeSelectorContentColor(true))
 
         val a11yServicesEnabled by rememberAccessibilityServiceState()
         val errorHandler = rememberTimeInputErrorHandler(a11yServicesEnabled)
+
+        val hourInputTransformation =
+            remember(timePickerState, hourUserOverride, a11yServicesEnabled, errorHandler) {
+                TimeInputTransformation(
+                    timePickerSelection = TimePickerSelectionMode.Hour,
+                    timePickerState = timePickerState,
+                    userOverride = hourUserOverride,
+                    a11yServicesEnabled = a11yServicesEnabled,
+                    errorHandler = errorHandler,
+                )
+            }
+
+        val minuteInputTransformation =
+            remember(timePickerState, minuteUserOverride, a11yServicesEnabled, errorHandler) {
+                TimeInputTransformation(
+                    timePickerSelection = TimePickerSelectionMode.Minute,
+                    timePickerState = timePickerState,
+                    userOverride = minuteUserOverride,
+                    a11yServicesEnabled = a11yServicesEnabled,
+                    errorHandler = errorHandler,
+                )
+            }
 
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
@@ -1262,87 +2163,90 @@ private fun TimeInputImpl(
                 TimePickerTextField(
                     modifier =
                         Modifier.onKeyEvent { event ->
-                            // Zero == 48, Nine == 57
                             val switchFocus =
-                                event.utf16CodePoint in 48..57 &&
-                                    hourValue.selection.start == 2 &&
-                                    hourValue.text.length == 2
+                                shouldSwitchFocusToMinute(event, hourState, timePickerState)
 
-                            if (switchFocus) {
-                                state.selection = TimePickerSelectionMode.Minute
+                            if (switchFocus && timePickerState.isHourInputValid) {
+                                timePickerState.selection = TimePickerSelectionMode.Minute
                             }
 
                             false
                         },
-                    value = hourValue,
-                    onValueChange = { newValue ->
-                        timeInputOnChange(
-                            selection = TimePickerSelectionMode.Hour,
-                            state = state,
-                            value = newValue,
-                            prevValue = hourValue,
-                            a11yServicesEnabled = a11yServicesEnabled,
-                            userOverride = userOverride,
-                            errorHandler = errorHandler,
-                        ) {
-                            hourValue = it
-                        }
-                    },
-                    state = state,
+                    textFieldState = hourState,
+                    timePickerState = timePickerState,
                     selection = TimePickerSelectionMode.Hour,
+                    inputTransformation = hourInputTransformation,
                     keyboardOptions =
                         KeyboardOptions(
                             imeAction = ImeAction.Next,
                             keyboardType = KeyboardType.Number,
                         ),
-                    keyboardActions =
-                        KeyboardActions(
-                            onNext = { state.selection = TimePickerSelectionMode.Minute }
-                        ),
+                    onKeyboardAction = {
+                        if (timePickerState.isHourInputValid) {
+                            timePickerState.selection = TimePickerSelectionMode.Minute
+                        }
+                    },
                     colors = colors,
                     shapes = shapes,
+                    vibrantHeight = fieldHeight,
                 )
                 DisplaySeparator(
-                    Modifier.size(DisplaySeparatorWidth, PeriodSelectorContainerHeight)
+                    Modifier.size(
+                        shapes.orVibrant(DisplaySeparatorWidth, VibrantSeparatorWidth),
+                        shapes.orVibrant(PeriodSelectorContainerHeight, fieldHeight),
+                    )
                 )
                 TimePickerTextField(
                     modifier = Modifier,
-                    value = minuteValue,
-                    onValueChange = { newValue ->
-                        timeInputOnChange(
-                            selection = TimePickerSelectionMode.Minute,
-                            state = state,
-                            value = newValue,
-                            prevValue = minuteValue,
-                            userOverride = userOverride,
-                            a11yServicesEnabled = a11yServicesEnabled,
-                            errorHandler = errorHandler,
-                            { minuteValue = it },
-                        )
-                    },
-                    state = state,
+                    textFieldState = minuteState,
+                    timePickerState = timePickerState,
                     selection = TimePickerSelectionMode.Minute,
+                    inputTransformation = minuteInputTransformation,
                     keyboardOptions =
                         KeyboardOptions(
                             imeAction = ImeAction.Done,
                             keyboardType = KeyboardType.Number,
                         ),
-                    keyboardActions =
-                        KeyboardActions(
-                            onNext = { state.selection = TimePickerSelectionMode.Minute }
-                        ),
                     colors = colors,
                     shapes = shapes,
+                    vibrantHeight = fieldHeight,
                 )
             }
         }
 
-        if (!state.is24hour) {
-            Box(Modifier.padding(start = PeriodToggleMargin)) {
+        val startPadding =
+            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) PeriodTogglePaddingSmall
+            else PeriodTogglePaddingOld
+
+        if (toggle != null) {
+            SideControlColumn(
+                modifier =
+                    Modifier.padding(
+                            start = shapes.orVibrant(startPadding, PeriodTogglePaddingSmall)
+                        )
+                        .height(UncontainedToggleHeight),
+                state = timePickerState,
+                colors = colors,
+                shapes = shapes,
+                toggle = toggle,
+            )
+        } else if (!timePickerState.is24hour) {
+            Box(
+                Modifier.padding(start = shapes.orVibrant(startPadding, VibrantPeriodTogglePadding))
+            ) {
                 VerticalPeriodToggle(
                     modifier =
-                        Modifier.size(PeriodSelectorContainerWidth, PeriodSelectorContainerHeight),
-                    state = state,
+                        Modifier.size(
+                            shapes.orVibrant(
+                                PeriodSelectorContainerWidth,
+                                VibrantPeriodToggleWidth,
+                            ),
+                            shapes.orVibrant(
+                                PeriodSelectorContainerHeight,
+                                VibrantPeriodToggleHeight,
+                            ),
+                        ),
+                    state = timePickerState,
                     colors = colors,
                     shapes = shapes,
                 )
@@ -1352,50 +2256,248 @@ private fun TimeInputImpl(
 }
 
 @Composable
-private fun HorizontalClockDisplay(state: TimePickerState, colors: TimePickerColors) {
+private fun TimeScrollImpl(
+    modifier: Modifier,
+    colors: TimePickerColors,
+    state: TimePickerState,
+    shapes: TimePickerShapes? = null,
+    toggle: @Composable (() -> Unit)? = null,
+) {
+    val hourState =
+        rememberScrollFieldState(
+            itemCount = if (state.is24hour) 24 else 12,
+            index =
+                if (state.is24hour) state.hour
+                else (state.hour % 12).let { if (it == 0) 11 else it - 1 },
+        )
+    val minuteState = rememberScrollFieldState(itemCount = 60, index = state.minute)
+
+    LaunchedEffect(hourState.selectedOption) {
+        val selectedOption = hourState.selectedOption
+        val newHour =
+            if (state.is24hour) {
+                selectedOption
+            } else {
+                val base = (selectedOption + 1) % 12
+                val amPmOffset = if (state.isPm) 12 else 0
+
+                base + amPmOffset
+            }
+        state.hour = newHour
+    }
+
+    LaunchedEffect(minuteState.selectedOption) { state.minute = minuteState.selectedOption }
+
+    LaunchedEffect(state.hour) {
+        val targetIndex =
+            if (state.is24hour) state.hour
+            else (state.hour % 12).let { if (it == 0) 11 else it - 1 }
+        hourState.scrollToOption(targetIndex)
+    }
+
+    LaunchedEffect(state.minute) {
+        if (minuteState.selectedOption != state.minute && !minuteState.isScrollInProgress) {
+            minuteState.scrollToOption(state.minute)
+        }
+    }
+
+    val hasSideControlColumn = toggle != null
+    val fieldHeight =
+        if (hasSideControlColumn) UncontainedTimeFieldHeight else VibrantTimeFieldHeight
+    // The uncontained field is 16dp taller, so its items are 8dp further apart (24dp gap instead of
+    // 16dp). This keeps the neighbors cut off the same as in the contained field.
+    val itemHeight =
+        if (hasSideControlColumn) UncontainedScrollFieldItemHeight
+        else ScrollFieldDefaults.ItemHeight
+
+    Row(
+        modifier = modifier.semantics { isTraversalGroup = true },
+        verticalAlignment = Alignment.Top,
+    ) {
+        val textStyle =
+            shapes
+                .orVibrant(
+                    TimeInputTokens.TimeFieldLabelTextFont.value,
+                    TypographyKeyTokens.DisplayLarge.value,
+                )
+                .copy(textAlign = TextAlign.Center, color = colors.timeSelectorContentColor(true))
+
+        val a11yServicesEnabled by rememberAccessibilityServiceState()
+        rememberTimeInputErrorHandler(a11yServicesEnabled)
+        val hourSelectionDescription = getString(Strings.TimePickerHourSelection)
+        val minuteSelectionDescription = getString(Strings.TimePickerMinuteSelection)
+        val hourSuffix =
+            getString(
+                if (state.is24hour) {
+                    Strings.TimePicker24HourSuffix
+                } else {
+                    Strings.TimePickerHourSuffix
+                }
+            )
+        val minuteSuffix = getString(Strings.TimePickerMinuteSuffix)
+
+        CompositionLocalProvider(
+            LocalTextStyle provides textStyle,
+            // Always display the time input text field from left to right.
+            LocalLayoutDirection provides LayoutDirection.Ltr,
+        ) {
+            ScrollFieldImpl(
+                state = hourState,
+                contentDescription = hourSelectionDescription,
+                modifier = Modifier.size(width = 100.dp, height = fieldHeight),
+                fieldAccessibilityDescription = { index ->
+                    formatString(hourSuffix, if (state.is24hour) index else index + 1)
+                },
+                itemHeight = itemHeight,
+                field = { index, selected, enabled ->
+                    ScrollFieldDefaults.Item(
+                        index = if (state.is24hour) index else index + 1,
+                        selected = selected,
+                        enabled = enabled,
+                    )
+                },
+            )
+
+            DisplaySeparator(
+                Modifier.size(
+                    shapes.orVibrant(DisplaySeparatorWidth, VibrantSeparatorWidth),
+                    shapes.orVibrant(PeriodSelectorContainerHeight, fieldHeight),
+                )
+            )
+
+            ScrollFieldImpl(
+                state = minuteState,
+                contentDescription = minuteSelectionDescription,
+                modifier = Modifier.size(width = 100.dp, height = fieldHeight),
+                fieldAccessibilityDescription = { index -> formatString(minuteSuffix, index) },
+                itemHeight = itemHeight,
+            )
+        }
+
+        val startPadding =
+            if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) PeriodTogglePaddingSmall
+            else PeriodTogglePaddingOld
+
+        if (toggle != null) {
+            SideControlColumn(
+                modifier =
+                    Modifier.padding(
+                            start = shapes.orVibrant(startPadding, PeriodTogglePaddingSmall)
+                        )
+                        .height(UncontainedToggleHeight),
+                state = state,
+                colors = colors.toTimeInputColors(),
+                shapes = shapes,
+                toggle = toggle,
+            )
+        } else if (!state.is24hour) {
+            Box(
+                Modifier.padding(start = shapes.orVibrant(startPadding, VibrantPeriodTogglePadding))
+            ) {
+                VerticalPeriodToggle(
+                    modifier =
+                        Modifier.size(
+                            shapes.orVibrant(
+                                PeriodSelectorContainerWidth,
+                                VibrantPeriodToggleWidth,
+                            ),
+                            shapes.orVibrant(
+                                PeriodSelectorContainerHeight,
+                                VibrantPeriodToggleHeight,
+                            ),
+                        ),
+                    state = state,
+                    colors = colors.toTimeInputColors(),
+                    shapes = shapes,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HorizontalClockDisplay(
+    state: TimePickerState,
+    colors: TimePickerColors,
+    shapes: TimePickerShapes? = null,
+) {
     Column(verticalArrangement = Arrangement.Center) {
-        ClockDisplayNumbers(state, colors)
+        ClockDisplayNumbers(state, colors, shapes)
         if (!state.is24hour) {
-            Box(modifier = Modifier.padding(top = PeriodToggleMargin)) {
+            Box(modifier = Modifier.padding(top = VibrantPeriodToggleLargePadding)) {
                 HorizontalPeriodToggle(
                     modifier =
                         Modifier.size(
-                            PeriodSelectorHorizontalContainerWidth,
-                            PeriodSelectorHorizontalContainerHeight,
+                            width = PeriodSelectorHorizontalContainerWidth,
+                            height =
+                                shapes.orVibrant(
+                                    PeriodSelectorHorizontalContainerHeight,
+                                    VibrantPeriodToggleHorizontalHeight,
+                                ),
                         ),
                     state = state,
-                    colors = colors,
+                    colors = colors.toTimeInputColors(),
+                    shapes = shapes,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun VerticalClockDisplay(state: TimePickerState, colors: TimePickerColors) {
+private fun VerticalClockDisplay(
+    state: TimePickerState,
+    colors: TimePickerColors,
+    shapes: TimePickerShapes? = null,
+) {
+    val startPadding =
+        if (ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled) PeriodTogglePaddingSmall
+        else PeriodTogglePaddingOld
+
     Row(horizontalArrangement = Arrangement.Center) {
-        ClockDisplayNumbers(state, colors)
+        ClockDisplayNumbers(state, colors, shapes)
         if (!state.is24hour) {
-            Box(modifier = Modifier.padding(start = PeriodToggleMargin)) {
+            Box(
+                modifier =
+                    Modifier.padding(
+                        start = shapes.orVibrant(startPadding, VibrantPeriodToggleLargePadding)
+                    )
+            ) {
                 VerticalPeriodToggle(
                     modifier =
                         Modifier.size(
-                            PeriodSelectorVerticalContainerWidth,
-                            PeriodSelectorVerticalContainerHeight,
+                            shapes.orVibrant(
+                                PeriodSelectorVerticalContainerWidth,
+                                VibrantPeriodToggleWidth,
+                            ),
+                            shapes.orVibrant(
+                                PeriodSelectorVerticalContainerHeight,
+                                VibrantPeriodToggleHeight,
+                            ),
                         ),
                     state = state,
-                    colors = colors,
+                    colors = colors.toTimeInputColors(),
+                    shapes = shapes,
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ClockDisplayNumbers(state: TimePickerState, colors: TimePickerColors) {
-    val scope = rememberCoroutineScope()
+private fun ClockDisplayNumbers(
+    state: TimePickerState,
+    colors: TimePickerColors,
+    shapes: TimePickerShapes? = null,
+) {
+    val isPortrait = defaultTimePickerLayoutType() == TimePickerLayoutType.Vertical
+
+    val vibrantSelectorWidth =
+        if (isPortrait && state.is24hour) {
+            VibrantTimeFieldWidthPortrait
+        } else {
+            VibrantTimeFieldWidth
+        }
 
     val onActivate: () -> Unit = {
         if (state is AnalogTimePickerState) {
@@ -1408,10 +2510,19 @@ private fun ClockDisplayNumbers(state: TimePickerState, colors: TimePickerColors
         // Always display the TimeSelectors from left to right.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
-        Row {
+        Row(
+            modifier =
+                Modifier.semantics {
+                    isTraversalGroup = true
+                    selectableGroup()
+                }
+        ) {
             TimeSelector(
                 modifier =
-                    Modifier.size(TimeSelectorContainerWidth, TimeSelectorContainerHeight)
+                    Modifier.size(
+                            shapes.orVibrant(TimeSelectorContainerWidth, vibrantSelectorWidth),
+                            shapes.orVibrant(TimeSelectorContainerHeight, VibrantTimeFieldHeight),
+                        )
                         .onFocusChanged { focusState ->
                             if (focusState.isFocused && state is AnalogTimePickerState) {
                                 state.isDialFocusable = false
@@ -1423,18 +2534,25 @@ private fun ClockDisplayNumbers(state: TimePickerState, colors: TimePickerColors
                             else Modifier
                         ),
                 value = state.hourForDisplay,
-                state = state,
+                timePickerState = state,
                 selection = TimePickerSelectionMode.Hour,
-                colors = colors,
+                colors = colors.toTimeInputColors(),
                 isValid = true,
+                shapes = shapes,
                 onSelectorActivated = onActivate,
             )
             DisplaySeparator(
-                Modifier.size(DisplaySeparatorWidth, PeriodSelectorVerticalContainerHeight)
+                Modifier.size(
+                    shapes.orVibrant(DisplaySeparatorWidth, VibrantSeparatorWidth),
+                    shapes.orVibrant(PeriodSelectorVerticalContainerHeight, VibrantTimeFieldHeight),
+                )
             )
             TimeSelector(
                 modifier =
-                    Modifier.size(TimeSelectorContainerWidth, TimeSelectorContainerHeight)
+                    Modifier.size(
+                            shapes.orVibrant(TimeSelectorContainerWidth, vibrantSelectorWidth),
+                            shapes.orVibrant(TimeSelectorContainerHeight, VibrantTimeFieldHeight),
+                        )
                         .onFocusChanged { focusState ->
                             if (focusState.isFocused && state is AnalogTimePickerState) {
                                 state.isDialFocusable = false
@@ -1451,10 +2569,11 @@ private fun ClockDisplayNumbers(state: TimePickerState, colors: TimePickerColors
                             else Modifier
                         ),
                 value = state.minute,
-                state = state,
+                timePickerState = state,
                 selection = TimePickerSelectionMode.Minute,
-                colors = colors,
+                colors = colors.toTimeInputColors(),
                 isValid = true,
+                shapes = shapes,
                 onSelectorActivated = onActivate,
             )
         }
@@ -1465,37 +2584,64 @@ private fun ClockDisplayNumbers(state: TimePickerState, colors: TimePickerColors
 private fun HorizontalPeriodToggle(
     modifier: Modifier,
     state: TimePickerState,
-    colors: TimePickerColors,
+    colors: TimeInputColors,
+    shapes: TimePickerShapes? = null,
 ) {
-    val measurePolicy = remember {
-        MeasurePolicy { measurables, constraints ->
-            val spacer = measurables.fastFirst { it.layoutId == "Spacer" }
-            val spacerPlaceable =
-                spacer.measure(
-                    constraints.copy(
-                        minWidth = 0,
-                        maxWidth = TimePickerTokens.PeriodSelectorOutlineWidth.roundToPx(),
+    val useUpdatedToggle =
+        ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled || shapes.orVibrant(false, true)
+    val measurePolicy =
+        if (useUpdatedToggle) {
+            MeasurePolicy { measurables, constraints ->
+                val gap =
+                    shapes.orVibrant(
+                        PeriodTogglePaddingSmall.roundToPx(),
+                        VibrantSeparatorWidth.roundToPx(),
                     )
-                )
-
-            val items =
-                measurables
-                    .fastFilter { it.layoutId != "Spacer" }
-                    .fastMap { item ->
-                        item.measure(
-                            constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth / 2)
+                val items = measurables.fastMap { item ->
+                    item.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            minHeight = 0,
+                            maxWidth = ((constraints.maxWidth - gap) / 2).coerceAtLeast(0),
                         )
-                    }
+                    )
+                }
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    items[0].place(0, 0)
+                    items[1].place(items[0].width + gap, 0)
+                }
+            }
+        } else {
+            MeasurePolicy { measurables, constraints ->
+                val spacer = measurables.fastFirst { it.layoutId == "Spacer" }
+                val spacerPlaceable =
+                    spacer.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            maxWidth = TimePickerTokens.PeriodSelectorOutlineWidth.roundToPx(),
+                        )
+                    )
 
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                items[0].place(0, 0)
-                items[1].place(items[0].width, 0)
-                spacerPlaceable.place(items[0].width - spacerPlaceable.width / 2, 0)
+                val items =
+                    measurables
+                        .fastFilter { it.layoutId != "Spacer" }
+                        .fastMap { item ->
+                            item.measure(
+                                constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth / 2)
+                            )
+                        }
+
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    items[0].place(0, 0)
+                    items[1].place(items[0].width, 0)
+                    spacerPlaceable.place(items[0].width - spacerPlaceable.width / 2, 0)
+                }
             }
         }
-    }
 
-    val shape = PeriodSelectorContainerShape.value as CornerBasedShape
+    val shape =
+        (shapes.orVibrant(PeriodSelectorContainerShape.value, ShapeKeyTokens.CornerFull.value))
+            as CornerBasedShape
 
     PeriodToggleImpl(
         modifier = modifier,
@@ -1504,46 +2650,75 @@ private fun HorizontalPeriodToggle(
         measurePolicy = measurePolicy,
         startShape = shape.start(),
         endShape = shape.end(),
+        shapes = shapes,
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VerticalPeriodToggle(
     modifier: Modifier,
     state: TimePickerState,
-    colors: TimePickerColors,
+    colors: TimeInputColors,
     shapes: TimePickerShapes? = null,
 ) {
-    val measurePolicy = remember {
-        MeasurePolicy { measurables, constraints ->
-            val spacer = measurables.fastFirst { it.layoutId == "Spacer" }
-            val spacerPlaceable =
-                spacer.measure(
-                    constraints.copy(
-                        minHeight = 0,
-                        maxHeight = TimePickerTokens.PeriodSelectorOutlineWidth.roundToPx(),
+    val useUpdatedToggle =
+        ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled || shapes.orVibrant(false, true)
+    val measurePolicy =
+        if (useUpdatedToggle) {
+            MeasurePolicy { measurables, constraints ->
+                val gap =
+                    shapes.orVibrant(
+                        PeriodTogglePaddingSmall.roundToPx(),
+                        VibrantPeriodTogglePadding.roundToPx(),
                     )
-                )
-
-            val items =
-                measurables
-                    .fastFilter { it.layoutId != "Spacer" }
-                    .fastMap { item ->
-                        item.measure(
-                            constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight / 2)
+                val items = measurables.fastMap { item ->
+                    item.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            minHeight = 0,
+                            maxHeight = ((constraints.maxHeight - gap) / 2).coerceAtLeast(0),
                         )
-                    }
+                    )
+                }
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    items[0].place(0, 0)
+                    items[1].place(0, items[0].height + gap)
+                }
+            }
+        } else {
+            MeasurePolicy { measurables, constraints ->
+                val spacer = measurables.fastFirst { it.layoutId == "Spacer" }
+                val spacerPlaceable =
+                    spacer.measure(
+                        constraints.copy(
+                            minHeight = 0,
+                            maxHeight = TimePickerTokens.PeriodSelectorOutlineWidth.roundToPx(),
+                        )
+                    )
 
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                items[0].place(0, 0)
-                items[1].place(0, items[0].height)
-                spacerPlaceable.place(0, items[0].height - spacerPlaceable.height / 2)
+                val items =
+                    measurables
+                        .fastFilter { it.layoutId != "Spacer" }
+                        .fastMap { item ->
+                            item.measure(
+                                constraints.copy(
+                                    minHeight = 0,
+                                    maxHeight = constraints.maxHeight / 2,
+                                )
+                            )
+                        }
+
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    items[0].place(0, 0)
+                    items[1].place(0, items[0].height)
+                    spacerPlaceable.place(0, items[0].height - spacerPlaceable.height / 2)
+                }
             }
         }
-    }
 
-    val shape = PeriodSelectorContainerShape.value as CornerBasedShape
+    val shape =
+        (shapes.orVibrant(PeriodSelectorContainerShape.value, ShapeKeyTokens.CornerFull.value))
+            as CornerBasedShape
 
     PeriodToggleImpl(
         modifier = modifier,
@@ -1552,6 +2727,84 @@ private fun VerticalPeriodToggle(
         measurePolicy = measurePolicy,
         startShape = shape.top(),
         endShape = shape.bottom(),
+        shapes = shapes,
+    )
+}
+
+@Composable
+private fun SideControlColumn(
+    modifier: Modifier,
+    state: TimePickerState,
+    colors: TimeInputColors,
+    shapes: TimePickerShapes? = null,
+    toggle: @Composable (() -> Unit)? = null,
+) {
+    val measurePolicy = MeasurePolicy { measurables, constraints ->
+        val tapTargetSize = MinimumInteractiveSize.roundToPx()
+        val itemConstraints =
+            Constraints(
+                minHeight = tapTargetSize,
+                maxHeight = tapTargetSize,
+                maxWidth = constraints.maxWidth,
+            )
+        val items = measurables.fastMap { it.measure(itemConstraints) }
+        val maxItemWidth = items.fastMaxOfOrNull { it.width } ?: 0
+        val columnWidth =
+            maxItemWidth
+                .coerceAtLeast(tapTargetSize)
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+        layout(columnWidth, constraints.maxHeight) {
+            if (items.size == 3) {
+                // AM, PM, Switch in 140dp (UncontainedToggleHeight).
+                // Start tracking at visualY = 0dp (AM visual top aligns with top of number fields).
+                var visualY = 0.dp
+
+                // 1. AM Placement
+                // AM visual height is 40dp, tap target is 48dp. Offset is (48 - 40) / 2 = 4dp.
+                val amY = (visualY - 4.dp).roundToPx()
+
+                // 2. Advance visualY to PM visual top
+                // AM visual height (40dp) + gap (8dp) = 48dp
+                visualY += 40.dp + 8.dp
+                // PM visual height is 40dp, tap target is 48dp. Offset is (48 - 40) / 2 = 4dp.
+                val pmY = (visualY - 4.dp).roundToPx()
+
+                // 3. Advance visualY to Switch visual top
+                // PM visual height (40dp) + gap (16dp) = 56dp
+                visualY += 40.dp + 16.dp
+                // Switch visual height is 24dp, tap target is 48dp. Offset is (48 - 24) / 2 = 12dp.
+                val toggleY = (visualY - 12.dp).roundToPx()
+
+                items[0].place((columnWidth - items[0].width) / 2, amY)
+                items[1].place((columnWidth - items[1].width) / 2, pmY)
+                items[2].place((columnWidth - items[2].width) / 2, toggleY)
+            } else if (items.size == 1) {
+                // Toggle only (24h mode).
+                // Aligned to the bottom of the numbers frame (120dp).
+                // Toggle visual bottom at 120. Visual is 24dp. Top at 96.
+                // Tap target top at 96 - 12 = 84dp.
+                val toggleY = 84.dp.roundToPx()
+                items[0].place((columnWidth - items[0].width) / 2, toggleY)
+            } else {
+                val totalHeight = items.size * tapTargetSize
+                var y = (constraints.maxHeight - totalHeight) / 2
+                items.fastForEach {
+                    it.place((columnWidth - it.width) / 2, y)
+                    y += tapTargetSize
+                }
+            }
+        }
+    }
+
+    PeriodToggleImpl(
+        modifier = modifier,
+        state = state,
+        colors = colors,
+        measurePolicy = measurePolicy,
+        startShape = CircleShape,
+        endShape = CircleShape,
+        shapes = shapes,
+        toggle = toggle,
     )
 }
 
@@ -1559,16 +2812,23 @@ private fun VerticalPeriodToggle(
 private fun PeriodToggleImpl(
     modifier: Modifier,
     state: TimePickerState,
-    colors: TimePickerColors,
+    colors: TimeInputColors,
     measurePolicy: MeasurePolicy,
     startShape: Shape,
     endShape: Shape,
+    shapes: TimePickerShapes? = null,
+    toggle: @Composable (() -> Unit)? = null,
 ) {
-    val borderStroke =
-        BorderStroke(TimePickerTokens.PeriodSelectorOutlineWidth, colors.periodSelectorBorderColor)
-    val shape = PeriodSelectorContainerShape.value as CornerBasedShape
-    val style = PeriodSelectorLabelTextFont.value
+    val style = PeriodSelectorLabelTextFont.value.withDefaultPeriodLabelSizes()
+    val lineHeight =
+        if (style.lineHeight.isEm) style.lineHeight
+        else (style.lineHeight.value / style.fontSize.value).em
+    val autoSize = remember(style.fontSize) { PeriodToggleAutoSize(maxFontSize = style.fontSize) }
     val contentDescription = getString(Strings.TimePickerPeriodToggle)
+    val useUpdatedToggle =
+        ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled || shapes.orVibrant(false, true)
+    val hasSideControlColumn = toggle != null
+
     Layout(
         modifier =
             modifier
@@ -1582,7 +2842,17 @@ private fun PeriodToggleImpl(
                     this.contentDescription = contentDescription
                 }
                 .selectableGroup()
-                .border(border = borderStroke, shape = shape)
+                .then(
+                    if (!useUpdatedToggle) {
+                        val borderStroke =
+                            BorderStroke(
+                                TimePickerTokens.PeriodSelectorOutlineWidth,
+                                colors.periodSelectorBorderColor,
+                            )
+                        val shape = PeriodSelectorContainerShape.value as CornerBasedShape
+                        Modifier.border(border = borderStroke, shape = shape)
+                    } else Modifier
+                )
                 .then(
                     if (state is AnalogTimePickerState)
                         Modifier.focusRequester(state.amPmNodeFocusRequester)
@@ -1590,64 +2860,281 @@ private fun PeriodToggleImpl(
                 ),
         measurePolicy = measurePolicy,
         content = {
-            ToggleItem(
-                checked = !state.isPm,
-                shape = startShape,
-                onClick = {
-                    if (state.isPm && state.isHourInputValid) {
-                        state.hour -= 12
+            if (useUpdatedToggle) {
+                if (!state.is24hour) {
+                    if (hasSideControlColumn) {
+                        SideControlItem(
+                            checked = !state.isPm,
+                            onClick = {
+                                if (state.isPm && state.isHourInputValid) {
+                                    state.hour -= 12
+                                }
+                            },
+                            colors = colors,
+                        ) {
+                            Text(
+                                // If checked (AM is active), copy the style with Bold weight
+                                style =
+                                    if (!state.isPm) style.copy(fontWeight = FontWeight.Bold)
+                                    else style,
+                                text = getString(string = Strings.TimePickerAM),
+                                maxLines = 1,
+                            )
+                        }
+                        SideControlItem(
+                            checked = state.isPm,
+                            onClick = {
+                                if (!state.isPm && state.isHourInputValid) {
+                                    state.hour += 12
+                                }
+                            },
+                            colors = colors,
+                        ) {
+                            Text(
+                                // If checked (PM is active), copy the style with Bold weight
+                                style =
+                                    if (state.isPm) style.copy(fontWeight = FontWeight.Bold)
+                                    else style,
+                                text = getString(string = Strings.TimePickerPM),
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        ToggleItem(
+                            checked = !state.isPm,
+                            onClick = {
+                                if (state.isPm && state.isHourInputValid) {
+                                    state.hour -= 12
+                                }
+                            },
+                            colors = colors,
+                            shapes = shapes,
+                        ) {
+                            Text(
+                                // If checked (AM is active), copy the style with Bold weight
+                                style =
+                                    if (!state.isPm) style.copy(fontWeight = FontWeight.Bold)
+                                    else style,
+                                text = getString(string = Strings.TimePickerAM),
+                                lineHeight = lineHeight,
+                                maxLines = 1,
+                                autoSize = autoSize,
+                            )
+                        }
+                        ToggleItem(
+                            checked = state.isPm,
+                            onClick = {
+                                if (!state.isPm && state.isHourInputValid) {
+                                    state.hour += 12
+                                }
+                            },
+                            colors = colors,
+                            shapes = shapes,
+                        ) {
+                            Text(
+                                // If checked (PM is active), copy the style with Bold weight
+                                style =
+                                    if (state.isPm) style.copy(fontWeight = FontWeight.Bold)
+                                    else style,
+                                text = getString(string = Strings.TimePickerPM),
+                                lineHeight = lineHeight,
+                                maxLines = 1,
+                                autoSize = autoSize,
+                            )
+                        }
                     }
-                },
-                colors = colors,
-            ) {
-                Text(style = style, text = getString(string = Strings.TimePickerAM))
-            }
-            Spacer(
-                Modifier.layoutId("Spacer")
-                    .zIndex(SeparatorZIndex)
-                    .fillMaxSize()
-                    .background(color = colors.periodSelectorBorderColor)
-            )
-            ToggleItem(
-                checked = state.isPm,
-                shape = endShape,
-                onClick = {
-                    if (!state.isPm && state.isHourInputValid) {
-                        state.hour += 12
-                    }
-                },
-                colors = colors,
-            ) {
-                Text(style = style, text = getString(string = Strings.TimePickerPM))
+                }
+                toggle?.invoke()
+            } else {
+                ToggleItem(
+                    checked = !state.isPm,
+                    shape = startShape,
+                    onClick = {
+                        if (state.isPm && state.isHourInputValid) {
+                            state.hour -= 12
+                        }
+                    },
+                    colors = colors,
+                ) {
+                    Text(
+                        style = style,
+                        text = getString(string = Strings.TimePickerAM),
+                        lineHeight = lineHeight,
+                        maxLines = 1,
+                        autoSize = autoSize,
+                    )
+                }
+                Spacer(
+                    Modifier.layoutId("Spacer")
+                        .zIndex(SeparatorZIndex)
+                        .fillMaxSize()
+                        .background(color = colors.periodSelectorBorderColor)
+                )
+                ToggleItem(
+                    checked = state.isPm,
+                    shape = endShape,
+                    onClick = {
+                        if (!state.isPm && state.isHourInputValid) {
+                            state.hour += 12
+                        }
+                    },
+                    colors = colors,
+                ) {
+                    Text(
+                        style = style,
+                        text = getString(string = Strings.TimePickerPM),
+                        lineHeight = lineHeight,
+                        maxLines = 1,
+                        autoSize = autoSize,
+                    )
+                }
             }
         },
     )
 }
 
+/**
+ * [TextAutoSize] for the period toggle labels. They fit at [maxFontSize] in most cases, but
+ * [TextAutoSize.StepBased] always runs its full binary search, so lay out at [maxFontSize] first
+ * and only search when the label overflows.
+ */
+private class PeriodToggleAutoSize(private val maxFontSize: TextUnit) : TextAutoSize {
+    private val fallback =
+        TextAutoSize.StepBased(
+            minFontSize = PeriodToggleMinFontSize,
+            maxFontSize = maxFontSize,
+            stepSize = PeriodToggleAutoSizeStep,
+        )
+
+    override fun TextAutoSizeLayoutScope.getFontSize(
+        constraints: Constraints,
+        text: AnnotatedString,
+    ): TextUnit {
+        if (!performLayout(constraints, text, maxFontSize).hasVisualOverflow) return maxFontSize
+        return with(fallback) { getFontSize(constraints, text) }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is PeriodToggleAutoSize && other.maxFontSize == maxFontSize
+
+    override fun hashCode(): Int = maxFontSize.hashCode()
+}
+
+/**
+ * Auto-size needs an sp font size and a line height to scale. Fall back to the
+ * [PeriodSelectorLabelTextFont] defaults (TitleMedium) for whatever the theme's style leaves unset.
+ */
+private fun TextStyle.withDefaultPeriodLabelSizes(): TextStyle {
+    val size = if (fontSize.isSp) fontSize else TypeScaleTokens.TitleMediumSize
+    val height = if (lineHeight.isSpecified) lineHeight else TypeScaleTokens.TitleMediumLineHeight
+    return if (size == fontSize && height == lineHeight) this
+    else copy(fontSize = size, lineHeight = height)
+}
+
+@Composable
+private fun SideControlItem(
+    checked: Boolean,
+    onClick: () -> Unit,
+    colors: TimeInputColors,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val toggleButtonColors =
+        ToggleButtonDefaults.colors(
+            containerColor = colors.periodSelectorContainerColor,
+            contentColor = colors.periodSelectorContentColor,
+            checkedContainerColor = colors.periodSelectorSelectedContainerColor,
+            checkedContentColor = colors.periodSelectorSelectedContentColor,
+        )
+    val toggleButtonShapes =
+        ToggleButtonShapes(
+            shape = CircleShape,
+            pressedShape = RoundedCornerShape(12.dp),
+            checkedShape = RoundedCornerShape(12.dp),
+        )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides MinimumInteractiveSize) {
+        Box(
+            modifier =
+                modifier.defaultMinSize(
+                    minWidth = MinimumInteractiveSize,
+                    minHeight = MinimumInteractiveSize,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = { onClick() },
+                modifier =
+                    Modifier.zIndex(if (checked) 0f else 1f)
+                        .height(40.dp)
+                        .defaultMinSize(minWidth = 40.dp)
+                        .semantics { selected = checked },
+                shapes = toggleButtonShapes,
+                colors = toggleButtonColors,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ToggleItem(
     checked: Boolean,
-    shape: Shape,
     onClick: () -> Unit,
-    colors: TimePickerColors,
+    colors: TimeInputColors,
+    shape: Shape = CircleShape,
+    shapes: TimePickerShapes? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val contentColor = colors.periodSelectorContentColor(checked)
-    val containerColor = colors.periodSelectorContainerColor(checked)
+    val useUpdatedToggle =
+        ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled || shapes.orVibrant(false, true)
+    if (useUpdatedToggle) {
+        val toggleButtonColors =
+            ToggleButtonDefaults.colors(
+                containerColor = colors.periodSelectorContainerColor,
+                contentColor = colors.periodSelectorContentColor,
+                checkedContainerColor = colors.periodSelectorSelectedContainerColor,
+                checkedContentColor = colors.periodSelectorSelectedContentColor,
+            )
+        val toggleButtonShapes =
+            ToggleButtonShapes(
+                shape = CircleShape,
+                pressedShape = RoundedCornerShape(12.dp),
+                checkedShape = RoundedCornerShape(12.dp),
+            )
+        ToggleButton(
+            checked = checked,
+            onCheckedChange = { onClick() },
+            modifier =
+                Modifier.zIndex(if (checked) 0f else 1f).fillMaxSize().semantics {
+                    selected = checked
+                },
+            shapes = toggleButtonShapes,
+            colors = toggleButtonColors,
+            contentPadding = PaddingValues(horizontal = PeriodTogglePaddingSmall),
+            content = content,
+        )
+    } else {
+        val contentColor = colors.periodSelectorContentColor(checked)
+        val containerColor = colors.periodSelectorContainerColor(checked)
 
-    TextButton(
-        modifier =
-            Modifier.zIndex(if (checked) 0f else 1f).fillMaxSize().semantics { selected = checked },
-        contentPadding = PaddingValues(0.dp),
-        shape = shape,
-        onClick = onClick,
-        content = content,
-        colors =
-            ButtonDefaults.textButtonColors(
-                contentColor = contentColor,
-                containerColor = containerColor,
-            ),
-    )
+        TextButton(
+            modifier =
+                Modifier.zIndex(if (checked) 0f else 1f).fillMaxSize().semantics {
+                    selected = checked
+                },
+            contentPadding = PaddingValues(horizontal = PeriodTogglePaddingSmall),
+            shape = shape,
+            onClick = onClick,
+            content = content,
+            colors =
+                ButtonDefaults.textButtonColors(
+                    contentColor = contentColor,
+                    containerColor = containerColor,
+                ),
+        )
+    }
 }
 
 @Composable
@@ -1663,25 +3150,30 @@ private fun DisplaySeparator(modifier: Modifier) {
         )
 
     Box(modifier = modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-        Text(text = ":", color = TimeFieldSeparatorColor.value, style = style)
+        Text(
+            text = ":",
+            color = TimeFieldSeparatorColor.value,
+            style = style,
+            modifier = Modifier.offset(y = (-4).dp),
+        )
     }
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 private fun TimeSelector(
     modifier: Modifier,
     value: Int,
-    state: TimePickerState,
+    timePickerState: TimePickerState,
     selection: TimePickerSelectionMode,
-    colors: TimePickerColors,
+    colors: TimeInputColors,
     isValid: Boolean,
     shapes: TimePickerShapes? = null,
     onSelectorActivated: () -> Unit = {},
 ) {
     LaunchedEffect(isValid) { if (!isValid) {} }
 
-    val selected = state.selection == selection
+    val selected = timePickerState.selection == selection
     val selectorContentDescription =
         getString(
             if (selection == TimePickerSelectionMode.Hour) {
@@ -1705,19 +3197,27 @@ private fun TimeSelector(
                 this.contentDescription = selectorContentDescription
             },
         onClick = {
-            if (selection != state.selection) {
-                state.selection = selection
+            if (selection != timePickerState.selection) {
+                timePickerState.selection = selection
             }
             onSelectorActivated()
         },
         selected = selected,
-        shape = TimeSelectorContainerShape.value,
+        shape = shapes?.timeFieldShape ?: TimeSelectorContainerShape.value,
         color = containerColor,
+        border =
+            if (shapes.orVibrant(false, true) && selected)
+                BorderStroke(
+                    2.dp,
+                    if (isValid) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                )
+            else null,
     ) {
         val valueContentDescription =
             numberContentDescription(
                 selection = selection,
-                is24Hour = state.is24hour,
+                is24Hour = timePickerState.is24hour,
                 number = value,
             )
 
@@ -2256,70 +3756,93 @@ private fun ClockText(
     }
 }
 
-private fun timeInputOnChange(
-    selection: TimePickerSelectionMode,
-    state: TimePickerState,
-    value: TextFieldValue,
-    prevValue: TextFieldValue,
-    userOverride: Ref<Boolean>,
-    a11yServicesEnabled: Boolean,
-    errorHandler: TimeInputErrorHandler,
-    onNewValue: (value: TextFieldValue) -> Unit,
-) {
-    userOverride.value = false
-    if (value.text == prevValue.text) {
-        // just selection change
-        onNewValue(value)
-        return
-    }
+private class TimeInputTransformation(
+    private val timePickerSelection: TimePickerSelectionMode,
+    private val timePickerState: TimePickerState,
+    private val userOverride: Ref<Boolean>,
+    private val a11yServicesEnabled: Boolean,
+    private val errorHandler: TimeInputErrorHandler,
+) : InputTransformation {
 
-    if (value.text.isEmpty()) {
-        if (selection == TimePickerSelectionMode.Hour) {
-            state.hourInput = if (state.isPm && !state.is24hour) 12 else 0
-        } else {
-            state.minuteInput = 0
+    override fun TextFieldBuffer.transformInput() {
+        if (length == 0) {
+            if (timePickerSelection == TimePickerSelectionMode.Hour) {
+                val target = if (timePickerState.isPm && !timePickerState.is24hour) 12 else 0
+                if (timePickerState.hour != target) {
+                    userOverride.value = false
+                }
+                timePickerState.hourInput = target
+            } else {
+                if (timePickerState.minute != 0) {
+                    userOverride.value = false
+                }
+                timePickerState.minuteInput = 0
+            }
+            return
         }
-        onNewValue(value.copy(text = ""))
-        return
-    }
 
-    try {
-        val newValue =
-            if (value.text.length == 3 && value.selection.start == 1) {
-                value.text[0].digitToInt()
-            } else {
-                value.text.toInt()
+        if (!asCharSequence().all { it.isDigit() }) {
+            revertAllChanges()
+            return
+        }
+
+        val hasInsertedText = (length - (originalText.length - originalSelection.length)) > 0
+        val isReplacingTwoDigits =
+            originalSelection.collapsed && originalText.length == 2 && length == 3
+        if (isReplacingTwoDigits) {
+            if (selection.start == 1) {
+                delete(1, 3)
+            } else if (selection.start == 3) {
+                delete(0, 2)
+            } else if (selection.start == 2) {
+                delete(2, 3)
+                delete(0, 1)
             }
-
-        if (newValue <= MaxValueForTextField) {
-            if (selection == TimePickerSelectionMode.Hour) {
-                state.hourInput =
-                    if (newValue == 12 && state.isPm) {
-                        12
-                    } else if (newValue == 12 && !state.isPm && !state.is24hour) {
-                        0
-                    } else {
-                        newValue + if (state.isPm && !state.is24hour) 12 else 0
-                    }
-                if (newValue > 1 && !state.is24hour && !a11yServicesEnabled) {
-                    state.selection = TimePickerSelectionMode.Minute
-                }
-            } else {
-                state.minuteInput = newValue
-            }
-
-            onNewValue(
-                if (value.text.length <= 2) {
-                    value
-                } else {
-                    value.copy(text = value.text[0].toString())
-                }
-            )
-        } else {
+        }
+        if (length > 2) {
+            revertAllChanges()
             errorHandler.onError()
+            return
         }
-    } catch (_: NumberFormatException) {} catch (_: IllegalArgumentException) {
-        errorHandler.onError()
+
+        val text = asCharSequence().toString()
+        val newValue = text.toIntOrNull()
+        if (newValue == null || newValue > MaxValueForTextField) {
+            revertAllChanges()
+            errorHandler.onError()
+            return
+        }
+
+        if (timePickerSelection == TimePickerSelectionMode.Hour) {
+            val target =
+                when {
+                    timePickerState.is24hour -> newValue
+                    newValue == 12 -> if (timePickerState.isPm) 12 else 0
+                    timePickerState.isPm -> newValue + 12
+                    else -> newValue
+                }
+            if (timePickerState.isValidHour(target) && timePickerState.hour != target) {
+                userOverride.value = false
+            }
+            timePickerState.hourInput = target
+            val isTypedTwoDigits = length == 2
+            val isTypingNewDigit = hasInsertedText
+            val is12HourAutoAdvanceDigit = !timePickerState.is24hour && newValue in 2..9
+
+            val shouldAutoAdvance =
+                (isTypedTwoDigits || (isTypingNewDigit && is12HourAutoAdvanceDigit)) &&
+                    !a11yServicesEnabled &&
+                    timePickerState.isHourInputValid
+
+            if (shouldAutoAdvance) {
+                timePickerState.selection = TimePickerSelectionMode.Minute
+            }
+        } else {
+            if (newValue in 0..MaxMinuteValue && timePickerState.minute != newValue) {
+                userOverride.value = false
+            }
+            timePickerState.minuteInput = newValue
+        }
     }
 }
 
@@ -2327,7 +3850,7 @@ private fun timeInputOnChange(
 private fun SupportingText(
     modifier: Modifier,
     selection: TimePickerSelectionMode,
-    state: TimePickerState,
+    timePickerState: TimePickerState,
     isValid: Boolean,
 ) {
     val resId =
@@ -2335,7 +3858,7 @@ private fun SupportingText(
             isValid && selection == TimePickerSelectionMode.Hour -> Strings.TimePickerHour
             isValid -> Strings.TimePickerMinute
 
-            selection == TimePickerSelectionMode.Hour && state.is24hour ->
+            selection == TimePickerSelectionMode.Hour && timePickerState.is24hour ->
                 Strings.TimePicker24HourError
             selection == TimePickerSelectionMode.Hour -> Strings.TimePickerHourError
             else -> Strings.TimePickerMinuteError
@@ -2348,7 +3871,16 @@ private fun SupportingText(
         else TimeInputTokens.TimeFieldSupportingTextColor.value
 
     Text(
-        modifier = modifier.padding(top = SupportLabelTop).clearAndSetSemantics {},
+        modifier =
+            modifier
+                .padding(top = SupportLabelTop)
+                .then(
+                    if (isValid) {
+                        Modifier.clearAndSetSemantics {}
+                    } else {
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    }
+                ),
         text = text,
         color = color,
         minLines = 2,
@@ -2356,55 +3888,54 @@ private fun SupportingText(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimePickerTextField(
     modifier: Modifier,
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    state: TimePickerState,
+    textFieldState: TextFieldState,
+    timePickerState: TimePickerState,
     selection: TimePickerSelectionMode,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-    colors: TimePickerColors,
+    onKeyboardAction: KeyboardActionHandler? = null,
+    inputTransformation: InputTransformation? = null,
+    colors: TimeInputColors,
     shapes: TimePickerShapes? = null,
+    vibrantHeight: Dp = VibrantTimeFieldHeight,
 ) {
     val focusRequester = remember { FocusRequester() }
-    val containerColor = MaterialTheme.colorScheme.errorContainer
-    val labelColor = MaterialTheme.colorScheme.onErrorContainer
-    val textFieldColors =
-        OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.timeSelectorContainerColor(true),
-            unfocusedContainerColor = colors.timeSelectorContainerColor(true),
-            focusedTextColor = colors.timeSelectorContentColor(true),
-            errorLabelColor = labelColor,
-            errorContainerColor = containerColor,
-        )
-    val selected = selection == state.selection
+    val textFieldColors = colors.timeTextFieldColors
+    val selected = selection == timePickerState.selection
     val isValid =
         if (selection == TimePickerSelectionMode.Hour) {
-            state.isHourInputValid
+            timePickerState.isHourInputValid
         } else {
-            state.isMinuteInputValid
+            timePickerState.isMinuteInputValid
         }
     val textColor =
         if (isValid) {
-            colors.timeSelectorContentColor(true)
+            colors.timeSelectorContentColor(selected)
         } else {
             MaterialTheme.colorScheme.error
         }
 
+    val size =
+        shapes.orVibrant(
+            Modifier.size(TimeFieldContainerWidth, TimeFieldContainerHeight),
+            Modifier.size(VibrantTimeFieldWidth, vibrantHeight),
+        )
+
     Column(modifier = modifier.width(IntrinsicSize.Min)) {
         if (!selected) {
             TimeSelector(
-                modifier = Modifier.size(TimeFieldContainerWidth, TimeFieldContainerHeight),
+                modifier = size,
                 value =
                     if (selection == TimePickerSelectionMode.Hour) {
-                        if (state.isHourInputValid) state.hourForDisplay else state.hourInput
+                        if (timePickerState.isHourInputValid) timePickerState.hourForDisplay
+                        else timePickerState.hourInput
                     } else {
-                        state.minuteInput
+                        timePickerState.minuteInput
                     },
-                state = state,
+                timePickerState = timePickerState,
                 selection = selection,
                 colors = colors,
                 isValid = isValid,
@@ -2424,64 +3955,77 @@ private fun TimePickerTextField(
 
         Box(Modifier.visible(selected)) {
             BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
+                state = textFieldState,
+                inputTransformation = inputTransformation,
                 modifier =
-                    Modifier.focusRequester(focusRequester)
-                        .size(TimeFieldContainerWidth, TimeFieldContainerHeight)
-                        .semantics {
-                            this.contentDescription = contentDescription
-                            this.maxTextLength = 2
-                        },
+                    Modifier.focusRequester(focusRequester).then(size).semantics {
+                        this.contentDescription = contentDescription
+                        this.maxTextLength = 2
+                    },
                 interactionSource = interactionSource,
                 keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
+                onKeyboardAction = onKeyboardAction,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = LocalTextStyle.current.copy(color = textColor),
                 enabled = true,
-                singleLine = true,
                 cursorBrush =
                     Brush.verticalGradient(
                         0.00f to Color.Transparent,
                         0.10f to Color.Transparent,
-                        0.10f to MaterialTheme.colorScheme.primary,
-                        0.90f to MaterialTheme.colorScheme.primary,
+                        0.10f to
+                            shapes.orVibrant(
+                                MaterialTheme.colorScheme.primary,
+                                colors.timeSelectorContentColor(true),
+                            ),
+                        0.90f to
+                            shapes.orVibrant(
+                                MaterialTheme.colorScheme.primary,
+                                colors.timeSelectorContentColor(true),
+                            ),
                         0.90f to Color.Transparent,
                         1.00f to Color.Transparent,
                     ),
-            ) {
-                OutlinedTextFieldDefaults.DecorationBox(
-                    value = value.text,
-                    visualTransformation = VisualTransformation.None,
-                    innerTextField = it,
-                    isError = !isValid,
-                    singleLine = true,
-                    colors = textFieldColors,
-                    enabled = true,
-                    interactionSource = interactionSource,
-                    contentPadding = PaddingValues(0.dp),
-                    container = {
-                        OutlinedTextFieldDefaults.Container(
-                            enabled = true,
-                            isError = !isValid,
-                            interactionSource = interactionSource,
-                            shape = TimeInputTokens.TimeFieldContainerShape.value,
-                            colors = textFieldColors,
-                        )
-                    },
-                )
-            }
+                decorator = { innerTextField ->
+                    OutlinedTextFieldDefaults.DecorationBox(
+                        value = textFieldState.text.toString(),
+                        visualTransformation = VisualTransformation.None,
+                        innerTextField = innerTextField,
+                        isError = !isValid,
+                        singleLine = true,
+                        colors = textFieldColors,
+                        enabled = true,
+                        interactionSource = interactionSource,
+                        contentPadding = PaddingValues(0.dp),
+                        container = {
+                            OutlinedTextFieldDefaults.Container(
+                                enabled = true,
+                                isError = !isValid,
+                                interactionSource = interactionSource,
+                                colors = textFieldColors,
+                                shape =
+                                    shapes?.timeFieldShape
+                                        ?: TimeInputTokens.TimeFieldContainerShape.value,
+                                focusedBorderThickness = 2.dp,
+                                unfocusedBorderThickness = 1.dp,
+                            )
+                        },
+                    )
+                },
+            )
         }
 
-        SupportingText(
-            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-            selection = selection,
-            state = state,
-            isValid = isValid,
-        )
+        if (shapes == null || !isValid) {
+            SupportingText(
+                modifier = Modifier.fillMaxWidth(),
+                selection = selection,
+                timePickerState = timePickerState,
+                isValid = isValid,
+            )
+        }
     }
 
-    LaunchedEffect(state.selection) {
-        if (state.selection == selection) {
+    LaunchedEffect(timePickerState.selection) {
+        if (timePickerState.selection == selection) {
             focusRequester.requestFocus()
         }
     }
@@ -2595,25 +4139,47 @@ private const val RadiansPerHour: Float = FullCircle / 12f
 private const val SeparatorZIndex = 2f
 private const val MaxValueForTextField = 99
 
-private val OuterCircleToSizeRatio: Float = 101.dp / ClockDialContainerSize
-private val InnerCircleToSizeRatio: Float = 69.dp / ClockDialContainerSize
-private val ClockDisplayBottomMargin = 36.dp
-private val ClockFaceBottomMargin = 24.dp
-private val DisplaySeparatorWidth = 24.dp
+private val OuterCircleToSizeRatio: Float
+    get() = 101.dp / ClockDialContainerSize
+private val InnerCircleToSizeRatio: Float
+    get() = 69.dp / ClockDialContainerSize
+private val ClockDisplayBottomMargin
+    get() = 36.dp
+private val ClockFaceBottomMargin
+    get() = 24.dp
+private val DisplaySeparatorWidth
+    get() = 24.dp
 
-private val SupportLabelTop = 7.dp
-private val MaxDistance = 74.dp
-private val MinimumInteractiveSize = 48.dp
+private val SupportLabelTop
+    get() = 7.dp
+private val MaxDistance
+    get() = 74.dp
+private val MinimumInteractiveSize
+    get() = 48.dp
 private val Minutes = intListOf(0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55)
 private val Hours = intListOf(12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 private val ExtraHours: IntList =
     MutableIntList(Hours.size).apply { Hours.forEach { add((it % 12 + 12)) } }
-private val PeriodToggleMargin = 12.dp
 
-private val TimePickerMaxHeight = 384.dp
-private val TimePickerMidHeight = 330.dp
-private val ClockDialMidContainerSize = 238.dp
-internal val ClockDialMinContainerSize = 200.dp
+private val PeriodTogglePaddingOld
+    get() = 12.dp
+private val PeriodTogglePaddingSmall
+    get() = 4.dp
+private val PeriodTogglePaddingLarge
+    get() = 16.dp
+private val PeriodToggleMinFontSize
+    get() = 6.sp
+private val PeriodToggleAutoSizeStep
+    get() = 1.sp
+
+private val TimePickerMaxHeight
+    get() = 384.dp
+private val TimePickerMidHeight
+    get() = 330.dp
+private val ClockDialMidContainerSize
+    get() = 238.dp
+internal val ClockDialMinContainerSize
+    get() = 200.dp
 
 /**
  * Measure the composable with 0,0 so that it stays on the screen. Necessary to correctly handle
@@ -2660,7 +4226,7 @@ internal class ClockFaceSizeModifier : LayoutModifier {
         measurable: Measurable,
         constraints: Constraints,
     ): MeasureResult {
-        var max = constraints.maxHeight.toDp()
+        val max = constraints.maxHeight.toDp()
         val size =
             when {
                 max >= TimePickerMaxHeight -> ClockDialContainerSize
@@ -2681,3 +4247,7 @@ internal interface TimeInputErrorHandler {
 internal expect fun rememberTimeInputErrorHandler(
     isTouchExplorationEnabled: Boolean
 ): TimeInputErrorHandler
+
+private fun <T> TimePickerShapes?.orVibrant(default: T, vibrant: T): T {
+    return if (this == null) default else vibrant
+}

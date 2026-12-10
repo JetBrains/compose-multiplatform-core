@@ -16,22 +16,22 @@
 
 package androidx.ink.authoring.internal
 
+import android.annotation.SuppressLint
 import android.graphics.Matrix
 import android.view.MotionEvent
 import androidx.annotation.AnyThread
-import androidx.annotation.CheckResult
 import androidx.annotation.Size
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InProgressShape
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.ShapeWorkflow
 import androidx.ink.authoring.latency.LatencyData
 import androidx.ink.authoring.latency.LatencyDataCallback
 import androidx.ink.authoring.latency.LatencyDataPool
+import androidx.ink.brush.ExperimentalInkBarrelTwistApi
 import androidx.ink.geometry.BoxAccumulator
 import androidx.ink.geometry.MutableBox
 import androidx.ink.strokes.ImmutableStrokeInputBatch
@@ -60,7 +60,7 @@ import java.util.concurrent.atomic.AtomicReference
  * synchronization depends on HWUI frames while user inputs may happen multiple times per HWUI frame
  * without a guaranteed order.
  */
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkLatencyDataApi::class, ExperimentalInkBarrelTwistApi::class)
 internal class InProgressStrokesManager<
     ShapeSpecT : Any,
     InProgressShapeT : InProgressShape<ShapeSpecT, CompletedShapeT>,
@@ -346,7 +346,9 @@ internal class InProgressStrokesManager<
      * Start building a stroke with the [event] data for [pointerId].
      *
      * @param event The first [MotionEvent] as part of a Stroke's input data, typically an
-     *   ACTION_DOWN.
+     *   ACTION_DOWN. This should be obtained from [android.view.View.OnTouchListener] or a similar
+     *   API. If the input data is synthetic, prefer to use the version of [startStroke] that
+     *   accepts a [StrokeInput].
      * @param pointerId The index of the relevant pointer in the [event].
      * @param motionEventToWorldTransform The matrix that transforms [event] coordinates into the
      *   client app's "world" coordinates, which typically is defined by how a client app's document
@@ -386,6 +388,12 @@ internal class InProgressStrokesManager<
                 it.preConcat(motionEventToWorldTransform)
             }
         val strokeId = InProgressStrokeId.create()
+        // Anchor shape lifecycle timing strictly to `getSystemElapsedTimeNanos()` so clock skew or
+        // synthetic MotionEvent timestamps (e.g., starting at 0L) cannot produce negative or
+        // inflated
+        // `shapeDurationMillis`, while keeping intra-stroke StrokeInput deltas relative to
+        // `event.eventTime`.
+        val startSystemElapsedTimeMillis = receivedActionTimeNanos / 1_000_000L
         return startStrokeInternal(
             // This ignores any historical inputs included in this MotionEvent. ACTION_DOWN doesn't
             // have any, and if a user is passing ACTION_MOVE to startStroke, this assumes the
@@ -401,7 +409,8 @@ internal class InProgressStrokesManager<
                     strokeUnitLengthCm,
                 ),
             shapeSpec = shapeSpec,
-            startTimeMillis = event.eventTime,
+            startEventTimeMillis = event.eventTime,
+            startSystemElapsedTimeMillis = startSystemElapsedTimeMillis,
             inputsFromMotionEvents = true,
             strokeId = strokeId,
             inputToStrokeTransform = motionEventToStrokeTransform,
@@ -418,7 +427,9 @@ internal class InProgressStrokesManager<
     /**
      * Start building a stroke with the provided [input].
      *
-     * @param input The first input in a stroke.
+     * @param input The first input in a stroke. Its [StrokeInput.elapsedTimeMillis] is usually `0`,
+     *   though a non-zero value is allowed when the stroke's elapsed-time zero point lies earlier
+     *   than this input.
      * @param shapeSpec Specification for the shape being started.
      * @param strokeToViewTransform The [Matrix] that converts stroke coordinates as provided in
      *   [input] into the coordinate space of this view for rendering.
@@ -431,12 +442,17 @@ internal class InProgressStrokesManager<
         shapeSpec: ShapeSpecT,
         strokeToViewTransform: Matrix,
     ): InProgressStrokeId {
-        // The start time here isn't really relevant unless this override of startStroke is combined
-        // with the MotionEvent override of addToStroke or finishStroke.
+        // Offset the start timestamp by `input.elapsedTimeMillis` so `startSystemElapsedTimeMillis`
+        // represents the system time corresponding to `elapsedTimeMillis == 0` for this stroke, and
+        // `InProgressShape.update` begins aligned with the caller's input timestamps rather than
+        // lagging behind them.
+        val startSystemElapsedTimeMillis =
+            getSystemElapsedTimeNanos() / 1_000_000L - input.elapsedTimeMillis
         return startStrokeInternal(
             input = input,
             shapeSpec = shapeSpec,
-            startTimeMillis = getSystemElapsedTimeNanos() / 1_000_000L,
+            startEventTimeMillis = startSystemElapsedTimeMillis,
+            startSystemElapsedTimeMillis = startSystemElapsedTimeMillis,
             inputsFromMotionEvents = false,
             // Although a MotionEvent isn't used to start the stroke, the inputToStrokeTransform is
             // still needed to transform the stroke coordinates into view coordinates for rendering,
@@ -457,7 +473,8 @@ internal class InProgressStrokesManager<
     private fun startStrokeInternal(
         input: StrokeInput,
         shapeSpec: ShapeSpecT,
-        startTimeMillis: Long,
+        startEventTimeMillis: Long,
+        startSystemElapsedTimeMillis: Long,
         inputsFromMotionEvents: Boolean,
         strokeId: InProgressStrokeId = InProgressStrokeId.create(),
         inputToStrokeTransform: Matrix = Matrix(),
@@ -470,9 +487,10 @@ internal class InProgressStrokesManager<
         uiThreadState.currentCohort[strokeId] =
             UiStrokeState.Started(
                 motionEventToStrokeTransform = inputToStrokeTransform,
-                startEventTimeMillis = startTimeMillis,
+                startEventTimeMillis = startEventTimeMillis,
                 inputsFromMotionEvents = inputsFromMotionEvents,
                 strokeUnitLengthCm = input.strokeUnitLengthCm,
+                hasBarrelTwist = input.hasBarrelTwist(),
             )
         val startAction =
             StartAction(
@@ -481,7 +499,7 @@ internal class InProgressStrokesManager<
                 inputToStrokeTransform,
                 shapeSpec,
                 latencyData,
-                startTimeMillis,
+                startSystemElapsedTimeMillis,
             )
         queueActionToRenderThread(startAction)
         return startAction.strokeId
@@ -531,6 +549,11 @@ internal class InProgressStrokesManager<
                     motionEventToStrokeTransform = strokeState.motionEventToStrokeTransform,
                     strokeStartTimeMillis = strokeState.startEventTimeMillis,
                     strokeUnitLengthCm = strokeState.strokeUnitLengthCm,
+                    // TODO(b/555755656): See comment in `StrokeInputPool.kt`; remove this
+                    // barrel-twist-specific behavior once `device.getMotionRange` returns more
+                    // consistent
+                    // results for `AXIS_RZ`.
+                    forceHasBarrelTwist = strokeState.hasBarrelTwist,
                     outBatch = realInputs,
                 )
                 // TODO b/306361370 - Generate LatencyData only for those inputs that pass
@@ -547,7 +570,7 @@ internal class InProgressStrokesManager<
                 }
                 check(predictedInputs.isEmpty())
                 check(predictedInputLatencyDatas.isEmpty())
-                if (prediction != null) {
+                if (prediction != null && !realInputs.isEmpty()) {
                     // The real and predicted MotionEvents don't necessarily align pointers by their
                     // index,
                     // but rather their ID. And there isn't always necessarily a prediction for
@@ -563,6 +586,23 @@ internal class InProgressStrokesManager<
                             motionEventToStrokeTransform = strokeState.motionEventToStrokeTransform,
                             strokeStartTimeMillis = strokeState.startEventTimeMillis,
                             strokeUnitLengthCm = strokeState.strokeUnitLengthCm,
+                            // We can't necessarily rely on the predicted MotionEvent to have the
+                            // same InputDevice
+                            // metadata as real inputs, so use the real MotionEvent to determine
+                            // which of the
+                            // optional fields should be present or absent. Predicted MotionEvents
+                            // should have the
+                            // optional fields set according to the real MotionEvents used for
+                            // prediction, but
+                            // the presence or absence of the optional fields can't be determined
+                            // from the return
+                            // values themselves as the return value when absent (0) is within the
+                            // valid range for
+                            // pressure/tilt/orientation/twist.
+                            forceHasPressure = realInputs.hasPressure(),
+                            forceHasTilt = realInputs.hasTilt(),
+                            forceHasOrientation = realInputs.hasOrientation(),
+                            forceHasBarrelTwist = realInputs.hasBarrelTwist(),
                             outBatch = predictedInputs,
                         )
                         // TODO b/306361370 - Generate LatencyData only for those inputs that pass
@@ -604,8 +644,8 @@ internal class InProgressStrokesManager<
         }
         val addAction =
             threadSharedState.addActionPool.obtain().apply {
-                runCatching { realInputs.add(inputs) }
-                runCatching { predictedInputs.add(prediction) }
+                val _ = runCatching { realInputs.add(inputs) }
+                val _ = runCatching { predictedInputs.add(prediction) }
                 this.strokeId = strokeId
             }
         queueAddActionIfNonEmpty(addAction)
@@ -649,9 +689,14 @@ internal class InProgressStrokesManager<
                 strokeState.motionEventToStrokeTransform,
                 strokeState.startEventTimeMillis,
                 strokeState.strokeUnitLengthCm,
+                // TODO(b/555755656): See comment in `StrokeInputPool.kt`; remove this
+                // barrel-twist-specific
+                // behavior once `device.getMotionRange` returns more consistent results for
+                // `AXIS_RZ`.
+                forceHasBarrelTwist = strokeState.hasBarrelTwist,
             ),
             strokeId,
-            endTimeMs = event.eventTime,
+            endSystemElapsedTimeMillis = receivedActionTimeNanos / 1_000_000L,
             latencyData =
                 latencyDataPool.obtainLatencyDataForSingleEvent(
                     event,
@@ -676,7 +721,11 @@ internal class InProgressStrokesManager<
         check(!strokeState.inputsFromMotionEvents) {
             "Stroke ID $strokeId was started with a MotionEvent but finished with a StrokeInput"
         }
-        finishStrokeInternal(input, strokeId, getSystemElapsedTimeNanos() / 1_000_000L)
+        finishStrokeInternal(
+            input,
+            strokeId,
+            endSystemElapsedTimeMillis = getSystemElapsedTimeNanos() / 1_000_000L,
+        )
     }
 
     /** Complete the input for a stroke that is currently [UiStrokeState.Started]. */
@@ -684,12 +733,12 @@ internal class InProgressStrokesManager<
     private fun finishStrokeInternal(
         input: StrokeInput?,
         strokeId: InProgressStrokeId,
-        endTimeMs: Long,
+        endSystemElapsedTimeMillis: Long,
         forceCompletion: Boolean = false,
         latencyData: LatencyData? = null,
     ) {
         assertStrokeInStartedState(strokeId)
-        uiThreadState.lastStrokeInputCompletedSystemElapsedTimeMillis = endTimeMs
+        uiThreadState.lastStrokeInputCompletedSystemElapsedTimeMillis = endSystemElapsedTimeMillis
         uiThreadState.currentCohort[strokeId] = UiStrokeState.InputCompleted
         queueActionToRenderThread(FinishAction(input, strokeId, forceCompletion, latencyData))
     }
@@ -706,7 +755,7 @@ internal class InProgressStrokesManager<
         if (uiThreadState.currentCohort[strokeId] !is UiStrokeState.Started) return
         uiThreadState.currentCohort[strokeId] = UiStrokeState.Canceled
         uiThreadState.lastStrokeInputCompletedSystemElapsedTimeMillis =
-            receivedActionTimeNanos / 1_000_000
+            receivedActionTimeNanos / 1_000_000L
         val cancelAction =
             CancelAction(
                 strokeId,
@@ -744,7 +793,6 @@ internal class InProgressStrokesManager<
      * whether a task should be scheduled to check again in a short period of time, or whether more
      * external input is needed to change the state.
      */
-    @CheckResult
     @UiThread
     private fun claimStrokesToHandOff(): ClaimStrokesToHandOffResult {
         // First, make sure that any finished (input complete and fully generated) strokes that the
@@ -782,7 +830,7 @@ internal class InProgressStrokesManager<
         if (
             inProgressStrokesRenderHelper.supportsDebounce &&
                 !uiThreadState.cohortHandoffAsap &&
-                getSystemElapsedTimeNanos() / 1_000_000 <
+                getSystemElapsedTimeNanos() / 1_000_000L <
                     uiThreadState.lastStrokeInputCompletedSystemElapsedTimeMillis +
                         uiThreadState.cohortHandoffDebounceDurationMs
         ) {
@@ -870,8 +918,8 @@ internal class InProgressStrokesManager<
                 finishStrokeInternal(
                     input = null,
                     strokeId = id,
+                    endSystemElapsedTimeMillis = getSystemElapsedTimeNanos() / 1_000_000L,
                     forceCompletion = true,
-                    endTimeMs = getSystemElapsedTimeNanos() / 1_000_000,
                 )
             }
         }
@@ -987,28 +1035,21 @@ internal class InProgressStrokesManager<
     }
 
     @WorkerThread
-    private fun handleAction(action: Action, systemElapsedTimeNanos: Long) {
+    private fun handleAction(action: Action) {
         assertOnRenderThread()
         when (action) {
             is StartAction<*> -> {
-                @Suppress("UNCHECKED_CAST")
-                handleStartStroke(action as StartAction<ShapeSpecT>, systemElapsedTimeNanos)
+                @Suppress("UNCHECKED_CAST") handleStartStroke(action as StartAction<ShapeSpecT>)
             }
             is AddAction -> handleAddToStroke(action)
-            is FinishAction -> handleFinishStroke(action, systemElapsedTimeNanos)
+            is FinishAction -> handleFinishStroke(action)
             is CancelAction -> handleCancelStroke(action)
             is MotionEventToViewTransformAction -> handleMotionEventToViewTransform(action)
             is StartCohortAction -> handleStartCohort()
-            is FlushAction -> handleFlush(action)
-            // Nothing to do before drawing for [AnimationFrameAction]. Similar to [AddAction],
-            // rather
-            // than updating the shape immediately, we wait to update the shape until we have
-            // handled all
-            // the actions in threadSharedState.actions. This is being done to reduce that amount of
-            // updateShape calls in case there are input points arriving around the same time as
-            // animation
-            // frame actions.
-            // Nothing to do before drawing for [SyncAction].
+            // [FlushAction] is handled after shapes are updated and dried in `onDraw` so finished
+            // strokes are published before unblocking `flush`.
+            // [AnimationFrameAction] and [SyncAction] require no pre-update handling; shape updates
+            // happen once per draw in `onDraw`.
             else -> {}
         }
     }
@@ -1017,7 +1058,6 @@ internal class InProgressStrokesManager<
     private fun handleActionAfterDraw(action: Action) {
         assertOnRenderThread()
         when (action) {
-            is AnimationFrameAction -> handleAnimationFrameAfterDraw()
             is CancelAction -> handleCancelStrokeAfterDraw(action)
             is SyncAction -> handleSyncAfterDraw(action)
             // Nothing to do after drawing for the other actions.
@@ -1030,7 +1070,17 @@ internal class InProgressStrokesManager<
         forceCompletion: Boolean = false,
     ) {
         val systemElapsedTimeMillis = systemElapsedTimeNanos / 1_000_000L
-        inProgressShape.update(shapeDurationMillis = systemElapsedTimeMillis - startEventTimeMillis)
+        // Guard against non-monotonic timestamps across draws (e.g. a view-hierarchy frame
+        // timestamp
+        // slightly preceding a stroke's start time, or a non-monotonic clock step) so
+        // `InProgressShape.update` always receives non-negative, non-decreasing durations over the
+        // course of a stroke.
+        val shapeDurationMillis =
+            (systemElapsedTimeMillis - startSystemElapsedTimeMillis).coerceAtLeast(
+                maxShapeDurationMillis
+            )
+        maxShapeDurationMillis = shapeDurationMillis
+        inProgressShape.update(shapeDurationMillis = shapeDurationMillis)
         if (forceCompletion) {
             inProgressShape.forceCompletion()
         }
@@ -1038,7 +1088,7 @@ internal class InProgressStrokesManager<
 
     /** Handle an action that was initiated by [startStroke]. */
     @WorkerThread
-    private fun handleStartStroke(action: StartAction<ShapeSpecT>, systemElapsedTimeNanos: Long) {
+    private fun handleStartStroke(action: StartAction<ShapeSpecT>) {
         assertOnRenderThread()
         val strokeToMotionEventTransform =
             Matrix().apply { action.motionEventToStrokeTransform.invert(this) }
@@ -1048,17 +1098,15 @@ internal class InProgressStrokesManager<
             RenderThreadStrokeState(
                 inProgressShape = inProgressShape,
                 strokeToMotionEventTransform = strokeToMotionEventTransform,
-                startEventTimeMillis = action.startEventTimeMillis,
+                startSystemElapsedTimeMillis = action.startSystemElapsedTimeMillis,
             )
-        inProgressShape.start(shapeSpec, action.startEventTimeMillis)
+        inProgressShape.start(shapeSpec, action.startSystemElapsedTimeMillis)
         inProgressShape.enqueueInputs(
-            MutableStrokeInputBatch().apply { runCatching { add(action.strokeInput) } },
+            MutableStrokeInputBatch().apply {
+                val _ = runCatching { add(action.strokeInput) }
+            },
             ImmutableStrokeInputBatch.EMPTY,
         )
-        // Use the current time rather than action.startEventTimeMillis, because some time may
-        // have elapsed as part of input processing and the current time will be more accurate for
-        // shape generation and animation effects.
-        strokeState.updateShape(systemElapsedTimeNanos)
         threadSharedState.strokeInputPool.recycle(action.strokeInput)
         renderThreadState.toDrawStrokes[action.strokeId] = strokeState
         action.latencyData?.let { renderThreadState.latencyDatas.add(it) }
@@ -1078,8 +1126,14 @@ internal class InProgressStrokesManager<
         }
         strokeState.inProgressShape.enqueueInputs(action.realInputs, action.predictedInputs)
 
-        renderThreadState.latencyDatas.addAll(action.realInputLatencyDatas)
-        renderThreadState.latencyDatas.addAll(action.predictedInputLatencyDatas)
+        // Iterate by index instead of addAll (which calls elements.iterator()) to avoid allocating
+        // iterators per input.
+        for (i in action.realInputLatencyDatas.indices) {
+            renderThreadState.latencyDatas.add(action.realInputLatencyDatas[i])
+        }
+        for (i in action.predictedInputLatencyDatas.indices) {
+            renderThreadState.latencyDatas.add(action.predictedInputLatencyDatas[i])
+        }
         threadSharedState.addActionPool.recycle(action)
     }
 
@@ -1092,6 +1146,7 @@ internal class InProgressStrokesManager<
         if (completedShape == null) {
             strokeState.status = RenderThreadStrokeState.Drying
         } else {
+            fillStrokeToViewTransform(strokeState)
             strokeState.status = RenderThreadStrokeState.AwaitingHandoff
             threadSharedState.finishedStrokes.add(
                 FinishedStroke(
@@ -1106,34 +1161,30 @@ internal class InProgressStrokesManager<
 
     /** Handle an action that was initiated by [finishStroke]. */
     @WorkerThread
-    private fun handleFinishStroke(action: FinishAction, systemElapsedTimeNanos: Long) {
+    private fun handleFinishStroke(action: FinishAction) {
         assertOnRenderThread()
         val strokeState = renderThreadState.toDrawStrokes[action.strokeId]
         checkNotNull(strokeState) { "Stroke state with ID ${action.strokeId} was not found." }
         check(strokeState.status is RenderThreadStrokeState.Started) {
             "Stroke with ID ${action.strokeId} was already finished."
         }
-        check(!strokeState.inProgressShape.isCanceled()) {
-            "Stroke with ID ${action.strokeId} was canceled."
-        }
         val inProgressShape = strokeState.inProgressShape
         check(!inProgressShape.isCanceled()) { "Stroke with ID ${action.strokeId} was canceled." }
-        fillStrokeToViewTransform(strokeState)
-        // Save the stroke to be handed off.
         if (action.strokeInput != null) {
             inProgressShape.enqueueInputs(
-                MutableStrokeInputBatch().apply { runCatching { add(action.strokeInput) } },
+                MutableStrokeInputBatch().apply {
+                    val _ = runCatching { add(action.strokeInput) }
+                },
                 ImmutableStrokeInputBatch.EMPTY,
             )
         }
         // InProgressShape contract specifies that `finishInput` is called between the last
-        // `enqueueInputs` and before the subsequent `update`.
+        // `enqueueInputs` and before the subsequent `update`. The unified update loop in `onDraw`
+        // will
+        // call `updateShape` (with `forceCompletion` if set) and `maybeDryStroke`.
         inProgressShape.finishInput()
-        // We update the finished stroke immediately after enqueueing because we know we are not
-        // going
-        // to be receiving any other inputs.
-        strokeState.updateShape(systemElapsedTimeNanos, forceCompletion = action.forceCompletion)
-        maybeDryStroke(action.strokeId, strokeState)
+        strokeState.status = RenderThreadStrokeState.Drying
+        strokeState.forceCompletion = action.forceCompletion
         if (action.strokeInput != null) {
             threadSharedState.strokeInputPool.recycle(action.strokeInput)
         }
@@ -1150,15 +1201,6 @@ internal class InProgressStrokesManager<
     @UiThread
     private fun queueAnimationFrameAction() {
         queueActionToRenderThread(AnimationFrameAction)
-    }
-
-    @WorkerThread
-    private fun handleAnimationFrameAfterDraw() {
-        for ((strokeId, strokeState) in renderThreadState.toDrawStrokes) {
-            if (strokeState.status is RenderThreadStrokeState.Drying) {
-                maybeDryStroke(strokeId, strokeState)
-            }
-        }
     }
 
     /** Handle an action that was initiated by [cancelStroke]. */
@@ -1226,7 +1268,7 @@ internal class InProgressStrokesManager<
 
     /** Called by the [InProgressStrokesRenderHelper] when it can be drawn to. */
     @WorkerThread
-    override fun onDraw() {
+    override fun onDraw(drawTimeNanos: Long) {
         assertOnRenderThread()
         check(renderThreadState.handledActions.isEmpty())
         // When handoffInProgress is true, we are in the middle of handing off the last stroke
@@ -1235,17 +1277,7 @@ internal class InProgressStrokesManager<
         // onStrokeCohortHandoffToHwuiComplete.
         if (threadSharedState.newCohortStartAwaitingHandoff.get()) return
         threadSharedState.currentlyHandlingActions.set(true)
-        // Consider using the next frame time from Choreographer instead of the current time to
-        // better
-        // align with dry layer animation timing. There may be some heuristics to use here that
-        // depend
-        // on the RenderHelper implementation, e.g. whether it uses front buffer rendering or not.
-        // For
-        // example, it may calculate how much of the current frame's timeline has passed, to know
-        // whether updates to the front buffer will be more likely to appear (be composited with)
-        // the
-        // current frame or the next frame.
-        val systemElapsedTimeNanos = getSystemElapsedTimeNanos()
+        var hasFlushAction = false
         // Process all available events in case any were added when the front buffer was not
         // available
         // (before onAttachedToWindow).
@@ -1264,16 +1296,37 @@ internal class InProgressStrokesManager<
             }
             val action = threadSharedState.actions.poll()
             checkNotNull(action) { "Actions should only be removed by onDraw." }
-            handleAction(action, systemElapsedTimeNanos)
+            if (action is FlushAction) {
+                hasFlushAction = true
+            }
+            handleAction(action)
             renderThreadState.handledActions.add(action)
         }
-        for (strokeState in renderThreadState.toDrawStrokes.values) {
+        for ((strokeId, strokeState) in renderThreadState.toDrawStrokes) {
+            // Per `InProgressShape.cancel`, canceled shapes must not receive further `update`
+            // calls.
+            if (strokeState.inProgressShape.isCanceled()) continue
             // TODO(b/486162363) - This calls update every time. So it misses opportunities to check
             // if
             // an update is really necessary and not call update, but it also avoids doing duplicate
             // work
             // if update itself does that, which it arguably should.
-            strokeState.updateShape(systemElapsedTimeNanos)
+            strokeState.updateShape(drawTimeNanos, forceCompletion = strokeState.forceCompletion)
+            strokeState.forceCompletion = false
+            if (strokeState.status is RenderThreadStrokeState.Drying) {
+                maybeDryStroke(strokeId, strokeState)
+            }
+        }
+        if (hasFlushAction) {
+            // Iterate by index for consistency with onDrawComplete, which does that to avoid
+            // allocating
+            // an Iterator.
+            for (i in renderThreadState.handledActions.indices) {
+                val action = renderThreadState.handledActions[i]
+                if (action is FlushAction) {
+                    handleFlush(action)
+                }
+            }
         }
         if (inProgressStrokesRenderHelper.contentsPreservedBetweenDraws) {
             for (strokeStateToScissor in renderThreadState.toDrawStrokes.values) {
@@ -1336,8 +1389,9 @@ internal class InProgressStrokesManager<
 
     @WorkerThread
     override fun onDrawComplete() {
-        for (action in renderThreadState.handledActions) {
-            handleActionAfterDraw(action)
+        // Iterate by index to avoid allocating an Iterator on every render frame.
+        for (i in renderThreadState.handledActions.indices) {
+            handleActionAfterDraw(renderThreadState.handledActions[i])
         }
         renderThreadState.handledActions.clear()
         threadSharedState.currentlyHandlingActions.set(false)
@@ -1354,16 +1408,18 @@ internal class InProgressStrokesManager<
 
     @WorkerThread
     override fun reportEstimatedPixelPresentationTime(timeNanos: Long) {
-        for (latencyData in renderThreadState.latencyDatas) {
-            latencyData.estimatedPixelPresentationTime = timeNanos
+        // Iterate by index to avoid allocating an Iterator on every render frame.
+        for (i in renderThreadState.latencyDatas.indices) {
+            renderThreadState.latencyDatas[i].estimatedPixelPresentationTime = timeNanos
         }
     }
 
     @WorkerThread
     override fun setCustomLatencyDataField(setter: (LatencyData, Long) -> Unit) {
         val time = getSystemElapsedTimeNanos()
-        for (latencyData in renderThreadState.latencyDatas) {
-            setter(latencyData, time)
+        // Iterate by index to avoid allocating an Iterator on every render frame.
+        for (i in renderThreadState.latencyDatas.indices) {
+            setter(renderThreadState.latencyDatas[i], time)
         }
     }
 
@@ -1440,6 +1496,7 @@ internal class InProgressStrokesManager<
         // Test-only hook to allow blocking the render thread immediately after stroke cohort
         // handoffs
         // are paused.
+        @SuppressLint("VisibleForTests")
         awaitAfterStartOfHandoffTestLatch?.apply {
             inProgressStrokesRenderHelper.executeOnRenderThread {
                 check(await(10, TimeUnit.SECONDS)) {
@@ -1508,20 +1565,20 @@ internal class InProgressStrokesManager<
     private sealed interface Action
 
     /** Represents the data passed to [startStroke]. */
-    private data class StartAction<ShapeSpecT>(
+    private class StartAction<ShapeSpecT>(
         val strokeInput: StrokeInput,
         val strokeId: InProgressStrokeId,
         val motionEventToStrokeTransform: Matrix,
         val shapeSpec: ShapeSpecT,
         val latencyData: LatencyData?,
-        val startEventTimeMillis: Long,
+        val startSystemElapsedTimeMillis: Long,
     ) : Action
 
     /**
      * Represents the data passed to [addToStroke]. This is meant to be overwritten for recycling
      * purposes, so it is not immutable like the less frequent start/finish actions.
      */
-    private data class AddAction(
+    private class AddAction(
         val realInputs: MutableStrokeInputBatch = MutableStrokeInputBatch(),
         val predictedInputs: MutableStrokeInputBatch = MutableStrokeInputBatch(),
         var strokeId: InProgressStrokeId = InProgressStrokeId.create(),
@@ -1550,7 +1607,7 @@ internal class InProgressStrokesManager<
     }
 
     /** Represents the data passed to [finishStroke]. */
-    private data class FinishAction(
+    private class FinishAction(
         val strokeInput: StrokeInput?,
         val strokeId: InProgressStrokeId,
         /**
@@ -1567,14 +1624,11 @@ internal class InProgressStrokesManager<
     private object AnimationFrameAction : Action
 
     /** Represents the data passed to [cancelStroke]. */
-    private data class CancelAction(
-        val strokeId: InProgressStrokeId,
-        val latencyData: LatencyData,
-    ) : Action
+    private class CancelAction(val strokeId: InProgressStrokeId, val latencyData: LatencyData) :
+        Action
 
     /** Represents an update to [motionEventToViewTransform]. */
-    private data class MotionEventToViewTransformAction(val motionEventToViewTransform: Matrix) :
-        Action
+    private class MotionEventToViewTransformAction(val motionEventToViewTransform: Matrix) : Action
 
     /**
      * Represents a request to clear the data of a stroke cohort being handed off by
@@ -1633,7 +1687,7 @@ internal class InProgressStrokesManager<
      * @param finishedCohort The finished strokes (which cannot be empty), with map iteration order
      *   in stroke z-order, from back to front.
      */
-    private data class Finished<CompletedShapeT : Any>(
+    private class Finished<CompletedShapeT : Any>(
         @Size(min = 1) val finishedCohort: List<FinishedStroke<CompletedShapeT>>
     ) : ClaimStrokesToHandOffResult {
         init {
@@ -1649,8 +1703,10 @@ internal class InProgressStrokesManager<
     >(
         val inProgressShape: InProgressShapeT,
         val strokeToMotionEventTransform: Matrix,
-        val startEventTimeMillis: Long,
+        val startSystemElapsedTimeMillis: Long,
         var status: Status = RenderThreadStrokeState.Started,
+        var forceCompletion: Boolean = false,
+        var maxShapeDurationMillis: Long = 0L,
     ) {
 
         fun needsAnimationFrame() = status is Drying || inProgressShape.changesWithTime()
@@ -1687,6 +1743,7 @@ internal class InProgressStrokesManager<
             val startEventTimeMillis: Long,
             val inputsFromMotionEvents: Boolean,
             val strokeUnitLengthCm: Float,
+            val hasBarrelTwist: Boolean,
         ) : UiStrokeState
 
         /** UI thread state for a stroke that has been canceled. */

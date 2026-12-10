@@ -59,9 +59,9 @@ public class LoomWireBuffer extends WireBuffer {
         return mContext;
     }
 
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Delegation to wrapped buffer
-    ///////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     @Override
     public @NonNull SystemInfo getSystemInfo() {
@@ -251,11 +251,6 @@ public class LoomWireBuffer extends WireBuffer {
     @Override
     public byte @NonNull [] cloneBytes() {
         return mWrapped.cloneBytes();
-    }
-
-    @Override
-    public void setVersion(int documentApiLevel, int profiles) {
-        mWrapped.setVersion(documentApiLevel, profiles);
     }
 
     @Override

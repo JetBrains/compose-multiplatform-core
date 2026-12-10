@@ -26,10 +26,10 @@ androidx {
     mavenVersion = LibraryVersions.CORE
     inceptionYear = "2018"
     description = "Kotlin extensions for 'core' artifact"
-    legacyDisableKotlinStrictApiMode = true
+    doNotDocumentReason = "empty artifact maintained for compatibility"
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     namespace = "androidx.core.ktx"
 }

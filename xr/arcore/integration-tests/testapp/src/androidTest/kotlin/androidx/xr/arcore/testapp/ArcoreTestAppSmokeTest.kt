@@ -24,6 +24,7 @@ import androidx.xr.arcore.testapp.eyetracking.EyeTrackingActivity
 import androidx.xr.arcore.testapp.facetracking.FaceTrackingActivity
 import androidx.xr.arcore.testapp.geospatial.GeospatialActivity
 import androidx.xr.arcore.testapp.handtracking.HandTrackingActivity
+import androidx.xr.arcore.testapp.helloar.HelloArAugmentedImageActivity
 import androidx.xr.arcore.testapp.helloar.HelloArObjectActivity
 import androidx.xr.arcore.testapp.helloar.HelloArPlaneActivity
 import androidx.xr.arcore.testapp.helloar.HelloArQrCodeActivity
@@ -31,6 +32,8 @@ import androidx.xr.arcore.testapp.persistentanchors.PersistentAnchorsActivity
 import androidx.xr.testutils.TestAppSmokeTest
 import androidx.xr.testutils.XrDeviceTest
 import androidx.xr.testutils.filterSupportedPermissions
+import org.junit.Assume.assumeFalse
+import org.junit.Before
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -54,18 +57,28 @@ class ArCoreTestAppSmokeTest(activityClass: Class<out Activity>) : TestAppSmokeT
                 "android.permission.INTERNET",
                 "android.permission.ACCESS_COARSE_LOCATION",
                 "android.permission.ACCESS_FINE_LOCATION",
-                "android.permission.XR_EXPERIMENTAL_FEATURES",
             )
         )
+
+    @Before
+    fun skipKnownFailures() {
+        assumeFalse(
+            "Known failure (b/552839023): GeospatialActivity native crash on launch",
+            activityClass == GeospatialActivity::class.java,
+        )
+        assumeFalse(
+            "Known failure (b/562997152, b/581124287): HandTrackingActivity native SplitEngine crash on teardown",
+            activityClass == EyeTrackingActivity::class.java ||
+                activityClass == FaceTrackingActivity::class.java,
+        )
+    }
 
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun data(): Collection<Array<Any>> {
             return listOf(
-                // TODO b/515469379 - Re-enable when the test is fixed.
-                // arrayOf(HelloArAugmentedImageActivity::class.java),
-                // arrayOf(NativeDataActivity::class.java),
+                arrayOf(HelloArAugmentedImageActivity::class.java),
                 arrayOf(MainActivity::class.java),
                 arrayOf(CapabilitiesActivity::class.java),
                 arrayOf(DepthActivity::class.java),

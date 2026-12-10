@@ -20,13 +20,14 @@ import android.graphics.Matrix
 import android.os.Build
 import android.os.SystemClock
 import android.view.SurfaceView
+import android.widget.FrameLayout
 import androidx.graphics.surface.SurfaceControlCompat
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InkInProgressShape
 import androidx.ink.authoring.internal.CanvasInProgressStrokesRenderHelperV33.Bounds
 import androidx.ink.brush.Brush
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.brush.StockBrushes
 import androidx.ink.geometry.MutableBox
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -63,7 +64,7 @@ import org.mockito.kotlin.whenever
  * level but covers the functionality of [CanvasInProgressStrokesRenderHelperV33] in a different way
  * than this test.
  */
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkLatencyDataApi::class, ExperimentalInkAnimationApi::class)
 @RunWith(AndroidJUnit4::class)
 @MediumTest
 @SdkSuppress(
@@ -145,7 +146,7 @@ class CanvasInProgressStrokesRenderHelperV33Test {
             activity.renderHelper.requestDraw()
 
             assertThat(activity.fakeThreads.runRenderThreadToIdle()).isTrue()
-            verify(mockCallback).onDraw()
+            verify(mockCallback).onDraw(1_000_000_000L)
             verify(mockCallback).onDrawComplete()
         }
     }
@@ -164,7 +165,7 @@ class CanvasInProgressStrokesRenderHelperV33Test {
             assertThat(activity.fakeThreads.runRenderThreadOnce()).isTrue()
 
             // onDraw and onDrawComplete executed just for the first draw request.
-            verify(mockCallback, times(1)).onDraw()
+            verify(mockCallback, times(1)).onDraw(any())
             verify(mockCallback, times(1)).onDrawComplete()
             verify(mockCallback, never()).setCustomLatencyDataField(any())
             verify(mockCallback, never()).handOffAllLatencyData()
@@ -186,7 +187,7 @@ class CanvasInProgressStrokesRenderHelperV33Test {
         assertThat(ranAnyOnRenderThread).isTrue()
 
         // Now the second draw was able to execute onDraw and onDrawComplete.
-        verify(mockCallback, times(2)).onDraw()
+        verify(mockCallback, times(2)).onDraw(any())
         verify(mockCallback, times(2)).onDrawComplete()
         verify(mockCallback, times(2)).setCustomLatencyDataField(any())
         verify(mockCallback, times(2)).handOffAllLatencyData()
@@ -195,7 +196,7 @@ class CanvasInProgressStrokesRenderHelperV33Test {
     @Test
     fun drawInModifiedRegion_callsRenderer() {
         withActivity { activity ->
-            whenever(mockCallback.onDraw()).then {
+            whenever(mockCallback.onDraw(any())).then {
                 activity.renderHelper.prepareToDrawInModifiedRegion(MutableBox())
                 activity.renderHelper.drawInModifiedRegion(InkInProgressShape(), Matrix())
                 activity.renderHelper.afterDrawInModifiedRegion()
@@ -204,9 +205,9 @@ class CanvasInProgressStrokesRenderHelperV33Test {
             activity.renderHelper.requestDraw()
             assertThat(activity.fakeThreads.runRenderThreadToIdle()).isTrue()
 
-            verify(mockCallback, times(1)).onDraw()
+            verify(mockCallback, times(1)).onDraw(any())
             verify(mockRenderer, times(1))
-                .draw(any(), any<InProgressStroke>(), any<Matrix>(), any<Float>())
+                .draw(any(), any<InProgressStroke>(), any<Matrix>(), any<Long>())
             verify(mockCallback, times(1)).onDrawComplete()
         }
     }
@@ -289,22 +290,207 @@ class CanvasInProgressStrokesRenderHelperV33Test {
     }
 
     @Test
-    fun onViewDetachedFromWindow_shouldRemoveSurfaceViewAndShutdownRenderThread() {
+    fun requestStrokeCohortHandoffToHwui_afterViewDetached_deliversImmediatelyWithoutPausing() {
+        clearInvocations(mockCallback)
+        val firstCohort = createTestCohort()
         withActivity { activity ->
-            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isFalse()
+            activity.rootView.removeView(activity.mainView)
+            activity.renderHelper.requestStrokeCohortHandoffToHwui(firstCohort)
+        }
+        verify(mockCallback).onStrokeCohortHandoffToHwui(firstCohort)
+        verify(mockCallback).onStrokeCohortHandoffToHwuiComplete()
+        verify(mockCallback, never()).pauseStrokeCohortHandoffs()
+
+        // Re-attach the view, wait for the new viewport to finish initializing, and verify
+        // subsequent
+        // draws and handoffs still succeed.
+        val awaitResumeLatch = CountDownLatch(1)
+        withActivity { activity ->
+            activity.renderHelper.countDownAfterHandoffsResumedTestLatch = awaitResumeLatch
+            activity.rootView.addView(activity.mainView)
+        }
+        awaitLatchWhilePumpingFakeThreads(awaitResumeLatch)
+
+        clearInvocations(mockCallback)
+        val secondCohort = createTestCohort()
+        withActivity { activity ->
+            activity.renderHelper.requestDraw()
+            assertThat(activity.fakeThreads.runRenderThreadToIdle()).isTrue()
+            activity.renderHelper.requestStrokeCohortHandoffToHwui(secondCohort)
+        }
+        verify(mockCallback).onDraw(any())
+        verify(mockCallback).onDrawComplete()
+        verify(mockCallback).pauseStrokeCohortHandoffs()
+        verify(mockCallback).onStrokeCohortHandoffToHwui(secondCohort)
+        verify(mockCallback).onStrokeCohortHandoffToHwuiComplete()
+    }
+
+    @Test
+    fun requestStrokeCohortHandoffToHwui_whenBuffersStateNotInitialized_deliversImmediately() {
+        withActivity { activity ->
+            activity.fakeThreads.runUiThreadToIdle()
+            activity.fakeThreads.runRenderThreadToIdle()
+            clearInvocations(mockCallback)
+            activity.mainView.layoutParams =
+                FrameLayout.LayoutParams(activity.mainView.width / 2, activity.mainView.height / 2)
+        }
+        awaitNewViewportInitializationQueued()
+        verify(mockCallback).pauseStrokeCohortHandoffs()
+        clearInvocations(mockCallback)
+
+        val cohort = createTestCohort()
+        withActivity { activity -> activity.renderHelper.requestStrokeCohortHandoffToHwui(cohort) }
+        verify(mockCallback).onStrokeCohortHandoffToHwui(cohort)
+        verify(mockCallback).onStrokeCohortHandoffToHwuiComplete()
+        verify(mockCallback, never()).pauseStrokeCohortHandoffs()
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_duringInFlightHandoff_resumesPausedHandoffsOnce() {
+        clearInvocations(mockCallback)
+        val cohort = createTestCohort()
+        withActivity { activity ->
+            activity.renderHelper.requestStrokeCohortHandoffToHwui(cohort)
+            verify(mockCallback).pauseStrokeCohortHandoffs()
+            verify(mockCallback, never()).resumeStrokeCohortHandoffs()
+        }
+
+        // Wait for the hide transaction to commit and enqueue the delayed clear, without advancing
+        // the
+        // fake clock so onInactiveBufferHidden() has not run yet.
+        for (i in 0 until 5) {
+            var delayedClearQueued = false
+            onIdle()
+            withActivity { activity ->
+                activity.fakeThreads.runRenderThreadToIdle()
+                delayedClearQueued = activity.fakeThreads.renderThreadDelayedTaskCount() > 0
+            }
+            if (delayedClearQueued) {
+                break
+            }
+            SystemClock.sleep(250)
+        }
+        verify(mockCallback, never()).resumeStrokeCohortHandoffs()
+
+        withActivity { activity ->
+            activity.rootView.removeView(activity.mainView)
+            verify(mockCallback, times(1)).resumeStrokeCohortHandoffs()
+        }
+
+        for (i in 0 until 3) {
+            onIdle()
+            withActivity { activity ->
+                activity.fakeThreads.clock.currentTimeMillis += 1000
+                activity.fakeThreads.runRenderThreadToIdle()
+                activity.fakeThreads.runUiThreadToIdle()
+            }
+            SystemClock.sleep(250)
+        }
+        verify(mockCallback, times(1)).resumeStrokeCohortHandoffs()
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_duringViewportInitialization_resumesPausedHandoffsOnce() {
+        withActivity { activity ->
+            activity.fakeThreads.runUiThreadToIdle()
+            activity.fakeThreads.runRenderThreadToIdle()
+            clearInvocations(mockCallback)
+            activity.mainView.layoutParams =
+                FrameLayout.LayoutParams(activity.mainView.width / 2, activity.mainView.height / 2)
+        }
+        awaitNewViewportInitializationQueued()
+        verify(mockCallback).pauseStrokeCohortHandoffs()
+        verify(mockCallback, never()).resumeStrokeCohortHandoffs()
+
+        withActivity { activity ->
+            activity.rootView.removeView(activity.mainView)
+            verify(mockCallback, times(1)).resumeStrokeCohortHandoffs()
+        }
+
+        for (i in 0 until 3) {
+            onIdle()
+            withActivity { activity ->
+                activity.fakeThreads.runRenderThreadToIdle()
+                activity.fakeThreads.runUiThreadToIdle()
+            }
+            SystemClock.sleep(250)
+        }
+        verify(mockCallback, times(1)).resumeStrokeCohortHandoffs()
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_whenHandoffsNotPaused_doesNotCallResumeHandoffs() {
+        clearInvocations(mockCallback)
+        withActivity { activity -> activity.rootView.removeView(activity.mainView) }
+        verify(mockCallback, never()).resumeStrokeCohortHandoffs()
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_shouldRemoveSurfaceView() {
+        withActivity { activity ->
             assertThat(activity.mainView.childCount).isEqualTo(1)
             activity.rootView.removeView(activity.mainView)
             assertThat(activity.mainView.childCount).isEqualTo(0)
-            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isTrue()
         }
     }
 
     @Test
-    fun onViewAttachedToWindow_shouldAddSurfaceViewAndCreateNewRenderThread() {
+    fun onViewAttachedToWindow_shouldAddSurfaceView() {
         withActivity { activity ->
             activity.rootView.removeView(activity.mainView)
             assertThat(activity.mainView.childCount).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun surfaceChanged_withNewBounds_reusesRenderThread() {
+        withActivity { activity ->
+            assertThat(activity.fakeThreads.renderThreadExecutorFactoryCallCount).isEqualTo(1)
+            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isFalse()
+            activity.mainView.layoutParams =
+                FrameLayout.LayoutParams(activity.mainView.width / 2, activity.mainView.height / 2)
+        }
+
+        onIdle()
+
+        for (i in 0 until 3) {
+            onIdle()
+            withActivity { activity -> activity.fakeThreads.runRenderThreadToIdle() }
+            SystemClock.sleep(250)
+        }
+
+        withActivity { activity ->
+            assertThat(activity.fakeThreads.renderThreadExecutorFactoryCallCount).isEqualTo(1)
+            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isFalse()
+        }
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_shutsDownRenderThreadAfterCleanup() {
+        withActivity { activity ->
+            assertThat(activity.fakeThreads.renderThreadExecutorFactoryCallCount).isEqualTo(1)
+            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isFalse()
+            activity.rootView.removeView(activity.mainView)
+        }
+
+        for (i in 0 until 3) {
+            var isShutdown = false
+            onIdle()
+            withActivity { activity ->
+                activity.fakeThreads.runRenderThreadToIdle()
+                isShutdown = activity.fakeThreads.renderThreadIsShutdown()
+            }
+            if (isShutdown) {
+                break
+            }
+            SystemClock.sleep(250)
+        }
+
+        withActivity { activity ->
             assertThat(activity.fakeThreads.renderThreadIsShutdown()).isTrue()
+            activity.rootView.addView(activity.mainView)
+            assertThat(activity.fakeThreads.renderThreadExecutorFactoryCallCount).isEqualTo(2)
+            assertThat(activity.fakeThreads.renderThreadIsShutdown()).isFalse()
         }
     }
 
@@ -394,6 +580,47 @@ class CanvasInProgressStrokesRenderHelperV33Test {
             assertThat(executed).isFalse()
             assertThat(activity.fakeThreads.runRenderThreadToIdle()).isTrue()
             assertThat(executed).isTrue()
+        }
+    }
+
+    private fun createTestCohort(): List<FinishedStroke<Stroke>> {
+        val brush = Brush(family = StockBrushes.marker(), size = 10f, epsilon = 0.1f)
+        val stroke = Stroke(brush, ImmutableStrokeInputBatch.EMPTY)
+        return listOf(FinishedStroke(InProgressStrokeId(), stroke, Matrix()))
+    }
+
+    private fun awaitNewViewportInitializationQueued() {
+        var newViewportInitQueued = false
+        for (i in 0 until 20) {
+            onIdle()
+            withActivity { activity ->
+                newViewportInitQueued = activity.fakeThreads.renderThreadReadyTaskCount() > 0
+            }
+            if (newViewportInitQueued) {
+                break
+            }
+            SystemClock.sleep(100)
+        }
+        assertThat(newViewportInitQueued).isTrue()
+    }
+
+    private fun awaitLatchWhilePumpingFakeThreads(latch: CountDownLatch) {
+        val backgroundExecutor = Executors.newSingleThreadExecutor()
+        var awaitingLatch = true
+        backgroundExecutor.execute {
+            while (awaitingLatch) {
+                withActivity { activity ->
+                    activity.fakeThreads.runUiThreadOnce()
+                    activity.fakeThreads.runRenderThreadOnce()
+                }
+            }
+        }
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue()
+        } finally {
+            awaitingLatch = false
+            backgroundExecutor.shutdown()
+            assertThat(backgroundExecutor.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
         }
     }
 

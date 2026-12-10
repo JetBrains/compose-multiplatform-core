@@ -39,7 +39,7 @@ import kotlin.math.PI
  */
 @Suppress("RestrictedApiAndroidX")
 public fun dslBasicTimer(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = componentWidth()
@@ -63,7 +63,7 @@ public fun dslBasicTimer(): ByteArray {
 
                 paint {
                     color(0x99888888.toInt())
-                    raw.setShader(0)
+                    clearShader()
                     strokeWidth(32f)
                     strokeCap(RcStrokeCap.Round)
                 }
@@ -89,7 +89,7 @@ public fun dslBasicTimer(): ByteArray {
                     )
                 save {
                     scale(continuousSeconds() % 1f, continuousSeconds() % 1f, cx, cy)
-                    drawTextAnchored(id, cx, cy, 0f.rf, 0f.rf, 0)
+                    drawTextAnchored(id, cx, cy, 0f.rf, 0f.rf)
                 }
 
                 paint {

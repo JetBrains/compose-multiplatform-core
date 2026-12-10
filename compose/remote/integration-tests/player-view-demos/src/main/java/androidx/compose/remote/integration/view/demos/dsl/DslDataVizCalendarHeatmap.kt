@@ -16,13 +16,12 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
@@ -83,11 +82,10 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
     val currentDayIndex = 33
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 400),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 400),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Calendar Heatmap Grid"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(400),
+        RcHeaderTag.docHeight(400),
+        RcHeaderTag.contentDescription("Calendar Heatmap Grid"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF161B22.toInt())) {
             val w = componentWidth()
@@ -111,7 +109,7 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 16f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             drawTextAnchored(
                 remoteText("Activity · Past 35 Days"),
@@ -119,14 +117,13 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                 density * 20f,
                 0f.rf,
                 0f.rf,
-                0,
             )
 
             // Day-of-week headers.
             paint {
                 color(0x99FFFFFF.toInt())
                 textSize((density * 11f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
             }
             for (d in 0..6) {
                 val x = gridLeft + d.rf * cellW + cellW / 2f
@@ -136,7 +133,6 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                     gridTop - density * 8f,
                     0f.rf,
                     0f.rf,
-                    0,
                 )
             }
 
@@ -154,7 +150,7 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                     remoteColorExpression(
                         alpha = 0xFF,
                         hue = 0.33f,
-                        sat = (intensity * 0.8f + 0.1f).toFloat(),
+                        saturation = (intensity * 0.8f + 0.1f).toFloat(),
                         value = (intensity * 0.7f + 0.15f).toFloat(),
                     )
                 paint {
@@ -183,8 +179,8 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                 color(0x99FFFFFF.rcColor())
                 textSize((density * 10f).toFloat())
             }
-            drawTextAnchored(remoteText("Less"), w * 0.3f, legendY, 1.5f.rf, 0f.rf, 0)
-            drawTextAnchored(remoteText("More"), w * 0.7f, legendY, (-1.5f).rf, 0f.rf, 0)
+            drawTextAnchored(remoteText("Less"), w * 0.3f, legendY, 1.5f.rf, 0f.rf)
+            drawTextAnchored(remoteText("More"), w * 0.7f, legendY, (-1.5f).rf, 0f.rf)
             for (level in 0..4) {
                 val lx = w * 0.35f + level.rf * density * 16f
                 val intensity = level.toFloat() / 4f
@@ -192,7 +188,7 @@ public fun dslDemoCalendarHeatmap(): ByteArray {
                     remoteColorExpression(
                         alpha = 0xFF,
                         hue = 0.33f,
-                        sat = intensity * 0.8f + 0.1f,
+                        saturation = intensity * 0.8f + 0.1f,
                         value = intensity * 0.7f + 0.15f,
                     )
                 paint { color(colorId) }

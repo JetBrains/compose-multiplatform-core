@@ -14,34 +14,32 @@
  * limitations under the License.
  */
 @file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@file:JvmName("RcFloats")
 
 package androidx.compose.remote.creation.dsl
 
+import androidx.annotation.FloatRange
+import androidx.annotation.IntRange
 import androidx.annotation.RestrictTo
 import androidx.compose.remote.core.RemoteContext.FLOAT_ANIMATION_DELTA_TIME
 import androidx.compose.remote.core.RemoteContext.FLOAT_ANIMATION_TIME
-import androidx.compose.remote.core.RemoteContext.FLOAT_CALENDAR_MONTH
-import androidx.compose.remote.core.RemoteContext.FLOAT_CONTINUOUS_SEC
-import androidx.compose.remote.core.RemoteContext.FLOAT_DAY_OF_MONTH
-import androidx.compose.remote.core.RemoteContext.FLOAT_OFFSET_TO_UTC
-import androidx.compose.remote.core.RemoteContext.FLOAT_TIME_IN_HR
-import androidx.compose.remote.core.RemoteContext.FLOAT_TIME_IN_MIN
-import androidx.compose.remote.core.RemoteContext.FLOAT_TIME_IN_SEC
-import androidx.compose.remote.core.RemoteContext.FLOAT_WEEK_DAY
+import androidx.compose.remote.core.operations.Utils
 import androidx.compose.remote.core.operations.utilities.AnimatedFloatExpression
 import androidx.compose.remote.creation.Rc
 import androidx.compose.remote.creation.RemoteComposeWriter
+import androidx.compose.remote.creation.remoteContentEquals
+import androidx.compose.remote.creation.remoteContentHashCode
 
 /**
  * Type-safe reference for remote float variables or expressions. This often encapsulates a
  * NaN-encoded ID for player-side evaluation.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-open public class RcFloat {
-    public var array: FloatArray = floatArrayOf()
-    public var id: Float = 0f // if 0 it has not been sent
-    public var animation: FloatArray? = null
-    public var isEvaluated: Boolean = false
+public class RcFloat : RcParticleValue {
+    internal var array: FloatArray = floatArrayOf()
+    internal var id: Float = 0f // if 0 it has not been sent
+    internal var animation: FloatArray? = null
+    internal var isEvaluated: Boolean = false
     internal var writer: RemoteComposeWriter? = null
 
     internal constructor(writer: RemoteComposeWriter?, array: FloatArray) {
@@ -72,11 +70,11 @@ open public class RcFloat {
 
     public constructor(a: Float) : this(null, a)
 
-    public fun toArray(): FloatArray {
+    internal fun toArray(): FloatArray {
         return if (isEvaluated) floatArrayOf(id) else array
     }
 
-    /** Commits this expression to the document and returns an [RcFloat] using its ID. */
+    /** Commits this expression to the document and returns this instance bound to its ID. */
     public fun flush(): RcFloat {
         if (isEvaluated && id.isNaN()) return this
         val w = writer ?: return this
@@ -85,13 +83,18 @@ open public class RcFloat {
         return this
     }
 
-    public fun withWriter(writer: RemoteComposeWriter): RcFloat {
+    @JvmName("withWriter")
+    internal fun withWriter(writer: RemoteComposeWriter): RcFloat {
         if (this.writer == null) {
             this.writer = writer
         }
         return this
     }
 
+    /**
+     * Evaluates and returns the raw wire float (or NaN-encoded expression ID) for internal writers.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public fun toFloat(): Float {
         if (!isEvaluated) {
             if (array.size == 1 && animation == null) {
@@ -168,183 +171,255 @@ open public class RcFloat {
     }
 
     public fun min(v: RcFloat): RcFloat {
-        return RcFloat(writer, floatArrayOf(*toArray(this), *toArray(v), Rc.FloatExpression.MIN))
+        return RcFloat(
+            writer ?: v.writer,
+            floatArrayOf(*toArray(), *v.toArray(), Rc.FloatExpression.MIN),
+        )
     }
 
     public fun min(v: Float): RcFloat {
-        return RcFloat(writer, floatArrayOf(*toArray(this), v, Rc.FloatExpression.MIN))
+        return RcFloat(writer, floatArrayOf(*toArray(), v, Rc.FloatExpression.MIN))
+    }
+
+    /** Returns the larger of this expression and [v]. */
+    public fun max(v: RcFloat): RcFloat {
+        return RcFloat(
+            writer ?: v.writer,
+            floatArrayOf(*toArray(), *v.toArray(), Rc.FloatExpression.MAX),
+        )
+    }
+
+    /** Returns the larger of this expression and [v]. */
+    public fun max(v: Float): RcFloat {
+        return RcFloat(writer, floatArrayOf(*toArray(), v, Rc.FloatExpression.MAX))
     }
 
     public operator fun get(index: RcFloat): RcFloat {
         return RcFloat(
-            writer,
-            floatArrayOf(*toArray(this), *toArray(index), Rc.FloatExpression.A_DEREF),
+            writer ?: index.writer,
+            floatArrayOf(*toArray(), *index.toArray(), Rc.FloatExpression.A_DEREF),
         )
+    }
+
+    public operator fun set(index: RcFloat, value: RcFloat) {
+        writer?.setArrayValue(Utils.idFromNan(this.id), index.toFloat(), value.toFloat())
+    }
+
+    public operator fun set(index: Int, value: RcFloat) {
+        writer?.setArrayValue(Utils.idFromNan(this.id), index.toFloat(), value.toFloat())
     }
 
     public operator fun get(index: Int): RcFloat {
         return RcFloat(
             writer,
-            floatArrayOf(*toArray(this), index.toFloat(), Rc.FloatExpression.A_DEREF),
+            floatArrayOf(*toArray(), index.toFloat(), Rc.FloatExpression.A_DEREF),
         )
     }
 
     public companion object {
-        public operator fun invoke(float: Float, writer: RemoteComposeWriter? = null): RcFloat {
+        internal operator fun invoke(float: Float, writer: RemoteComposeWriter? = null): RcFloat {
             return RcFloat(writer, floatArrayOf(float))
         }
     }
 
-    public fun anim(
+    private fun anim(
         duration: Float,
-        type: Int = Rc.Animate.CUBIC_STANDARD,
+        type: Int,
         spec: FloatArray? = null,
         initialValue: Float = Float.NaN,
         wrap: Float = Float.NaN,
     ): RcFloat {
-        animation = writer?.anim(duration, type, spec, initialValue, wrap)
-        this.flush()
-        return this
+        val animSpec = writer?.anim(duration, type, spec, initialValue, wrap)
+        return RcFloat(
+                writer = writer,
+                array = toArray(),
+                id = 0f,
+                animation = animSpec,
+                isEvaluated = false,
+            )
+            .flush()
+    }
+
+    /** Animates changes to this expression using a spring physics model. */
+    public fun spring(
+        @FloatRange(from = 0.0, fromInclusive = false) stiffness: Float,
+        @FloatRange(from = 0.0) damping: Float,
+        @FloatRange(from = 0.0) stopThreshold: Float,
+        boundaryMode: RcSpringBoundaryMode = RcSpringBoundaryMode.Overshoot,
+    ): RcFloat {
+        val springSpec = writer?.spring(stiffness, damping, stopThreshold, boundaryMode.value)
+        return RcFloat(
+                writer = writer,
+                array = toArray(),
+                id = 0f,
+                animation = springSpec,
+                isEvaluated = false,
+            )
+            .flush()
     }
 
     /**
-     * Type-safe overload of [anim] that accepts a [RcAnimationCurve] instead of a raw
-     * `Rc.Animate.*` opcode. `CubicCustom` and `SplineCustom` require a non-null [spec] containing
-     * the control points; the others ignore [spec].
+     * Animates changes to this expression over [duration] seconds using [curve].
+     *
+     * [RcAnimationCurve.CubicCustom] and [RcAnimationCurve.SplineCustom] require a non-null [spec]
+     * containing the control points; the other curves ignore [spec].
      */
     public fun anim(
-        duration: Float,
-        curve: RcAnimationCurve,
+        @FloatRange(from = 0.0) duration: Float,
+        curve: RcAnimationCurve = RcAnimationCurve.CubicStandard,
         spec: FloatArray? = null,
         initialValue: Float = Float.NaN,
         wrap: Float = Float.NaN,
     ): RcFloat = anim(duration, curve.value, spec, initialValue, wrap)
 
+    /** Animates changes to this expression over a dynamic [duration] (in seconds) using [curve]. */
     public fun anim(
         duration: RcFloat,
-        curve: RcAnimationCurve,
+        curve: RcAnimationCurve = RcAnimationCurve.CubicStandard,
         spec: FloatArray? = null,
         initialValue: Float = Float.NaN,
         wrap: Float = Float.NaN,
-    ): RcFloat = anim(duration.id, curve.value, spec, initialValue, wrap)
-
-    public fun genTextId(
-        before: Int = 2,
-        after: Int = 1,
-        flags: Int = Rc.TextFromFloat.PAD_AFTER_ZERO,
-    ): Int {
-        val w = writer
-        if (w == null) {
-            throw IllegalStateException("writer is null")
-        }
-        return w.createTextFromFloat(this.toFloat(), before, after, flags)
+    ): RcFloat {
+        val resolvedWriter = writer ?: duration.writer
+        val durationFloat =
+            if (resolvedWriter != null) duration.withWriter(resolvedWriter).toFloat()
+            else duration.toFloat()
+        val receiver =
+            if (writer == null && resolvedWriter != null) RcFloat(resolvedWriter, toArray())
+            else this
+        return receiver.anim(durationFloat, curve.value, spec, initialValue, wrap)
     }
 
-    /** Returns an [RcFloat] representing the absolute value of this expression. */
+    /** Returns the absolute value of this expression. */
     public fun abs(): RcFloat = RcFloat(writer, floatArrayOf(*toArray(), Rc.FloatExpression.ABS))
 
-    /** Returns an [RcFloat] representing the square root of this expression. */
+    /** Returns the square root of this expression. */
     public fun sqrt(): RcFloat = RcFloat(writer, floatArrayOf(*toArray(), Rc.FloatExpression.SQRT))
 
-    /** Returns an [RcFloat] representing the cosine of this expression. */
+    /** Returns the cosine of this expression. */
     public fun cos(): RcFloat = RcFloat(writer, floatArrayOf(*toArray(), Rc.FloatExpression.COS))
 
-    /** Returns an [RcFloat] representing the sine of this expression. */
+    /** Returns the sine of this expression. */
     public fun sin(): RcFloat = RcFloat(writer, floatArrayOf(*toArray(), Rc.FloatExpression.SIN))
 
-    /** Returns an [RcFloat] representing this expression raised to the power of [v]. */
+    /** Returns this expression raised to the power of [v]. */
     public fun pow(v: Float): RcFloat =
         RcFloat(writer, floatArrayOf(*toArray(), v, Rc.FloatExpression.POW))
 
-    /** Returns an [RcFloat] representing this expression raised to the power of [v]. */
+    /** Returns this expression raised to the power of [v]. */
     public fun pow(v: RcFloat): RcFloat =
         RcFloat(writer ?: v.writer, floatArrayOf(*toArray(), *v.toArray(), Rc.FloatExpression.POW))
 
     /**
-     * Converts this [RcFloat] to an [RcText] using the specified formatting.
+     * Converts this float expression to an [RcText] using the specified [RcTextFromFloatSpec]
+     * formatting.
      *
      * @param whole the number of digits before the decimal point
      * @param decimal the number of digits after the decimal point
-     * @param flags formatting flags (see [Rc.TextFromFloat])
+     * @param spec typed formatting specification
      */
-    public fun format(whole: Int, decimal: Int, flags: Int = 0): RcText {
+    public fun format(
+        @IntRange(from = 0) whole: Int,
+        @IntRange(from = 0) decimal: Int = 0,
+        spec: RcTextFromFloatSpec = RcTextFromFloatSpec.Default,
+    ): RcText {
         val w = writer ?: throw IllegalStateException("RcFloat must be associated with a writer")
-        return RcText(w.createTextFromFloat(toFloat(), whole, decimal, flags))
+        return RcText(
+            w.createTextFromFloat(toFloat(), whole.toShort(), decimal.toShort(), spec.bits)
+        )
     }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is RcFloat) return false
-        if (!array.contentEquals(other.array)) return false
-        if (id != other.id) return false
+        // array and animation hold NaN-encoded variable ids and operators, which contentEquals and
+        // Float equality don't distinguish. `id` is a lazily populated cache of `array` +
+        // `animation`, so excluding `id` keeps equality and hashCode invariant across flush().
+        if (!array.remoteContentEquals(other.array)) return false
+        if (!animation.remoteContentEquals(other.animation)) return false
         return true
     }
 
     override fun hashCode(): Int {
-        var result = array.contentHashCode()
-        result = 31 * result + id.hashCode()
+        var result = array.remoteContentHashCode()
+        result = 31 * result + animation.remoteContentHashCode()
         return result
     }
+
+    override fun toString(): String =
+        if (array.size == 1 && !array[0].isNaN() && animation == null) {
+            "RcFloat(${array[0]})"
+        } else {
+            "RcFloat(expr=${array.size})"
+        }
 }
 
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun arrayValue(array: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(array, *b.array, Rc.FloatExpression.A_DEREF))
+internal fun arrayValue(array: Float, b: RcFloat): RcFloat {
+    return RcFloat(b.writer, floatArrayOf(array, *b.toArray(), Rc.FloatExpression.A_DEREF))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun max(a: RcFloat, b: Float): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, b, Rc.FloatExpression.MAX))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), b, Rc.FloatExpression.MAX))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun max(a: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(a, *b.array, Rc.FloatExpression.MAX))
+    return RcFloat(b.writer, floatArrayOf(a, *b.toArray(), Rc.FloatExpression.MAX))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun max(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.MAX))
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.MAX),
+    )
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun min(a: RcFloat, b: Float): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, b, Rc.FloatExpression.MIN))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), b, Rc.FloatExpression.MIN))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun min(a: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(a, *b.array, Rc.FloatExpression.MIN))
+    return RcFloat(b.writer, floatArrayOf(a, *b.toArray(), Rc.FloatExpression.MIN))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun min(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.MIN))
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.MIN),
+    )
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun pow(a: RcFloat, b: Float): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, b, Rc.FloatExpression.POW))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), b, Rc.FloatExpression.POW))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun pow(a: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(a, *b.array, Rc.FloatExpression.POW))
+    return RcFloat(b.writer, floatArrayOf(a, *b.toArray(), Rc.FloatExpression.POW))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun pow(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.POW))
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.POW),
+    )
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun sqrt(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.SQRT))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.SQRT))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun abs(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.ABS))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.ABS))
 }
 
 /**
@@ -353,308 +428,383 @@ public fun abs(a: RcFloat): RcFloat {
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun sign(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.SIGN))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.SIGN))
 }
 
+/** Returns a value with the magnitude of [a] and the sign of [b]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun copySign(a: RcFloat, b: Float): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, b, Rc.FloatExpression.COPY_SIGN))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), b, Rc.FloatExpression.COPY_SIGN))
 }
 
+/** Returns a value with the magnitude of [a] and the sign of [b]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun copySign(a: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(a, *b.array, Rc.FloatExpression.COPY_SIGN))
+    return RcFloat(b.writer, floatArrayOf(a, *b.toArray(), Rc.FloatExpression.COPY_SIGN))
 }
 
+/** Returns a value with the magnitude of [a] and the sign of [b]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun copySign(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.COPY_SIGN))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun exp(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.EXP))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun ceil(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.CEIL))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun floor(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.FLOOR))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun log(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.LOG))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun log2(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.LOG2))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun ln(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.LN))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun round(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.ROUND))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun inverse(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.INV))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun fraction(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.FRACT))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun square(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.SQUARE))
-}
-
-/** Math.sin(a) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun sin(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.SIN))
-}
-
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun cos(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.COS))
-}
-
-/** Math.tan(a) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun tan(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.TAN))
-}
-
-/** Math.asin(a) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun asin(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.ASIN))
-}
-
-/** Math.acos(a) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun acos(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.ACOS))
-}
-
-/** atan(a) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun atan(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.ATAN))
-}
-
-/** atan2(a,b) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun atan2(a: RcFloat, b: Float): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, b, Rc.FloatExpression.ATAN2))
-}
-
-/** atan2(a,b) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun atan2(a: Float, b: RcFloat): RcFloat {
-    return RcFloat(b.writer, floatArrayOf(a, *b.array, Rc.FloatExpression.ATAN2))
-}
-
-/** atan2(a,b) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun atan2(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.ATAN2))
-}
-
-/** cube root */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun cbrt(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.CBRT))
-}
-
-/** if (c) b else c */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun ifThenElse(a: RcFloat, b: RcFloat, c: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, *c.array, Rc.FloatExpression.IFELSE))
-}
-
-/** if (a) b else c */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun ifElse(a: RcFloat, b: RcFloat, c: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*c.array, *b.array, *a.array, Rc.FloatExpression.IFELSE))
-}
-
-/** convert radians to degrees */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun toDeg(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.DEG))
-}
-
-/** convert degrees to radians */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun toRad(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.RAD))
-}
-
-/** convert degrees to radians */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun second(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, AnimatedFloatExpression.CMD2))
-}
-
-/** convert degrees to radians */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun first(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, AnimatedFloatExpression.CMD1))
-}
-
-/** NOISE_FROM operator calculate a random 0..1 number based on a seed */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun noiseFrom(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.NOISE_FROM))
-}
-
-/** the sum of the square of two numbers */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun sqrSum(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.SQUARE_SUM))
-}
-
-/**  */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun step(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.STEP))
-}
-
-/** output goes smoothly from 0 to 1 as value goes from min to max */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun smoothStep(value: RcFloat, min: RcFloat, max: RcFloat): RcFloat {
-
-    var writer = value.writer
-    if (writer == null) {
-        writer = min.writer
-    }
-    if (writer == null) {
-        writer = max.writer
-    }
-    if (writer == null) {
-        throw IllegalStateException("one of the inputs must have a writer")
-    }
     return RcFloat(
-        writer,
-        floatArrayOf(*value.array, *max.array, *min.array, Rc.FloatExpression.SMOOTH_STEP),
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.COPY_SIGN),
     )
 }
 
-/** output goes from 0 to max and back with x */
+/** Returns Euler's number *e* raised to the power of [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun exp(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.EXP))
+}
+
+/** Rounds [a] up to the smallest integer value greater than or equal to [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun ceil(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.CEIL))
+}
+
+/** Rounds [a] down to the largest integer value less than or equal to [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun floor(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.FLOOR))
+}
+
+/** Returns the base-10 logarithm of [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun log10(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.LOG))
+}
+
+/** Returns the base-2 logarithm of [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun log2(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.LOG2))
+}
+
+/** Returns the natural logarithm (base *e*) of [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun ln(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.LN))
+}
+
+/** Rounds [a] to the nearest integer value. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun round(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.ROUND))
+}
+
+/** Returns the multiplicative inverse `1 / a`. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun inverse(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.INV))
+}
+
+/** Returns the fractional part of [a] (`a - floor(a)`). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun fraction(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.FRACT))
+}
+
+/** Returns the square of [a] (`a * a`). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun square(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.SQUARE))
+}
+
+/** Returns the sine of [a] (in radians). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun sin(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.SIN))
+}
+
+/** Returns the cosine of [a] (in radians). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun cos(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.COS))
+}
+
+/** Returns the tangent of [a] (in radians). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun tan(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.TAN))
+}
+
+/** Returns the arc sine of [a] in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun asin(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.ASIN))
+}
+
+/** Returns the arc cosine of [a] in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun acos(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.ACOS))
+}
+
+/** Returns the arc tangent of [a] in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun atan(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.ATAN))
+}
+
+/** Returns the angle `atan2(a, b)` in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun atan2(a: RcFloat, b: Float): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), b, Rc.FloatExpression.ATAN2))
+}
+
+/** Returns the angle `atan2(a, b)` in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun atan2(a: Float, b: RcFloat): RcFloat {
+    return RcFloat(b.writer, floatArrayOf(a, *b.toArray(), Rc.FloatExpression.ATAN2))
+}
+
+/** Returns the angle `atan2(a, b)` in radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun atan2(a: RcFloat, b: RcFloat): RcFloat {
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.ATAN2),
+    )
+}
+
+/** Returns the cube root of [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun cbrt(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.CBRT))
+}
+
+/** Returns [ifTrue] when [condition] > 0, otherwise [ifFalse]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun ifElse(condition: RcFloat, ifTrue: RcFloat, ifFalse: RcFloat): RcFloat {
+    return RcFloat(
+        condition.writer ?: ifTrue.writer ?: ifFalse.writer,
+        floatArrayOf(
+            *ifFalse.toArray(),
+            *ifTrue.toArray(),
+            *condition.toArray(),
+            Rc.FloatExpression.IFELSE,
+        ),
+    )
+}
+
+/** Converts [a] from radians to degrees. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun toDegrees(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.DEG))
+}
+
+/** Converts [a] from degrees to radians. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun toRadians(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.RAD))
+}
+
+/**
+ * Scope providing [first] and [second] particle property selectors for pairwise conditions and
+ * updates in [RcScope.particlesComparison].
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public sealed interface RcParticleComparisonScope {
+    /** Selects property [property] of the first particle in a compared pair. */
+    public fun first(property: RcFloat): RcFloat
+
+    /** Selects property [property] of the second particle in a compared pair. */
+    public fun second(property: RcFloat): RcFloat
+
+    /**
+     * Selects vector property [property] of the first particle in a compared pair: [first] applied
+     * to each component. [property] must be built from components (see [vec]).
+     */
+    public fun first(property: RcVec): RcVec
+
+    /** Selects vector property [property] of the second particle in a compared pair. */
+    public fun second(property: RcVec): RcVec
+}
+
+internal object RcParticleComparisonScopeImpl : RcParticleComparisonScope {
+    override fun first(property: RcFloat): RcFloat =
+        RcFloat(property.writer, floatArrayOf(*property.toArray(), AnimatedFloatExpression.CMD1))
+
+    override fun second(property: RcFloat): RcFloat =
+        RcFloat(property.writer, floatArrayOf(*property.toArray(), AnimatedFloatExpression.CMD2))
+
+    override fun first(property: RcVec): RcVec = property.mapComponents(::first)
+
+    override fun second(property: RcVec): RcVec = property.mapComponents(::second)
+}
+
+/** Calculates a deterministic pseudo-random `0..1` number based on seed [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun noiseFrom(a: RcFloat): RcFloat {
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.NOISE_FROM))
+}
+
+/** Returns the sum of the squares of [a] and [b] (`a * a + b * b`). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun squareSum(a: RcFloat, b: RcFloat): RcFloat {
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.SQUARE_SUM),
+    )
+}
+
+/** Returns `1f` when [a] is greater than [b], and `0f` otherwise. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun step(a: RcFloat, b: RcFloat): RcFloat {
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.STEP),
+    )
+}
+
+/** Smoothly interpolates from `0` to `1` as [value] progresses between [min] and [max]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun smoothStep(value: RcFloat, min: RcFloat, max: RcFloat): RcFloat {
+    return RcFloat(
+        value.writer ?: min.writer ?: max.writer,
+        floatArrayOf(
+            *value.toArray(),
+            *max.toArray(),
+            *min.toArray(),
+            Rc.FloatExpression.SMOOTH_STEP,
+        ),
+    )
+}
+
+/** Oscillates smoothly from `0` to [max] and back as [x] advances. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun pingPong(max: RcFloat, x: RcFloat): RcFloat {
-
-    var writer = x.writer
-    if (writer == null) {
-        writer = max.writer
-    }
-
-    if (writer == null) {
-        throw IllegalStateException("one of the inputs must have a writer")
-    }
-    return RcFloat(writer, floatArrayOf(*x.array, *max.array, Rc.FloatExpression.PINGPONG))
+    return RcFloat(
+        x.writer ?: max.writer,
+        floatArrayOf(*x.toArray(), *max.toArray(), Rc.FloatExpression.PINGPONG),
+    )
 }
 
-/** linear interpolation (1-t)*x+t*y; */
+/** Linearly interpolates `(1 - t) * x + t * y`. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun lerp(x: RcFloat, y: RcFloat, t: RcFloat): RcFloat {
-    var writer = x.writer
-    if (writer == null) {
-        writer = y.writer
-    }
-    if (writer == null) {
-        writer = t.writer
-    }
-    if (writer == null) {
-        throw IllegalStateException("one of the inputs must have a writer")
-    }
-    return RcFloat(writer, floatArrayOf(*x.array, *y.array, *t.array, Rc.FloatExpression.LERP))
+    return RcFloat(
+        x.writer ?: y.writer ?: t.writer,
+        floatArrayOf(*x.toArray(), *y.toArray(), *t.toArray(), Rc.FloatExpression.LERP),
+    )
 }
 
-/** Math.hypot */
+/** Returns `sqrt(a * a + b * b)` without intermediate overflow or underflow. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun hypot(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.HYPOT))
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.HYPOT),
+    )
 }
 
-/** random number in range */
+/** Generates a random number in `[min, max]`. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun random(min: RcFloat, max: RcFloat): RcFloat {
     return RcFloat(
-        min.writer,
-        floatArrayOf(*min.array, *max.array, Rc.FloatExpression.RAND_IN_RANGE),
+        min.writer ?: max.writer,
+        floatArrayOf(*min.toArray(), *max.toArray(), Rc.FloatExpression.RAND_IN_RANGE),
     )
 }
 
-/** parameters can be float or RcFloat. Coded this way to not require 8 versions returns a*b+c */
+/** Returns fused multiply-add `a * b + c`. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun mad(a: RcFloat, b: RcFloat, c: RcFloat): RcFloat {
     return RcFloat(
-        null,
-        floatArrayOf(*(toArray(a)), *(toArray(b)), *(toArray(c)), Rc.FloatExpression.MAD),
+        a.writer ?: b.writer ?: c.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), *c.toArray(), Rc.FloatExpression.MAD),
     )
 }
 
-/** parameters can be float or RcFloat. Coded this way to not require 8 versions returns a*b+c */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ifElse(a: RcFloat, b: RcFloat, c: RcFloat): RcFloat {
-    return RcFloat(
-        this,
-        floatArrayOf(*(toArray(c)), *(toArray(b)), *(toArray(a)), Rc.FloatExpression.IFELSE),
-    )
-}
+internal fun toArray(a: RcFloat): FloatArray = a.toArray()
 
+/**
+ * Evaluate [a], store it in scratch register 0, and pop it (net-zero stack effect). See
+ * [concatenate].
+ */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun toArray(a: RcFloat): FloatArray {
+public fun storeR0(a: RcFloat): RcFloat =
+    RcFloat(a.writer, floatArrayOf(*a.toArray(), AnimatedFloatExpression.STORE_RO))
 
-    if (a.id.isNaN()) {
-        return floatArrayOf(a.id)
+/**
+ * Evaluate [a], store it in scratch register 1, and pop it (net-zero stack effect). See
+ * [concatenate].
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun storeR1(a: RcFloat): RcFloat =
+    RcFloat(a.writer, floatArrayOf(*a.toArray(), AnimatedFloatExpression.STORE_R1))
+
+/**
+ * Evaluate [a], store it in scratch register 2, and pop it (net-zero stack effect). See
+ * [concatenate].
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun storeR2(a: RcFloat): RcFloat =
+    RcFloat(a.writer, floatArrayOf(*a.toArray(), AnimatedFloatExpression.STORE_R2))
+
+/**
+ * Evaluate [a], store it in scratch register 3, and pop it (net-zero stack effect). See
+ * [concatenate].
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun storeR3(a: RcFloat): RcFloat =
+    RcFloat(a.writer, floatArrayOf(*a.toArray(), AnimatedFloatExpression.STORE_R3))
+
+/** Push the value previously held in scratch register 0 (see [storeR0]). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun loadR0(): RcFloat = RcFloat(null, floatArrayOf(AnimatedFloatExpression.LOAD_R0))
+
+/** Push the value previously held in scratch register 1 (see [storeR1]). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun loadR1(): RcFloat = RcFloat(null, floatArrayOf(AnimatedFloatExpression.LOAD_R1))
+
+/** Push the value previously held in scratch register 2 (see [storeR2]). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun loadR2(): RcFloat = RcFloat(null, floatArrayOf(AnimatedFloatExpression.LOAD_R2))
+
+/** Push the value previously held in scratch register 3 (see [storeR3]). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun loadR3(): RcFloat = RcFloat(null, floatArrayOf(AnimatedFloatExpression.LOAD_R3))
+
+/**
+ * Concatenate the RPN of several expressions, evaluating them in order; the result is the value of
+ * the LAST part. The earlier parts must be net-zero on the stack (e.g. [storeR1]) — use this to run
+ * a few register stores before computing the value that uses them via [loadR1] etc.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun concatenate(vararg parts: RcFloat): RcFloat {
+    var w: RemoteComposeWriter? = null
+    val out = ArrayList<Float>()
+    for (p in parts) {
+        if (w == null) w = p.writer
+        for (f in p.toArray()) out.add(f)
     }
-    return a.array
+    return RcFloat(w, out.toFloatArray())
 }
 
-/** clamp a value between min and max */
+/** Clamps [value] between [min] and [max]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun clamp(min: RcFloat, max: RcFloat, value: RcFloat): RcFloat {
+public fun clamp(value: RcFloat, min: RcFloat, max: RcFloat): RcFloat {
     return RcFloat(
-        value.writer,
-        floatArrayOf(*(toArray(min)), *(toArray(max)), *(toArray(value)), Rc.FloatExpression.CLAMP),
+        value.writer ?: min.writer ?: max.writer,
+        floatArrayOf(*min.toArray(), *max.toArray(), *value.toArray(), Rc.FloatExpression.CLAMP),
     )
 }
 
-/** clamp a value between min and max */
+/** Evaluates a cubic Bézier curve with control points ([x1], [y1]) and ([x2], [y2]) at [value]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun cubic(x1: RcFloat, x2: RcFloat, y1: RcFloat, y2: RcFloat, value: RcFloat): RcFloat {
-    val writer =
-        if (value.writer != null) value.writer
-        else if (x1.writer != null) x1.writer
-        else if (x2.writer != null) x2.writer
-        else if (y1.writer != null) y1.writer else if (y2.writer != null) y2.writer else null
-    if (writer == null) {
-        throw IllegalStateException("one of the inputs must be an RcFloat")
-    }
+public fun cubic(x1: RcFloat, y1: RcFloat, x2: RcFloat, y2: RcFloat, value: RcFloat): RcFloat {
+    val writer = value.writer ?: x1.writer ?: y1.writer ?: x2.writer ?: y2.writer
     return RcFloat(
         writer,
         floatArrayOf(
-            *(toArray(x1)),
-            *(toArray(y1)),
-            *(toArray(x2)),
-            *(toArray(y2)),
-            *(toArray(value)),
+            *x1.toArray(),
+            *y1.toArray(),
+            *x2.toArray(),
+            *y2.toArray(),
+            *value.toArray(),
             Rc.FloatExpression.CUBIC,
         ),
     )
@@ -662,222 +812,141 @@ public fun cubic(x1: RcFloat, x2: RcFloat, y1: RcFloat, y2: RcFloat, value: RcFl
 
 /* ==================== Array operations ================== */
 
-/** maximum value of an array */
+/** Returns the maximum element of array [a]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arrayMax(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_MAX))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_MAX))
 }
 
-/** The minimum value of an array */
+/** Returns the minimum element of array [a]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arrayMin(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_MIN))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_MIN))
 }
 
-/** the sum of the values of an array */
+/** Returns the sum of all elements in array [a]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arraySum(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_SUM))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_SUM))
 }
 
-/** the sum of the values of an array up to index */
+/** Returns the sum of elements in array [a] up to [index]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arraySum(a: RcFloat, index: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *index.array, Rc.FloatExpression.A_SUM_UNTIL))
+    return RcFloat(
+        a.writer ?: index.writer,
+        floatArrayOf(*a.toArray(), *index.toArray(), Rc.FloatExpression.A_SUM_UNTIL),
+    )
 }
 
-@Suppress("RestrictedApiAndroidX")
-public fun arraySumXY(a: RcFloat, b: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *b.array, Rc.FloatExpression.A_SUM_XY))
+/** Returns the dot product (sum of element-wise products) of arrays [a] and [b]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun arraySumXy(a: RcFloat, b: RcFloat): RcFloat {
+    return RcFloat(
+        a.writer ?: b.writer,
+        floatArrayOf(*a.toArray(), *b.toArray(), Rc.FloatExpression.A_SUM_XY),
+    )
 }
 
-@Suppress("RestrictedApiAndroidX")
+/** Returns the sum of the squares of all elements in array [a]. */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arraySumSqr(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_SUM_SQR))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_SUM_SQR))
 }
 
-/** the avg values of an array */
+/** Returns the arithmetic mean of all elements in array [a]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arrayAvg(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_AVG))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_AVG))
 }
 
-/** the length of an array */
+/** Returns the element count of array [a]. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arrayLength(a: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, Rc.FloatExpression.A_LEN))
+    return RcFloat(a.writer, floatArrayOf(*a.toArray(), Rc.FloatExpression.A_LEN))
 }
 
-/** treat the array as a spline and get a value 0 = start 1 = end */
+/** Interpolates array [array] as a spline at normalized static [position] (`0f..1f`). */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun arraySpline(array: RcFloat, position: Float): RcFloat {
+    return RcFloat(
+        array.writer,
+        floatArrayOf(*array.toArray(), position, Rc.FloatExpression.A_SPLINE),
+    )
+}
+
+/** Interpolates array [a] as a spline at normalized dynamic [pos] (`0f..1f`). */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun arraySpline(a: RcFloat, pos: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *pos.array, Rc.FloatExpression.A_SPLINE))
+    return RcFloat(
+        a.writer ?: pos.writer,
+        floatArrayOf(*a.toArray(), *pos.toArray(), Rc.FloatExpression.A_SPLINE),
+    )
 }
 
-/** treat the array as a spline that loops and get a value 0 = start 1 = start & end */
+/** Interpolates array [a] as a looping spline at normalized dynamic [pos] (`0f..1f`). */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun splineLoop(a: RcFloat, pos: RcFloat): RcFloat {
-    return RcFloat(a.writer, floatArrayOf(*a.array, *pos.array, Rc.FloatExpression.A_SPLINE_LOOP))
-}
-
-/** hours run from Midnight=0 quantized to Hours 0-23 */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.Hour(): RcFloat {
-    return RcFloat(this, FLOAT_TIME_IN_HR)
-}
-
-/** minutes run from Midnight=0 quantized to minutes 0..1439 */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.Minutes(): RcFloat {
-    return RcFloat(this, FLOAT_TIME_IN_MIN)
-}
-
-/** seconds run from Midnight=0 quantized to seconds hour 0..3599 */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.Seconds(): RcFloat {
-    return RcFloat(this, FLOAT_TIME_IN_SEC)
-}
-
-/** CONTINUOUS_SEC is seconds from midnight looping every hour 0-3600 */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ContinuousSec(): RcFloat {
-    return RcFloat(this, FLOAT_CONTINUOUS_SEC)
-}
-
-/** ID_OFFSET_TO_UTC is the offset from UTC in sec (typically / 3600f) */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.UtcOffset(): RcFloat {
-    return RcFloat(this, FLOAT_OFFSET_TO_UTC)
-}
-
-/** DAY OF THE WEEK 1-7. 1 = Monday */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.DayOfWeek(): RcFloat {
-    return RcFloat(this, FLOAT_WEEK_DAY)
-}
-
-/** Moth of Year quantized to MONTHS 1-12. 1 = January */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.Month(): RcFloat {
-    return RcFloat(this, FLOAT_CALENDAR_MONTH)
-}
-
-/** DAY OF THE MONTH 1-31 */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.DayOfMonth(): RcFloat {
-    return RcFloat(this, FLOAT_DAY_OF_MONTH)
-}
-
-/** Width */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentWidth(): RcFloat {
-    return RcFloat(this, addComponentWidthValue())
-}
-
-/** Height */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentHeight(): RcFloat {
-    return RcFloat(this, addComponentHeightValue())
-}
-
-/** Content Width */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentContentWidth(): RcFloat {
-    return RcFloat(this, addComponentContentWidthValue())
-}
-
-/** Content Height */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentContentHeight(): RcFloat {
-    return RcFloat(this, addComponentContentHeightValue())
-}
-
-/** X */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentX(): RcFloat {
-    return RcFloat(this, addComponentXValue())
-}
-
-/** Y */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentY(): RcFloat {
-    return RcFloat(this, addComponentYValue())
-}
-
-/** ROOT X */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentRootX(): RcFloat {
-    return RcFloat(this, addComponentRootXValue())
-}
-
-/** ROOT Y */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.ComponentRootY(): RcFloat {
-    return RcFloat(this, addComponentRootYValue())
+    return RcFloat(
+        a.writer ?: pos.writer,
+        floatArrayOf(*a.toArray(), *pos.toArray(), Rc.FloatExpression.A_SPLINE_LOOP),
+    )
 }
 
 /** generate random number */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.rand(): RcFloat {
+internal fun RemoteComposeWriter.rand(): RcFloat {
     return RcFloat(this, Rc.FloatExpression.RAND)
 }
 
 /** the index variable in the particle system */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.index(): RcFloat {
+internal fun RemoteComposeWriter.index(): RcFloat {
     return RcFloat(this, Rc.FloatExpression.VAR1)
 }
 
 /** The time in seconds relative to animation 0 at start of running */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.animationTime(): RcFloat {
+internal fun RemoteComposeWriter.animationTime(): RcFloat {
     return RcFloat(this, FLOAT_ANIMATION_TIME)
 }
 
-/** The time in seconds relative to animation 0 at start of running */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.deltaTime(): RcFloat {
+/** Returns the frame delta time in seconds. */
+internal fun RemoteComposeWriter.deltaTime(): RcFloat {
     return RcFloat(this, FLOAT_ANIMATION_DELTA_TIME)
 }
 
-public val RemoteComposeWriter.var1: RcFloat
+/** First expression parameter variable (`VAR1`). */
+internal val RemoteComposeWriter.var1: RcFloat
     get() = RcFloat(this, floatArrayOf(Rc.FloatExpression.VAR1))
 
-/**
- * This is a collection of utilities that make RcFloat class and allows kotlin float expressions to
- * be converted to remote compose RPM expressions
- */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.rf(vararg elements: Float): RcFloat {
+/** Creates an [RcFloat] from raw RPN expression elements bound to this [RemoteComposeWriter]. */
+internal fun RemoteComposeWriter.rf(vararg elements: Float): RcFloat {
     return RcFloat(this, elements)
 }
 
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public fun RemoteComposeWriter.rf(v: Number): RcFloat {
+internal fun RemoteComposeWriter.rf(v: Number): RcFloat {
     return RcFloat(this, v.toFloat())
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public operator fun Float.times(v: RcFloat): RcFloat {
-    return RcFloat(v.writer, floatArrayOf(this, *v.array, Rc.FloatExpression.MUL))
+    return RcFloat(v.writer, floatArrayOf(this, *v.toArray(), Rc.FloatExpression.MUL))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public operator fun Float.plus(v: RcFloat): RcFloat {
-    return RcFloat(v.writer, floatArrayOf(this, *v.array, Rc.FloatExpression.ADD))
+    return RcFloat(v.writer, floatArrayOf(this, *v.toArray(), Rc.FloatExpression.ADD))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public operator fun Float.minus(v: RcFloat): RcFloat {
-    return RcFloat(v.writer, floatArrayOf(this, *v.array, Rc.FloatExpression.SUB))
+    return RcFloat(v.writer, floatArrayOf(this, *v.toArray(), Rc.FloatExpression.SUB))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public operator fun Float.div(v: RcFloat): RcFloat {
-    return RcFloat(v.writer, floatArrayOf(this, *v.array, Rc.FloatExpression.DIV))
+    return RcFloat(v.writer, floatArrayOf(this, *v.toArray(), Rc.FloatExpression.DIV))
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public operator fun Float.rem(v: RcFloat): RcFloat {
-    return RcFloat(v.writer, floatArrayOf(this, *v.array, Rc.FloatExpression.MOD))
+    return RcFloat(v.writer, floatArrayOf(this, *v.toArray(), Rc.FloatExpression.MOD))
 }

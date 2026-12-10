@@ -18,8 +18,7 @@ package androidx.wear.compose.remote.material3
 
 import android.content.Context
 import androidx.collection.buildObjectIntMap
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.player.compose.test.utils.ComposableWrappers
 import androidx.compose.remote.player.compose.test.utils.RemoteScreenshotTestRule
 import androidx.compose.remote.player.view.RemoteComposePlayer
@@ -33,9 +32,14 @@ import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressEna
 import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressIndeterminate
 import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressIndicatorCustomColor
 import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressIndicatorDisabled
+import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressLargeStrokeLargeScreen
+import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressLargeStrokeSmallScreen
 import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressNoGapCustomAngle
+import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressSmallStrokeLargeScreen
+import androidx.wear.compose.remote.material3.previews.RemoteCircularProgressSmallStrokeSmallScreen
 import androidx.wear.compose.remote.material3.util.ComponentContainer
 import androidx.wear.compose.remote.material3.util.SCREENSHOT_GOLDEN_DIRECTORY
+import androidx.wear.compose.remote.material3.util.TestProfiles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,7 +59,35 @@ class RemoteCircularProgressIndicatorTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private val creationDisplayInfo = createCreationDisplayInfo(context, Size(500f, 500f))
+    private val creationDisplayInfo = createRemoteCreationDisplayInfo(context, Size(500f, 500f))
+
+    @Test
+    fun indicator_large_stroke_large_screen() {
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteCircularProgressLargeStrokeLargeScreen() }
+        }
+    }
+
+    @Test
+    fun indicator_large_stroke_small_screen() {
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteCircularProgressLargeStrokeSmallScreen() }
+        }
+    }
+
+    @Test
+    fun indicator_small_stroke_large_screen() {
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteCircularProgressSmallStrokeLargeScreen() }
+        }
+    }
+
+    @Test
+    fun indicator_small_stroke_small_screen() {
+        remoteComposeTestRule.runScreenshotTest(remoteCreationDisplayInfo = creationDisplayInfo) {
+            ComponentContainer { RemoteCircularProgressSmallStrokeSmallScreen() }
+        }
+    }
 
     @Test
     fun indicator_enabled() {
@@ -112,7 +144,7 @@ class RemoteCircularProgressIndicatorTest {
         }
         remoteComposeTestRule.runScreenshotTest(
             remoteCreationDisplayInfo = creationDisplayInfo,
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
             update = { player: RemoteComposePlayer ->
                 colorOverrides.forEach { name, colorInt ->
                     player.setUserLocalColor(name, colorInt)

@@ -25,19 +25,21 @@ import androidx.camera.core.impl.UseCaseConfig
 import androidx.camera.core.impl.UseCaseConfigFactory
 import androidx.camera.core.impl.stabilization.StabilizationMode
 import androidx.camera.core.impl.stabilization.VideoStabilization
+import androidx.camera.core.streamsharing.StreamSharing
 
 public object UseCaseUtil {
     private const val TAG = "UseCaseUtil"
 
-    /** Checks if the receiver [UseCase] list contains a video capture use case instance. */
+    /**
+     * Checks if the receiver [UseCase] list contains a video capture use case instance, potentially
+     * nested within a [StreamSharing] use case.
+     */
     @JvmStatic
     public fun Collection<UseCase?>.containsVideoCapture(): Boolean {
-        forEach { useCase ->
-            if (useCase?.isVideoCapture() == true) {
-                return true
-            }
+        return any {
+            it?.isVideoCapture() == true ||
+                (it is StreamSharing && it.children.containsVideoCapture())
         }
-        return false
     }
 
     /** Checks if the receiver [UseCase] is a video capture use case instance. */
@@ -60,8 +62,16 @@ public object UseCaseUtil {
             videoStabilizationMode = getVideoStabilizationMode(configProvider),
         )
 
-    private fun Collection<UseCase>.getPreviewStabilizationMode(
-        configProvider: (UseCase) -> UseCaseConfig<*>
+    @JvmStatic
+    @JvmName("getVideoStabilizationFromConfigs")
+    public fun Collection<UseCaseConfig<*>>.getVideoStabilization(): VideoStabilization =
+        VideoStabilization.from(
+            previewStabilizationMode = getPreviewStabilizationMode { it },
+            videoStabilizationMode = getVideoStabilizationMode { it },
+        )
+
+    private fun <T> Collection<T>.getPreviewStabilizationMode(
+        configProvider: (T) -> UseCaseConfig<*>
     ): Int {
         var previewStabilizationMode = StabilizationMode.UNSPECIFIED
 
@@ -88,8 +98,8 @@ public object UseCaseUtil {
         return previewStabilizationMode
     }
 
-    private fun Collection<UseCase>.getVideoStabilizationMode(
-        configProvider: (UseCase) -> UseCaseConfig<*>
+    private fun <T> Collection<T>.getVideoStabilizationMode(
+        configProvider: (T) -> UseCaseConfig<*>
     ): Int {
         var videoStabilizationMode = StabilizationMode.UNSPECIFIED
 

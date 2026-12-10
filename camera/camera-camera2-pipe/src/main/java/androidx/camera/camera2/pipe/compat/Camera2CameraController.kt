@@ -25,7 +25,6 @@ import androidx.camera.camera2.pipe.CameraController.ControllerState
 import androidx.camera.camera2.pipe.CameraError
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraSurfaceManager
 import androidx.camera.camera2.pipe.StreamGraph
 import androidx.camera.camera2.pipe.StreamId
@@ -40,6 +39,7 @@ import androidx.camera.camera2.pipe.graph.GraphListener
 import androidx.camera.camera2.pipe.graph.StreamGraphImpl
 import androidx.camera.camera2.pipe.internal.CameraStatusMonitor
 import androidx.camera.camera2.pipe.internal.CameraStatusMonitor.CameraStatus
+import androidx.camera.common.CameraId
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -131,28 +131,26 @@ constructor(
     private var cameraPrioritiesJob: Job? = null
 
     init {
-        cameraAvailabilityJob =
-            scope.launch {
-                cameraStatusMonitor.cameraAvailability.collect { cameraStatus ->
-                    when (cameraStatus) {
-                        is CameraStatus.CameraAvailable -> {
-                            check(cameraStatus.cameraId == cameraId)
-                            onCameraStatusChanged(cameraStatus)
-                        }
-                        is CameraStatus.CameraUnavailable -> {
-                            check(cameraStatus.cameraId == cameraId)
-                            onCameraStatusChanged(cameraStatus)
-                        }
+        cameraAvailabilityJob = scope.launch {
+            cameraStatusMonitor.cameraAvailability.collect { cameraStatus ->
+                when (cameraStatus) {
+                    is CameraStatus.CameraAvailable -> {
+                        check(cameraStatus.cameraId == cameraId)
+                        onCameraStatusChanged(cameraStatus)
+                    }
+                    is CameraStatus.CameraUnavailable -> {
+                        check(cameraStatus.cameraId == cameraId)
+                        onCameraStatusChanged(cameraStatus)
                     }
                 }
             }
+        }
 
-        cameraPrioritiesJob =
-            scope.launch {
-                cameraStatusMonitor.cameraPriorities.collect {
-                    onCameraStatusChanged(CameraStatus.CameraPrioritiesChanged)
-                }
+        cameraPrioritiesJob = scope.launch {
+            cameraStatusMonitor.cameraPriorities.collect {
+                onCameraStatusChanged(CameraStatus.CameraPrioritiesChanged)
             }
+        }
     }
 
     override fun start() {
@@ -191,22 +189,21 @@ constructor(
             if (graphConfig.flags.enableRestartDelays) RESTART_TIMEOUT_WHEN_ENABLED
             else 0.milliseconds
         restartJob?.cancel()
-        restartJob =
-            scope.launch {
-                delay(restartDelay)
-                synchronized(lock) {
-                    if (
-                        !isClosed() &&
-                            controllerState != ControllerState.STOPPING &&
-                            controllerState != ControllerState.STOPPED
-                    ) {
-                        Log.debug { "Restarting ${this@Camera2CameraController}..." }
-                        surfaceTracker.registerAllSurfaces()
-                        stopLocked()
-                        startLocked()
-                    }
+        restartJob = scope.launch {
+            delay(restartDelay)
+            synchronized(lock) {
+                if (
+                    !isClosed() &&
+                        controllerState != ControllerState.STOPPING &&
+                        controllerState != ControllerState.STOPPED
+                ) {
+                    Log.debug { "Restarting ${this@Camera2CameraController}..." }
+                    surfaceTracker.registerAllSurfaces()
+                    stopLocked()
+                    startLocked()
                 }
             }
+        }
     }
 
     @GuardedBy("lock")
@@ -409,7 +406,8 @@ constructor(
                     }
                     is CameraStateClosed -> {
                         session.shutdown()
-                        onStateClosed(cameraState)
+                        camera.disconnect()
+                        onStateClosed(cameraState, camera, session)
                     }
                     else -> {
                         // Do nothing
@@ -419,11 +417,26 @@ constructor(
         }
     }
 
-    private fun onStateClosed(cameraState: CameraStateClosed) {
+    private fun onStateClosed(
+        cameraState: CameraStateClosed,
+        camera: VirtualCamera,
+        session: CaptureSessionState,
+    ) {
         synchronized(lock) {
             if (isClosed()) {
                 return
             }
+            if (currentCamera == null || currentSession == null) {
+                // Another transition (e.g. stop or close) is already in progress; ignore late
+                // events.
+                return
+            }
+            if (currentCamera != camera || currentSession != session) {
+                // Ignore stale callbacks from a previous camera/session after a newer start.
+                return
+            }
+            currentCamera = null
+            currentSession = null
             if (cameraState.cameraErrorCode != null) {
                 lastCameraError = cameraState.cameraErrorCode
                 if (cameraState.cameraErrorCode.isDisconnected()) {
@@ -445,11 +458,10 @@ constructor(
     @GuardedBy("lock")
     private fun detachSessionAndCamera(session: CaptureSessionState?, camera: VirtualCamera?) {
         camera2SystemState.onGraphStopped(cameraGraphId)
-        val job =
-            scope.launch {
-                session?.shutdown()
-                camera?.disconnect()
-            }
+        val job = scope.launch {
+            session?.shutdown()
+            camera?.disconnect()
+        }
         if (controllerState == ControllerState.CLOSING) {
             job.invokeOnCompletion {
                 synchronized(lock) {

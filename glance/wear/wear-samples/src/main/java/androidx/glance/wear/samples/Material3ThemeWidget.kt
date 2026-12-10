@@ -29,25 +29,30 @@ import androidx.compose.remote.creation.compose.modifier.fillMaxHeight
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.fillMaxWidth
 import androidx.compose.remote.creation.compose.state.RemoteColor
+import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.runtime.Composable
+import androidx.glance.wear.AssociateWithGlanceWearWidget
 import androidx.glance.wear.GlanceWearWidget
 import androidx.glance.wear.GlanceWearWidgetService
-import androidx.glance.wear.WearWidgetBrush
 import androidx.glance.wear.WearWidgetData
 import androidx.glance.wear.WearWidgetDocument
-import androidx.glance.wear.color
 import androidx.glance.wear.core.WearWidgetParams
 import androidx.wear.compose.remote.material3.RemoteColorScheme
 import androidx.wear.compose.remote.material3.RemoteMaterialTheme
 
-private class Material3ThemeWidget : GlanceWearWidget() {
+internal class Material3ThemeWidget : GlanceWearWidget() {
     override suspend fun provideWidgetData(
         context: Context,
         params: WearWidgetParams,
     ): WearWidgetData {
         val colorScheme = RemoteColorScheme()
         return WearWidgetDocument(
-            background = WearWidgetBrush.color(colorScheme.surfaceContainerLow)
+            background = {
+                RemoteBox(
+                    modifier =
+                        RemoteModifier.fillMaxSize().background(colorScheme.surfaceContainerLow)
+                )
+            }
         ) {
             RemoteMaterialTheme(colorScheme = colorScheme) { Material3ThemeContent() }
         }
@@ -107,15 +112,16 @@ private fun Material3ThemeContent() {
 private fun RemoteColumnScope.RemoteColorRow(
     content: @RemoteComposable @Composable RemoteRowScope.() -> Unit
 ) {
-    RemoteRow(modifier = RemoteModifier.fillMaxWidth().weight(1f), content = content)
+    RemoteRow(modifier = RemoteModifier.fillMaxWidth().weight(1f.rf), content = content)
 }
 
 @RemoteComposable
 @Composable
 private fun RemoteRowScope.RemoteColorBox(color: RemoteColor) {
-    RemoteBox(modifier = RemoteModifier.fillMaxHeight().weight(1f).background(color))
+    RemoteBox(modifier = RemoteModifier.fillMaxHeight().weight(1f.rf).background(color))
 }
 
+@AssociateWithGlanceWearWidget(Material3ThemeWidget::class)
 class Material3ThemeWidgetService : GlanceWearWidgetService() {
     override val widget: GlanceWearWidget = Material3ThemeWidget()
 }

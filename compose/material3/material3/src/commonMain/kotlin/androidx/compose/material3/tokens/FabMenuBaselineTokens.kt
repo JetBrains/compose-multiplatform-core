@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_14_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -21,18 +21,50 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object FabMenuBaselineTokens {
-    val CloseButtonBetweenSpace = 8.0.dp
-    val CloseButtonContainerElevation = ElevationTokens.Level3
-    val CloseButtonContainerHeight = 56.0.dp
-    val CloseButtonContainerShape = ShapeKeyTokens.CornerFull
-    val CloseButtonContainerWidth = 56.0.dp
-    val CloseButtonIconSize = 20.0.dp
-    val ListItemBetweenSpace = 4.0.dp
-    val ListItemContainerElevation = ElevationTokens.Level3
-    val ListItemContainerHeight = 56.0.dp
-    val ListItemContainerShape = ShapeKeyTokens.CornerFull
-    val ListItemIconLabelSpace = 8.0.dp
-    val ListItemIconSize = 24.0.dp
-    val ListItemLeadingSpace = 24.0.dp
-    val ListItemTrailingSpace = 24.0.dp
+    // References
+    inline val CloseButtonContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    inline val ItemContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    inline val ItemLabelText: TypographyToken
+        get() = TypographyKeyTokens.TitleMedium
+
+    // Values
+    inline val CloseButtonBetweenSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val CloseButtonContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
+
+    inline val CloseButtonContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
+    inline val CloseButtonContainerWidth: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
+    inline val CloseButtonIconSize: androidx.compose.ui.unit.Dp
+        get() = 20.0.dp
+
+    inline val ItemBetweenSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
+
+    inline val ItemContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    inline val ItemContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
+    inline val ItemIconLabelSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val ItemIconSize: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
+
+    inline val ItemLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
+
+    inline val ItemTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
 }

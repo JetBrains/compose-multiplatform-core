@@ -16,14 +16,16 @@
 package androidx.appsearch.localstorage.visibilitystore;
 
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.flags.Flags;
+import androidx.appsearch.flags.RequiresFlag;
 
 import org.jspecify.annotations.NonNull;
 
 /**
  * An interface for classes that validate document visibility data.
- *
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public interface VisibilityChecker {
     /**
@@ -41,11 +43,12 @@ public interface VisibilityChecker {
             @NonNull VisibilityStore visibilityStore);
 
     /**
-     * Checks whether the given package has access to system-surfaceable schemas.
+     * Checks whether the given caller has access to system-surfaceable schemas.
      *
      * @param callerPackageName Package name of the caller.
+     * @param callerUid UID of the caller.
      */
-    boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName);
+    boolean doesCallerHaveSystemAccess(@NonNull String callerPackageName, int callerUid);
 
     /**
      * Checks whether the given UID is a Private Compute Core UID.
@@ -53,4 +56,15 @@ public interface VisibilityChecker {
      * @param uid The UID to check.
      */
     boolean isPrivateComputeCoreUid(int uid);
+
+    /**
+     * Removes any cached visibility data for the given package when the app is uninstalled or its
+     * data is cleared.
+     *
+     * @param packageName Package name whose cached data should be removed.
+     */
+    @RequiresFlag(Flags.FLAG_ENABLE_PACKAGE_SIGNING_CERTIFICATE_CACHE)
+    default void removeCacheForPackage(@NonNull String packageName) {
+        // no-op
+    }
 }

@@ -67,6 +67,10 @@ class AppFunctionExceptionTest {
             AppFunctionException.ERROR_NOT_SUPPORTED,
             AppFunctionNotSupportedException::class.java,
         )
+        testCreateFromPlatformExtensionsClass(
+            AppFunctionException.ERROR_INPUT_REQUIRED,
+            AppFunctionInputRequiredException::class.java,
+        )
 
         testCreateFromPlatformExtensionsClass(
             AppFunctionException.ERROR_DENIED,
@@ -117,6 +121,10 @@ class AppFunctionExceptionTest {
         testCreateFromPlatformClass(
             AppFunctionException.ERROR_NOT_SUPPORTED,
             AppFunctionNotSupportedException::class.java,
+        )
+        testCreateFromPlatformClass(
+            AppFunctionException.ERROR_INPUT_REQUIRED,
+            AppFunctionInputRequiredException::class.java,
         )
 
         testCreateFromPlatformClass(
@@ -199,10 +207,9 @@ class AppFunctionExceptionTest {
         assertThat(exception.extras.getString("testKey")).isEqualTo("testValue")
     }
 
-    private fun assumeAppFunctionExtensionLibraryAvailable(): Boolean {
+    private fun assumeAppFunctionExtensionLibraryAvailable() {
         try {
             Class.forName("com.android.extensions.appfunctions.AppFunctionManager")
-            return true
         } catch (e: ClassNotFoundException) {
             throw AssumptionViolatedException("Unable to find AppFunction extension library", e)
         }

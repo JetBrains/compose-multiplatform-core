@@ -20,6 +20,7 @@ import android.content.Context
 import android.hardware.input.InputManager
 import android.os.Build
 import android.view.Display.DEFAULT_DISPLAY
+import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.indirect.IndirectPointerEventType
 import androidx.compose.ui.input.indirect.IndirectPointerInputChange
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ViewRootForTest
@@ -88,12 +90,7 @@ private fun createIndirectPointerInputChangesFromMotionEvents(
 
     val previousAction = previousMotionEvent?.actionMasked
     val previousMotionEventWasPressed =
-        when (previousAction) {
-            ACTION_DOWN,
-            ACTION_POINTER_DOWN,
-            ACTION_MOVE -> true
-            else -> false
-        }
+        previousAction?.let { isMotionEventPressed(previousAction) } ?: false
 
     val uptimeMillis = motionEvent.eventTime
     return List(motionEvent.pointerCount) { index ->
@@ -129,16 +126,38 @@ private fun createIndirectPointerInputChangesFromMotionEvents(
             previousPressed = false
         }
 
-        IndirectPointerInputChange(
-            id = pointerId,
-            uptimeMillis = uptimeMillis,
-            position = position,
-            pressed = pressed,
-            pressure = motionEvent.getPressure(index),
-            previousUptimeMillis = previousUptimeMillis,
-            previousPosition = previousPosition,
-            previousPressed = previousPressed,
-        )
+        val historical =
+            if (motionEvent.historySize > 0) {
+                buildList(motionEvent.historySize) {
+                    repeat(motionEvent.historySize) { pos ->
+                        val x = motionEvent.getHistoricalX(index, pos)
+                        val y = motionEvent.getHistoricalY(index, pos)
+                        if (x.isFinite() && y.isFinite()) {
+                            add(
+                                HistoricalChange(
+                                    uptimeMillis = motionEvent.getHistoricalEventTime(pos),
+                                    position = Offset(x, y),
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
+
+        val change =
+            IndirectPointerInputChange(
+                id = pointerId,
+                uptimeMillis = uptimeMillis,
+                position = position,
+                pressed = pressed,
+                pressure = motionEvent.getPressure(index),
+                previousUptimeMillis = previousUptimeMillis,
+                previousPosition = previousPosition,
+                previousPressed = previousPressed,
+            )
+        if (historical.isEmpty()) change else change.copy(historical = historical)
     }
 }
 
@@ -186,20 +205,11 @@ internal actual fun createInputDispatcher(
                             indirectPointerEventAdditionalInformation.previousMotionEvent
 
                         val indirectPointerEvent =
-                            IndirectPointerEvent(
-                                type =
-                                    convertActionToIndirectPointerEventType(
-                                        inputEvent.actionMasked
-                                    ),
-                                changes =
-                                    createIndirectPointerInputChangesFromMotionEvents(
-                                        inputEvent,
-                                        previousMotionEvent,
-                                    ),
-                                primaryDirectionalMotionAxis = primaryDirectionalMotionAxis,
+                            createIndirectPointerEventFromMotionEvent(
                                 motionEvent = inputEvent,
+                                primaryDirectionalMotionAxis = primaryDirectionalMotionAxis,
+                                previousMotionEvent = previousMotionEvent,
                             )
-
                         root.sendIndirectPointerEvent(indirectPointerEvent)
                     }
                     else ->
@@ -1570,3 +1580,41 @@ internal class AndroidInputDispatcher(
         return 0
     }
 }
+
+/**
+ * Allows creation of an [IndirectPointerEvent] from a [MotionEvent] for internal testing. IMPORTANT
+ * NOTE 1: Primary axis is determined by properties of the [InputDevice] contained within the
+ * [MotionEvent]. However, when manually creating a [MotionEvent], there is no way to set the
+ * [InputDevice]. Therefore, this function allows you to manually set the primary axis for testing.
+ * IMPORTANT NOTE 2: Since this is just a test function that doesn't maintain state for previous
+ * [MotionEvent]s (like the Android Compose system does), you can pass a separate [MotionEvent] to
+ * populate IndirectPointerInputChange's "previous" parameters (time, position, and pressed).
+ *
+ * @param motionEvent The [MotionEvent] to convert to an [IndirectPointerEvent].
+ * @param primaryDirectionalMotionAxis Primary directional motion axis for testing.
+ * @param previousMotionEvent The [MotionEvent] for previous values (time, position, and pressed).
+ */
+internal fun createIndirectPointerEventFromMotionEvent(
+    motionEvent: MotionEvent,
+    primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis,
+    previousMotionEvent: MotionEvent?,
+): IndirectPointerEvent =
+    IndirectPointerEvent(
+        type = convertActionToIndirectPointerEventType(motionEvent.actionMasked),
+        changes =
+            createIndirectPointerInputChangesFromMotionEvents(motionEvent, previousMotionEvent),
+        primaryDirectionalMotionAxis = primaryDirectionalMotionAxis,
+        motionEvent = motionEvent,
+    )
+
+// Keep in sync with the [AndroidIndirectPointerEvent.android.kt] version.
+internal fun isMotionEventPressed(action: Int): Boolean =
+    when (action) {
+        ACTION_DOWN,
+        ACTION_POINTER_DOWN,
+        // Pointer up means only one of multiple pointers was lifted but another is still down,
+        // so it is still pressed.
+        ACTION_POINTER_UP,
+        ACTION_MOVE -> true
+        else -> false
+    }

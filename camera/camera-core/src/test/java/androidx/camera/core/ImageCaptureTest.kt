@@ -143,15 +143,14 @@ class ImageCaptureTest {
         cameraFront =
             FakeCamera("1", null, FakeCameraInfoInternal("1", CameraSelector.LENS_FACING_FRONT))
 
-        val cameraFactoryProvider =
-            CameraFactory.Provider { _, _, _, _, _, _ ->
-                val cameraFactory = FakeCameraFactory()
-                cameraFactory.insertDefaultBackCamera(camera.cameraInfoInternal.cameraId) { camera }
-                cameraFactory.insertDefaultFrontCamera(cameraFront.cameraInfoInternal.cameraId) {
-                    cameraFront
-                }
-                cameraFactory
+        val cameraFactoryProvider = CameraFactory.Provider { _, _, _, _, _, _ ->
+            val cameraFactory = FakeCameraFactory()
+            cameraFactory.insertDefaultBackCamera(camera.cameraInfoInternal.cameraId) { camera }
+            cameraFactory.insertDefaultFrontCamera(cameraFront.cameraInfoInternal.cameraId) {
+                cameraFront
             }
+            cameraFactory
+        }
         val cameraXConfig =
             CameraXConfig.Builder.fromConfig(FakeAppConfig.create())
                 .setCameraFactoryProvider(cameraFactoryProvider)
@@ -534,6 +533,42 @@ class ImageCaptureTest {
             .containsExactlyElementsIn(listOf(OUTPUT_FORMAT_JPEG))
     }
 
+    @Test
+    fun canGetUltraHighResolutionSensorSupported_fromCameraInfo() {
+        val supportedCameraInfo =
+            FakeCameraInfoInternal().apply { isUltraHighResolutionSensorSupported = true }
+        val unsupportedCameraInfo =
+            FakeCameraInfoInternal().apply { isUltraHighResolutionSensorSupported = false }
+
+        assertThat(
+                ImageCapture.getImageCaptureCapabilities(supportedCameraInfo)
+                    .isUltraHighResolutionSensorSupported
+            )
+            .isTrue()
+        assertThat(
+                ImageCapture.getImageCaptureCapabilities(unsupportedCameraInfo)
+                    .isUltraHighResolutionSensorSupported
+            )
+            .isFalse()
+    }
+
+    @Test
+    fun canGetUltraHighResolutionSensorSupported_fromAdapterCameraInfoWithSessionProcessor_returnsFalse() {
+        val cameraInfo =
+            FakeCameraInfoInternal().apply { isUltraHighResolutionSensorSupported = true }
+        val adapterCameraInfo =
+            AdapterCameraInfo(
+                cameraInfo,
+                FakeCameraConfig(sessionProcessor = FakeSessionProcessor()),
+            )
+
+        assertThat(
+                ImageCapture.getImageCaptureCapabilities(adapterCameraInfo)
+                    .isUltraHighResolutionSensorSupported
+            )
+            .isFalse()
+    }
+
     private fun createCameraConfigWithSupportedOutputFormats(
         outputFormats: List<Int>?
     ): CameraConfig {
@@ -741,6 +776,12 @@ class ImageCaptureTest {
         assertThrows(IllegalArgumentException::class.java) {
             ImageCapture.Builder().setFlashMode(ImageCapture.FLASH_MODE_SCREEN).build()
         }
+    }
+
+    @Test
+    fun constructor_initializesFlashModeFromConfig() {
+        val imageCapture = ImageCapture.Builder().setFlashMode(ImageCapture.FLASH_MODE_AUTO).build()
+        assertThat(imageCapture.flashMode).isEqualTo(ImageCapture.FLASH_MODE_AUTO)
     }
 
     @Test
@@ -1237,6 +1278,102 @@ class ImageCaptureTest {
         cameraUseCaseAdapter.setViewPort(viewPort)
         cameraUseCaseAdapter.addUseCases(Collections.singleton<UseCase>(imageCapture))
         return imageCapture
+    }
+
+    @Test
+    fun setFlashMode_sameValueDoesNotCallControl() {
+        // Arrange
+        val fakeCameraControl = FakeCameraControl()
+        val fakeCameraInfo = FakeCameraInfoInternal()
+        val fakeManager = FakeCameraDeviceSurfaceManager()
+        val useCaseConfigFactory = FakeUseCaseConfigFactory()
+
+        val fakeCamera = FakeCamera(fakeCameraControl, fakeCameraInfo)
+        cameraUseCaseAdapter =
+            CameraUseCaseAdapter(
+                fakeCamera,
+                FakeCameraCoordinator(),
+                StreamSpecsCalculatorImpl(useCaseConfigFactory, fakeManager),
+                useCaseConfigFactory,
+            )
+
+        // Default flash mode in createImageCapture is ImageCapture.FLASH_MODE_OFF
+        val imageCapture = createImageCapture()
+
+        // Act: bind use case
+        cameraUseCaseAdapter.addUseCases(listOf(imageCapture))
+
+        // Assert: initial set of flash mode (should be called exactly once during bind)
+        assertThat(fakeCameraControl.setFlashModeCallCount).isEqualTo(1)
+
+        // Act: set same flash mode again
+        imageCapture.setFlashMode(ImageCapture.FLASH_MODE_OFF)
+
+        // Assert: should still be called exactly once (no redundant calls)
+        assertThat(fakeCameraControl.setFlashModeCallCount).isEqualTo(1)
+
+        // Act: set a different flash mode
+        imageCapture.setFlashMode(ImageCapture.FLASH_MODE_ON)
+
+        // Assert: should be called again (total count 2)
+        assertThat(fakeCameraControl.setFlashModeCallCount).isEqualTo(2)
+    }
+
+    @Test
+    fun ultraHighResolutionSensorEnabled_defaultsFalseAndCanBeEnabled() {
+        assertThat(ImageCapture.Builder().build().isUltraHighResolutionSensorEnabled).isFalse()
+        assertThat(
+                ImageCapture.Builder()
+                    .setUltraHighResolutionSensorEnabled(true)
+                    .build()
+                    .isUltraHighResolutionSensorEnabled
+            )
+            .isTrue()
+    }
+
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+    @Test
+    fun bindImageCapture_withUltraHighResolutionAndZsl_disablesZslAndSkipsAddZslConfig() {
+        val fakeCameraControl = FakeCameraControl()
+        val ultraHighSize = Size(8000, 6000)
+        val fakeCameraInfo =
+            FakeCameraInfoInternal().apply {
+                isUltraHighResolutionSensorSupported = true
+                setSupportedUltraHighResolutions(ImageFormat.JPEG, listOf(ultraHighSize))
+            }
+        val fakeManager =
+            FakeCameraDeviceSurfaceManager().apply {
+                setSuggestedStreamSpec(
+                    fakeCameraInfo.cameraId,
+                    ImageCaptureConfig::class.java,
+                    StreamSpec.builder(ultraHighSize).build(),
+                )
+            }
+        val useCaseConfigFactory = FakeUseCaseConfigFactory()
+        cameraUseCaseAdapter =
+            CameraUseCaseAdapter(
+                FakeCamera(fakeCameraControl, fakeCameraInfo),
+                FakeCameraCoordinator(),
+                StreamSpecsCalculatorImpl(useCaseConfigFactory, fakeManager),
+                useCaseConfigFactory,
+            )
+
+        val imageCapture =
+            ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG)
+                .setUltraHighResolutionSensorEnabled(true)
+                .setIoExecutor(mainThreadExecutor())
+                .setCaptureOptionUnpacker { _: UseCaseConfig<*>?, _: CaptureConfig.Builder? -> }
+                .setSessionOptionUnpacker { _: Size, _: UseCaseConfig<*>?, _: SessionConfig.Builder?
+                    ->
+                }
+                .build()
+
+        cameraUseCaseAdapter.addUseCases(listOf(imageCapture))
+
+        assertThat(imageCapture.isUltraHighResolutionSensorEnabled).isTrue()
+        assertThat(imageCapture.currentConfig.isZslDisabled(false)).isTrue()
+        assertThat(fakeCameraControl.isZslConfigAdded).isFalse()
     }
 
     private fun createImageCapture(

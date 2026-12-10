@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:OptIn(InternalAnimationApi::class, ExperimentalDeferredTransitionApi::class)
+@file:OptIn(InternalAnimationApi::class)
 
 package androidx.compose.animation
 
@@ -27,7 +27,6 @@ import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection.
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.DeferredTransition
 import androidx.compose.animation.core.DeferredTransitionState
-import androidx.compose.animation.core.ExperimentalDeferredTransitionApi
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.InternalAnimationApi
 import androidx.compose.animation.core.Spring
@@ -35,7 +34,7 @@ import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.createDeferredAnimation
-import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.rememberDeferredTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -65,6 +64,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -76,6 +76,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.util.fastMaxOfOrNull
+
+internal const val AnimatedContentDebug = false
+
+private inline fun animatedContentDebug(message: () -> String) {
+    if (AnimatedContentDebug) {
+        println("AnimatedContent, ${message()}")
+    }
+}
 
 /**
  * [AnimatedContent] is a container that automatically animates its content when [targetState]
@@ -135,9 +143,7 @@ public fun <S> AnimatedContent(
     targetState: S,
     modifier: Modifier = Modifier,
     transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        (fadeIn(animationSpec = tween(220, delayMillis = 90)) +
-                scaleIn(initialScale = 0.92f, animationSpec = tween(220, delayMillis = 90)))
-            .togetherWith(fadeOut(animationSpec = tween(90)))
+        AnimatedContentDefaults.ContentTransform
     },
     contentAlignment: Alignment = Alignment.TopStart,
     label: String = "AnimatedContent",
@@ -182,6 +188,18 @@ public fun <S> AnimatedContent(
  * [AnimatedContent] will be clipped to the animated size. Both can be customized by supplying a
  * different [SizeTransform]. If no size animation is desired, [sizeTransform] can be set to `null`.
  *
+ * @property targetContentEnter The [EnterTransition] that defines how the content associated with
+ *   the new target state enters the [AnimatedContent] container.
+ * @property initialContentExit The [ExitTransition] that defines how the initial (i.e. outgoing)
+ *   content leaves the [AnimatedContent] container.
+ * @param targetContentZIndex This describes the zIndex of the new target content as it enters the
+ *   container. It defaults to 0f. Content with higher zIndex will be drawn over lower `zIndex`ed
+ *   content. Among content with the same index, the target content will be placed on top.
+ * @param sizeTransform [sizeTransform] manages the expanding and shrinking of the container if
+ *   there is any size change as new content enters the [AnimatedContent] and old content leaves. By
+ *   default, [spring] will be used to animate any size change, and [AnimatedContent] will be
+ *   clipped to the animated size. Both can be customized by supplying a different [SizeTransform].
+ *   If no size animation is desired, [sizeTransform] can be set to `null`.
  * @sample androidx.compose.animation.samples.AnimatedContentTransitionSpecSample
  * @see SizeTransform
  * @see EnterTransition
@@ -192,7 +210,7 @@ public class ContentTransform(
     public val targetContentEnter: EnterTransition,
     public val initialContentExit: ExitTransition,
     targetContentZIndex: Float = 0f,
-    sizeTransform: SizeTransform? = SizeTransform(),
+    sizeTransform: SizeTransform? = AnimatedContentDefaults.SizeTransform,
 ) {
     /**
      * This describes the zIndex of the new target content as it enters the container. It defaults
@@ -212,6 +230,13 @@ public class ContentTransform(
         internal set
 }
 
+internal fun ContentTransform.toDebugString(): String {
+    return "ContentTransform(targetContentEnter=$targetContentEnter, " +
+        "initialContentExit=$initialContentExit, " +
+        "targetContentZIndex=$targetContentZIndex, " +
+        "sizeTransform=$sizeTransform)"
+}
+
 /**
  * This creates a [SizeTransform] with the provided [clip] and [sizeAnimationSpec]. By default,
  * [clip] will be true. This means during the size animation, the content will be clipped to the
@@ -223,10 +248,7 @@ public fun SizeTransform(
     clip: Boolean = true,
     sizeAnimationSpec: (initialSize: IntSize, targetSize: IntSize) -> FiniteAnimationSpec<IntSize> =
         { _, _ ->
-            spring(
-                stiffness = Spring.StiffnessMediumLow,
-                visibilityThreshold = IntSize.VisibilityThreshold,
-            )
+            AnimatedContentDefaults.SizeAnimationSpec
         },
 ): SizeTransform = SizeTransformImpl(clip, sizeAnimationSpec)
 
@@ -262,6 +284,10 @@ private class SizeTransformImpl(
         initialSize: IntSize,
         targetSize: IntSize,
     ): FiniteAnimationSpec<IntSize> = sizeAnimationSpec(initialSize, targetSize)
+
+    override fun toString(): String {
+        return "SizeTransform(clip=$clip)"
+    }
 }
 
 /**
@@ -273,10 +299,29 @@ private class SizeTransformImpl(
 public infix fun EnterTransition.togetherWith(exit: ExitTransition): ContentTransform =
     ContentTransform(this, exit)
 
-@ExperimentalAnimationApi
+/** Contains default values used throughout [AnimatedContent]. */
+public object AnimatedContentDefaults {
+    /** Default animation spec used for size animation in [SizeTransform]. */
+    public val SizeAnimationSpec: FiniteAnimationSpec<IntSize> =
+        spring(
+            stiffness = Spring.StiffnessMediumLow,
+            visibilityThreshold = IntSize.VisibilityThreshold,
+        )
+
+    /** Default [SizeTransform] used in [ContentTransform]. */
+    public val SizeTransform: SizeTransform = SizeTransform()
+
+    /** Default [ContentTransform] used in [AnimatedContent] if none is specified. */
+    public val ContentTransform: ContentTransform =
+        (fadeIn(animationSpec = tween(220, delayMillis = 90)) +
+                scaleIn(initialScale = 0.92f, animationSpec = tween(220, delayMillis = 90)))
+            .togetherWith(fadeOut(animationSpec = tween(90)))
+}
+
 @Deprecated(
-    "Infix fun EnterTransition.with(ExitTransition) has been renamed to" + " togetherWith",
+    "Infix fun EnterTransition.with(ExitTransition) has been renamed to togetherWith",
     ReplaceWith("togetherWith(exit)"),
+    level = DeprecationLevel.HIDDEN,
 )
 public infix fun EnterTransition.with(exit: ExitTransition): ContentTransform =
     ContentTransform(this, exit)
@@ -301,12 +346,23 @@ public sealed interface AnimatedContentTransitionScope<S> : Transition.Segment<S
     @kotlin.jvm.JvmInline
     public value class SlideDirection internal constructor(private val value: Int) {
         public companion object {
-            public val Left: SlideDirection = SlideDirection(0)
-            public val Right: SlideDirection = SlideDirection(1)
-            public val Up: SlideDirection = SlideDirection(2)
-            public val Down: SlideDirection = SlideDirection(3)
-            public val Start: SlideDirection = SlideDirection(4)
-            public val End: SlideDirection = SlideDirection(5)
+            public val Left: SlideDirection
+                get() = SlideDirection(0)
+
+            public val Right: SlideDirection
+                get() = SlideDirection(1)
+
+            public val Up: SlideDirection
+                get() = SlideDirection(2)
+
+            public val Down: SlideDirection
+                get() = SlideDirection(3)
+
+            public val Start: SlideDirection
+                get() = SlideDirection(4)
+
+            public val End: SlideDirection
+                get() = SlideDirection(5)
         }
 
         override fun toString(): String {
@@ -654,6 +710,41 @@ internal constructor(
         var sizeTransform: State<SizeTransform?>,
         var scope: AnimatedContentTransitionScopeImpl<S>,
     ) : LayoutModifierNodeWithPassThroughIntrinsics() {
+
+        /**
+         * Temporary state used to pass data from [measure] to the corresponding placement block in
+         * the same frame. These are separated for lookahead and approach passes to avoid state
+         * pollution between passes. References are NOT cleared after placement because placement
+         * can be invoked multiple times without a new measure pass. Should not be used elsewhere.
+         */
+        private var lookaheadPlaceable: Placeable? = null
+        private var approachPlaceable: Placeable? = null
+        private var lookaheadSize: IntSize = IntSize.Zero
+        private var approachSize: IntSize = IntSize.Zero
+
+        private val lookaheadPlacementBlock: Placeable.PlacementScope.() -> Unit = {
+            val placeable = lookaheadPlaceable!!
+            val measuredSize = lookaheadSize
+            val offset =
+                scope.contentAlignment.align(
+                    IntSize(placeable.width, placeable.height),
+                    measuredSize,
+                    LayoutDirection.Ltr,
+                )
+            placeable.place(offset)
+        }
+
+        private val approachPlacementBlock: Placeable.PlacementScope.() -> Unit = {
+            val placeable = approachPlaceable!!
+            val measuredSize = approachSize
+            val offset =
+                scope.contentAlignment.align(
+                    IntSize(placeable.width, placeable.height),
+                    measuredSize,
+                    LayoutDirection.Ltr,
+                )
+            placeable.place(offset)
+        }
         // This is used to track the on-going size change so that when the target state changes,
         // we always start from the last seen size to the new target size to ensure continuity.
         private var lastSize: IntSize = UnspecifiedSize
@@ -691,7 +782,7 @@ internal constructor(
                                 }
                             val target = scope.targetSizeMap[targetState]?.value ?: IntSize.Zero
                             sizeTransform.value?.createAnimationSpec(initial, target)
-                                ?: spring(stiffness = Spring.StiffnessMediumLow)
+                                ?: AnimatedContentDefaults.SizeAnimationSpec
                         }
                     ) {
                         // Animate from the approach size to the lookahead size.
@@ -705,52 +796,67 @@ internal constructor(
                 measuredSize = size.value
                 lastSize = size.value
             }
-            return layout(measuredSize.width, measuredSize.height) {
-                val offset =
-                    scope.contentAlignment.align(
-                        IntSize(placeable.width, placeable.height),
-                        measuredSize,
-                        LayoutDirection.Ltr,
-                    )
-                placeable.place(offset)
+            if (isLookingAhead) {
+                lookaheadPlaceable = placeable
+                lookaheadSize = measuredSize
+                return layout(
+                    measuredSize.width,
+                    measuredSize.height,
+                    placementBlock = lookaheadPlacementBlock,
+                )
+            } else {
+                approachPlaceable = placeable
+                approachSize = measuredSize
+                return layout(
+                    measuredSize.width,
+                    measuredSize.height,
+                    placementBlock = approachPlacementBlock,
+                )
             }
         }
     }
 }
 
-private val UnspecifiedSize: IntSize = IntSize(Int.MIN_VALUE, Int.MIN_VALUE)
+private val UnspecifiedSize: IntSize
+    get() = IntSize(Int.MIN_VALUE, Int.MIN_VALUE)
+
+/**
+ * The maximum number of interrupted states to keep in the composition tree at once.
+ *
+ * This limit is only applied to [DeferredTransition] based [AnimatedContent]. It ensures that the
+ * most recent states in a transition chain (e.g. A -> B -> C) stay visible and finish their exit
+ * animations gracefully, while preventing an infinite "pile-up" of scenes in the composition tree
+ * during rapid interruptions.
+ */
+private const val MaxInterruptionRetention = 3
 
 /**
  * An object that allows manual manipulation of both entering and exiting content during the
  * deferred phase (initiated by [DeferredTransitionState.defer]) of an [AnimatedContent] transition.
  *
- * @param initialVeilMatchParentSize Whether the initial content's veil should match the parent
- *   size.
- * @param targetVeilMatchParentSize Whether the target content's veil should match the parent size.
- * @param initialOffsetVelocityProvider The velocity of the offset change for the exiting content in
- *   pixels/sec. The [initialOffsetVelocityProvider] lambda is evaluated exactly once when the
- *   deferred phase ends to ensure a seamless handoff to the automatic transition.
- * @param targetOffsetVelocityProvider The velocity of the offset change for the entering content in
- *   pixels/sec. The [targetOffsetVelocityProvider] lambda is evaluated exactly once when the
- *   deferred phase ends to ensure a seamless handoff to the automatic transition.
- * @param block A configuration block to set up the transformations for initial and target content.
+ * Use [initialContentTransform] to define transformations for the exiting (initial) content,
+ * [targetContentTransform] for the entering (target) content, and [sharedElementProgress] to
+ * interpolate detached shared elements between their initial and target bounds.
+ *
+ * @param initialTransform The [MutableTransform] applied to the exiting (initial) content.
+ * @param targetTransform The [MutableTransform] applied to the entering (target) content.
+ * @see MutableTransform
  */
-@ExperimentalDeferredTransitionApi
 public class MutableContentTransform(
-    initialVeilMatchParentSize: Boolean = false,
-    targetVeilMatchParentSize: Boolean = false,
-    initialOffsetVelocityProvider: (() -> Offset)? = null,
-    targetOffsetVelocityProvider: (() -> Offset)? = null,
-    block: MutableContentTransform.() -> Unit = {},
+    internal val initialTransform: MutableTransform,
+    internal val targetTransform: MutableTransform,
 ) {
-    internal val targetTransform: MutableTransform =
-        MutableTransform(targetVeilMatchParentSize, targetOffsetVelocityProvider)
-    internal val initialTransform: MutableTransform =
-        MutableTransform(initialVeilMatchParentSize, initialOffsetVelocityProvider)
-
-    init {
-        block()
-    }
+    @PublishedApi
+    internal constructor(
+        initialVeilMatchParentSize: Boolean,
+        targetVeilMatchParentSize: Boolean,
+        initialOffsetVelocityProvider: (() -> Offset)?,
+        targetOffsetVelocityProvider: (() -> Offset)?,
+    ) : this(
+        initialTransform =
+            MutableTransform(initialVeilMatchParentSize, initialOffsetVelocityProvider),
+        targetTransform = MutableTransform(targetVeilMatchParentSize, targetOffsetVelocityProvider),
+    )
 
     /**
      * Define the manual transformation to apply to the exiting content during the deferred phase.
@@ -758,7 +864,7 @@ public class MutableContentTransform(
      * @param block A lambda that applies transformations to the provided [TransformScope].
      */
     public fun initialContentTransform(block: TransformScope.(fullSize: IntSize) -> Unit) {
-        initialTransform(block)
+        initialTransform.update(block)
     }
 
     /**
@@ -767,9 +873,54 @@ public class MutableContentTransform(
      * @param block A lambda that applies transformations to the provided [TransformScope].
      */
     public fun targetContentTransform(block: TransformScope.(fullSize: IntSize) -> Unit) {
-        targetTransform(block)
+        targetTransform.update(block)
+    }
+
+    /**
+     * Configures the interpolation progress for shared elements configured with
+     * [SharedTransitionScope.DeferredTransitionBehavior.SeekToTarget] via
+     * [SharedTransitionScope.SharedContentConfig.deferredTransitionBehavior].
+     *
+     * During the deferred phase, these shared elements interpolate their bounds between their
+     * initial (`0f`) and target (`1f`) bounds based on [progress] (clamped to `0f..1f`), rather
+     * than remaining at their initial bounds (`0f`).
+     *
+     * @param progress lambda returning the current interpolation progress between `0f` and `1f`
+     */
+    public fun sharedElementProgress(progress: () -> Float) {
+        initialTransform.sharedElementProgress(progress)
+        targetTransform.sharedElementProgress(progress)
     }
 }
+
+/**
+ * Creates a [MutableContentTransform] and applies the provided configuration [block].
+ *
+ * @param initialVeilMatchParentSize Whether the initial content's veil should match the parent
+ *   size.
+ * @param targetVeilMatchParentSize Whether the target content's veil should match the parent size.
+ * @param initialOffsetVelocityProvider The velocity of the offset change for the exiting content in
+ *   pixels/sec. If `null`, the system will automatically calculate the velocity based on
+ *   [TransformScope.offset] changes during the deferred phase.
+ * @param targetOffsetVelocityProvider The velocity of the offset change for the entering content in
+ *   pixels/sec. If `null`, the system will automatically calculate the velocity based on
+ *   [TransformScope.offset] changes during the deferred phase.
+ * @param block A configuration block to set up the transformations for initial and target content.
+ */
+public inline fun MutableContentTransform(
+    initialVeilMatchParentSize: Boolean = false,
+    targetVeilMatchParentSize: Boolean = false,
+    noinline initialOffsetVelocityProvider: (() -> Offset)? = null,
+    noinline targetOffsetVelocityProvider: (() -> Offset)? = null,
+    block: MutableContentTransform.() -> Unit = {},
+): MutableContentTransform =
+    MutableContentTransform(
+            initialVeilMatchParentSize = initialVeilMatchParentSize,
+            targetVeilMatchParentSize = targetVeilMatchParentSize,
+            initialOffsetVelocityProvider = initialOffsetVelocityProvider,
+            targetOffsetVelocityProvider = targetOffsetVelocityProvider,
+        )
+        .apply(block)
 
 /**
  * Receiver scope for content lambda for AnimatedContent. In this scope,
@@ -842,9 +993,7 @@ internal constructor(animatedVisibilityScope: AnimatedVisibilityScope) :
 public fun <S> Transition<S>.AnimatedContent(
     modifier: Modifier = Modifier,
     transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        (fadeIn(animationSpec = tween(220, delayMillis = 90)) +
-                scaleIn(initialScale = 0.92f, animationSpec = tween(220, delayMillis = 90)))
-            .togetherWith(fadeOut(animationSpec = tween(90)))
+        AnimatedContentDefaults.ContentTransform
     },
     contentAlignment: Alignment = Alignment.TopStart,
     contentKey: (targetState: S) -> Any? = { it },
@@ -893,17 +1042,17 @@ public fun <S> Transition<S>.AnimatedContent(
  * @param contentKey A key to identify the content.
  * @param mutableTransformSpec A specification to control an optional manual transformation during
  *   the deferred phase (e.g., for predictive back gestures) before the main transition begins. This
- *   is only active if the [Transition] was created using [rememberTransition] with
+ *   is only active if the [Transition] was created using [rememberDeferredTransition] with
  *   [DeferredTransitionState]. By default, this returns `null`, meaning no manual transformations
- *   are applied.
+ *   are applied and properties remain at the transition's initial values during the deferred phase.
  *
  *   **Lifecycle:** The deferred phase starts when [DeferredTransitionState.defer] is called. It
  *   ends and the automatic transition begins when [DeferredTransitionState.animateTo] is called.
  *
  *   **Transformations:** During this phase, you can manually manipulate the entering and exiting
- *   content's transformations (via [MutableContentTransform]). These transformations are applied
- *   **on top of** the transition's initial state. For example, if the enter transition starts at an
- *   alpha of 0.5, applying a manual alpha of 0.5 will result in a combined alpha of 0.25.
+ *   content's transformations (via [MutableContentTransform]). When a [MutableContentTransform] is
+ *   provided, properties that are not manually set default to their resting values during the
+ *   deferred phase.
  *
  * **Handoff:** Once the transition starts, the manually applied transformations are seamlessly
  * handed off to the configured [transitionSpec]. For exiting content, a "sustain unless specified"
@@ -921,14 +1070,11 @@ public fun <S> Transition<S>.AnimatedContent(
  * @see ContentTransform
  * @see AnimatedContentScope
  */
-@ExperimentalDeferredTransitionApi
 @Composable
 public fun <S> DeferredTransition<S>.DeferredAnimatedContent(
     modifier: Modifier = Modifier,
     transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        (fadeIn(animationSpec = tween(220, delayMillis = 90)) +
-                scaleIn(initialScale = 0.92f, animationSpec = tween(220, delayMillis = 90)))
-            .togetherWith(fadeOut(animationSpec = tween(90)))
+        AnimatedContentDefaults.ContentTransform
     },
     contentAlignment: Alignment = Alignment.TopStart,
     contentKey: (targetState: S) -> Any? = { it },
@@ -951,9 +1097,7 @@ public fun <S> DeferredTransition<S>.DeferredAnimatedContent(
 internal fun <S> Transition<S>.AnimatedContentImpl(
     modifier: Modifier = Modifier,
     transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform = {
-        (fadeIn(animationSpec = tween(220, delayMillis = 90)) +
-                scaleIn(initialScale = 0.92f, animationSpec = tween(220, delayMillis = 90)))
-            .togetherWith(fadeOut(animationSpec = tween(90)))
+        AnimatedContentDefaults.ContentTransform
     },
     contentAlignment: Alignment = Alignment.TopStart,
     contentKey: (targetState: S) -> Any? = { it },
@@ -967,6 +1111,15 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
         remember(this) {
             AnimatedContentTransitionScopeImpl(this, contentAlignment, layoutDirection)
         }
+    // Content lambdas in contentMap are only rebuilt when a new state becomes visible, and they
+    // used to capture the transitionSpec from the composition in which they were built. When an
+    // ongoing transition is reversed without introducing a new state (e.g. a predictive back
+    // gesture seeking back to the previous destination mid-transition), the enter/exit transitions
+    // re-evaluated for already-visible content then came from that stale transitionSpec. For
+    // example, Navigation ran the forward slideOutOfContainer for the exiting destination instead
+    // of the predictive pop transition (b/553963040). Read the latest transitionSpec through a
+    // State so that re-evaluated enter/exit transitions always use the current transitionSpec.
+    val latestTransitionSpec = rememberUpdatedState(transitionSpec)
     // TODO: remove screen as soon as they are animated out
     val currentlyVisible = remember(this) { mutableStateListOf(currentState) }
     val contentMap =
@@ -977,6 +1130,9 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
     if (!currentlyVisible.contains(currentState)) {
         currentlyVisible.clear()
         currentlyVisible.add(currentState)
+    }
+    animatedContentDebug {
+        "Composing AnimatedContent. targetState: $targetState, currentState: ${currentState},"
     }
     if (currentState == targetState && pendingTargetState == null) {
         if (currentlyVisible.size != 1 || currentlyVisible[0] != currentState) {
@@ -993,13 +1149,15 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
 
     pendingTargetState?.let { pendingTargetState ->
         if (pendingTargetState != currentState) {
-            // Replace the target with the same key if any
-            val id =
-                currentlyVisible.indexOfFirst { contentKey(it) == contentKey(pendingTargetState) }
-            if (id == -1) {
-                currentlyVisible.add(pendingTargetState)
-            } else if (currentlyVisible[id] != pendingTargetState) {
-                currentlyVisible[id] = pendingTargetState
+            val pendingKey = contentKey(pendingTargetState)
+            if (pendingKey != contentKey(targetState)) {
+                // Replace the target with the same key if any
+                val id = currentlyVisible.indexOfFirst { contentKey(it) == pendingKey }
+                if (id == -1) {
+                    currentlyVisible.add(pendingTargetState)
+                } else if (currentlyVisible[id] != pendingTargetState) {
+                    currentlyVisible[id] = pendingTargetState
+                }
             }
         }
     }
@@ -1011,8 +1169,17 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
     if (currentState != targetState) {
         val id = currentlyVisible.indexOfFirst { contentKey(it) == contentKey(targetState) }
         if (id == -1) {
+            animatedContentDebug {
+                "Added new targetState: $targetState, " + "contentKey: ${contentKey(targetState)}"
+            }
             currentlyVisible.add(targetState)
         } else if (currentlyVisible[id] != targetState || id != currentlyVisible.size - 1) {
+            if (targetState != currentlyVisible[id]) {
+                animatedContentDebug {
+                    "Replaced state: ${currentlyVisible[id]} with targetState: $targetState, " +
+                        "due to the same contentKey: ${contentKey(targetState)}"
+                }
+            }
             currentlyVisible.removeAt(id)
             currentlyVisible.add(targetState)
         }
@@ -1031,7 +1198,13 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
         }
     val mutableContentTransformData =
         remember(pendingScope, mutableTransformSpec) {
-            if (pendingScope != null) pendingScope.mutableTransformSpec() else null
+            pendingScope?.run {
+                if (contentKey(initialState) != contentKey(targetState)) {
+                    mutableTransformSpec()
+                } else {
+                    MutableContentTransform()
+                }
+            }
         }
     if (
         targetState !in contentMap ||
@@ -1039,24 +1212,84 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
             (localPendingTargetState != null && localPendingTargetState !in contentMap)
     ) {
         contentMap.clear()
-        currentlyVisible.fastForEach { stateForContent ->
+        currentlyVisible.toList().fastForEach { stateForContent ->
             contentMap[stateForContent] = {
+                // Tracks whether specOnEnter was (re)computed in this composition, in which case it
+                // already reflects the latest transitionSpec and `enter` below doesn't need to
+                // invoke transitionSpec again (which may have side effects or be expensive).
+                var specOnEnterComputed = false
                 val specOnEnter =
                     remember(stateForContent == pendingTargetState) {
+                        specOnEnterComputed = true
                         if (stateForContent == pendingTargetState && pendingScope != null) {
-                            pendingScope.transitionSpec()
+                            latestTransitionSpec.value.invoke(pendingScope)
+                        } else if (
+                            stateForContent != segment.initialState &&
+                                stateForContent != segment.targetState
+                        ) {
+                            latestTransitionSpec.value.invoke(
+                                PendingAnimatedContentTransitionScope(
+                                    rootScope,
+                                    segment.initialState,
+                                    stateForContent,
+                                )
+                            )
                         } else {
-                            rootScope.transitionSpec()
+                            latestTransitionSpec.value.invoke(rootScope)
+                        }
+                    }
+                // Re-evaluate the enter transition whenever this content becomes the target of a
+                // new segment, e.g. when a reversed transition brings exiting content back.
+                // specOnEnter is only computed when the content is first composed (or becomes the
+                // pending target), so without this, content returning to view during a predictive
+                // back gesture started mid-transition kept its original enter transition instead
+                // of the predictive pop transition (b/553963040). specOnEnter is intentionally
+                // kept as is, because it also determines the zIndex of content that's already
+                // placed, which Navigation relies on to track z-order across interruptions; this
+                // only affects how the content animates back into view.
+                val enter =
+                    remember(
+                        segment.targetState == stateForContent,
+                        stateForContent == pendingTargetState,
+                    ) {
+                        if (
+                            !specOnEnterComputed &&
+                                segment.targetState == stateForContent &&
+                                segment.initialState != stateForContent &&
+                                stateForContent != pendingTargetState
+                        ) {
+                            latestTransitionSpec.value.invoke(rootScope).targetContentEnter
+                        } else {
+                            specOnEnter.targetContentEnter
                         }
                     }
                 // NOTE: enter and exit for this AnimatedVisibility will be using different spec,
                 // naturally.
                 val exit =
-                    remember(segment.targetState == stateForContent) {
-                        if (segment.targetState == stateForContent) {
+                    remember(
+                        segment.targetState == stateForContent,
+                        stateForContent == pendingTargetState,
+                    ) {
+                        if (
+                            segment.targetState == stateForContent ||
+                                (stateForContent == pendingTargetState && pendingScope != null)
+                        ) {
                             ExitTransition.None
+                        } else if (
+                            stateForContent != segment.initialState &&
+                                stateForContent != segment.targetState
+                        ) {
+                            latestTransitionSpec.value
+                                .invoke(
+                                    PendingAnimatedContentTransitionScope(
+                                        rootScope,
+                                        stateForContent,
+                                        segment.initialState,
+                                    )
+                                )
+                                .initialContentExit
                         } else {
-                            rootScope.transitionSpec().initialContentExit
+                            latestTransitionSpec.value.invoke(rootScope).initialContentExit
                         }
                     }
                 val childData = remember {
@@ -1067,28 +1300,25 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
                 AnimatedEnterExitImpl(
                     this@AnimatedContentImpl,
                     { it == stateForContent },
-                    enter = specOnEnter.targetContentEnter,
+                    enter = enter,
                     exit = exit,
                     modifier =
-                        Modifier.layout { measurable, constraints ->
-                                val placeable = measurable.measure(constraints)
-                                layout(placeable.width, placeable.height) {
-                                    placeable.place(0, 0, zIndex = specOnEnter.targetContentZIndex)
-                                }
-                            }
+                        ZIndexModifierElement(specOnEnter.targetContentZIndex, stateForContent)
                             .then(
                                 childData.apply {
                                     isTarget = stateForContent == targetState
+                                    val contentKey = contentKey(stateForContent)
                                     isPendingTarget =
-                                        stateForContent == pendingTargetState &&
-                                            stateForContent != targetState &&
-                                            stateForContent != currentState
+                                        localPendingTargetState != null &&
+                                            contentKey == contentKey(localPendingTargetState) &&
+                                            contentKey != contentKey(targetState) &&
+                                            contentKey != contentKey(currentState)
                                 }
                             ),
                     shouldDisposeBlock = { currentState, targetState ->
                         currentState == EnterExitState.PostExit &&
                             targetState == EnterExitState.PostExit &&
-                            !exit.data.hold
+                            !exit.config.hold
                     },
                     mutableTransformData =
                         mutableContentTransformData?.let { transform ->
@@ -1098,9 +1328,15 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
                                 else -> null
                             }
                         },
+                    forceVisible =
+                        this@AnimatedContentImpl is DeferredTransition &&
+                            currentlyVisible.indexOf(stateForContent).let { index ->
+                                index >= 0 &&
+                                    index >= currentlyVisible.size - MaxInterruptionRetention
+                            },
                 ) {
                     // TODO: Should Transition.AnimatedVisibility have an end listener?
-                    DisposableEffect(this) {
+                    DisposableEffect(this, stateForContent) {
                         onDispose {
                             currentlyVisible.remove(stateForContent)
                             rootScope.targetSizeMap.remove(stateForContent)
@@ -1114,12 +1350,18 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
         }
     }
     val contentTransform =
-        remember(rootScope, segment, pendingTargetState) { transitionSpec(rootScope) }
+        remember(pendingScope, rootScope, segment) {
+            transitionSpec(pendingScope ?: rootScope).also {
+                animatedContentDebug { "transitionSpec changed to ${it.toDebugString()}" }
+            }
+        }
     val sizeModifier = rootScope.createSizeAnimationModifier(contentTransform)
     Layout(
         modifier = modifier.then(sizeModifier),
         content = {
-            currentlyVisible.fastForEach { key(contentKey(it)) { contentMap[it]?.invoke() } }
+            currentlyVisible.toList().fastForEach {
+                key(contentKey(it)) { contentMap[it]?.invoke() }
+            }
         },
         measurePolicy = remember { AnimatedContentMeasurePolicy(rootScope) },
     )
@@ -1127,10 +1369,59 @@ internal fun <S> Transition<S>.AnimatedContentImpl(
 
 private class AnimatedContentMeasurePolicy(val rootScope: AnimatedContentTransitionScopeImpl<*>) :
     MeasurePolicy {
+
+    // Temporary state used to pass data from measure to the corresponding placement block in the
+    // same frame. These are separated for lookahead and approach passes to avoid state pollution
+    // between passes. References are not cleared after placement because placement can be invoked
+    // multiple times without a new measure pass.
+    private var lookaheadPlaceables: Array<Placeable?>? = null
+    private var approachPlaceables: Array<Placeable?>? = null
+    private var lookaheadMaxWidth: Int = 0
+    private var approachMaxWidth: Int = 0
+    private var lookaheadMaxHeight: Int = 0
+    private var approachMaxHeight: Int = 0
+
+    private val lookaheadPlacementBlock: Placeable.PlacementScope.() -> Unit = {
+        val placeables = lookaheadPlaceables!!
+        val maxWidth = lookaheadMaxWidth
+        val maxHeight = lookaheadMaxHeight
+
+        for (placeable in placeables) {
+            placeable?.let {
+                val offset =
+                    rootScope.contentAlignment.align(
+                        IntSize(it.width, it.height),
+                        IntSize(maxWidth, maxHeight),
+                        LayoutDirection.Ltr,
+                    )
+                it.place(offset.x, offset.y)
+            }
+        }
+    }
+
+    private val approachPlacementBlock: Placeable.PlacementScope.() -> Unit = {
+        val placeables = approachPlaceables!!
+        val maxWidth = approachMaxWidth
+        val maxHeight = approachMaxHeight
+
+        for (placeable in placeables) {
+            placeable?.let {
+                val offset =
+                    rootScope.contentAlignment.align(
+                        IntSize(it.width, it.height),
+                        IntSize(maxWidth, maxHeight),
+                        LayoutDirection.Ltr,
+                    )
+                it.place(offset.x, offset.y)
+            }
+        }
+    }
+
     override fun MeasureScope.measure(
         measurables: List<Measurable>,
         constraints: Constraints,
     ): MeasureResult {
+        rootScope.contentAlignment // Trigger read in measure to force remeasure on alignment change
         val placeables = arrayOfNulls<Placeable>(measurables.size)
         var targetSize = IntSize.Zero
         // Measure the target composable first (but place it on top unless zIndex is specified)
@@ -1175,21 +1466,18 @@ private class AnimatedContentMeasurePolicy(val rootScope: AnimatedContentTransit
         if (!isLookingAhead) {
             // update currently measured size only during approach
             rootScope.measuredSize = IntSize(maxWidth, maxHeight)
-        }
 
-        // Position the children.
-        return layout(maxWidth, maxHeight) {
-            placeables.forEach { placeable ->
-                placeable?.let {
-                    val offset =
-                        rootScope.contentAlignment.align(
-                            IntSize(it.width, it.height),
-                            IntSize(maxWidth, maxHeight),
-                            LayoutDirection.Ltr,
-                        )
-                    it.place(offset.x, offset.y)
-                }
-            }
+            // Position the children.
+            approachPlaceables = placeables
+            approachMaxWidth = maxWidth
+            approachMaxHeight = maxHeight
+            return layout(maxWidth, maxHeight, placementBlock = approachPlacementBlock)
+        } else {
+            // Position the children.
+            lookaheadPlaceables = placeables
+            lookaheadMaxWidth = maxWidth
+            lookaheadMaxHeight = maxHeight
+            return layout(maxWidth, maxHeight, placementBlock = lookaheadPlacementBlock)
         }
     }
 
@@ -1212,4 +1500,56 @@ private class AnimatedContentMeasurePolicy(val rootScope: AnimatedContentTransit
         measurables: List<IntrinsicMeasurable>,
         width: Int,
     ) = measurables.fastMaxOfOrNull { it.maxIntrinsicHeight(width) } ?: 0
+}
+
+/**
+ * A [ModifierNodeElement] that creates and updates a [ZIndexModifierNode] to apply z-index to the
+ * content in [AnimatedContent]. This is used to avoid multiple allocations of `Modifier.layout`
+ * lambdas.
+ */
+private class ZIndexModifierElement(val zIndex: Float, val stateForContent: Any?) :
+    ModifierNodeElement<ZIndexModifierNode>() {
+    override fun create(): ZIndexModifierNode = ZIndexModifierNode(zIndex, stateForContent)
+
+    override fun update(node: ZIndexModifierNode) {
+        node.zIndex = zIndex
+        node.stateForContent = stateForContent
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is ZIndexModifierElement &&
+            other.zIndex == zIndex &&
+            other.stateForContent == stateForContent
+
+    override fun hashCode(): Int {
+        var result = zIndex.hashCode()
+        result = 31 * result + (stateForContent?.hashCode() ?: 0)
+        return result
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "targetContentZIndex"
+        properties["zIndex"] = zIndex
+        properties["stateForContent"] = stateForContent
+    }
+}
+
+/**
+ * A [LayoutModifierNode] that applies the specified [zIndex] during placement. This avoids
+ * allocating a lambda on every placement pass.
+ */
+private class ZIndexModifierNode(var zIndex: Float, var stateForContent: Any?) :
+    LayoutModifierNode, Modifier.Node() {
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            animatedContentDebug {
+                "Placing content for state: $stateForContent at zIndex = $zIndex"
+            }
+            placeable.place(0, 0, zIndex = zIndex)
+        }
+    }
 }

@@ -16,9 +16,12 @@
 package androidx.mediarouter.media;
 
 import android.os.Bundle;
+import android.util.Log;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
+import androidx.core.os.BundleCompat;
+
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,7 +36,10 @@ import java.util.List;
  * </p>
  */
 public final class MediaRouteProviderDescriptor {
-    private static final String KEY_ROUTES = "routes";
+    private static final String TAG = "MediaRouteProviderDesc"; // max. 23 chars
+    private static final boolean DEBUG = Log.isLoggable(TAG, Log.DEBUG);
+
+    static final String KEY_ROUTES = "routes";
     private static final String KEY_SUPPORTS_DYNAMIC_GROUP_ROUTE = "supportsDynamicGroupRoute";
 
     @SuppressWarnings("WeakerAccess") /* synthetic access */
@@ -58,8 +64,7 @@ public final class MediaRouteProviderDescriptor {
      * If it doesn't have any routes, it returns an empty list.
      * </p>
      */
-    @NonNull
-    public List<MediaRouteDescriptor> getRoutes() {
+    public @NonNull List<MediaRouteDescriptor> getRoutes() {
         return mRoutes;
     }
 
@@ -91,9 +96,8 @@ public final class MediaRouteProviderDescriptor {
         return mSupportsDynamicGroupRoute;
     }
 
-    @NonNull
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "MediaRouteProviderDescriptor{ "
                 + "routes="
                 + Arrays.toString(getRoutes().toArray())
@@ -106,8 +110,7 @@ public final class MediaRouteProviderDescriptor {
      *
      * @return The contents of the object represented as a bundle.
      */
-    @NonNull
-    public Bundle asBundle() {
+    public @NonNull Bundle asBundle() {
         if (mBundle != null) {
             return mBundle;
         }
@@ -128,23 +131,40 @@ public final class MediaRouteProviderDescriptor {
      * Creates an instance from a bundle.
      *
      * @param bundle The bundle, or null if none.
-     * @return The new instance, or null if the bundle was null.
+     * @return The new instance, or null if the bundle was null or could not be unparceled.
      */
-    @Nullable
-    public static MediaRouteProviderDescriptor fromBundle(@Nullable Bundle bundle) {
+    public static @Nullable MediaRouteProviderDescriptor fromBundle(@Nullable Bundle bundle) {
         if (bundle == null) {
             return null;
         }
+        // Copy before reading so unparceling with the boot ClassLoader does not mutate the
+        // caller's Bundle (truncation on API <= 32, or snapshotting the boot ClassLoader into
+        // Parcel.LazyValue on API 33-35).
+        Bundle bundleCopy = new Bundle(bundle);
         List<MediaRouteDescriptor> routes = new ArrayList<>();
-        ArrayList<Bundle> routeBundles = bundle.getParcelableArrayList(KEY_ROUTES);
-        if (routeBundles != null) {
-            for (int i = 0; i < routeBundles.size(); i++) {
-                routes.add(MediaRouteDescriptor.fromBundle(routeBundles.get(i)));
+        try {
+            ArrayList<Bundle> routeBundles =
+                    BundleCompat.getParcelableArrayList(bundleCopy, KEY_ROUTES, Bundle.class);
+            if (routeBundles != null) {
+                for (Object routeBundle : (List<?>) routeBundles) {
+                    if (routeBundle instanceof Bundle) {
+                        MediaRouteDescriptor route =
+                                MediaRouteDescriptor.fromBundle((Bundle) routeBundle);
+                        if (route != null) {
+                            routes.add(route);
+                        }
+                    }
+                }
             }
+            boolean supportsDynamicGroupRoute =
+                    bundleCopy.getBoolean(KEY_SUPPORTS_DYNAMIC_GROUP_ROUTE, false);
+            return new MediaRouteProviderDescriptor(routes, supportsDynamicGroupRoute);
+        } catch (Exception ex) {
+            if (DEBUG) {
+                Log.d(TAG, "Exception while unparceling provider descriptor bundle.", ex);
+            }
+            return null;
         }
-        boolean supportsDynamicGroupRoute =
-                bundle.getBoolean(KEY_SUPPORTS_DYNAMIC_GROUP_ROUTE, false);
-        return new MediaRouteProviderDescriptor(routes, supportsDynamicGroupRoute);
     }
 
     /**
@@ -175,8 +195,7 @@ public final class MediaRouteProviderDescriptor {
         /**
          * Adds a route.
          */
-        @NonNull
-        public Builder addRoute(@NonNull MediaRouteDescriptor route) {
+        public @NonNull Builder addRoute(@NonNull MediaRouteDescriptor route) {
             if (route == null) {
                 throw new IllegalArgumentException("route must not be null");
             }
@@ -191,8 +210,7 @@ public final class MediaRouteProviderDescriptor {
         /**
          * Adds a list of routes.
          */
-        @NonNull
-        public Builder addRoutes(@NonNull Collection<MediaRouteDescriptor> routes) {
+        public @NonNull Builder addRoutes(@NonNull Collection<MediaRouteDescriptor> routes) {
             if (routes == null) {
                 throw new IllegalArgumentException("routes must not be null");
             }
@@ -208,8 +226,7 @@ public final class MediaRouteProviderDescriptor {
         /**
          * Sets the list of routes.
          */
-        @NonNull
-        Builder setRoutes(@Nullable Collection<MediaRouteDescriptor> routes) {
+        @NonNull Builder setRoutes(@Nullable Collection<MediaRouteDescriptor> routes) {
             mRoutes.clear();
             if (routes != null) {
                 mRoutes.addAll(routes);
@@ -220,8 +237,7 @@ public final class MediaRouteProviderDescriptor {
         /**
          * Sets if this provider supports dynamic group route.
          */
-        @NonNull
-        public Builder setSupportsDynamicGroupRoute(boolean value) {
+        public @NonNull Builder setSupportsDynamicGroupRoute(boolean value) {
             mSupportsDynamicGroupRoute = value;
             return this;
         }
@@ -230,8 +246,7 @@ public final class MediaRouteProviderDescriptor {
         /**
          * Builds the {@link MediaRouteProviderDescriptor}.
          */
-        @NonNull
-        public MediaRouteProviderDescriptor build() {
+        public @NonNull MediaRouteProviderDescriptor build() {
             return new MediaRouteProviderDescriptor(mRoutes, mSupportsDynamicGroupRoute);
         }
     }

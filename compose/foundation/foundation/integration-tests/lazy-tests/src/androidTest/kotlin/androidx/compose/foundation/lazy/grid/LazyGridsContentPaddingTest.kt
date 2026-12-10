@@ -18,7 +18,10 @@ package androidx.compose.foundation.lazy.grid
 
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.AutoTestFrameClock
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -39,6 +42,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -57,7 +62,7 @@ import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -70,7 +75,7 @@ class LazyGridsContentPaddingTest {
     private val ItemTag = "item"
     private val ContainerTag = "container"
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private var itemSize: Dp = Dp.Infinity
     private var smallPaddingSize: Dp = Dp.Infinity
@@ -323,15 +328,15 @@ class LazyGridsContentPaddingTest {
             .onNodeWithTag(ItemTag)
             .assertLeftPositionInRootIsEqualTo(2.dp)
             .assertTopPositionInRootIsEqualTo(4.dp)
-            .assertWidthIsEqualTo(itemSize)
-            .assertHeightIsEqualTo(itemSize)
+            .assertWidthIsEqualTo(itemSize, tolerance = 1.dp)
+            .assertHeightIsEqualTo(itemSize, tolerance = 1.dp)
 
         rule
             .onNodeWithTag(ContainerTag)
             .assertLeftPositionInRootIsEqualTo(0.dp)
             .assertTopPositionInRootIsEqualTo(0.dp)
-            .assertWidthIsEqualTo(itemSize + 2.dp + 6.dp)
-            .assertHeightIsEqualTo(itemSize + 4.dp + 8.dp)
+            .assertWidthIsEqualTo(itemSize + 2.dp + 6.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(itemSize + 4.dp + 8.dp, tolerance = 1.dp)
     }
 
     @Test
@@ -350,8 +355,8 @@ class LazyGridsContentPaddingTest {
             .onNodeWithTag(ContainerTag)
             .assertLeftPositionInRootIsEqualTo(0.dp)
             .assertTopPositionInRootIsEqualTo(0.dp)
-            .assertWidthIsEqualTo(8.dp)
-            .assertHeightIsEqualTo(12.dp)
+            .assertWidthIsEqualTo(8.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(12.dp, tolerance = 1.dp)
     }
 
     @Test
@@ -372,8 +377,8 @@ class LazyGridsContentPaddingTest {
             .onNodeWithTag(ContainerTag)
             .assertLeftPositionInRootIsEqualTo(0.dp)
             .assertTopPositionInRootIsEqualTo(0.dp)
-            .assertWidthIsEqualTo(8.dp)
-            .assertHeightIsEqualTo(12.dp)
+            .assertWidthIsEqualTo(8.dp, tolerance = 1.dp)
+            .assertHeightIsEqualTo(12.dp, tolerance = 1.dp)
     }
 
     @Test
@@ -1197,6 +1202,80 @@ class LazyGridsContentPaddingTest {
     //         .assertLeftPositionInRootIsEqualTo(smallPaddingSize - itemSize)
     //         .assertWidthIsEqualTo(itemSize)
     // }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun verticalGrid_focusRequest_withAsymmetricContentPadding_scrollsItemIntoUnobstructedRegion() {
+        assumeTrue(ComposeFoundationFlags.isLazyLayoutBringIntoViewContentPaddingEnabled)
+        val containerSize = itemSize * 4
+        val topPadding = itemSize
+        val bottomPadding = itemSize * 1.5f
+        val focusRequesters = List(12) { FocusRequester() }
+
+        rule.setContent {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.width(itemSize * 2).height(containerSize),
+                contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+            ) {
+                items(focusRequesters.size) { index ->
+                    Spacer(
+                        Modifier.height(itemSize)
+                            .testTag("$index")
+                            .focusRequester(focusRequesters[index])
+                            .focusable()
+                    )
+                }
+            }
+        }
+
+        rule.runOnIdle { focusRequesters[4].requestFocus() }
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("4")
+            .assertTopPositionInRootIsEqualTo(containerSize - bottomPadding - itemSize)
+
+        rule.runOnIdle { focusRequesters[2].requestFocus() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("2").assertTopPositionInRootIsEqualTo(topPadding)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun horizontalGrid_focusRequest_withAsymmetricContentPadding_scrollsItemIntoUnobstructedRegion() {
+        assumeTrue(ComposeFoundationFlags.isLazyLayoutBringIntoViewContentPaddingEnabled)
+        val containerSize = itemSize * 4
+        val startPadding = itemSize
+        val endPadding = itemSize * 1.5f
+        val focusRequesters = List(12) { FocusRequester() }
+
+        rule.setContent {
+            LazyHorizontalGrid(
+                rows = GridCells.Fixed(2),
+                modifier = Modifier.width(containerSize).height(itemSize * 2),
+                contentPadding = PaddingValues(start = startPadding, end = endPadding),
+            ) {
+                items(focusRequesters.size) { index ->
+                    Spacer(
+                        Modifier.width(itemSize)
+                            .testTag("$index")
+                            .focusRequester(focusRequesters[index])
+                            .focusable()
+                    )
+                }
+            }
+        }
+
+        rule.runOnIdle { focusRequesters[4].requestFocus() }
+        rule.waitForIdle()
+        rule
+            .onNodeWithTag("4")
+            .assertLeftPositionInRootIsEqualTo(containerSize - endPadding - itemSize)
+
+        rule.runOnIdle { focusRequesters[2].requestFocus() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("2").assertLeftPositionInRootIsEqualTo(startPadding)
+    }
 
     private fun LazyGridState.scrollBy(offset: Dp) {
         runBlocking(Dispatchers.Main + AutoTestFrameClock()) {

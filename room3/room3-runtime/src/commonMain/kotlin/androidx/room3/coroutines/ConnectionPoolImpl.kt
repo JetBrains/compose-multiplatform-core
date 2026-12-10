@@ -16,7 +16,6 @@
 
 package androidx.room3.coroutines
 
-import androidx.collection.LruCache
 import androidx.room3.TransactionScope
 import androidx.room3.Transactor
 import androidx.room3.Transactor.SQLiteTransactionType
@@ -38,9 +37,10 @@ import kotlin.collections.removeLast as removeLastKt
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -62,15 +62,14 @@ internal class ConnectionPoolImpl : ConnectionPool {
 
     @Volatile private var isClosed: Boolean = false
 
-    // Amount of time to wait to acquire a connection before logging, Android uses 30 seconds in
-    // its pool, so we do too here, but IDK if that is a good number. This timeout is unrelated
-    // to the busy handler.
-    // TODO(b/404380974): Allow public configuration
-    internal var timeout = 30.seconds
+    // Amount of time to wait to acquire a connection before logging, This timeout is unrelated to
+    // the busy handler.
+    internal var timeout = DEFAULT_CONNECTION_POOL_TIMEOUT
     internal var onTimeout = LOG_TIMEOUT_EXCEPTION
 
-    constructor(connectionFactory: ConnectionFactory, statementCacheSize: Int) {
+    constructor(connectionFactory: ConnectionFactory, statementCacheSize: Int, timeout: Duration) {
         this.connectionFactory = connectionFactory
+        this.timeout = timeout
         this.readers =
             Pool(
                 capacity = 1,
@@ -85,10 +84,12 @@ internal class ConnectionPoolImpl : ConnectionPool {
         maxNumOfReaders: Int,
         maxNumOfWriters: Int,
         statementCacheSize: Int,
+        timeout: Duration,
     ) {
         require(maxNumOfReaders > 0) { "Maximum number of readers must be greater than 0" }
         require(maxNumOfWriters > 0) { "Maximum number of writers must be greater than 0" }
         this.connectionFactory = connectionFactory
+        this.timeout = timeout
         this.readers =
             Pool(
                 capacity = maxNumOfReaders,
@@ -157,20 +158,22 @@ internal class ConnectionPoolImpl : ConnectionPool {
                             .markAcquired(currentContext),
                     isReadOnly = readers !== writers && isReadOnly,
                 )
-            requireNotNull(connection)
             result = withContext(createConnectionContext(connection)) { block.invoke(connection) }
         } catch (ex: Throwable) {
             exception = ex
             throw ex
         } finally {
-            try {
-                connection?.let { usedConnection ->
-                    usedConnection.markRecycled()
-                    usedConnection.delegate.markReleased()
-                    pool.recycle(usedConnection.delegate)
+            // Perform cleanup in a non-cancellable way, avoids leaking connection locks.
+            withContext(NonCancellable) {
+                try {
+                    connection?.let { usedConnection ->
+                        usedConnection.markRecycled()
+                        usedConnection.delegate.markReleased()
+                        pool.recycle(usedConnection.delegate)
+                    }
+                } catch (recycleException: Throwable) {
+                    exception?.addSuppressed(recycleException) ?: throw recycleException
                 }
-            } catch (recycleException: Throwable) {
-                exception?.addSuppressed(recycleException) ?: throw recycleException
             }
         }
         return result
@@ -228,6 +231,9 @@ private class Pool(
 
     suspend fun acquireWithTimeout(timeout: Duration, onTimeout: () -> Unit): ConnectionWrapper {
         while (true) {
+            // Check if coroutine is not canceled between retries to avoid relying on permit
+            // acquire cancellation check.
+            currentCoroutineContext().ensureActive()
             // Following async timeout with resources recommendation:
             // https://kotlinlang.org/docs/cancellation-and-timeouts.html#asynchronous-timeout-and-resources
             var connection: ConnectionWrapper? = null
@@ -242,7 +248,9 @@ private class Pool(
                     onTimeout.invoke() // might throw
                 } else if (exceptionThrown != null) {
                     throw exceptionThrown
-                } else if (connection != null) {
+                }
+                // If a connection was acquired even if timeout triggered, return it.
+                if (connection != null) {
                     return connection
                 }
             } catch (ex: Throwable) {
@@ -268,10 +276,9 @@ private class Pool(
             // At this point a permit was acquired but there is no available connections therefore
             // the pool is not at capacity and a new connection is needed to satisfy the permit.
             check(size < capacity)
-            val newConnection =
-                mutex.withReentrantLock {
-                    newConnectionWrapper(connectionFactory.invoke(), statementCacheSize)
-                }
+            val newConnection = mutex.withReentrantLock {
+                newConnectionWrapper(connectionFactory.invoke(), statementCacheSize)
+            }
             lock.withLock {
                 if (isClosed) {
                     // Pool was closed in-between opening a new connection, close it and throw.
@@ -302,23 +309,22 @@ private class Pool(
     }
 
     /* Dumps debug information */
-    fun dump(builder: StringBuilder) =
-        lock.withLock {
-            val availableQueue = buildList {
-                for (i in 0 until availableConnections.size) {
-                    add(availableConnections[i])
-                }
-            }
-            builder.append("\t" + super.toString() + " (")
-            builder.append("capacity=$capacity, ")
-            builder.append("permits=${connectionPermits.availablePermits}, ")
-            builder.append("queue=(size=${availableQueue.size})[${availableQueue.joinToString()}]")
-            builder.appendLine(")")
-            connections.forEachIndexed { index, connection ->
-                builder.appendLine("\t\t[${index + 1}] - ${connection?.toString()}")
-                connection?.dump(builder)
+    fun dump(builder: StringBuilder) = lock.withLock {
+        val availableQueue = buildList {
+            for (i in 0 until availableConnections.size) {
+                add(availableConnections[i])
             }
         }
+        builder.append("\t" + super.toString() + " (")
+        builder.append("capacity=$capacity, ")
+        builder.append("permits=${connectionPermits.availablePermits}, ")
+        builder.append("queue=(size=${availableQueue.size})[${availableQueue.joinToString()}]")
+        builder.appendLine(")")
+        connections.forEachIndexed { index, connection ->
+            builder.appendLine("\t\t[${index + 1}] - ${connection?.toString()}")
+            connection?.dump(builder)
+        }
+    }
 }
 
 internal expect fun newConnectionWrapper(
@@ -338,7 +344,7 @@ private constructor(protected val delegate: SQLiteConnection, private val lock: 
     override fun inTransaction(): Boolean = delegate.inTransaction()
 
     override fun close() {
-        getCache()?.evictAll()
+        getCache()?.close()
         delegate.close()
     }
 
@@ -373,38 +379,6 @@ private constructor(protected val delegate: SQLiteConnection, private val lock: 
 
     override fun toString(): String {
         return delegate.toString()
-    }
-}
-
-internal abstract class BasePreparedStatementCache(
-    protected val connection: SQLiteConnection,
-    maxSize: Int,
-) {
-    protected val cache =
-        object : LruCache<String, SQLiteStatement>(maxSize) {
-            override fun entryRemoved(
-                evicted: Boolean,
-                key: String,
-                oldValue: SQLiteStatement,
-                newValue: SQLiteStatement?,
-            ) {
-                // Statement was removed from cache, we need to close it now so it can't be reused.
-                check(oldValue !is CachedStatement)
-                oldValue.close()
-                super.entryRemoved(evicted, key, oldValue, newValue)
-            }
-        }
-
-    fun evictAll() = cache.evictAll()
-
-    fun size() = cache.size()
-
-    protected class CachedStatement(val delegate: SQLiteStatement) : SQLiteStatement by delegate {
-        override fun close() {
-            // Reset the statement so that it can be reused from the cache
-            delegate.reset()
-            delegate.clearBindings()
-        }
     }
 }
 
@@ -456,8 +430,12 @@ private class PooledConnectionImpl(
             isRecycled = true
             // Perform a rollback in case there is an active transaction so that the connection
             // is in a clean state when it is recycled.
-            if (delegate.inTransaction()) {
-                delegate.executeSQL("ROLLBACK TRANSACTION")
+            try {
+                if (delegate.inTransaction()) {
+                    delegate.executeSQL("ROLLBACK TRANSACTION")
+                }
+            } catch (_: Throwable) {
+                // Ignore exception during ROLLBACK, the connection is being recycled.
             }
         }
     }
@@ -466,7 +444,7 @@ private class PooledConnectionImpl(
         type: SQLiteTransactionType?,
         block: suspend TransactionScope<R>.() -> R,
     ): R {
-        beginTransaction(type ?: SQLiteTransactionType.DEFERRED)
+        withContext(NonCancellable) { beginTransaction(type ?: SQLiteTransactionType.DEFERRED) }
         var success = true
         var exception: Throwable? = null
         try {
@@ -483,52 +461,51 @@ private class PooledConnectionImpl(
                 throw ex
             }
         } finally {
-            try {
-                endTransaction(success)
-            } catch (ex: SQLiteException) {
-                exception?.addSuppressed(ex) ?: throw ex
+            withContext(NonCancellable) {
+                try {
+                    endTransaction(success)
+                } catch (ex: SQLiteException) {
+                    exception?.addSuppressed(ex) ?: throw ex
+                }
             }
         }
     }
 
-    private suspend fun beginTransaction(type: SQLiteTransactionType) =
-        delegate.withLock {
-            val newTransactionId = transactionStack.size
-            if (transactionStack.isEmpty()) {
-                when (type) {
-                    SQLiteTransactionType.DEFERRED ->
-                        delegate.executeSQL("BEGIN DEFERRED TRANSACTION")
-                    SQLiteTransactionType.IMMEDIATE ->
-                        delegate.executeSQL("BEGIN IMMEDIATE TRANSACTION")
-                    SQLiteTransactionType.EXCLUSIVE ->
-                        delegate.executeSQL("BEGIN EXCLUSIVE TRANSACTION")
-                }
-            } else {
-                delegate.executeSQL("SAVEPOINT '$newTransactionId'")
+    private suspend fun beginTransaction(type: SQLiteTransactionType) = delegate.withLock {
+        val newTransactionId = transactionStack.size
+        if (transactionStack.isEmpty()) {
+            when (type) {
+                SQLiteTransactionType.DEFERRED -> delegate.executeSQL("BEGIN DEFERRED TRANSACTION")
+                SQLiteTransactionType.IMMEDIATE ->
+                    delegate.executeSQL("BEGIN IMMEDIATE TRANSACTION")
+                SQLiteTransactionType.EXCLUSIVE ->
+                    delegate.executeSQL("BEGIN EXCLUSIVE TRANSACTION")
             }
-            transactionStack.addLast(TransactionItem(id = newTransactionId, shouldRollback = false))
+        } else {
+            delegate.executeSQL("SAVEPOINT '$newTransactionId'")
         }
+        transactionStack.addLast(TransactionItem(id = newTransactionId, shouldRollback = false))
+    }
 
-    private suspend fun endTransaction(success: Boolean) =
-        delegate.withLock {
+    private suspend fun endTransaction(success: Boolean) = delegate.withLock {
+        if (transactionStack.isEmpty()) {
+            error("Not in a transaction")
+        }
+        val transaction = transactionStack.removeLastKt()
+        if (success && !transaction.shouldRollback) {
             if (transactionStack.isEmpty()) {
-                error("Not in a transaction")
-            }
-            val transaction = transactionStack.removeLastKt()
-            if (success && !transaction.shouldRollback) {
-                if (transactionStack.isEmpty()) {
-                    delegate.executeSQL("END TRANSACTION")
-                } else {
-                    delegate.executeSQL("RELEASE SAVEPOINT '${transaction.id}'")
-                }
+                delegate.executeSQL("END TRANSACTION")
             } else {
-                if (transactionStack.isEmpty()) {
-                    delegate.executeSQL("ROLLBACK TRANSACTION")
-                } else {
-                    delegate.executeSQL("ROLLBACK TRANSACTION TO SAVEPOINT '${transaction.id}'")
-                }
+                delegate.executeSQL("RELEASE SAVEPOINT '${transaction.id}'")
+            }
+        } else {
+            if (transactionStack.isEmpty()) {
+                delegate.executeSQL("ROLLBACK TRANSACTION")
+            } else {
+                delegate.executeSQL("ROLLBACK TRANSACTION TO SAVEPOINT '${transaction.id}'")
             }
         }
+    }
 
     private class TransactionItem(val id: Int, var shouldRollback: Boolean)
 

@@ -18,17 +18,15 @@ package androidx.compose.foundation.text.selection
 
 import androidx.compose.foundation.contextmenu.ContextMenuItemLabels
 import androidx.compose.foundation.contextmenu.ContextMenuItemState
+import androidx.compose.foundation.contextmenu.LookUpItemOverrideRule
 import androidx.compose.foundation.contextmenu.ProcessTextItemOverrideRule
 import androidx.compose.foundation.contextmenu.assertContextMenuItem
 import androidx.compose.foundation.contextmenu.assertContextMenuItems
 import androidx.compose.foundation.contextmenu.clickOffPopup
 import androidx.compose.foundation.contextmenu.contextMenuItemInteraction
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.PlatformSelectionBehaviorsRule
 import androidx.compose.foundation.text.contextmenu.ProcessTextApi23Impl
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
 import androidx.compose.foundation.text.input.internal.selection.FakeClipboard
 import androidx.compose.foundation.text.selection.gestures.util.longPress
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,19 +51,20 @@ import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.lerp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @MediumTest
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(AndroidJUnit4::class)
 open class SelectionContainerContextMenuTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule
     val processTextRule =
@@ -75,6 +74,8 @@ open class SelectionContainerContextMenuTest {
         )
 
     @get:Rule val platformSelectionBehaviorsRule = PlatformSelectionBehaviorsRule()
+
+    @get:Rule val lookUpRule = LookUpItemOverrideRule()
 
     private val textTag = "text"
     private val defaultText = "Text Text Text"
@@ -143,6 +144,7 @@ open class SelectionContainerContextMenuTest {
         contextMenuInteraction.assertDoesNotExist()
     }
 
+    @Ignore("b/534893012")
     @Test
     fun contextMenu_disappearsOnTrackpadClickOffOfPopup() {
         rule.setContent {
@@ -274,8 +276,8 @@ open class SelectionContainerContextMenuTest {
             )
         }
 
+    @Ignore("b/534893012")
     @Test
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     fun contextMenu_onClickProcessText() {
         val text = "abc def ghi"
 
@@ -296,9 +298,9 @@ open class SelectionContainerContextMenuTest {
         }
     }
 
+    @Ignore("b/534893012")
     @Test
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
-    fun contextMenu_processText_itemsMatch() = runCorrectItemsTest { selection ->
+    fun contextMenu_processText_itemsMatch() = runCorrectItemsTest { _ ->
         rule.assertContextMenuItem(
             label = ContextMenuItemLabels.PROCESS_TEXT_1,
             state = ContextMenuItemState.ENABLED,

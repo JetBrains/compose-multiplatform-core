@@ -15,6 +15,9 @@
  */
 package androidx.camera.video.internal.config
 
+import android.media.MediaCodecInfo.CodecProfileLevel.APVProfile422_10
+import android.media.MediaCodecInfo.CodecProfileLevel.APVProfile422_10HDR10
+import android.media.MediaCodecInfo.CodecProfileLevel.APVProfile422_10HDR10Plus
 import android.media.MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10
 import android.media.MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10
 import android.media.MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus
@@ -42,6 +45,7 @@ import androidx.camera.core.Logger
 import androidx.camera.core.SurfaceRequest.FRAME_RATE_RANGE_UNSPECIFIED
 import androidx.camera.core.impl.EncoderProfilesProxy.VideoProfileProxy
 import androidx.camera.core.impl.Timebase
+import androidx.camera.core.internal.utils.SizeUtil.RESOLUTION_720P
 import androidx.camera.video.MediaConstants.MIME_TYPE_UNSPECIFIED
 import androidx.camera.video.MediaSpec.Companion.OUTPUT_FORMAT_WEBM
 import androidx.camera.video.MediaSpec.OutputFormat
@@ -54,7 +58,9 @@ import androidx.camera.video.internal.encoder.VideoEncoderDataSpace.ENCODER_DATA
 import androidx.camera.video.internal.encoder.VideoEncoderDataSpace.ENCODER_DATA_SPACE_BT2020_PQ
 import androidx.camera.video.internal.encoder.VideoEncoderDataSpace.ENCODER_DATA_SPACE_BT709
 import androidx.camera.video.internal.encoder.VideoEncoderDataSpace.ENCODER_DATA_SPACE_UNSPECIFIED
+import androidx.camera.video.internal.encoder.VideoEncoderInfo
 import androidx.camera.video.internal.utils.DynamicRangeUtil
+import kotlin.math.roundToInt
 
 /** A collection of utilities used for resolving and debugging video configurations. */
 public object VideoConfigUtil {
@@ -107,6 +113,12 @@ public object VideoConfigUtil {
                 // For Dolby Vision profile 9, we only support 9.2 (8-bit AVC SDR BT.709)
                 DolbyVisionProfileDvavSe to ENCODER_DATA_SPACE_BT709,
             )
+        val profApvMap =
+            mapOf<Int, VideoEncoderDataSpace>(
+                APVProfile422_10 to ENCODER_DATA_SPACE_BT2020_HLG,
+                APVProfile422_10HDR10 to ENCODER_DATA_SPACE_BT2020_PQ,
+                APVProfile422_10HDR10Plus to ENCODER_DATA_SPACE_BT2020_PQ,
+            )
         // Combine all mime type maps
         MIME_TO_DATA_SPACE_MAP =
             mutableMapOf(
@@ -114,6 +126,7 @@ public object VideoConfigUtil {
                 MediaFormat.MIMETYPE_VIDEO_AV1 to profAv1Map,
                 MediaFormat.MIMETYPE_VIDEO_VP9 to profVp9Map,
                 MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION to profDvMap,
+                MediaFormat.MIMETYPE_VIDEO_APV to profApvMap,
             )
         // --------------------------------------------------------------------------------------//
     }
@@ -150,6 +163,91 @@ public object VideoConfigUtil {
     }
 
     /**
+     * Resolves a [VideoProfileProxy] that can be used as a bitrate reference for [videoMime] when
+     * no profile matches [videoMime] directly.
+     *
+     * Device [VideoProfileProxy]s of the same quality, even for a different codec, are usually a
+     * better bitrate anchor than the generic CDD baseline used by [getDefaultVideoBitrate]. The
+     * first profile, in [videoProfiles] order, whose MIME type has a known relative coding
+     * efficiency (see [getReferenceVideoBitrate]) is returned.
+     *
+     * [videoProfiles] are expected to already be filtered to the recording's dynamic range, e.g. by
+     * `DynamicRangeMatchedEncoderProfilesProvider`. A bit depth mismatch is still handled by
+     * [getReferenceVideoBitrate].
+     *
+     * @param videoMime The requested video MIME type.
+     * @param videoProfiles The available [VideoProfileProxy]s of the same quality.
+     * @return A reference [VideoProfileProxy], or `null` if [videoMime] has no known relative
+     *   coding efficiency or no eligible profile exists.
+     */
+    @JvmStatic
+    public fun resolveReferenceVideoProfile(
+        videoMime: String,
+        videoProfiles: List<VideoProfileProxy>,
+    ): VideoProfileProxy? {
+        if (videoMime !in RELATIVE_BITRATE_TO_AVC) return null
+        return videoProfiles.firstOrNull { it.mediaType in RELATIVE_BITRATE_TO_AVC }
+    }
+
+    /**
+     * Returns a video bitrate for [mimeType] derived from a [referenceProfile] of a possibly
+     * different codec and dynamic range.
+     *
+     * The reference bitrate is first converted to [mimeType] by the relative coding efficiency of
+     * the two codecs, then scaled to the given size, frame rate and bit depth. See [scaleBitrate].
+     *
+     * @param mimeType The video mime type.
+     * @param referenceProfile The reference video profile, e.g. from
+     *   [resolveReferenceVideoProfile].
+     * @param size The video size.
+     * @param frameRate The video frame rate.
+     * @param bitDepth The video bit depth, e.g. 8 or 10.
+     * @return The derived video bitrate, or `null` if either codec has no known relative coding
+     *   efficiency or [referenceProfile] has an invalid bitrate, frame rate or size.
+     */
+    @JvmStatic
+    public fun getReferenceVideoBitrate(
+        mimeType: String,
+        referenceProfile: VideoProfileProxy,
+        size: Size,
+        frameRate: Int,
+        bitDepth: Int,
+    ): Int? {
+        val targetRatio = RELATIVE_BITRATE_TO_AVC[mimeType] ?: return null
+        val referenceRatio = RELATIVE_BITRATE_TO_AVC[referenceProfile.mediaType] ?: return null
+        if (
+            referenceProfile.bitrate <= 0 ||
+                referenceProfile.frameRate <= 0 ||
+                referenceProfile.width <= 0 ||
+                referenceProfile.height <= 0
+        ) {
+            Logger.w(TAG, "Ignoring invalid reference video profile: $referenceProfile")
+            return null
+        }
+        val codecConvertedBitrate =
+            (referenceProfile.bitrate * targetRatio / referenceRatio).roundToInt()
+        if (Logger.isDebugEnabled(TAG)) {
+            Logger.d(
+                TAG,
+                "Reference bitrate(${referenceProfile.bitrate}bps, " +
+                    "${referenceProfile.mediaType}) * Codec Ratio($targetRatio / " +
+                    "$referenceRatio) = ${codecConvertedBitrate}bps for $mimeType",
+            )
+        }
+        return scaleBitrate(
+            baseBitrate = codecConvertedBitrate,
+            actualBitDepth = bitDepth,
+            baseBitDepth = referenceProfile.bitDepth,
+            actualFrameRate = frameRate,
+            baseFrameRate = referenceProfile.frameRate,
+            actualWidth = size.width,
+            baseWidth = referenceProfile.width,
+            actualHeight = size.height,
+            baseHeight = referenceProfile.height,
+        )
+    }
+
+    /**
      * Maps a given [OutputFormat] to its default video MIME type.
      *
      * @param outputFormat The video recording output format.
@@ -173,12 +271,15 @@ public object VideoConfigUtil {
                 // Dolby vision only supports dolby vision encoders
                 MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
             DynamicRange.ENCODING_HLG,
+            DynamicRange.ENCODING_HLG_SMPTE_2094_50,
             DynamicRange.ENCODING_HDR10,
+            DynamicRange.ENCODING_HDR10_SMPTE_2094_50,
             DynamicRange.ENCODING_HDR10_PLUS ->
                 // For now most hdr formats default to h265 (HEVC), though VP9 or AV1 may also be
                 // supported.
                 MediaFormat.MIMETYPE_VIDEO_HEVC
-            DynamicRange.ENCODING_SDR ->
+            DynamicRange.ENCODING_SDR,
+            DynamicRange.ENCODING_SDR_SMPTE_2094_50 ->
                 // For SDR, default to h264 (AVC)
                 MediaFormat.MIMETYPE_VIDEO_AVC
             else -> null
@@ -196,6 +297,56 @@ public object VideoConfigUtil {
     }
 
     /**
+     * Resolves the set of supported [DynamicRange]s for the given video MIME type and
+     * [VideoEncoderInfo].
+     *
+     * 8-bit dynamic ranges (SDR) are supported across all hardware and software encoders.
+     *
+     * ### Enforcing Hardware Acceleration for 10-Bit HDR
+     * Android CDD §5.12 [C-6-2] mandates that devices supporting HDR capture via Camera2 APIs MUST
+     * provide at least one hardware-accelerated video encoder supporting that HDR technology.
+     * Android Camera CTS (`RecordingTest.java`, b/323028059) explicitly skips
+     * non-hardware-accelerated codecs (`!mediaCodec.getCodecInfo().isHardwareAccelerated()`) when
+     * testing 10-bit camera surface recording across all device models and HDR formats.
+     *
+     * Software encoders (e.g. `c2.android.av1.encoder`) lack the throughput to sustain real-time
+     * 10-bit camera surface feeds (`COLOR_FormatSurface`), leading to frame drops or crashes
+     * (b/559568631). Therefore, 10-bit HDR recording requires a hardware-accelerated encoder.
+     *
+     * @param mime The video MIME type to query.
+     * @param videoEncoderInfo The video encoder info to query.
+     * @return A [Set] of [DynamicRange]s supported for the given MIME type by the video encoder.
+     * @see getDynamicRangesForMime
+     */
+    public fun getSupportedDynamicRanges(
+        mime: String,
+        videoEncoderInfo: VideoEncoderInfo,
+    ): Set<DynamicRange> =
+        getDynamicRangesForMime(mime).filterTo(mutableSetOf()) { dynamicRange ->
+            dynamicRange.bitDepth == DynamicRange.BIT_DEPTH_8_BIT ||
+                videoEncoderInfo.isHardwareAccelerated
+        }
+
+    /**
+     * Checks if [videoEncoderInfo] supports the dynamic range of [profile].
+     *
+     * See [getSupportedDynamicRanges] for the hardware-acceleration requirement on 10-bit HDR
+     * (b/567407353).
+     *
+     * @param profile the video profile to check
+     * @param videoEncoderInfo the video encoder info for the profile's media type
+     * @return `true` if supported, `false` otherwise
+     */
+    @JvmStatic
+    public fun isVideoProfileDynamicRangeSupported(
+        profile: VideoProfileProxy,
+        videoEncoderInfo: VideoEncoderInfo,
+    ): Boolean {
+        val dynamicRange = DynamicRangeUtil.videoProfileToDynamicRange(profile)
+        return dynamicRange in getSupportedDynamicRanges(profile.mediaType, videoEncoderInfo)
+    }
+
+    /**
      * Resolves video related information into a [VideoEncoderConfig].
      *
      * @param videoMimeInfo the video mime info.
@@ -203,6 +354,8 @@ public object VideoConfigUtil {
      * @param inputTimebase the timebase of the input frame.
      * @param surfaceSize the surface size.
      * @param expectedFrameRateRange the expected frame rate range.
+     * @param isHighSpeedCapture whether the frames come from a dedicated high-speed capture
+     *   pipeline, see [VideoEncoderConfig.isHighSpeedCapture].
      * @return a VideoEncoderConfig.
      */
     @JvmStatic
@@ -213,6 +366,7 @@ public object VideoConfigUtil {
         surfaceSize: Size,
         dynamicRange: DynamicRange,
         expectedFrameRateRange: Range<Int>,
+        isHighSpeedCapture: Boolean,
     ): VideoEncoderConfig {
         val configSupplier =
             if (videoMimeInfo.compatibleVideoProfile != null) {
@@ -224,6 +378,7 @@ public object VideoConfigUtil {
                     videoProfile = videoMimeInfo.compatibleVideoProfile,
                     dynamicRange = dynamicRange,
                     expectedFrameRateRange = expectedFrameRateRange,
+                    isHighSpeedCapture = isHighSpeedCapture,
                 )
             } else {
                 VideoEncoderConfigDefaultResolver(
@@ -233,6 +388,8 @@ public object VideoConfigUtil {
                     surfaceSize = surfaceSize,
                     dynamicRange = dynamicRange,
                     expectedFrameRateRange = expectedFrameRateRange,
+                    isHighSpeedCapture = isHighSpeedCapture,
+                    referenceVideoProfile = videoMimeInfo.referenceVideoProfile,
                 )
             }
         return configSupplier.get()
@@ -319,6 +476,93 @@ public object VideoConfigUtil {
         }
         Logger.d(TAG, debugString)
         return resolvedBitrate
+    }
+
+    // Base video bitrate configurations for [getDefaultVideoBitrate], derived from Android CDD
+    // §5.2.
+    //
+    // The base configs are anchored at 720p (1280x720 @ 30fps, 8-bit):
+    // - AVC (§5.2.2), VP8 (§5.2.3), VP9 (§5.2.4), HEVC (§5.2.5): 4 Mbps. Using 4 Mbps prevents
+    //   overloading software encoder rate-control buffers on entry-level devices (e.g., libvpx
+    //   assertion failure in b/559568631).
+    // - AV1 (§5.2.6): 8 Mbps.
+    // - H.263 / MPEG-4: Although CDD §5.2 does not define a table for these legacy formats,
+    //   anchoring them at 4 Mbps for 720p scales down cleanly to ~1.5 Mbps at SD (720x480) and ~110
+    //   Kbps at QCIF (176x144 @ 15fps), which satisfies CDD §5.2.1 H.263 Baseline Profile Level 45
+    //   (max 128 Kbps).
+    private const val DEFAULT_VIDEO_BASE_BITRATE = 4_000_000
+    private const val DEFAULT_VIDEO_BASE_BITRATE_AV1 = 8_000_000
+    private const val DEFAULT_VIDEO_BASE_FRAME_RATE = 30
+    private const val DEFAULT_VIDEO_BASE_BIT_DEPTH = 8
+    private val DEFAULT_VIDEO_BASE_SIZE = RESOLUTION_720P
+
+    // Heuristic estimate of the bitrate each codec needs, relative to AVC, for comparable visual
+    // quality with real-time hardware encoders (b/589976053). Used by [getReferenceVideoBitrate]
+    // to convert a device-tuned bitrate of one codec into another. The values are not measured;
+    // they assume smaller savings than offline encoder benchmarks typically report, which favors
+    // quality when converting to a more efficient codec. The derived bitrate is never lower than
+    // [getDefaultVideoBitrate] (see VideoEncoderConfigDefaultResolver).
+    //
+    // These are efficiency ratios, unlike the CDD-based base bitrates above, which are minimum
+    // encoder capability requirements (hence AV1's higher CDD base despite its better efficiency).
+    //
+    // Codecs whose bitrate cannot be meaningfully derived from another codec are omitted, e.g.
+    // APV (a high-bitrate intra-only mezzanine codec) and Dolby Vision (which can be AVC or HEVC
+    // based), and fall back to [getDefaultVideoBitrate].
+    private val RELATIVE_BITRATE_TO_AVC: Map<String, Double> =
+        mapOf(
+            MediaFormat.MIMETYPE_VIDEO_H263 to 1.5,
+            MediaFormat.MIMETYPE_VIDEO_MPEG4 to 1.5,
+            MediaFormat.MIMETYPE_VIDEO_AVC to 1.0,
+            MediaFormat.MIMETYPE_VIDEO_VP8 to 1.0,
+            MediaFormat.MIMETYPE_VIDEO_HEVC to 0.7,
+            MediaFormat.MIMETYPE_VIDEO_VP9 to 0.7,
+            MediaFormat.MIMETYPE_VIDEO_AV1 to 0.6,
+        )
+
+    /**
+     * Returns a default video bitrate for when no other bitrate information is available.
+     *
+     * The bitrate is scaled from a base bitrate of the mime type, anchored at 720p @ 30fps and
+     * 8-bit, to the given size, frame rate and bit depth. See [scaleBitrate].
+     *
+     * @param mimeType the video mime type.
+     * @param size the video size.
+     * @param frameRate the video frame rate.
+     * @param bitDepth the video bit depth, e.g. 8 or 10.
+     * @return the default video bitrate.
+     */
+    @JvmStatic
+    public fun getDefaultVideoBitrate(
+        mimeType: String,
+        size: Size,
+        frameRate: Int,
+        bitDepth: Int,
+    ): Int {
+        val baseBitrate =
+            when (mimeType) {
+                MediaFormat.MIMETYPE_VIDEO_AV1 -> DEFAULT_VIDEO_BASE_BITRATE_AV1
+                MediaFormat.MIMETYPE_VIDEO_AVC,
+                MediaFormat.MIMETYPE_VIDEO_HEVC,
+                // Dolby Vision profile 8 is HEVC based.
+                MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION,
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_H263,
+                MediaFormat.MIMETYPE_VIDEO_MPEG4 -> DEFAULT_VIDEO_BASE_BITRATE
+                else -> DEFAULT_VIDEO_BASE_BITRATE
+            }
+        return scaleBitrate(
+            baseBitrate = baseBitrate,
+            actualBitDepth = bitDepth,
+            baseBitDepth = DEFAULT_VIDEO_BASE_BIT_DEPTH,
+            actualFrameRate = frameRate,
+            baseFrameRate = DEFAULT_VIDEO_BASE_FRAME_RATE,
+            actualWidth = size.width,
+            baseWidth = DEFAULT_VIDEO_BASE_SIZE.width,
+            actualHeight = size.height,
+            baseHeight = DEFAULT_VIDEO_BASE_SIZE.height,
+        )
     }
 
     /**

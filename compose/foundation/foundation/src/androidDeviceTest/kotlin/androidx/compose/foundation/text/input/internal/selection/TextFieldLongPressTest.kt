@@ -26,10 +26,9 @@ import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.PlatformSelectionBehaviorsRule
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
+import androidx.compose.foundation.text.contextmenu.test.withNewContextMenuDisabled
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -66,22 +65,22 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Tests for long click interactions on BasicTextField. */
 @LargeTest
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(AndroidJUnit4::class)
 class TextFieldLongPressTest : FocusedWindowTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
     @get:Rule val platformSelectionBehaviorsRule = PlatformSelectionBehaviorsRule()
 
     private val TAG = "BasicTextField"
@@ -163,9 +162,8 @@ class TextFieldLongPressTest : FocusedWindowTest {
         assertThat(state.selection).isEqualTo(TextRange(3))
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun longPressOnEmptyRegion_showsTextToolbar() {
+    fun longPressOnEmptyRegion_showsTextToolbar() = withNewContextMenuDisabled {
         val state = TextFieldState("abc")
         var toolbarShown = false
         val textToolbar =
@@ -194,7 +192,6 @@ class TextFieldLongPressTest : FocusedWindowTest {
         rule.runOnIdle { assertThat(toolbarShown).isTrue() }
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun longPressOnEmptyRegion_showsTextToolbar_newContextMenu() {
         val state = TextFieldState("abc")
@@ -457,13 +454,13 @@ class TextFieldLongPressTest : FocusedWindowTest {
                 press()
                 moveTo(positionForOffset(4))
             }
-            assertThat(state.selection).isEqualTo(TextRange(4, 5))
+            assertThat(state.selection).isEqualTo(TextRange(5, 4))
 
             performKeyInput { pressKey(Key.Backspace) }
             assertThat(state.selection).isEqualTo(TextRange(4, 4))
 
             performMouseInput { moveTo(positionForOffset(3)) }
-            assertThat(state.selection).isEqualTo(TextRange(3, 4))
+            assertThat(state.selection).isEqualTo(TextRange(4, 3))
             performMouseInput { release() }
         }
     }

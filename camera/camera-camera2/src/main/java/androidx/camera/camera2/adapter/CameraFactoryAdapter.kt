@@ -16,6 +16,7 @@
 package androidx.camera.camera2.adapter
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import androidx.camera.camera2.config.CameraAppComponent
 import androidx.camera.camera2.config.CameraAppConfig
 import androidx.camera.camera2.config.CameraConfig
@@ -24,24 +25,32 @@ import androidx.camera.camera2.impl.Camera2Logger
 import androidx.camera.camera2.impl.CameraInteropStateCallbackRepository
 import androidx.camera.camera2.internal.CameraCompatibilityFilter
 import androidx.camera.camera2.internal.CameraSelectionOptimizer
-import androidx.camera.camera2.pipe.CameraId
+import androidx.camera.camera2.internal.toDoNotDisturbCameraUnavailableExceptionOrNull
+import androidx.camera.camera2.internal.toDoNotDisturbInitializationExceptionOrNull
 import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.core.Debug
 import androidx.camera.camera2.pipe.core.SystemTimeSource
 import androidx.camera.camera2.pipe.core.Timestamps
 import androidx.camera.camera2.pipe.core.Timestamps.formatMs
 import androidx.camera.camera2.pipe.core.Timestamps.measureNow
+import androidx.camera.common.CameraId
 import androidx.camera.core.CameraIdentifier
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
+import androidx.camera.core.InitializationException
 import androidx.camera.core.concurrent.CameraCoordinator
 import androidx.camera.core.impl.CameraFactory
 import androidx.camera.core.impl.CameraInternal
 import androidx.camera.core.impl.CameraThreadConfig
 import androidx.camera.core.impl.CameraUpdateException
 import androidx.camera.core.impl.Observable
+import androidx.camera.core.impl.utils.ContextUtil
+import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.core.internal.StreamSpecsCalculator
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 
@@ -52,12 +61,17 @@ import kotlinx.coroutines.asCoroutineDispatcher
 internal class CameraFactoryAdapter(
     private val lazyCameraPipe: Lazy<CameraPipe>,
     context: Context,
-    threadConfig: CameraThreadConfig,
-    camera2InteropCallbacks: CameraInteropStateCallbackRepository,
+    @get:VisibleForTesting internal val threadConfig: CameraThreadConfig,
+    private val camera2InteropCallbacks: CameraInteropStateCallbackRepository,
     private val availableCamerasSelector: CameraSelector?,
     private val streamSpecsCalculator: StreamSpecsCalculator,
     private val cameraXConfig: CameraXConfig,
+    /** Whether [threadConfig]'s camera executor runs tasks inline on the calling thread. */
+    private val isDirectExecutor: Boolean = false,
+    private val interopCallbackExecutor: Executor =
+        CameraXExecutors.newSequentialExecutor(threadConfig.cameraExecutor),
 ) : CameraFactory, CameraFactory.Interrogator {
+    private val appContext: Context = ContextUtil.getPersistentApplicationContext(context)
     private val cameraCoordinator: CameraCoordinatorAdapter =
         CameraCoordinatorAdapter(lazyCameraPipe.value, lazyCameraPipe.value.cameras())
     private val pipeCameraPresenceObservable: PipeCameraPresenceSource
@@ -69,7 +83,7 @@ internal class CameraFactoryAdapter(
             DaggerCameraAppComponent.builder()
                 .config(
                     CameraAppConfig(
-                        context,
+                        appContext,
                         threadConfig,
                         lazyCameraPipe.value,
                         camera2InteropCallbacks,
@@ -95,9 +109,15 @@ internal class CameraFactoryAdapter(
             PipeCameraPresenceSource(
                 idFlow = lazyCameraPipe.value.cameras().cameraIdsFlow(),
                 coroutineScope =
-                    CoroutineScope(threadConfig.cameraExecutor.asCoroutineDispatcher()),
+                    CoroutineScope(
+                        CameraXExecutors.asScheduledExecutor(
+                                threadConfig.cameraExecutor,
+                                threadConfig.schedulerHandler,
+                            )
+                            .asCoroutineDispatcher()
+                    ),
                 initialCameraIds = initialIds,
-                context = context,
+                context = appContext,
             )
         onCameraIdsUpdated(initialIds)
     }
@@ -128,27 +148,34 @@ internal class CameraFactoryAdapter(
         if (isShutdown.get()) {
             return emptyList()
         }
-        // Call the shared helper and return the result as a list
-        return calculateAvailableCameraIds(cameraIds).toList()
+        return try {
+            calculateAvailableCameraIds(cameraIds).toList()
+        } catch (e: InitializationException) {
+            Camera2Logger.warn(e) { "Unable to get available camera IDs." }
+            emptyList()
+        }
     }
 
     /** A new private helper that contains the shared filtering logic. */
-    private fun calculateAvailableCameraIds(cameraIds: List<String>): Set<String> {
-        val optimizedIds =
-            CameraSelectionOptimizer.getSelectedAvailableCameraIds(
-                appComponent,
-                availableCamerasSelector,
-                cameraIds.toList(),
-                streamSpecsCalculator,
-            )
+    private fun calculateAvailableCameraIds(cameraIds: List<String>): Set<String> =
+        try {
+            val optimizedIds =
+                CameraSelectionOptimizer.getSelectedAvailableCameraIds(
+                    appComponent,
+                    availableCamerasSelector,
+                    cameraIds.toList(),
+                    streamSpecsCalculator,
+                )
 
-        return LinkedHashSet(
-            CameraCompatibilityFilter.getBackwardCompatibleCameraIds(
-                appComponent.getCameraDevices(),
-                optimizedIds,
+            LinkedHashSet(
+                CameraCompatibilityFilter.getBackwardCompatibleCameraIds(
+                    appComponent.getCameraDevices(),
+                    optimizedIds,
+                )
             )
-        )
-    }
+        } catch (e: Exception) {
+            throw e.toDoNotDisturbInitializationExceptionOrNull() ?: e
+        }
 
     /**
      * The [getCamera] method is responsible for providing CameraInternal object based on cameraId.
@@ -158,14 +185,16 @@ internal class CameraFactoryAdapter(
         if (isShutdown.get()) {
             throw CameraUpdateException("CameraFactory has been shut down.")
         }
-        val cameraInternal =
+        return try {
             appComponent
                 .cameraBuilder()
                 .config(CameraConfig(CameraId(cameraId)))
                 .streamSpecsCalculator(streamSpecsCalculator)
                 .build()
                 .getCameraInternal()
-        return cameraInternal
+        } catch (e: Exception) {
+            throw e.toDoNotDisturbCameraUnavailableExceptionOrNull() ?: e
+        }
     }
 
     override fun getAvailableCameraIds(): Set<String> =
@@ -194,8 +223,47 @@ internal class CameraFactoryAdapter(
         }
         cameraCoordinator.shutdown()
         pipeCameraPresenceObservable.stopMonitoring()
-        if (lazyCameraPipe.isInitialized()) {
-            lazyCameraPipe.value.shutdown()
+        camera2InteropCallbacks.clearWhenClosed()
+        if (!lazyCameraPipe.isInitialized()) {
+            camera2InteropCallbacks.clearCallbacks()
+            return
+        }
+        val cameraPipe = lazyCameraPipe.value
+        if (isDirectExecutor) {
+            // With a direct executor, camera work runs inline on whichever thread completes it,
+            // so CameraX's shutdown chain (CameraInternalAdapter.release -> CameraRepository.deinit
+            // -> CameraFactory.shutdown) can reach this method on a thread owned by CameraPipe.
+            // CameraPipe.shutdown() stops CameraPipe's own threads (shutdownNow, awaitTermination,
+            // join) and cannot do so from one of them: it interrupts and waits on itself until
+            // timeouts expire (b/439976984). Tear CameraPipe down on a dedicated thread instead,
+            // leaving all camera work on the user's executor as requested.
+            thread(name = "CXCP-Shutdown") {
+                try {
+                    cameraPipe.shutdown()
+                } catch (e: Exception) {
+                    Camera2Logger.error(e) { "Failed to shut down $cameraPipe" }
+                } finally {
+                    clearInteropCallbacksAfterShutdown()
+                }
+            }
+        } else {
+            try {
+                cameraPipe.shutdown()
+            } finally {
+                clearInteropCallbacksAfterShutdown()
+            }
+        }
+    }
+
+    private fun clearInteropCallbacksAfterShutdown() {
+        if ((threadConfig.cameraExecutor as? ExecutorService)?.isShutdown == true) {
+            camera2InteropCallbacks.clearCallbacks()
+            return
+        }
+        try {
+            interopCallbackExecutor.execute { camera2InteropCallbacks.clearCallbacks() }
+        } catch (_: RuntimeException) {
+            camera2InteropCallbacks.clearCallbacks()
         }
     }
 }

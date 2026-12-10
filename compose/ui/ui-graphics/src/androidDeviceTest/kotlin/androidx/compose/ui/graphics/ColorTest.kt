@@ -1424,6 +1424,7 @@ class ColorTest {
     fun unspecifiedConstantValue() {
         // See comments in Color.kt, we want to make sure Color.Unspecified doesn't change encoding
         assertEquals(0x10UL, Color.Unspecified.value)
+        assertEquals(Color.Unspecified, Color(0f, 0f, 0f, 0f, ColorSpaces.Unspecified))
     }
 
     @Test
@@ -1475,6 +1476,21 @@ class ColorTest {
             assertThat(color.convert(composeColorSpace).toColorLong())
                 .isEqualTo(AndroidColor.convert(argb, androidColorSpace))
         }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 26)
+    fun toColorLongUnspecified() {
+        val unspecifiedLong = Color.Unspecified.toColorLong()
+        assertThat(unspecifiedLong).isEqualTo(0L)
+        assertThat(AndroidColor.colorSpace(unspecifiedLong).id).isEqualTo(0)
+
+        val real = Color(red = 3 / 255f, green = 252 / 255f, blue = 21 / 255f, alpha = 0.38f)
+        val blended = real.compositeOver(Color.Unspecified)
+        val blendedLong = blended.toColorLong()
+        assertThat((blendedLong and 0x3fL).toInt()).isEqualTo(0)
+        assertThat(AndroidColor.colorSpace(blendedLong).id).isEqualTo(0)
+        assertThat(Color.fromColorLong(blendedLong).toArgb()).isEqualTo(blended.toArgb())
     }
 
     @Test

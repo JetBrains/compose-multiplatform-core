@@ -1,5 +1,35 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.camera.video {
+
+  @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public interface AudioProcessor {
+    method @kotlin.jvm.Throws(exceptionClasses=UnsupportedAudioFormatException::class) public androidx.camera.video.AudioProcessor.AudioFormat configure(androidx.camera.video.AudioProcessor.AudioFormat inputAudioFormat) throws androidx.camera.video.AudioProcessor.UnsupportedAudioFormatException;
+    method public void flush();
+    method public java.nio.ByteBuffer getOutput();
+    method public void queueInput(java.nio.ByteBuffer inputBuffer);
+    method public void reset();
+  }
+
+  @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public static final class AudioProcessor.AudioFormat {
+    ctor public AudioProcessor.AudioFormat(@IntRange(from=1L) int sampleRate, @IntRange(from=1L) int channelCount);
+    ctor public AudioProcessor.AudioFormat(@IntRange(from=1L) int sampleRate, @IntRange(from=1L) int channelCount, int encoding);
+    method @InaccessibleFromKotlin public int getBytesPerFrame();
+    method @InaccessibleFromKotlin @IntRange(from=1L) public int getChannelCount();
+    method @InaccessibleFromKotlin public int getEncoding();
+    method @InaccessibleFromKotlin @IntRange(from=1L) public int getSampleRate();
+    property public int bytesPerFrame;
+    property @IntRange(from=1L) public int channelCount;
+    property public int encoding;
+    property @IntRange(from=1L) public int sampleRate;
+  }
+
+  @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public static final class AudioProcessor.UnsupportedAudioFormatException extends java.lang.Exception {
+    ctor public AudioProcessor.UnsupportedAudioFormatException(String? message);
+    ctor public AudioProcessor.UnsupportedAudioFormatException(String? message, androidx.camera.video.AudioProcessor.AudioFormat? audioFormat);
+    ctor public AudioProcessor.UnsupportedAudioFormatException(String? message, androidx.camera.video.AudioProcessor.AudioFormat? audioFormat, Throwable? cause);
+    method @InaccessibleFromKotlin public androidx.camera.video.AudioProcessor.AudioFormat? getAudioFormat();
+    property public androidx.camera.video.AudioProcessor.AudioFormat? audioFormat;
+  }
 
   @com.google.auto.value.AutoValue public abstract class AudioStats {
     method public double getAudioAmplitude();
@@ -73,12 +103,11 @@ package androidx.camera.video {
   }
 
   public final class HighSpeedVideoSessionConfig extends androidx.camera.core.SessionConfig {
-    ctor @BytecodeOnly public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture!, androidx.camera.core.Preview!, android.util.Range!, boolean, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture!, androidx.camera.core.Preview!, android.util.Range!, boolean, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture);
     ctor public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture, optional androidx.camera.core.Preview? preview);
     ctor public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture, optional androidx.camera.core.Preview? preview, optional android.util.Range<java.lang.Integer> frameRateRange);
     ctor public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture, optional androidx.camera.core.Preview? preview, optional android.util.Range<java.lang.Integer> frameRateRange, optional boolean isSlowMotionEnabled);
-    ctor public HighSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture, optional androidx.camera.core.Preview? preview, optional android.util.Range<java.lang.Integer> frameRateRange, optional boolean isSlowMotionEnabled, optional boolean isAutoRotationEnabled);
     method @InaccessibleFromKotlin public androidx.camera.core.Preview? getPreview();
     method @InaccessibleFromKotlin public androidx.camera.video.VideoCapture<? extends java.lang.Object?> getVideoCapture();
     method @InaccessibleFromKotlin public boolean isSlowMotionEnabled();
@@ -94,6 +123,25 @@ package androidx.camera.video {
     method public androidx.camera.video.HighSpeedVideoSessionConfig.Builder setFrameRateRange(android.util.Range<java.lang.Integer> frameRateRange);
     method public androidx.camera.video.HighSpeedVideoSessionConfig.Builder setPreview(androidx.camera.core.Preview? preview);
     method public androidx.camera.video.HighSpeedVideoSessionConfig.Builder setSlowMotionEnabled(boolean enabled);
+  }
+
+  public final class HighSpeedVideoSessionConfigKt {
+    method public static androidx.camera.video.HighSpeedVideoSessionConfig highSpeedVideoSessionConfig(androidx.camera.video.VideoCapture<? extends java.lang.Object?> videoCapture, kotlin.jvm.functions.Function1<? super androidx.camera.video.HighSpeedVideoSessionConfigScope,kotlin.Unit> block);
+  }
+
+  @androidx.camera.core.CameraXDsl public final class HighSpeedVideoSessionConfigScope {
+    method @InaccessibleFromKotlin public android.util.Range<java.lang.Integer> getFrameRateRange();
+    method @InaccessibleFromKotlin public androidx.camera.core.Preview? getPreview();
+    method @InaccessibleFromKotlin public boolean isAutoRotationEnabled();
+    method @InaccessibleFromKotlin public boolean isSlowMotionEnabled();
+    method @InaccessibleFromKotlin public void setAutoRotationEnabled(boolean);
+    method @InaccessibleFromKotlin public void setFrameRateRange(android.util.Range<java.lang.Integer>);
+    method @InaccessibleFromKotlin public void setPreview(androidx.camera.core.Preview?);
+    method @InaccessibleFromKotlin public void setSlowMotionEnabled(boolean);
+    property public android.util.Range<java.lang.Integer> frameRateRange;
+    property public boolean isAutoRotationEnabled;
+    property public boolean isSlowMotionEnabled;
+    property public androidx.camera.core.Preview? preview;
   }
 
   public final class MediaStoreOutputOptions extends androidx.camera.video.OutputOptions {
@@ -123,6 +171,19 @@ package androidx.camera.video {
   @com.google.auto.value.AutoValue public abstract class OutputResults {
     ctor public OutputResults();
     method public abstract android.net.Uri getOutputUri();
+  }
+
+  @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public abstract class PassthroughAudioProcessor implements androidx.camera.video.AudioProcessor {
+    ctor public PassthroughAudioProcessor();
+    method @kotlin.jvm.Throws(exceptionClasses=AudioProcessor.UnsupportedAudioFormatException::class) public final androidx.camera.video.AudioProcessor.AudioFormat configure(androidx.camera.video.AudioProcessor.AudioFormat inputAudioFormat) throws androidx.camera.video.AudioProcessor.UnsupportedAudioFormatException;
+    method public final void flush();
+    method public final java.nio.ByteBuffer getOutput();
+    method protected abstract void onAudioBuffer(java.nio.ByteBuffer audioBuffer);
+    method @kotlin.jvm.Throws(exceptionClasses=AudioProcessor.UnsupportedAudioFormatException::class) protected void onConfigure(androidx.camera.video.AudioProcessor.AudioFormat inputAudioFormat) throws androidx.camera.video.AudioProcessor.UnsupportedAudioFormatException;
+    method protected void onFlush();
+    method protected void onReset();
+    method public final void queueInput(java.nio.ByteBuffer inputBuffer);
+    method public final void reset();
   }
 
   public final class PendingRecording {
@@ -156,6 +217,7 @@ package androidx.camera.video {
   public final class Recorder implements androidx.camera.video.VideoOutput {
     method public int getAspectRatio();
     method public String getAudioMimeType();
+    method @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public java.util.List<androidx.camera.video.AudioProcessor> getAudioProcessors();
     method public java.util.concurrent.Executor? getExecutor();
     method public static androidx.camera.video.VideoCapabilities? getHighSpeedVideoCapabilities(androidx.camera.core.CameraInfo);
     method public androidx.camera.video.QualitySelector getQualitySelector();
@@ -163,6 +225,7 @@ package androidx.camera.video {
     method @SuppressCompatibility @androidx.camera.video.ExperimentalMimeTypeApi public static java.util.List<java.lang.String!> getSupportedVideoMimeTypes();
     method @IntRange(from=0) public int getTargetAudioChannelCount();
     method @IntRange(from=0) public int getTargetAudioEncodingBitRate();
+    method @IntRange(from=0) public int getTargetAudioSampleRate();
     method @IntRange(from=0) public int getTargetVideoEncodingBitRate();
     method public static androidx.camera.video.VideoCapabilities getVideoCapabilities(androidx.camera.core.CameraInfo);
     method public static androidx.camera.video.VideoCapabilities getVideoCapabilities(androidx.camera.core.CameraInfo, int);
@@ -183,10 +246,12 @@ package androidx.camera.video {
     method public androidx.camera.video.Recorder build();
     method public androidx.camera.video.Recorder.Builder setAspectRatio(int);
     method public androidx.camera.video.Recorder.Builder setAudioMimeType(String);
+    method @SuppressCompatibility @androidx.camera.video.ExperimentalAudioApi public androidx.camera.video.Recorder.Builder setAudioProcessors(java.util.List<androidx.camera.video.AudioProcessor>);
     method public androidx.camera.video.Recorder.Builder setExecutor(java.util.concurrent.Executor);
     method public androidx.camera.video.Recorder.Builder setQualitySelector(androidx.camera.video.QualitySelector);
     method public androidx.camera.video.Recorder.Builder setTargetAudioChannelCount(@IntRange(from=1) int);
     method public androidx.camera.video.Recorder.Builder setTargetAudioEncodingBitRate(@IntRange(from=1) int);
+    method public androidx.camera.video.Recorder.Builder setTargetAudioSampleRate(@IntRange(from=1) int);
     method public androidx.camera.video.Recorder.Builder setTargetVideoEncodingBitRate(@IntRange(from=1) int);
     method public androidx.camera.video.Recorder.Builder setVideoCapabilitiesSource(int);
     method public androidx.camera.video.Recorder.Builder setVideoMimeType(String);
@@ -223,11 +288,12 @@ package androidx.camera.video {
     method public android.util.Range<java.lang.Integer!> getTargetFrameRate();
     method public int getTargetRotation();
     method public boolean isVideoStabilizationEnabled();
+    method public void setMirrorMode(int);
     method public void setTargetRotation(int);
     method public static <T extends androidx.camera.video.VideoOutput> androidx.camera.video.VideoCapture<T> withOutput(T);
   }
 
-  public static final class VideoCapture.Builder<T extends androidx.camera.video.VideoOutput> implements androidx.camera.core.ExtendableBuilder<androidx.camera.video.VideoCapture!> {
+  public static final class VideoCapture.Builder<T extends androidx.camera.video.VideoOutput> implements androidx.camera.core.ExtendableBuilder<androidx.camera.video.VideoCapture!> androidx.camera.core.UseCase.InteropConfigurable<androidx.camera.video.VideoCapture.Builder<T>!> {
     ctor public VideoCapture.Builder(T);
     method public androidx.camera.video.VideoCapture<T> build();
     method public androidx.camera.video.VideoCapture.Builder<T> setDynamicRange(androidx.camera.core.DynamicRange);
@@ -235,6 +301,31 @@ package androidx.camera.video {
     method public androidx.camera.video.VideoCapture.Builder<T> setTargetFrameRate(android.util.Range<java.lang.Integer!>);
     method public androidx.camera.video.VideoCapture.Builder<T> setTargetRotation(int);
     method public androidx.camera.video.VideoCapture.Builder<T> setVideoStabilizationEnabled(boolean);
+  }
+
+  public final class VideoCaptureDsl {
+    method public static <T extends androidx.camera.video.VideoOutput> androidx.camera.video.VideoCapture<T> videoCapture(T videoOutput, kotlin.jvm.functions.Function1<? super androidx.camera.video.VideoCaptureScope<T>,kotlin.Unit> block);
+  }
+
+  @androidx.camera.core.CameraXDsl public final class VideoCaptureScope<T extends androidx.camera.video.VideoOutput> implements androidx.camera.core.InteropConfigurableScope<androidx.camera.video.VideoCapture.Builder<T>> {
+    method @InaccessibleFromKotlin public androidx.camera.core.DynamicRange getDynamicRange();
+    method @InaccessibleFromKotlin public int getMirrorMode();
+    method @InaccessibleFromKotlin public android.util.Range<java.lang.Integer> getTargetFrameRate();
+    method @InaccessibleFromKotlin public String getTargetName();
+    method @InaccessibleFromKotlin public int getTargetRotation();
+    method @InaccessibleFromKotlin public boolean isVideoStabilizationEnabled();
+    method @InaccessibleFromKotlin public void setDynamicRange(androidx.camera.core.DynamicRange);
+    method @InaccessibleFromKotlin public void setMirrorMode(int);
+    method @InaccessibleFromKotlin public void setTargetFrameRate(android.util.Range<java.lang.Integer>);
+    method @InaccessibleFromKotlin public void setTargetName(String);
+    method @InaccessibleFromKotlin public void setTargetRotation(int);
+    method @InaccessibleFromKotlin public void setVideoStabilizationEnabled(boolean);
+    property public androidx.camera.core.DynamicRange dynamicRange;
+    property public boolean isVideoStabilizationEnabled;
+    property public int mirrorMode;
+    property public android.util.Range<java.lang.Integer> targetFrameRate;
+    property public String targetName;
+    property public int targetRotation;
   }
 
   public interface VideoOutput {

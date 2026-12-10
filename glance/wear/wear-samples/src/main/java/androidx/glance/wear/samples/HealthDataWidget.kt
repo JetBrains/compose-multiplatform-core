@@ -17,17 +17,18 @@
 package androidx.glance.wear.samples
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.health.connect.HealthPermissions
 import android.os.Build
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
+import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.compose.layout.RemoteText
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rs
@@ -36,32 +37,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.glance.wear.AssociateWithGlanceWearWidget
 import androidx.glance.wear.ExperimentalGlanceWearApi
 import androidx.glance.wear.GlanceWearWidget
 import androidx.glance.wear.GlanceWearWidgetService
-import androidx.glance.wear.WearWidgetBrush
 import androidx.glance.wear.WearWidgetData
 import androidx.glance.wear.WearWidgetDocument
-import androidx.glance.wear.color
 import androidx.glance.wear.core.WearWidgetParams
-import androidx.glance.wear.health.DataTypes
+import androidx.glance.wear.health.HealthData
 
+@AssociateWithGlanceWearWidget(HealthDataWidget::class)
 class HealthDataWidgetService : GlanceWearWidgetService() {
     override val widget: GlanceWearWidget = HealthDataWidget()
 }
 
-private class HealthDataWidget : GlanceWearWidget() {
+internal class HealthDataWidget : GlanceWearWidget() {
     override suspend fun provideWidgetData(
         context: Context,
         params: WearWidgetParams,
     ): WearWidgetData =
-        WearWidgetDocument(background = WearWidgetBrush.color(Color.Red.rc)) {
+        WearWidgetDocument(
+            background = {
+                RemoteBox(modifier = RemoteModifier.fillMaxSize().background(Color.Red.rc))
+            }
+        ) {
             HealthDataWidgetContent()
         }
 }
 
 @OptIn(ExperimentalGlanceWearApi::class)
-@SuppressLint("RestrictedApiAndroidX")
 @RemoteComposable
 @Composable
 private fun HealthDataWidgetContent() {
@@ -75,24 +79,22 @@ private fun HealthDataWidgetContent() {
             PackageManager.PERMISSION_GRANTED
     }
 
-    val isHeartRateAvailable =
-        DataTypes.heartRateAccuracy
-            .eq(DataTypes.HEART_RATE_ACCURACY_LOW)
-            .or(DataTypes.heartRateAccuracy.eq(DataTypes.HEART_RATE_ACCURACY_MEDIUM))
-            .or(DataTypes.heartRateAccuracy.eq(DataTypes.HEART_RATE_ACCURACY_HIGH))
-
-    val heartRateStr = isHeartRateAvailable.select(DataTypes.heartRateBpm.toRemoteString(), "--".rs)
+    val heartRateStr =
+        HealthData.isHeartRateBpmAvailable.select(HealthData.heartRateBpm.toRemoteString(), "--".rs)
     val dailyStepsStr =
-        DataTypes.isDailyStepsAvailable.select(DataTypes.dailySteps.toRemoteString(), "--".rs)
+        HealthData.isDailyStepsAvailable.select(HealthData.dailySteps.toRemoteString(), "--".rs)
     val dailyCaloriesStr =
-        DataTypes.isDailyCaloriesAvailable.select(DataTypes.dailyCalories.toRemoteString(), "--".rs)
+        HealthData.isDailyCaloriesAvailable.select(
+            HealthData.dailyCalories.toRemoteString(),
+            "--".rs,
+        )
     val dailyDistanceMetersStr =
-        DataTypes.isDailyDistanceMetersAvailable.select(
-            DataTypes.dailyDistanceMeters.toRemoteString(),
+        HealthData.isDailyDistanceMetersAvailable.select(
+            HealthData.dailyDistanceMeters.toRemoteString(),
             "--".rs,
         )
     val dailyFloorsStr =
-        DataTypes.isDailyFloorsAvailable.select(DataTypes.dailyFloors.toRemoteString(), "--".rs)
+        HealthData.isDailyFloorsAvailable.select(HealthData.dailyFloors.toRemoteString(), "--".rs)
 
     RemoteColumn(
         modifier = RemoteModifier.fillMaxSize(),

@@ -20,7 +20,9 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.text.DefaultMinLines
+import androidx.compose.foundation.text.toTextStyle
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Shadow
@@ -52,13 +54,17 @@ import androidx.compose.ui.semantics.showTextSubstitution
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.textSubstitution
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ReusableTextStyleScope
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextStyleScope
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Constraints.Companion.fitPrioritizingWidth
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.trace
 import kotlin.jvm.JvmName
@@ -71,18 +77,92 @@ import kotlin.jvm.JvmName
  * Note that this Node never calculates [TextLayoutResult] unless needed by semantics.
  */
 @OptIn(ExperimentalFoundationApi::class)
-internal class TextStringSimpleNode(
+internal class TextStringSimpleNode
+private constructor(
     private var text: String,
-    private var style: TextStyle,
+    private var style: TextStyle?,
+    private var styleProvider: (TextStyleScope.() -> Unit)?,
     private var fontFamilyResolver: FontFamily.Resolver,
+    private var defaultLocaleList: LocaleList,
     private var overflow: TextOverflow = TextOverflow.Clip,
     private var softWrap: Boolean = true,
     private var maxLines: Int = Int.MAX_VALUE,
     private var minLines: Int = DefaultMinLines,
     private var overrideColor: ColorProducer? = null,
 ) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, SemanticsModifierNode {
+
+    constructor(
+        text: String,
+        style: TextStyle,
+        fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
+        overflow: TextOverflow = TextOverflow.Clip,
+        softWrap: Boolean = true,
+        maxLines: Int = Int.MAX_VALUE,
+        minLines: Int = DefaultMinLines,
+        overrideColor: ColorProducer? = null,
+    ) : this(
+        text = text,
+        style = style,
+        styleProvider = null,
+        fontFamilyResolver = fontFamilyResolver,
+        defaultLocaleList = defaultLocaleList,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        overrideColor = overrideColor,
+    )
+
+    constructor(
+        text: String,
+        styleProvider: (TextStyleScope.() -> Unit)?,
+        fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
+        overflow: TextOverflow = TextOverflow.Clip,
+        softWrap: Boolean = true,
+        maxLines: Int = Int.MAX_VALUE,
+        minLines: Int = DefaultMinLines,
+    ) : this(
+        text = text,
+        style = null,
+        styleProvider = styleProvider,
+        fontFamilyResolver = fontFamilyResolver,
+        defaultLocaleList = defaultLocaleList,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        overrideColor = null,
+    )
+
+    private var cachesInitialized = false
+
+    private var reusableStyleScope: ReusableTextStyleScope? = null
+    private var evaluationStyleScope: ReusableTextStyleScope? = null
+    private var lastResolvedStyle: TextStyle = TextStyle.Default
+
     override val shouldAutoInvalidate: Boolean
         get() = false
+
+    private var lookaheadConstraints: Constraints = Constraints()
+    private var lookaheadState: Byte = LookaheadStateNone
+
+    private inline val subpixelOffsetX: Float
+        get() = lookaheadSubpixelOffsetX(lookaheadState)
+
+    override fun onAttach() {
+        if (lookaheadState == LookaheadStateDetached) {
+            lookaheadState = LookaheadStateNone
+            invalidateMeasurement()
+        }
+    }
+
+    override fun onDetach() {
+        if (isLookaheadActive(lookaheadState)) {
+            lookaheadState = LookaheadStateDetached
+        }
+    }
 
     @Suppress("PrimitiveInCollection") // Map required for use in public API.
     // Usages of this collection are so few that the gains of using
@@ -93,26 +173,114 @@ internal class TextStringSimpleNode(
     private var _layoutCache: ParagraphLayoutCache? = null
     private val layoutCache: ParagraphLayoutCache
         get() {
-            val style =
-                if (ComposeFoundationFlags.isInheritedTextStyleEnabled)
-                    resolvedInheritedStyle ?: style
-                else style
-            if (_layoutCache == null) {
-                _layoutCache =
-                    ParagraphLayoutCache(
-                        text,
-                        style,
-                        fontFamilyResolver,
-                        overflow,
-                        softWrap,
-                        maxLines,
-                        minLines,
-                    )
-            }
+            initializeCachesIfNeeded()
             return _layoutCache!!
         }
 
-    private var resolvedInheritedStyle: TextStyle? = null
+    private fun evaluateStyleProvider(): PhaseInvalidations {
+        val currentStyleProvider = styleProvider ?: return PhaseInvalidations.None
+        val prevScope = reusableStyleScope
+        if (prevScope == null) {
+            val newScope = ReusableTextStyleScope()
+            reusableStyleScope = newScope
+            currentStyleProvider(newScope)
+            lastResolvedStyle = newScope.toTextStyle()
+            return PhaseInvalidations.Layout or PhaseInvalidations.Draw
+        }
+        val evalScope =
+            evaluationStyleScope?.also { it.reset() }
+                ?: ReusableTextStyleScope().also { evaluationStyleScope = it }
+        currentStyleProvider(evalScope)
+        var result = PhaseInvalidations.None
+        if (!evalScope.hasSameLayoutAffectingAttributes(prevScope)) {
+            result = result or PhaseInvalidations.Layout
+        }
+        if (!evalScope.hasSameDrawAffectingAttributes(prevScope)) {
+            result = result or PhaseInvalidations.Draw
+        }
+        if (result != PhaseInvalidations.None) {
+            prevScope.copyFrom(evalScope)
+            lastResolvedStyle = prevScope.toTextStyle()
+        }
+        return result
+    }
+
+    private fun applyLayoutStyleChange() {
+        if (!cachesInitialized) return
+        val newStyle = lastResolvedStyle
+        layoutCache.update(
+            text = text,
+            style = newStyle,
+            fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = defaultLocaleList,
+            overflow = overflow,
+            softWrap = softWrap,
+            maxLines = maxLines,
+            minLines = minLines,
+        )
+        textSubstitution?.let {
+            it.layoutCache?.update(
+                text = it.substitution,
+                style = newStyle,
+                fontFamilyResolver = fontFamilyResolver,
+                defaultLocaleList = defaultLocaleList,
+                overflow = overflow,
+                softWrap = softWrap,
+                maxLines = maxLines,
+                minLines = minLines,
+            )
+        }
+    }
+
+    private fun updateDynamicStyle() {
+        if (style != null || styleProvider == null) return
+        val hadPreviousStyle = reusableStyleScope != null || cachesInitialized
+        val invalidations = evaluateStyleProvider()
+        if (invalidations.layoutChanged) {
+            applyLayoutStyleChange()
+        }
+        if (hadPreviousStyle) {
+            if (invalidations.drawChanged && semanticsTextLayoutResult != null) {
+                invalidateSemantics()
+            }
+            if (invalidations.drawChanged || invalidations.layoutChanged) {
+                invalidateDraw()
+            }
+        }
+    }
+
+    private fun initializeCachesIfNeeded() {
+        if (!isAttached) return
+        if (!cachesInitialized) {
+            val initialStyle = style ?: lastResolvedStyle
+            val cache = _layoutCache
+            if (cache != null) {
+                cache.update(
+                    text = text,
+                    style = initialStyle,
+                    fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
+                    overflow = overflow,
+                    softWrap = softWrap,
+                    maxLines = maxLines,
+                    minLines = minLines,
+                )
+            } else {
+                _layoutCache =
+                    ParagraphLayoutCache(
+                        text = text,
+                        style = initialStyle,
+                        fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
+                        overflow = overflow,
+                        softWrap = softWrap,
+                        maxLines = maxLines,
+                        minLines = minLines,
+                    )
+            }
+            cachesInitialized = true
+        }
+    }
 
     /**
      * Get the layout cache for the current state of the node during layout.
@@ -124,31 +292,10 @@ internal class TextStringSimpleNode(
      *   the density value of the returned cache.
      */
     private fun IntrinsicMeasureScope.getLayoutCacheForMeasure(): ParagraphLayoutCache {
-        if (ComposeFoundationFlags.isInheritedTextStyleEnabled) {
-            if (resolveInheritedStyle(StylePhase.Layout)) {
-                val style = resolvedInheritedStyle ?: style
-                layoutCache.update(
-                    text = text,
-                    style = style,
-                    fontFamilyResolver = fontFamilyResolver,
-                    overflow = overflow,
-                    softWrap = softWrap,
-                    maxLines = maxLines,
-                    minLines = minLines,
-                )
-            }
-        }
+        updateDynamicStyle()
         val activeCache = getLayoutCache()
         activeCache.density = this@getLayoutCacheForMeasure
         return activeCache
-    }
-
-    private fun resolveInheritedStyle(phase: StylePhase): Boolean {
-        val previousStyle = resolvedInheritedStyle
-        val newInheritedStyle = inheritedTextStyle(phase, style)
-        resolvedInheritedStyle = newInheritedStyle
-        if (previousStyle == null) return false
-        return previousStyle != newInheritedStyle
     }
 
     /**
@@ -166,7 +313,21 @@ internal class TextStringSimpleNode(
      */
     @JvmName("getLayoutCacheOrSubstitute")
     private fun getLayoutCache(): ParagraphLayoutCache {
-        return textSubstitution?.takeIf { it.isShowingSubstitution }?.layoutCache ?: layoutCache
+        initializeCachesIfNeeded()
+        return textSubstitution?.takeIf { it.isShowingSubstitution }?.layoutCache ?: _layoutCache!!
+    }
+
+    fun updateStyle(styleProvider: (TextStyleScope.() -> Unit)?): Boolean {
+        var changed = false
+        if (this.style != null) {
+            this.style = null
+            changed = true
+        }
+        if (this.styleProvider !== styleProvider) {
+            this.styleProvider = styleProvider
+            changed = true
+        }
+        return changed
     }
 
     fun updateDraw(color: ColorProducer?, style: TextStyle): Boolean {
@@ -175,7 +336,17 @@ internal class TextStringSimpleNode(
             changed = true
         }
         overrideColor = color
-        changed = changed || !style.hasSameDrawAffectingAttributes(this.style)
+        val currStyle = this.style
+        changed = changed || currStyle == null || !style.hasSameDrawAffectingAttributes(currStyle)
+        return changed
+    }
+
+    fun updateDraw(color: ColorProducer?): Boolean {
+        var changed = false
+        if (color != this.overrideColor) {
+            this.overrideColor = color
+            changed = true
+        }
         return changed
     }
 
@@ -194,12 +365,38 @@ internal class TextStringSimpleNode(
         maxLines: Int,
         softWrap: Boolean,
         fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
         overflow: TextOverflow,
     ): Boolean {
-        var changed: Boolean
-
-        changed = !this.style.hasSameLayoutAffectingAttributes(style)
+        val currStyle = this.style
+        val changed =
+            currStyle == null ||
+                !currStyle.hasSameLayoutAffectingAttributes(style) ||
+                this.styleProvider != null
         this.style = style
+        this.styleProvider = null
+        this.reusableStyleScope = null
+
+        return updateLayoutRelatedArgs(
+            minLines = minLines,
+            maxLines = maxLines,
+            softWrap = softWrap,
+            fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = defaultLocaleList,
+            overflow = overflow,
+        ) || changed
+    }
+
+    /** Element has layout related params to update */
+    fun updateLayoutRelatedArgs(
+        minLines: Int,
+        maxLines: Int,
+        softWrap: Boolean,
+        fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
+        overflow: TextOverflow,
+    ): Boolean {
+        var changed = false
 
         if (this.minLines != minLines) {
             this.minLines = minLines
@@ -221,6 +418,11 @@ internal class TextStringSimpleNode(
             changed = true
         }
 
+        if (this.defaultLocaleList != defaultLocaleList) {
+            this.defaultLocaleList = defaultLocaleList
+            changed = true
+        }
+
         if (this.overflow != overflow) {
             this.overflow = overflow
             changed = true
@@ -230,22 +432,37 @@ internal class TextStringSimpleNode(
     }
 
     /** request invalidate based on the results of [updateText] and [updateLayoutRelatedArgs] */
-    fun doInvalidations(drawChanged: Boolean, textChanged: Boolean, layoutChanged: Boolean) {
-        if (drawChanged || textChanged || layoutChanged) {
-            resolvedInheritedStyle = null
-        }
-
+    fun doInvalidations(
+        drawChanged: Boolean,
+        textChanged: Boolean,
+        layoutChanged: Boolean,
+        styleChanged: Boolean,
+    ) {
         // bring caches up to date even if the node is detached in case it is used again later
-        if (textChanged || layoutChanged) {
+        if (cachesInitialized && (textChanged || layoutChanged)) {
+            val currentStyle = style ?: lastResolvedStyle
             layoutCache.update(
                 text = text,
-                style = style,
+                style = currentStyle,
                 fontFamilyResolver = fontFamilyResolver,
+                defaultLocaleList = defaultLocaleList,
                 overflow = overflow,
                 softWrap = softWrap,
                 maxLines = maxLines,
                 minLines = minLines,
             )
+            textSubstitution?.let {
+                it.layoutCache?.update(
+                    text = it.substitution,
+                    style = currentStyle,
+                    fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
+                    overflow = overflow,
+                    softWrap = softWrap,
+                    maxLines = maxLines,
+                    minLines = minLines,
+                )
+            }
         }
 
         if (!isAttached) {
@@ -256,9 +473,11 @@ internal class TextStringSimpleNode(
             invalidateSemantics()
         }
 
-        if (textChanged || layoutChanged) {
+        if (textChanged || layoutChanged || styleChanged) {
             invalidateMeasurement()
-            invalidateDraw()
+            if (textChanged || layoutChanged) {
+                invalidateDraw()
+            }
         }
         if (drawChanged) {
             invalidateDraw()
@@ -286,6 +505,7 @@ internal class TextStringSimpleNode(
 
     private fun setSubstitution(updatedText: String): Boolean {
         val currentTextSubstitution = textSubstitution
+        val currentStyle = style ?: lastResolvedStyle
         if (currentTextSubstitution != null) {
             if (updatedText == currentTextSubstitution.substitution) {
                 return false
@@ -293,8 +513,9 @@ internal class TextStringSimpleNode(
             currentTextSubstitution.substitution = updatedText
             currentTextSubstitution.layoutCache?.update(
                 updatedText,
-                style,
+                currentStyle,
                 fontFamilyResolver,
+                defaultLocaleList,
                 overflow,
                 softWrap,
                 maxLines,
@@ -305,8 +526,9 @@ internal class TextStringSimpleNode(
             val substitutionLayoutCache =
                 ParagraphLayoutCache(
                     updatedText,
-                    style,
+                    currentStyle,
                     fontFamilyResolver,
+                    defaultLocaleList,
                     overflow,
                     softWrap,
                     maxLines,
@@ -327,11 +549,14 @@ internal class TextStringSimpleNode(
         var localSemanticsTextLayoutResult = semanticsTextLayoutResult
         if (localSemanticsTextLayoutResult == null) {
             localSemanticsTextLayoutResult = { textLayoutResult ->
+                val staticStyle = style
                 val layout =
-                    layoutCache
+                    getLayoutCache()
                         .slowCreateTextLayoutResultOrNull(
                             style =
-                                style.merge(color = overrideColor?.invoke() ?: Color.Unspecified)
+                                staticStyle?.merge(
+                                    color = overrideColor?.invoke() ?: Color.Unspecified
+                                ) ?: lastResolvedStyle
                         )
                         ?.also { textLayoutResult.add(it) }
                 layout != null
@@ -386,10 +611,24 @@ internal class TextStringSimpleNode(
         measurable: Measurable,
         constraints: Constraints,
     ): MeasureResult {
+        val hasLookahead =
+            if (ComposeFoundationFlags.isTextLookaheadOptimizationEnabled) {
+                if (isLookingAhead) {
+                    lookaheadConstraints = constraints
+                    lookaheadState = LookaheadStateActive
+                }
+                isLookaheadActive(lookaheadState)
+            } else {
+                false
+            }
         trace("TextStringSimpleNode::measure") {
             val layoutCache = getLayoutCacheForMeasure()
 
-            val didChangeLayout = layoutCache.layoutWithConstraints(constraints, layoutDirection)
+            val width: Int
+            val height: Int
+            val layoutConstraints = if (hasLookahead) lookaheadConstraints else constraints
+            val didChangeLayout =
+                layoutCache.layoutWithConstraints(layoutConstraints, layoutDirection)
             // ensure measure restarts when hasStaleResolvedFonts by reading in measure
             layoutCache.observeFontChanges
             val paragraph = layoutCache.paragraph!!
@@ -407,20 +646,49 @@ internal class TextStringSimpleNode(
                 cache[LastBaseline] = paragraph.lastBaseline.fastRoundToInt()
             }
 
+            val isApproachConstraintsDifferent = hasLookahead && lookaheadConstraints != constraints
+
+            val localOffsetX =
+                if (isApproachConstraintsDifferent) {
+                    val constrainedSize = constraints.constrain(layoutSize)
+                    width = constrainedSize.width
+                    height = constrainedSize.height
+                    calculateAlignmentOffset(
+                        textAlign = (style ?: lastResolvedStyle).textAlign,
+                        layoutDirection = layoutDirection,
+                        nodeWidth = width,
+                        paragraphWidth = layoutSize.width,
+                    )
+                } else {
+                    width = layoutSize.width
+                    height = layoutSize.height
+                    0f
+                }
+            // Placing placeable at offsetInt shifts InnerNodeCoordinator (where this DrawModifier
+            // renders via NodeCoordinator.headNode) by integer pixels; keep only the +/-0.5f
+            // remainder for draw() so odd centered widths lock to float-animated parents.
+            val offsetInt = localOffsetX.fastRoundToInt()
+            if (hasLookahead) {
+                lookaheadState =
+                    if (localOffsetX != offsetInt.toFloat()) {
+                        LookaheadStateActiveWithSubpixel
+                    } else {
+                        LookaheadStateActive
+                    }
+            }
+
             // then allow children to measure _inside_ our final box, with the above placeholders
             val placeable =
                 measurable.measure(
                     fitPrioritizingWidth(
-                        minWidth = layoutSize.width,
-                        maxWidth = layoutSize.width,
-                        minHeight = layoutSize.height,
-                        maxHeight = layoutSize.height,
+                        minWidth = width,
+                        maxWidth = width,
+                        minHeight = height,
+                        maxHeight = height,
                     )
                 )
 
-            return layout(layoutSize.width, layoutSize.height, baselineCache!!) {
-                placeable.place(0, 0)
-            }
+            return layout(width, height, baselineCache!!) { placeable.place(offsetInt, 0) }
         }
     }
 
@@ -434,17 +702,23 @@ internal class TextStringSimpleNode(
     override fun IntrinsicMeasureScope.minIntrinsicHeight(
         measurable: IntrinsicMeasurable,
         width: Int,
-    ): Int = getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
+    ): Int {
+        return getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
+    }
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(
         measurable: IntrinsicMeasurable,
         height: Int,
-    ): Int = getLayoutCacheForMeasure().maxIntrinsicWidth(layoutDirection)
+    ): Int {
+        return getLayoutCacheForMeasure().maxIntrinsicWidth(layoutDirection)
+    }
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(
         measurable: IntrinsicMeasurable,
         width: Int,
-    ): Int = getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
+    ): Int {
+        return getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
+    }
 
     /** Optimized Text draw. */
     override fun ContentDrawScope.draw() {
@@ -460,25 +734,39 @@ internal class TextStringSimpleNode(
             }
 
         drawIntoCanvas { canvas ->
+            // measure() already shifted InnerNodeCoordinator by offsetInt; apply only the +/-0.5f
+            // remainder so odd centered widths lock to float-moving parents without canvas.save().
+            // Re-read subpixelOffsetX at the bottom to avoid keeping a live float across paint().
+            val startSubpixel = subpixelOffsetX
+            if (startSubpixel != 0f) {
+                canvas.translate(startSubpixel, 0f)
+            }
             val willClip = layoutCache.didOverflow
             if (willClip) {
                 val width = layoutCache.layoutSize.width.toFloat()
                 val height = layoutCache.layoutSize.height.toFloat()
                 canvas.save()
-                canvas.clipRect(left = 0f, top = 0f, right = width, bottom = height)
+                // Explicit ClipOp.Intersect avoids the 8-arg $default bridge (verify via dexdump).
+                canvas.clipRect(
+                    left = 0f,
+                    top = 0f,
+                    right = width,
+                    bottom = height,
+                    clipOp = ClipOp.Intersect,
+                )
             }
             try {
-                val style =
-                    if (ComposeFoundationFlags.isInheritedTextStyleEnabled) {
-                        resolveInheritedStyle(StylePhase.Draw)
-                        resolvedInheritedStyle ?: style
-                    } else style
-                val textDecoration = style.textDecoration ?: TextDecoration.None
-                val shadow = style.shadow ?: Shadow.None
-                val drawStyle = style.drawStyle ?: Fill
-                val brush = style.brush
+                val staticStyle = style
+                val scope = reusableStyleScope
+                val textDecoration =
+                    scope?.textDecoration ?: staticStyle?.textDecoration ?: TextDecoration.None
+                val shadow = scope?.shadow ?: staticStyle?.shadow ?: Shadow.None
+                val drawStyle = scope?.drawStyle ?: staticStyle?.drawStyle ?: Fill
+                val brush = scope?.brush ?: staticStyle?.brush
                 if (brush != null) {
-                    val alpha = style.alpha
+                    val alpha =
+                        if (scope != null && !scope.alpha.isNaN()) scope.alpha
+                        else staticStyle?.alpha ?: Float.NaN
                     localParagraph.paint(
                         canvas = canvas,
                         brush = brush,
@@ -492,8 +780,10 @@ internal class TextStringSimpleNode(
                     val color =
                         if (overrideColorVal.isSpecified) {
                             overrideColorVal
-                        } else if (style.color.isSpecified) {
-                            style.color
+                        } else if (scope != null && scope.color.isSpecified) {
+                            scope.color
+                        } else if (staticStyle != null && staticStyle.color.isSpecified) {
+                            staticStyle.color
                         } else {
                             Color.Black
                         }
@@ -509,6 +799,11 @@ internal class TextStringSimpleNode(
                 if (willClip) {
                     canvas.restore()
                 }
+            }
+            // Re-read subpixelOffsetX instead of spilling startSubpixel across try/finally.
+            val endSubpixel = subpixelOffsetX
+            if (endSubpixel != 0f) {
+                canvas.translate(-endSubpixel, 0f)
             }
         }
     }

@@ -16,8 +16,6 @@
 
 package androidx.xr.compose.subspace.layout
 
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.subspace.node.CompositionLocalConsumerSubspaceModifierNode
 import androidx.xr.compose.subspace.node.SubspaceModifierNodeElement
@@ -27,13 +25,14 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.InputEvent
 import androidx.xr.scenecore.InputEvent.Action
 import androidx.xr.scenecore.InteractableComponent
+import androidx.xr.scenecore.PixelDensity
 import androidx.xr.scenecore.scene
 import java.util.function.Consumer
-import kotlin.hashCode
 
 /**
- * Defines the interaction policy for a spatial object. This policy enables reacting to a user's
- * spatial inputs.
+ * Defines the [InteractionPolicy] for a spatial object. This policy enables reacting to a
+ * [SpatialInputEvent] from the user. An [InteractionPolicy] will not propagate to children, for
+ * example, an attached [androidx.xr.compose.spatial.Orbiter].
  */
 public interface InteractionPolicy {
     /**
@@ -55,15 +54,30 @@ public interface InteractionPolicy {
          * @return an [InteractionPolicy] that filters for click events.
          */
         public fun clickable(isEnabled: Boolean = true, onClick: () -> Unit): InteractionPolicy =
-            object : InteractionPolicy {
-                override val isEnabled: Boolean = isEnabled
+            ClickableInteractionPolicy(isEnabled, onClick)
+    }
+}
 
-                override fun onInputEvent(event: SpatialInputEvent) {
-                    if (event.action == Action.UP && event.hitPosition != null) {
-                        onClick()
-                    }
-                }
-            }
+private class ClickableInteractionPolicy(
+    override val isEnabled: Boolean,
+    private val onClick: () -> Unit,
+) : InteractionPolicy {
+    override fun onInputEvent(event: SpatialInputEvent) {
+        if (event.action == Action.UP && event.hitPosition != null) {
+            onClick()
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ClickableInteractionPolicy) return false
+        return isEnabled == other.isEnabled && onClick === other.onClick
+    }
+
+    override fun hashCode(): Int {
+        var result = isEnabled.hashCode()
+        result = 31 * result + onClick.hashCode()
+        return result
     }
 }
 
@@ -101,18 +115,18 @@ private class InteractableElement(
 
 internal class InteractableNode(
     var enabled: Boolean,
-    var onClick: (() -> Unit)? = null,
     var onInputEvent: ((SpatialInputEvent) -> Unit)? = null,
 ) :
     SubspaceModifier.Node(),
     CompositionLocalConsumerSubspaceModifierNode,
     CoreEntityNode,
     Consumer<InputEvent> {
-    private inline val density: Density
-        get() = currentValueOf(LocalDensity)
 
     private inline val session: Session
         get() = checkNotNull(currentValueOf(LocalSession)) { "Interactable requires a Session." }
+
+    private inline val pixelDensity: PixelDensity
+        get() = session.scene.virtualPixelDensity
 
     private var component: InteractableComponent? = null
 
@@ -126,13 +140,15 @@ internal class InteractableNode(
         updateState()
     }
 
+    private var isIgnoringCurrentActionSequence = false
+
     override fun onDetach() {
         if (component != null) {
             disableComponent()
         }
     }
 
-    /** Updates the movable state of this CoreEntity. */
+    /** Updates the interactable state of this CoreEntity. */
     private fun updateState() {
         if (coreEntity !is InteractableCoreEntity) {
             return
@@ -145,7 +161,7 @@ internal class InteractableNode(
         }
     }
 
-    /** Enables the InteractableComponent and anchorPlacement for this CoreEntity. */
+    /** Enables the InteractableComponent for this CoreEntity. */
     private fun enableComponent() {
         check(component == null) { "InteractableComponent already enabled." }
         component = InteractableComponent.create(session = session, inputEventListener = this)
@@ -166,22 +182,42 @@ internal class InteractableNode(
     }
 
     override fun accept(event: InputEvent) {
-        val localizedHitPosition =
-            event.hitInfoList.firstOrNull()?.let { hitInfo ->
-                val hitPosition = hitInfo.hitPosition
-                if (hitPosition != null) {
-                    session.scene.activitySpace
-                        .transformPoseTo(Pose(translation = hitPosition), hitInfo.inputEntity)
-                        .convertMetersToPixels(density)
-                        .translation
-                } else {
-                    null
-                }
-            }
+        val hitInfo = event.hitInfoList.firstOrNull()
 
-        if (event.action == Action.UP && localizedHitPosition != null) {
-            onClick?.invoke()
+        // The first entity in hitInfoList will always be the Entity from which the start of the
+        // action sequence originated. If this doesn't match the CoreEntity of the component, we can
+        // ignore the rest of the action sequence as this means the interaction originated from a
+        // child.
+        if (event.action == Action.DOWN || event.action == Action.HOVER_ENTER) {
+            isIgnoringCurrentActionSequence =
+                !coreEntity.isUnderlyingEntityEqualTo(hitInfo?.inputEntity)
         }
+        if (isIgnoringCurrentActionSequence) {
+            if (
+                event.action == Action.UP ||
+                    event.action == Action.CANCEL ||
+                    event.action == Action.HOVER_EXIT
+            ) {
+                isIgnoringCurrentActionSequence = false
+            }
+            return
+        }
+
+        // Edge case where an input event is received after the Composable is destroyed. Can occur
+        // if a previous input event initiated the disposal of the Composable.
+        if (hitInfo?.inputEntity?.isDisposed == true) {
+            return
+        }
+
+        // Events that stop hitting an interactable object (hitInfo != null) will have a null hit
+        // position.
+        val localizedHitPosition =
+            hitInfo?.hitPosition?.let { hitPosition ->
+                session.scene.activitySpace
+                    .transformPoseTo(Pose(translation = hitPosition), hitInfo.inputEntity)
+                    .metersToPx(pixelDensity)
+                    .translation
+            }
 
         onInputEvent?.invoke(
             SpatialInputEvent(
@@ -190,8 +226,8 @@ internal class InteractableNode(
                 pointerType = event.pointerType,
                 timestamp = event.timestamp,
                 hitPosition = localizedHitPosition,
-                origin = event.origin.convertMetersToPixels(density),
-                direction = event.direction.convertMetersToPixels(density),
+                origin = event.origin.metersToPx(pixelDensity),
+                direction = event.direction.metersToPx(pixelDensity),
             )
         )
     }

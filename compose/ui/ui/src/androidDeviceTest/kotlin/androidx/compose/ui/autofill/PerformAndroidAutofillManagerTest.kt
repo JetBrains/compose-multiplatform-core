@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.fillableData
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.maxTextLength
 import androidx.compose.ui.semantics.onFillData
@@ -87,7 +88,6 @@ import androidx.test.filters.SmallTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.Ignore
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -98,7 +98,7 @@ import org.junit.runner.RunWith
 // TODO(MNUZEN): split into filling / saving etc. when more of Autofill goes live and more
 // data types are supported.
 class PerformAndroidAutofillManagerTest {
-    @get:Rule val rule = createAndroidComposeRule<TestActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<TestActivity>()
     private val height = 200.dp
     private val width = 200.dp
 
@@ -1783,6 +1783,43 @@ class PerformAndroidAutofillManagerTest {
     @Test
     @SmallTest
     @SdkSuppress(minSdkVersion = 26)
+    fun populateViewStructure_hintText() {
+        // Arrange.
+        lateinit var view: View
+        val viewStructure = FakeViewStructure()
+        rule.setContent {
+            view = LocalView.current
+            Box(
+                Modifier.semantics { hintText = "hint-test" }
+                    .size(height, width)
+                    .testTag(contentTag)
+            )
+        }
+
+        // Act.
+        rule.runOnIdle {
+            // Compose does not use the Autofill flags parameter, passing in 0 as a placeholder flag
+            view.onProvideAutofillVirtualStructure(viewStructure, 0)
+        }
+
+        // Assert.
+        assertThat(viewStructure)
+            .isEqualTo(
+                ViewStructure(view) {
+                    children.add(
+                        ViewStructure(view) {
+                            hint = "hint-test"
+                            virtualId = rule.onNodeWithTag(contentTag).semanticsId()
+                        }
+                    )
+                    virtualId = AccessibilityNodeProviderCompat.HOST_VIEW_ID
+                }
+            )
+    }
+
+    @Test
+    @SmallTest
+    @SdkSuppress(minSdkVersion = 26)
     fun dispatchProvideAutofillStructure_semanticsAndAndroidViewBothPresent() {
         // Arrange.
         lateinit var view: View
@@ -1953,13 +1990,12 @@ class PerformAndroidAutofillManagerTest {
         val toggleTag = "toggle_id"
 
         val newToggleValue = false
-        var checked = true
-        val onCheckedChange: (Boolean) -> Unit = { checked = it }
+        var checked by mutableStateOf(true)
 
         rule.setContent {
             view = LocalView.current
             Box(
-                Modifier.toggleable(value = checked, onValueChange = onCheckedChange)
+                Modifier.toggleable(value = checked, onValueChange = { checked = it })
                     .testTag(toggleTag)
             )
         }

@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.input.pointer
 
+import android.hardware.input.InputManager
 import android.os.Build
 import android.util.SparseBooleanArray
 import android.util.SparseLongArray
@@ -41,6 +42,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.collection.LongSparseArray
 import androidx.collection.set
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.indirect.AndroidIndirectPointerEvent
 import androidx.compose.ui.input.indirect.IndirectPointerEventPrimaryDirectionalMotionAxis
@@ -66,6 +68,12 @@ internal class MotionEventAdapter {
 
     private val previousIndirectPointerEventData: LongSparseArray<IndirectPointerEventData> =
         LongSparseArray()
+
+    private var cachedIndirectPrimaryDirectionalMotionAxis:
+        IndirectPointerEventPrimaryDirectionalMotionAxis =
+        IndirectPointerEventPrimaryDirectionalMotionAxis.None
+    private var cachedIndirectPrimaryDirectionalMotionAxisDeviceId = Int.MIN_VALUE
+    private var hasCachedIndirectPrimaryDirectionalMotionAxis = false
 
     @JvmInline
     private value class IndirectPointerEventData(val packedValue: Long) {
@@ -144,11 +152,22 @@ internal class MotionEventAdapter {
      */
     private var inferredCursorRawOffset: Offset? = null
 
+    private var lastHoverRawOffset: Offset? = null
+
+    /** Tracks whether a two-finger trackpad pan gesture is currently ongoing. */
+    internal var isTrackpadPanOngoing: Boolean = false
+        private set
+
+    /** Tracks whether any pointer is currently pressed down. */
+    private var isAnyPointerDown: Boolean = false
+
     /** Resets the fake finger gesture tracking data, in preparation for a new gesture. */
     private fun resetFakeFingerGesture() {
         isInFakeFingerGesture = false
         isReinterpretingFakeFingerGesture = false
         inferredCursorRawOffset = null
+        isTrackpadPanOngoing = false
+        isAnyPointerDown = false
     }
 
     /**
@@ -161,6 +180,7 @@ internal class MotionEventAdapter {
      * @param motionEvent The MotionEvent to process.
      * @return The PointerInputEvent or null if the event action was ACTION_CANCEL.
      */
+    @OptIn(ExperimentalComposeUiApi::class)
     internal fun convertToPointerInputEvent(
         motionEvent: MotionEvent,
         positionCalculator: PositionCalculator,
@@ -170,22 +190,69 @@ internal class MotionEventAdapter {
             motionEventToComposePointerIdMap.clear()
             activeHoverIds.clear()
             resetFakeFingerGesture()
+            lastHoverRawOffset = null
             return null
         }
         clearOnDeviceChange(motionEvent)
-
-        addFreshIds(motionEvent)
+        // If a new touch stream starts (ACTION_DOWN) and it is not classified as a trackpad
+        // swipe or pinch, we must reset any stale hover-induced trackpad gesture states.
+        // This handles cases where a hover exit event was discarded by the synthetic hover exit
+        // optimization in AndroidComposeView (which occurs when hover exit is immediately
+        // followed by a touch down of the same device in the same frame).
+        if (action == ACTION_DOWN) {
+            val isTrackpadGesture =
+                Build.VERSION.SDK_INT >= 34 &&
+                    (motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE ||
+                        motionEvent.classification == MotionEvent.CLASSIFICATION_PINCH)
+            if (!isTrackpadGesture) {
+                resetFakeFingerGesture()
+            }
+        }
+        if (action == ACTION_DOWN || action == ACTION_POINTER_DOWN) {
+            isAnyPointerDown = true
+        }
 
         val isHover =
             action == ACTION_HOVER_ENTER ||
                 action == ACTION_HOVER_MOVE ||
                 action == ACTION_HOVER_EXIT
 
+        // Trackpad gestures on API 34+ dispatch interleaved ACTION_HOVER_MOVE events during the
+        // active touch swipe gesture (with classification NONE). To prevent these interleaved
+        // hover events from incorrectly resetting gesture state mid-swipe, we only allow
+        // hover moves to execute the reset if no pointer is currently pressed down. Hover
+        // enter/exit events will still always reset the state to ensure transitions are
+        // handled correctly.
+        val shouldResetHover =
+            (action == ACTION_HOVER_ENTER ||
+                action == ACTION_HOVER_EXIT ||
+                (action == ACTION_HOVER_MOVE && !isAnyPointerDown)) &&
+                (Build.VERSION.SDK_INT < 34 ||
+                    (motionEvent.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE &&
+                        motionEvent.classification != MotionEvent.CLASSIFICATION_PINCH))
+
+        if (shouldResetHover) {
+            resetFakeFingerGesture()
+        }
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
+                isTrackpadPanOngoing = true
+            } else if (motionEvent.classification == MotionEvent.CLASSIFICATION_PINCH) {
+                isTrackpadPanOngoing = false
+            }
+        }
+
+        addFreshIds(motionEvent)
+
         val isScroll = action == ACTION_SCROLL
 
-        if (isHover) {
+        if (isHover && !isAnyPointerDown) {
             val hoverId = motionEvent.getPointerId(motionEvent.actionIndex)
             activeHoverIds.put(hoverId, true)
+            if (action == ACTION_HOVER_MOVE || action == ACTION_HOVER_ENTER) {
+                lastHoverRawOffset = Offset(motionEvent.rawX, motionEvent.rawY)
+            }
         }
 
         val upIndex =
@@ -216,18 +283,44 @@ internal class MotionEventAdapter {
             }
         }
 
-        // Re-interpret applicable trackpad events to mouse events, if possible, avoiding passing
-        // through the fake fingers that would otherwise be added
-        // TODO: Should we also re-interpret CLASSIFICATION_PINCH?
-        if (
+        // `isTrackpadPanOngoing` is checked here to maintain the active Pan classification for
+        // the entire duration of the swipe stream, including on intermediate move and up/cancel
+        // events where the OS does not report the classification.
+        val isSwipe =
             Build.VERSION.SDK_INT >= 34 &&
-                motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
-        ) {
+                (motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE ||
+                    isTrackpadPanOngoing)
+        val isPinch =
+            Build.VERSION.SDK_INT >= 34 &&
+                motionEvent.classification == MotionEvent.CLASSIFICATION_PINCH
+        val shouldReinterpretPinch =
+            isPinch &&
+                ((motionEvent.actionMasked == ACTION_DOWN && lastHoverRawOffset != null) ||
+                    (motionEvent.actionMasked != ACTION_DOWN && isReinterpretingFakeFingerGesture))
+
+        if (Build.VERSION.SDK_INT >= 34 && (isSwipe || shouldReinterpretPinch)) {
             isReinterpretingFakeFingerGesture = true
-            // If this is the fake finger action down, store the location of the fake finger
-            // as a proxy for the cursor position
-            if (motionEvent.actionMasked == ACTION_DOWN) {
-                inferredCursorRawOffset = Offset(motionEvent.getRawX(0), motionEvent.getRawY(0))
+            // If this is the second fake finger touching down for a pinch, we can calculate the
+            // true midpoint (cursor position) and update inferredCursorRawOffset. Otherwise,
+            // if this is the start of the fake finger action down (or inferredCursorRawOffset is
+            // not yet initialized), store the location of the first fake finger as a proxy.
+            if (
+                motionEvent.actionMasked == ACTION_POINTER_DOWN &&
+                    motionEvent.classification == MotionEvent.CLASSIFICATION_PINCH &&
+                    motionEvent.pointerCount == 2
+            ) {
+                inferredCursorRawOffset =
+                    Offset(
+                        (motionEvent.getRawX(0) + motionEvent.getRawX(1)) / 2f,
+                        (motionEvent.getRawY(0) + motionEvent.getRawY(1)) / 2f,
+                    )
+            } else if (motionEvent.actionMasked == ACTION_DOWN || inferredCursorRawOffset == null) {
+                inferredCursorRawOffset =
+                    if (motionEvent.classification == MotionEvent.CLASSIFICATION_PINCH) {
+                        lastHoverRawOffset ?: Offset(motionEvent.getRawX(0), motionEvent.getRawY(0))
+                    } else {
+                        Offset(motionEvent.getRawX(0), motionEvent.getRawY(0))
+                    }
             }
 
             pointers.add(
@@ -264,27 +357,60 @@ internal class MotionEventAdapter {
             }
         }
 
-        if (motionEvent.actionMasked == ACTION_UP) {
+        val activeGesture =
+            if (isTrackpadPanOngoing) {
+                PointerClassification.Pan
+            } else if (Build.VERSION.SDK_INT >= 34) {
+                when (motionEvent.classification) {
+                    MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE -> PointerClassification.Pan
+                    MotionEvent.CLASSIFICATION_PINCH -> PointerClassification.Pinch
+                    MotionEvent.CLASSIFICATION_AMBIGUOUS_GESTURE -> PointerClassification.Ambiguous
+                    MotionEvent.CLASSIFICATION_DEEP_PRESS -> PointerClassification.DeepPress
+                    else -> PointerClassification.None
+                }
+            } else {
+                PointerClassification.None
+            }
+        val isHoverExit = motionEvent.actionMasked == ACTION_HOVER_EXIT
+        val isTrackpadPanExit =
+            isHoverExit &&
+                (Build.VERSION.SDK_INT < 34 ||
+                    motionEvent.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE)
+
+        if (
+            motionEvent.actionMasked == ACTION_UP ||
+                motionEvent.actionMasked == ACTION_CANCEL ||
+                isTrackpadPanExit
+        ) {
             resetFakeFingerGesture()
         }
         removeStaleIds(motionEvent)
 
-        return PointerInputEvent(motionEvent.eventTime, pointers, motionEvent)
+        return PointerInputEvent(
+            uptime = motionEvent.eventTime,
+            pointers = pointers,
+            motionEvent = motionEvent,
+            activeGesture = activeGesture,
+        )
     }
 
-    /*
+    /**
      * Converts a single [MotionEvent] from an Android event stream into an
      * [AndroidIndirectPointerEvent].
+     *
      * @param motionEvent The MotionEvent to process.
+     * @param inputManager The [InputManager] used to query device [InputDevice.ViewBehavior]
+     *   primary directional motion axis information on API 37.2+, or null if unavailable.
      * @param primaryDirectionalMotionAxisOverride The primary directional motion axis override. The
-     * primaryDirectionalMotionAxisOverride is used for testing, because there is no way to
-     * override the primary directional motion axis from the MotionEvent's device properly with
-     * mockito (MotionEvent and Mockito don't work together). The override allows tests to inject a
-     * custom value (null means use the actual MotionEvent device's value).
+     *   primaryDirectionalMotionAxisOverride is used for testing, because there is no way to
+     *   override the primary directional motion axis from the MotionEvent's device properly with
+     *   mockito (MotionEvent and Mockito don't work together). The override allows tests to inject
+     *   a custom value (null means use the actual MotionEvent device's value).
      * @return The AndroidIndirectPointerEvent or null if the event action was ACTION_CANCEL.
      */
     internal fun convertToIndirectPointerEvent(
         motionEvent: MotionEvent,
+        inputManager: InputManager? = null,
         primaryDirectionalMotionAxisOverride: IndirectPointerEventPrimaryDirectionalMotionAxis? =
             null,
     ): AndroidIndirectPointerEvent? {
@@ -295,6 +421,7 @@ internal class MotionEventAdapter {
         if (action == ACTION_CANCEL) {
             motionEventToComposePointerIdMap.clear()
             activeHoverIds.clear()
+            hasCachedIndirectPrimaryDirectionalMotionAxis = false
             return null
         }
 
@@ -345,14 +472,38 @@ internal class MotionEventAdapter {
                     previousUptimeMillis = previousData?.uptime ?: motionEvent.eventTime,
                     previousPosition = previousData?.position ?: currentLocation,
                     previousPressed = previousData?.down ?: false,
+                    motionEvent = motionEvent,
+                    motionEventIndex = index,
                 )
             }
 
         removeStaleIds(motionEvent)
 
         val primaryDirectionalMotionAxis =
-            primaryDirectionalMotionAxisOverride
-                ?: indirectPrimaryDirectionalScrollAxis(motionEvent)
+            if (primaryDirectionalMotionAxisOverride != null) {
+                primaryDirectionalMotionAxisOverride
+            } else {
+                val deviceId = motionEvent.deviceId
+                val axis =
+                    if (
+                        action == ACTION_DOWN ||
+                            !hasCachedIndirectPrimaryDirectionalMotionAxis ||
+                            cachedIndirectPrimaryDirectionalMotionAxisDeviceId != deviceId
+                    ) {
+                        val resolved =
+                            indirectPrimaryDirectionalScrollAxis(motionEvent, inputManager)
+                        cachedIndirectPrimaryDirectionalMotionAxis = resolved
+                        cachedIndirectPrimaryDirectionalMotionAxisDeviceId = deviceId
+                        hasCachedIndirectPrimaryDirectionalMotionAxis = true
+                        resolved
+                    } else {
+                        cachedIndirectPrimaryDirectionalMotionAxis
+                    }
+                if (action == ACTION_UP) {
+                    hasCachedIndirectPrimaryDirectionalMotionAxis = false
+                }
+                axis
+            }
 
         return AndroidIndirectPointerEvent(
             changes = changes,
@@ -459,11 +610,33 @@ internal class MotionEventAdapter {
         val toolType = motionEvent.getToolType(0)
         val source = motionEvent.source
 
-        if (toolType != previousToolType || source != previousSource) {
+        val isTrackpadOrMouseSource =
+            source == InputDevice.SOURCE_MOUSE || source == InputDevice.SOURCE_TOUCHPAD
+
+        val deviceChanged =
+            if (isTrackpadOrMouseSource) {
+                source != previousSource ||
+                    // Trackpads on API 34+ toggle the tool type from TOOL_TYPE_MOUSE (while
+                    // hovering) to TOOL_TYPE_FINGER (during two-finger swipe gestures). To prevent
+                    // this normal transition from being incorrectly treated as a physical device
+                    // change (which would clear pointer mappings and break gesture tracking), we
+                    // allow transitions between mouse and finger tool types on mouse/trackpad
+                    // sources without resetting device state.
+                    (toolType != previousToolType &&
+                        toolType != MotionEvent.TOOL_TYPE_MOUSE &&
+                        toolType != MotionEvent.TOOL_TYPE_FINGER)
+            } else {
+                toolType != previousToolType || source != previousSource
+            }
+
+        if (deviceChanged) {
             previousToolType = toolType
             previousSource = source
             activeHoverIds.clear()
             motionEventToComposePointerIdMap.clear()
+            resetFakeFingerGesture()
+            lastHoverRawOffset = null
+            hasCachedIndirectPrimaryDirectionalMotionAxis = false
         }
     }
 
@@ -536,6 +709,11 @@ internal class MotionEventAdapter {
                 val y = getHistoricalY(index, pos)
                 if (x.fastIsFinite() && y.fastIsFinite()) {
                     val originalEventPosition = Offset(x, y) // hit path will convert to local
+                    val isPan =
+                        Build.VERSION.SDK_INT >= 34 &&
+                            (motionEvent.classification ==
+                                MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE || isTrackpadPanOngoing)
+
                     val historicalChange =
                         HistoricalChange(
                             uptimeMillis = getHistoricalEventTime(pos),
@@ -548,11 +726,7 @@ internal class MotionEventAdapter {
                                     )
                                     .takeIf { it > 0 } ?: 1f,
                             panOffset =
-                                if (
-                                    Build.VERSION.SDK_INT >= 29 &&
-                                        motionEvent.classification ==
-                                            MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
-                                ) {
+                                if (Build.VERSION.SDK_INT >= 29 && isPan) {
                                     Offset(
                                         motionEvent.getHistoricalAxisValue(
                                             MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE,
@@ -618,11 +792,12 @@ internal class MotionEventAdapter {
             }
 
         /** The offset for scrolling, expressed as a delta in pixel coordinates. */
+        val isPan =
+            Build.VERSION.SDK_INT >= 34 &&
+                (motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE ||
+                    isTrackpadPanOngoing)
         val gesturePanOffset =
-            if (
-                Build.VERSION.SDK_INT >= 29 &&
-                    motionEvent.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
-            ) {
+            if (Build.VERSION.SDK_INT >= 29 && isPan) {
                 Offset(
                     motionEvent.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, index),
                     motionEvent.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, index),

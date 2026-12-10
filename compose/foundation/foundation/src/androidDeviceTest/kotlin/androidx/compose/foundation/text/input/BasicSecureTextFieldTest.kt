@@ -17,7 +17,11 @@
 package androidx.compose.foundation.text.input
 
 import android.os.Looper
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.contextmenu.ContextMenuItemLabels
+import androidx.compose.foundation.contextmenu.ProcessTextItemOverrideRule
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.layout.Box
@@ -30,15 +34,15 @@ import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.LocalTextFieldContentObserverRegistrationExecutor
 import androidx.compose.foundation.text.PasswordVisibilitySetting
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
 import androidx.compose.foundation.text.contextmenu.test.items
+import androidx.compose.foundation.text.contextmenu.test.withNewContextMenuDisabled
 import androidx.compose.foundation.text.passwordVisibilitySettingFactory
 import androidx.compose.foundation.text.resetPasswordVisibilitySettingFactory
 import androidx.compose.foundation.text.selection.FakeTextToolbar
 import androidx.compose.foundation.text.selection.fetchTextLayoutResult
+import androidx.compose.foundation.text.test.withEmojiCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +80,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CopyOnWriteArrayList
@@ -88,7 +93,7 @@ import org.junit.runner.RunWith
 
 @OptIn(ExperimentalTestApi::class)
 @MediumTest
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(AndroidJUnit4::class)
 internal class BasicSecureTextFieldTest {
 
     // Keyboard shortcut tests for BasicSecureTextField are in TextFieldKeyEventTest
@@ -96,6 +101,9 @@ internal class BasicSecureTextFieldTest {
     @get:Rule val rule = createComposeRule().apply { mainClock.autoAdvance = false }
 
     @get:Rule val immRule = ComposeInputMethodManagerTestRule()
+
+    @get:Rule
+    val processTextRule = ProcessTextItemOverrideRule(ContextMenuItemLabels.PROCESS_TEXT_1)
 
     private val inputMethodInterceptor = InputMethodInterceptor(rule)
 
@@ -119,6 +127,7 @@ internal class BasicSecureTextFieldTest {
         rule.onNodeWithTag(Tag).requestFocus()
         rule.waitForIdle()
         rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, true))
         rule
             .onNodeWithTag(Tag)
             .assert(expectValue(SemanticsProperties.ContentType, ContentType.Password))
@@ -129,6 +138,78 @@ internal class BasicSecureTextFieldTest {
 
         rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CopyText))
         rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CutText))
+    }
+
+    @Test
+    fun passwordSemanticsAndIsPasswordObfuscated_whenVisible() {
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = remember { TextFieldState("Hello", initialSelection = TextRange(0, 1)) },
+                modifier = Modifier.testTag(Tag),
+                textObfuscationMode = TextObfuscationMode.Visible,
+            )
+        }
+
+        rule.onNodeWithTag(Tag).requestFocus()
+        rule.waitForIdle()
+        rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, false))
+        rule
+            .onNodeWithTag(Tag)
+            .assert(expectValue(SemanticsProperties.ContentType, ContentType.Password))
+        rule
+            .onNodeWithTag(Tag)
+            .assert(expectValue(SemanticsProperties.ContentDataType, ContentDataType.Text))
+        rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.PasteText))
+
+        rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CopyText))
+        rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CutText))
+    }
+
+    @Test
+    fun passwordSemanticsIsPasswordObfuscated_updatesDynamically() {
+        var obfuscationMode by mutableStateOf(TextObfuscationMode.Hidden)
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = remember { TextFieldState("Hello") },
+                modifier = Modifier.testTag(Tag),
+                textObfuscationMode = obfuscationMode,
+            )
+        }
+
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, true))
+
+        obfuscationMode = TextObfuscationMode.Visible
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, false))
+
+        obfuscationMode = TextObfuscationMode.Hidden
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, true))
+    }
+
+    @Test
+    fun passwordSemanticsIsPasswordObfuscated_whenHidden() {
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = rememberTextFieldState(),
+                modifier = Modifier.testTag(Tag),
+                textObfuscationMode = TextObfuscationMode.Hidden,
+            )
+        }
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, true))
+    }
+
+    @Test
+    fun passwordSemanticsIsPasswordObfuscated_whenRevealLastTyped() {
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = rememberTextFieldState(),
+                modifier = Modifier.testTag(Tag),
+                textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+            )
+        }
+        rule.onNodeWithTag(Tag).assert(expectValue(SemanticsProperties.IsPasswordObfuscated, true))
     }
 
     @Test
@@ -422,6 +503,47 @@ internal class BasicSecureTextFieldTest {
     }
 
     @Test
+    fun emojisAreObfuscatedAsSingleCharacter() = withEmojiCompat {
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = rememberTextFieldState("${COMPLEX_EMOJI}hello${REGULAR_EMOJI}"),
+                textObfuscationCharacter = '*',
+                modifier = Modifier.testTag(Tag),
+            )
+        }
+
+        with(rule.onNodeWithTag(Tag)) {
+            assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo("*******")
+        }
+    }
+
+    @Test
+    fun emojisAreRevealedSeparately() = withEmojiCompat {
+        inputMethodInterceptor.setContent {
+            BasicSecureTextField(
+                state = rememberTextFieldState(),
+                textObfuscationCharacter = '*',
+                modifier = Modifier.testTag(Tag),
+            )
+        }
+
+        with(rule.onNodeWithTag(Tag)) {
+            performTextInput(COMPLEX_EMOJI)
+            rule.mainClock.advanceTimeBy(200)
+            assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo(COMPLEX_EMOJI)
+
+            performTextInput(COMPLEX_EMOJI)
+            rule.mainClock.advanceTimeBy(200)
+            assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo("*${COMPLEX_EMOJI}")
+
+            performTextInput(REGULAR_EMOJI)
+            rule.mainClock.advanceTimeBy(200)
+            assertThat(fetchTextLayoutResult().layoutInput.text.text)
+                .isEqualTo("**${REGULAR_EMOJI}")
+        }
+    }
+
+    @Test
     fun semantics_copy() {
         val state = TextFieldState("Hello World!")
         inputMethodInterceptor.setContent {
@@ -441,9 +563,8 @@ internal class BasicSecureTextFieldTest {
         rule.onNodeWithTag(Tag).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.CutText))
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun toolbarDoesNotShowCopyOrCut() {
+    fun toolbarDoesNotShowCopyOrCut() = withNewContextMenuDisabled {
         var copyOptionAvailable = false
         var cutOptionAvailable = false
         var showMenuRequested = false
@@ -466,7 +587,7 @@ internal class BasicSecureTextFieldTest {
         rule.onNodeWithTag(Tag).requestFocus()
         // We need to disable the traversalMode to show the toolbar.
         rule.onNodeWithTag(Tag).performSemanticsAction(SemanticsActions.SetSelection) {
-            it(0, 5, false)
+            val _ = it(0, 5, false)
         }
 
         rule.runOnIdle {
@@ -476,7 +597,6 @@ internal class BasicSecureTextFieldTest {
         }
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun toolbarDoesNotShowCopyOrCut_newContextMenu() {
         rule.mainClock.autoAdvance = true // No time-sensitive work is performed in this test case.
@@ -501,17 +621,22 @@ internal class BasicSecureTextFieldTest {
             //   "Select All" must be enabled to prevent an empty menu (which would fail to start
             // Action Mode).
             // - false: Selection is relative to the transformed (obfuscated) text.
-            it(0, 3, false)
+            val _ = it(0, 3, false)
         }
 
         rule.waitForIdle()
-
+        // The appearance of the context menu is an asynchronous platform-level operation.
+        // waitForIdle() only waits for Compose's internal state. This explicit wait is required
+        // because registering the visibility settings observers alters main thread timing,
+        // preventing the test from relying on implicit execution order.
+        rule.waitUntil(2000) { spyTextActionModeCallback.menu != null }
         val menu = assertNotNull(spyTextActionModeCallback.menu)
         val actualLabels = menu.items().map { it.title }
 
         assertThat(actualLabels).isNotEmpty()
         assertThat(actualLabels).doesNotContain("Cut")
         assertThat(actualLabels).doesNotContain("Copy")
+        assertThat(actualLabels).doesNotContain(ContextMenuItemLabels.PROCESS_TEXT_1)
 
         rule.mainClock.autoAdvance = false
     }
@@ -745,41 +870,6 @@ internal class BasicSecureTextFieldTest {
     }
 
     @Test
-    fun contentObserver_registersAndUnregistersOnBackgroundThread() = testSystemShowPassword {
-        val shouldCompose = mutableStateOf(true)
-        val backgroundExecutor = Executors.newSingleThreadExecutor()
-        onDestroy { backgroundExecutor.shutdown() }
-        rule.setContent {
-            CompositionLocalProvider(
-                LocalTextFieldContentObserverRegistrationExecutor provides backgroundExecutor
-            ) {
-                if (shouldCompose.value) {
-                    BasicSecureTextField(rememberTextFieldState())
-                }
-            }
-        }
-
-        rule.waitUntil(5000) { registerCount == 1 }
-        assertThat(registerThread).isNotEqualTo(Looper.getMainLooper().thread)
-
-        shouldCompose.value = false
-        rule.mainClock.advanceTimeByFrame()
-        rule.waitForIdle()
-
-        rule.waitUntil(5000) { unregisterCount == 1 }
-        assertThat(unregisterThread).isNotEqualTo(Looper.getMainLooper().thread)
-    }
-
-    @Test
-    fun contentObserver_registersOnMainThreadByDefault() = testSystemShowPassword {
-        rule.setContent { BasicSecureTextField(rememberTextFieldState()) }
-
-        rule.waitForIdle()
-        assertRegistrationCount(1)
-        assertThat(registerThread).isEqualTo(Looper.getMainLooper().thread)
-    }
-
-    @Test
     fun paste_viaCtrlV_revealLastTyped_immediatelyHidesPassword() = testSystemShowPassword {
         lateinit var clipboard: Clipboard
         inputMethodInterceptor.setContent {
@@ -942,6 +1032,71 @@ internal class BasicSecureTextFieldTest {
         }
     }
 
+    @Test
+    fun contentObserver_registersAndUnregistersOnBackgroundThread() = testSystemShowPassword {
+        val shouldCompose = mutableStateOf(true)
+        val backgroundExecutor = Executors.newSingleThreadExecutor()
+        onDestroy { backgroundExecutor.shutdown() }
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalTextFieldContentObserverRegistrationExecutor provides backgroundExecutor
+            ) {
+                if (shouldCompose.value) {
+                    BasicSecureTextField(rememberTextFieldState())
+                }
+            }
+        }
+
+        rule.waitUntil(5000) { registerCount == 1 }
+        assertThat(registerThread).isNotEqualTo(Looper.getMainLooper().thread)
+
+        shouldCompose.value = false
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.waitUntil(5000) { unregisterCount == 1 }
+        assertThat(unregisterThread).isNotEqualTo(Looper.getMainLooper().thread)
+    }
+
+    @Test
+    fun contentObserver_registersOnMainThreadByDefault() = testSystemShowPassword {
+        rule.setContent { BasicSecureTextField(rememberTextFieldState()) }
+
+        rule.waitForIdle()
+        assertRegistrationCount(1)
+        assertThat(registerThread).isEqualTo(Looper.getMainLooper().thread)
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun lastTypedCharacterIsRevealed_whenOutputTransformationOnlyDisabled() {
+        ComposeFoundationFlags.isBasicTextFieldOutputTransformationOnlyEnabled = false
+        try {
+            val state = TextFieldState()
+            inputMethodInterceptor.setContent {
+                BasicSecureTextField(
+                    state = state,
+                    textObfuscationMode = TextObfuscationMode.RevealLastTyped,
+                    textObfuscationCharacter = '*',
+                    modifier = Modifier.testTag(Tag),
+                )
+            }
+            with(rule.onNodeWithTag(Tag)) {
+                requestFocus()
+                performTextInput("a")
+                rule.mainClock.advanceTimeBy(200)
+                assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo("a")
+                performTextInput("b")
+                rule.mainClock.advanceTimeBy(200)
+                assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo("*b")
+                rule.mainClock.advanceTimeBy(1500)
+                assertThat(fetchTextLayoutResult().layoutInput.text.text).isEqualTo("**")
+            }
+        } finally {
+            ComposeFoundationFlags.isBasicTextFieldOutputTransformationOnlyEnabled = true
+        }
+    }
+
     private inline fun testSystemShowPassword(block: SystemPasswordControl.() -> Unit) {
         val control = SystemPasswordControl()
         passwordVisibilitySettingFactory = { _ -> control }
@@ -1010,5 +1165,13 @@ internal class BasicSecureTextFieldTest {
         fun onDestroy(block: () -> Unit) {
             this.destroyAction = block
         }
+    }
+
+    companion object {
+        // Rainbow flag (🏳️‍🌈): white flag (U+1F3F3), variation selector-16 (U+FE0F),
+        // zero-width joiner (U+200D), rainbow (U+1F308). Multiple codepoints.
+        private const val COMPLEX_EMOJI = "\ud83c\udff3\ufe0f\u200d\ud83c\udf08"
+        // Grinning face (😀, U+1F600). Single codepoint (surrogate pair in UTF-16).
+        private const val REGULAR_EMOJI = "\uD83D\uDE00"
     }
 }

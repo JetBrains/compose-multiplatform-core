@@ -21,6 +21,7 @@ import androidx.compose.animation.EnterExitState.Visible
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.InternalAnimationApi
+import androidx.compose.animation.core.InterruptionAwareAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -60,7 +61,6 @@ import androidx.compose.ui.util.lerp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import leakcanary.DetectLeaksAfterTestSuccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,14 +74,13 @@ import org.junit.runner.RunWith
 @LargeTest
 @OptIn(InternalAnimationApi::class)
 class AnimatedVisibilityTest {
-    val rule = createComposeRule(StandardTestDispatcher())
+    val rule = createComposeRule()
     // Detect leaks BEFORE and AFTER compose rule work
     @get:Rule
     val ruleChain: RuleChain = RuleChain.outerRule(DetectLeaksAfterTestSuccess()).around(rule)
 
     private val frameDuration = 16
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityExpandShrinkTest() {
         val testModifier by mutableStateOf(TestModifier())
@@ -186,7 +185,6 @@ class AnimatedVisibilityTest {
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilitySlideTest() {
         val testModifier by mutableStateOf(TestModifier())
@@ -287,7 +285,6 @@ class AnimatedVisibilityTest {
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityContentSizeChangeTest() {
         val size = mutableStateOf(40.dp)
@@ -323,7 +320,7 @@ class AnimatedVisibilityTest {
     }
 
     // Test different animations for fade in and fade out, in a complete run without interruptions
-    @OptIn(ExperimentalAnimationApi::class, InternalAnimationApi::class)
+    @OptIn(InternalAnimationApi::class)
     @Test
     fun animateVisibilityFadeTest() {
         var visible by mutableStateOf(false)
@@ -392,7 +389,7 @@ class AnimatedVisibilityTest {
     }
 
     // Test different animations for scale in and scale out, in a complete run without interruptions
-    @OptIn(ExperimentalAnimationApi::class, InternalAnimationApi::class)
+    @OptIn(InternalAnimationApi::class)
     @Test
     fun animateVisibilityScaleTest() {
         var visible by mutableStateOf(false)
@@ -461,6 +458,19 @@ class AnimatedVisibilityTest {
     }
 
     @Test
+    fun testScaleInAndScaleOutDefaultVisibilityThreshold() {
+        val enterSpring =
+            scaleIn().config.scale?.animationSpec
+                as? androidx.compose.animation.core.SpringSpec<Float>
+        assertEquals(0.002f, enterSpring?.visibilityThreshold)
+
+        val exitSpring =
+            scaleOut().config.scale?.animationSpec
+                as? androidx.compose.animation.core.SpringSpec<Float>
+        assertEquals(0.002f, exitSpring?.visibilityThreshold)
+    }
+
+    @Test
     fun testEnterTransitionNoneAndExitTransitionNone() {
         val testModifier by mutableStateOf(TestModifier())
         val visible = MutableTransitionState(false)
@@ -505,7 +515,6 @@ class AnimatedVisibilityTest {
         State3,
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun testTransitionExtensionAnimatedVisibility() {
         val testModifier by mutableStateOf(TestModifier())
@@ -558,7 +567,6 @@ class AnimatedVisibilityTest {
         rule.runOnIdle { assertThat(disposed).isTrue() }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun testSeekingAnimatedVisibility() {
         fun <T> spec() = tween<T>(200, easing = LinearEasing)
@@ -757,7 +765,6 @@ class AnimatedVisibilityTest {
             assertThat(boxPosition.x).isGreaterThan(positionAtInterruption.x)
         }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilitySlideAndVeilTest() {
         val testModifier by mutableStateOf(TestModifier())
@@ -802,7 +809,6 @@ class AnimatedVisibilityTest {
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityVeilInterruptionEnterToExitTest() {
         var visible by mutableStateOf(false)
@@ -856,7 +862,6 @@ class AnimatedVisibilityTest {
         assertThat(veilColor.alpha).isGreaterThan(interruptedColor.alpha)
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityVeilInterruptionRemoveVeilTest() {
         var visible by mutableStateOf(false)
@@ -909,7 +914,6 @@ class AnimatedVisibilityTest {
         assertThat(veilColor.alpha).isLessThan(interruptedColor.alpha)
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityVeilNoInterruptionTest() {
         var visible by mutableStateOf(false)
@@ -962,6 +966,68 @@ class AnimatedVisibilityTest {
     }
 
     @Test
+    fun verifyDirectionChangeResetsAccumulatedTransitions() {
+        var visible by mutableStateOf(true)
+        var veilColor by mutableStateOf(Color.Transparent)
+        var hasVeilAnimation by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        val exitColor = Color.Blue
+        var enterTransition by mutableStateOf(EnterTransition.None)
+        var exitTransition by
+            mutableStateOf(veilOut(tween(160, easing = LinearEasing), targetColor = exitColor))
+
+        rule.setContent {
+            AnimatedVisibility(visible, enter = enterTransition, exit = exitTransition) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    hasVeilAnimation = transition.animations.any { it.label.contains("veil") }
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                }
+            }
+        }
+
+        // Start exiting (visible -> false)
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+
+        // Interrupt back to entering (visible -> true)
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(40)
+        rule.waitForIdle()
+
+        // Change the exit transition so it no longer contains a veilOut
+        rule.runOnIdle { exitTransition = fadeOut() }
+
+        // Interrupt back to exiting (visible -> false)
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+
+        // activeExit is replaced with a neutral exit transition + the new fadeOut().
+        // This ensures the modifier stays attached but gracefully animates to Transparent.
+        assertTrue("Veil animation should be kept alive to smoothly animate out", hasVeilAnimation)
+
+        val colorBeforeNewExit = veilColor
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+        val colorAfterNewExit = veilColor
+
+        assertTrue(
+            "Veil alpha should be decreasing towards 0, but went from ${colorBeforeNewExit.alpha} to ${colorAfterNewExit.alpha}",
+            colorAfterNewExit.alpha < colorBeforeNewExit.alpha,
+        )
+    }
+
+    @Test
     fun testAnimationSettleExactTime() {
         var startAnimation by mutableStateOf(false)
         var isContentPresent = false
@@ -991,5 +1057,68 @@ class AnimatedVisibilityTest {
         rule.mainClock.advanceTimeBy(1L)
 
         assertFalse("Content should be removed from the composition", isContentPresent)
+    }
+
+    // An InterruptionAwareAnimationSpec provided for the enter transition should be respected when
+    // an exit is interrupted and the content returns to view (PostExit -> Visible), consistent with
+    // interruptions of PreEnter -> Visible. See b/553963040.
+    @Test
+    fun interruptedExitUsesInterruptionSpecOfEnterTransition() {
+        var visible by mutableStateOf(true)
+        var offsetX = 0f
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter =
+                        slideInHorizontally(
+                            InterruptionAwareAnimationSpec(
+                                animationSpec = tween(1000, easing = LinearEasing),
+                                interruptionSpec = tween(100, easing = LinearEasing),
+                            )
+                        ) {
+                            -it
+                        },
+                    exit = slideOutHorizontally(tween(1000, easing = LinearEasing)) { -it },
+                ) {
+                    Box(
+                        Modifier.size(200.dp).onGloballyPositioned {
+                            offsetX = it.positionInRoot().x
+                        }
+                    )
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+        assertEquals(0f, offsetX, 0.5f)
+
+        // Start exiting and advance about halfway through the 1000ms exit.
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        val offsetMidExit = offsetX
+        assertTrue(
+            "Expected content to be sliding out, was at $offsetMidExit",
+            offsetMidExit < -50f,
+        )
+
+        // Interrupt the exit. The enter transition's 100ms interruption spec should bring the
+        // content back, rather than the default spring which would still be settling.
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(150)
+        rule.waitForIdle()
+        assertEquals(
+            "Expected content to be back in place after the 100ms interruption spec " +
+                "(was mid-exit at $offsetMidExit)",
+            0f,
+            offsetX,
+            0.5f,
+        )
     }
 }

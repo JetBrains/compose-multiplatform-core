@@ -17,7 +17,6 @@
 package androidx.xr.scenecore.spatial.rendering.impress;
 
 import android.os.Handler;
-import android.util.Log;
 
 import androidx.annotation.RestrictTo;
 
@@ -36,18 +35,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 public class BindingsResourceManager {
     private static final String RESOURCE_MANAGER_THREAD = "resource_manager_thread";
-    private final String mTAG = getClass().getSimpleName();
     private final Handler mMainThreadHandler;
     private final ReferenceQueue<Object> mQueue = new ReferenceQueue<>();
     private final Set<BindingsObjectPhantomReference> mPhantomReferences =
             Collections.synchronizedSet(new HashSet<>());
     private final AtomicBoolean mIsDisabled = new AtomicBoolean(false);
+    private final Thread mThread;
 
     public BindingsResourceManager(@NonNull Handler mainThreadHandler) {
         this.mMainThreadHandler = mainThreadHandler;
-        Thread thread = new Thread(this::processQueue, RESOURCE_MANAGER_THREAD);
-        thread.setDaemon(true);
-        thread.start();
+        mThread = new Thread(this::processQueue, RESOURCE_MANAGER_THREAD);
+        mThread.setDaemon(true);
+        mThread.start();
     }
 
     /**
@@ -57,6 +56,9 @@ public class BindingsResourceManager {
      * @param callback The callback that gets triggered when the object is garbage collected.
      */
     public void register(@NonNull Object object, @NonNull Runnable callback) {
+        if (mIsDisabled.get()) {
+            return;
+        }
         mPhantomReferences.add(new BindingsObjectPhantomReference(object, mQueue, callback));
     }
 
@@ -66,10 +68,17 @@ public class BindingsResourceManager {
      */
     public void disable() {
         mIsDisabled.set(true);
+        mPhantomReferences.clear();
+        mThread.interrupt();
+    }
+
+    /** Returns whether {@link #disable()} has been called. */
+    boolean isDisabled() {
+        return mIsDisabled.get();
     }
 
     private void processQueue() {
-        while (true) {
+        while (!mIsDisabled.get()) {
             try {
                 BindingsObjectPhantomReference ref =
                         (BindingsObjectPhantomReference) mQueue.remove();
@@ -83,7 +92,6 @@ public class BindingsResourceManager {
                         });
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                Log.w(mTAG, "Queue processing thread was interrupted and is now terminating.");
                 break;
             }
         }

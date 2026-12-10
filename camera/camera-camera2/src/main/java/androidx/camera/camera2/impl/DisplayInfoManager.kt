@@ -17,7 +17,6 @@
 package androidx.camera.camera2.impl
 
 import android.content.Context
-import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.DisplayManager.DisplayListener
 import android.os.Handler
@@ -25,6 +24,7 @@ import android.os.Looper
 import android.util.Size
 import android.view.Display
 import androidx.annotation.VisibleForTesting
+import androidx.camera.camera2.compat.DisplayCompat.getDisplaySize
 import androidx.camera.camera2.compat.workaround.DisplaySizeCorrector
 import androidx.camera.camera2.compat.workaround.MaxPreviewSize
 import androidx.camera.core.impl.utils.ContextUtil
@@ -40,8 +40,7 @@ import androidx.camera.core.internal.utils.SizeUtil
  * the display configuration changes. The next call to [getDisplays] or [getPreviewSize] will then
  * fetch the fresh data.
  */
-@Suppress("DEPRECATION") // getRealSize
-public class DisplayInfoManager private constructor(context: Context) {
+public class DisplayInfoManager private constructor(private val context: Context) {
     private val maxPreviewSize = MaxPreviewSize()
     private val displaySizeCorrector = DisplaySizeCorrector()
 
@@ -53,6 +52,13 @@ public class DisplayInfoManager private constructor(context: Context) {
      * [displayListener] and re-populated on the next call to [getDisplays].
      */
     @Volatile private var displays: Array<Display>? = null
+
+    /**
+     * A cache of display sizes keyed by display id. Retrieving the display size on API 31+ creates
+     * a new WindowContext and makes a binder call to WindowManager, which is expensive when done on
+     * every use case binding. It is invalidated (cleared) by the [displayListener].
+     */
+    private val displaySizes = HashMap<Int, Size>()
 
     /**
      * A listener to detect display changes.
@@ -67,6 +73,7 @@ public class DisplayInfoManager private constructor(context: Context) {
                 synchronized(lock) {
                     displays = null
                     previewSize = null
+                    displaySizes.clear()
                 }
             }
 
@@ -74,6 +81,7 @@ public class DisplayInfoManager private constructor(context: Context) {
                 synchronized(lock) {
                     displays = null
                     previewSize = null
+                    displaySizes.clear()
                 }
             }
 
@@ -81,6 +89,7 @@ public class DisplayInfoManager private constructor(context: Context) {
                 synchronized(lock) {
                     displays = null
                     previewSize = null
+                    displaySizes.clear()
                 }
             }
         }
@@ -179,18 +188,16 @@ public class DisplayInfoManager private constructor(context: Context) {
         var maxDisplaySize = -1
 
         for (display: Display in displays) {
-            val displaySize = Point()
-            // TODO(b/230400472): Use WindowManager#getCurrentWindowMetrics(). Display#getRealSize()
-            //  is deprecated since API level 31.
-            display.getRealSize(displaySize)
+            val displaySize = getCachedDisplaySize(display)
+            val area = displaySize.width * displaySize.height
 
-            if (displaySize.x * displaySize.y > maxDisplaySize) {
-                maxDisplaySize = displaySize.x * displaySize.y
+            if (area > maxDisplaySize) {
+                maxDisplaySize = area
                 maxDisplay = display
             }
             if (display.state != Display.STATE_OFF) {
-                if (displaySize.x * displaySize.y > maxDisplaySizeWhenStateNotOff) {
-                    maxDisplaySizeWhenStateNotOff = displaySize.x * displaySize.y
+                if (area > maxDisplaySizeWhenStateNotOff) {
+                    maxDisplaySizeWhenStateNotOff = area
                     maxDisplayWhenStateNotOff = display
                 }
             }
@@ -206,6 +213,13 @@ public class DisplayInfoManager private constructor(context: Context) {
         return checkNotNull(result) { "No displays found from ${displays.contentToString()}!" }
     }
 
+    /** Gets the size of the given display, using a cache invalidated by [displayListener]. */
+    private fun getCachedDisplaySize(display: Display): Size {
+        synchronized(lock) {
+            return displaySizes.getOrPut(display.displayId) { getDisplaySize(context, display) }
+        }
+    }
+
     /** Calculates the device's screen resolution, or MAX_PREVIEW_SIZE, whichever is smaller. */
     private fun calculatePreviewSize(): Size {
         var displayViewSize = getCorrectedDisplaySize()
@@ -216,9 +230,7 @@ public class DisplayInfoManager private constructor(context: Context) {
     }
 
     private fun getCorrectedDisplaySize(): Size {
-        val displaySize = Point()
-        getMaxSizeDisplay(false).getRealSize(displaySize)
-        var displayViewSize = Size(displaySize.x, displaySize.y)
+        var displayViewSize = getCachedDisplaySize(getMaxSizeDisplay(false))
 
         // Checks whether the display size is abnormally small.
         if (SizeUtil.isSmallerByArea(displayViewSize, ABNORMAL_DISPLAY_SIZE_THRESHOLD)) {

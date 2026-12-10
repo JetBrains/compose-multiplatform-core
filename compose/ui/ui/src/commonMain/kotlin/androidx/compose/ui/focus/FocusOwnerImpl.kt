@@ -18,8 +18,10 @@ package androidx.compose.ui.focus
 
 import androidx.collection.MutableLongSet
 import androidx.collection.MutableObjectList
+import androidx.collection.mutableObjectListOf
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InteractionBarrierNode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.CustomDestinationResult.Cancelled
 import androidx.compose.ui.focus.CustomDestinationResult.None
@@ -45,6 +47,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
 import androidx.compose.ui.internal.requirePrecondition
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.NodeKind
@@ -70,6 +73,23 @@ internal class FocusOwnerImpl(
     private val platformFocusOwner: PlatformFocusOwner,
     private val owner: Owner,
 ) : FocusOwner {
+
+    override val activeInteractionBarriers = mutableObjectListOf<InteractionBarrierNode>()
+
+    override fun registerInteractionBarrier(node: InteractionBarrierNode) {
+        activeInteractionBarriers.add(node)
+    }
+
+    override fun unregisterInteractionBarrier(node: InteractionBarrierNode) {
+        activeInteractionBarriers.remove(node)
+    }
+
+    override fun onBarrierPositionChanged() {
+        val activeTarget = activeFocusTargetNode
+        if (activeTarget != null && activeTarget.isOccludedByInteractionBarrier()) {
+            clearFocus(force = true)
+        }
+    }
 
     // The root focus target is not focusable, and acts like a focus group.
     internal var rootFocusNode = FocusTargetNode(focusability = Focusability.Never)
@@ -335,7 +355,10 @@ internal class FocusOwnerImpl(
                     Default -> {
                         /* Do Nothing */
                     }
-                    else -> return customDest.findFocusTarget(onFound)
+                    else ->
+                        return customDest.findFocusTarget {
+                            !it.isInUserInteractionDisabledSubtree() && onFound(it)
+                        }
                 }
             }
 
@@ -360,7 +383,7 @@ internal class FocusOwnerImpl(
 
             val activeFocusTarget = findFocusTargetNode()
             val focusedKeyInputNode =
-                activeFocusTarget?.lastLocalKeyInputNode()
+                activeFocusTarget?.lastLocalNode(Nodes.KeyInput)
                     ?: activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.KeyInput)?.node
                     ?: rootFocusNode.nearestAncestor(Nodes.KeyInput)?.node
 
@@ -384,10 +407,9 @@ internal class FocusOwnerImpl(
             return false
         }
 
+        val activeFocusTarget = rootFocusNode.findActiveFocusNode()
         val focusedSoftKeyboardInterceptionNode =
-            rootFocusNode
-                .findActiveFocusNode()
-                ?.nearestAncestorIncludingSelf(Nodes.SoftKeyboardKeyInput)
+            activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.SoftKeyboardKeyInput)
 
         focusedSoftKeyboardInterceptionNode?.traverseAncestorsIncludingSelf(
             type = Nodes.SoftKeyboardKeyInput,
@@ -411,8 +433,9 @@ internal class FocusOwnerImpl(
             return false
         }
 
+        val activeFocusTarget = findFocusTargetNode()
         val focusedRotaryInputNode =
-            findFocusTargetNode()?.nearestAncestorIncludingSelf(Nodes.RotaryInput)
+            activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.RotaryInput)
 
         focusedRotaryInputNode?.traverseAncestorsIncludingSelf(
             type = Nodes.RotaryInput,
@@ -434,7 +457,7 @@ internal class FocusOwnerImpl(
         }
 
         val focusedIndirectPointerInputNode =
-            activeFocusTargetNode?.nearestAncestorIncludingSelf(Nodes.IndirectPointerInput)
+            activeFocusTargetNode?.focusedIndirectPointerInputNode()
 
         focusedIndirectPointerInputNode?.let { node ->
             val ancestors = node.ancestors(Nodes.IndirectPointerInput)
@@ -443,17 +466,23 @@ internal class FocusOwnerImpl(
             ancestors?.fastForEachReversed {
                 it.onIndirectPointerEvent(event, PointerEventPass.Initial)
             }
-            node.onIndirectPointerEvent(event, PointerEventPass.Initial)
+            node.dispatchForKind(Nodes.IndirectPointerInput) {
+                it.onIndirectPointerEvent(event, PointerEventPass.Initial)
+            }
 
             // Main pass (bubbling)
-            node.onIndirectPointerEvent(event, PointerEventPass.Main)
+            node.dispatchForKind(Nodes.IndirectPointerInput) {
+                it.onIndirectPointerEvent(event, PointerEventPass.Main)
+            }
             ancestors?.fastForEach { it.onIndirectPointerEvent(event, PointerEventPass.Main) }
 
             // Final pass (tunneling)
             ancestors?.fastForEachReversed {
                 it.onIndirectPointerEvent(event, PointerEventPass.Final)
             }
-            node.onIndirectPointerEvent(event, PointerEventPass.Final)
+            node.dispatchForKind(Nodes.IndirectPointerInput) {
+                it.onIndirectPointerEvent(event, PointerEventPass.Final)
+            }
         }
 
         val isConsumed = event.changes.fastAny { it.isConsumed }
@@ -462,13 +491,13 @@ internal class FocusOwnerImpl(
 
     override fun dispatchIndirectPointerCancel() {
         val focusedIndirectPointerInputNode =
-            activeFocusTargetNode?.nearestAncestorIncludingSelf(Nodes.IndirectPointerInput)
+            activeFocusTargetNode?.focusedIndirectPointerInputNode()
 
         focusedIndirectPointerInputNode?.let { node ->
             val ancestors = node.ancestors(Nodes.IndirectPointerInput)
 
             // Triggers cancel from main focused node to highest ancestor (bubbling)
-            node.onCancelIndirectPointerInput()
+            node.dispatchForKind(Nodes.IndirectPointerInput) { it.onCancelIndirectPointerInput() }
             ancestors?.fastForEach { it.onCancelIndirectPointerInput() }
         }
     }
@@ -521,7 +550,11 @@ internal class FocusOwnerImpl(
         if (!rootFocusNode.isAttached) return false
 
         rootFocusNode.visitSubtree(Nodes.FocusTarget) {
-            if (it.isAttached && it.fetchFocusProperties().canFocus) {
+            if (
+                it.isAttached &&
+                    !it.isInUserInteractionDisabledSubtree() &&
+                    it.fetchFocusProperties().canFocus
+            ) {
                 return true
             }
         }
@@ -532,7 +565,7 @@ internal class FocusOwnerImpl(
         if (!rootFocusNode.isAttached) return false
 
         rootFocusNode.visitSubtree(Nodes.FocusTarget) {
-            if (!it.isAttached) {
+            if (!it.isAttached || it.isInUserInteractionDisabledSubtree()) {
                 return@visitSubtree
             }
             val focusProperties = it.fetchFocusProperties()
@@ -570,15 +603,9 @@ internal class FocusOwnerImpl(
             field = value
         }
 
-    private fun DelegatableNode.lastLocalKeyInputNode(): Modifier.Node? {
-        var focusedKeyInputNode: Modifier.Node? = null
-        visitLocalDescendants(Nodes.FocusTarget or Nodes.KeyInput) { modifierNode ->
-            if (modifierNode.isKind(Nodes.FocusTarget)) return focusedKeyInputNode
-
-            focusedKeyInputNode = modifierNode
-        }
-        return focusedKeyInputNode
-    }
+    private fun FocusTargetNode.focusedIndirectPointerInputNode(): Modifier.Node? =
+        lastLocalNode(Nodes.IndirectPointerInput)
+            ?: nearestAncestorIncludingSelf(Nodes.IndirectPointerInput)?.node
 
     // TODO(b/307580000) Factor this out into a class to manage key inputs.
     private fun validateKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -615,3 +642,13 @@ internal fun FocusDirection.is1dFocusSearch(): Boolean =
         Previous -> true
         else -> false
     }
+
+internal fun DelegatableNode.lastLocalNode(type: NodeKind<*>): Modifier.Node? {
+    var focusedNode: Modifier.Node? = null
+    visitLocalDescendants(Nodes.FocusTarget or type) { modifierNode ->
+        if (modifierNode.isKind(Nodes.FocusTarget)) return focusedNode
+
+        focusedNode = modifierNode
+    }
+    return focusedNode
+}

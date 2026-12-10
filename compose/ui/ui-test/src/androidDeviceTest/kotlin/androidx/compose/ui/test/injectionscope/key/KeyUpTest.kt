@@ -26,7 +26,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.util.TestTextField
 import androidx.test.filters.MediumTest
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
@@ -36,12 +35,14 @@ import org.junit.Test
 @MediumTest
 class KeyUpTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Before
     fun setUp() {
         // Set content to a simple text field.
         rule.setContent { TestTextField() }
+        // Bring text field into focus by clicking on it.
+        rule.onNodeWithTag(TestTextField.Tag).performClick()
     }
 
     @Test

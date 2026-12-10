@@ -21,19 +21,24 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.testutils.assertShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
@@ -47,9 +52,12 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
+import androidx.xr.glimmer.internal.color.withTone
+import androidx.xr.glimmer.testutils.assertGlimmerSurfaceShape
 import androidx.xr.glimmer.testutils.captureToImage
+import androidx.xr.glimmer.testutils.createGlimmerRule
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +66,72 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.TIRAMISU)
 class ToggleButtonTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule(order = 0)
+    val rule = createComposeRule(config = ComposeUiTestConfig(inputMode = InputMode.Keyboard))
+    @get:Rule(order = 1) val glimmerRule = createGlimmerRule()
+
+    @After
+    fun tearDown() {
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun toggleButton_defaultColors() {
+        rule.setGlimmerThemeContent {
+            val colors = ToggleButtonDefaults.colors()
+            val expectedCheckedBackgroundColor = GlimmerTheme.colors.primary.withTone(newTone = 70f)
+            val expectedFocusedBackgroundColor =
+                SurfaceDefaults.calculateFocusedColor(GlimmerTheme.colors.surface)
+            val expectedFocusedCheckedBackgroundColor =
+                GlimmerTheme.colors.primary.withTone(newTone = 82f)
+            assertThat(colors.backgroundColor).isEqualTo(GlimmerTheme.colors.surface)
+            assertThat(colors.focusedBackgroundColor).isEqualTo(expectedFocusedBackgroundColor)
+            assertThat(colors.checkedBackgroundColor).isEqualTo(expectedCheckedBackgroundColor)
+            assertThat(colors.focusedCheckedBackgroundColor)
+                .isEqualTo(expectedFocusedCheckedBackgroundColor)
+            assertThat(colors.contentColor).isEqualTo(calculateContentColor(colors.backgroundColor))
+            assertThat(colors.focusedContentColor)
+                .isEqualTo(calculateContentColor(expectedFocusedBackgroundColor))
+            assertThat(colors.checkedContentColor)
+                .isEqualTo(calculateContentColor(expectedCheckedBackgroundColor))
+            assertThat(colors.focusedCheckedContentColor)
+                .isEqualTo(calculateContentColor(expectedFocusedCheckedBackgroundColor))
+
+            val customColors =
+                ToggleButtonDefaults.colors(
+                    backgroundColor = Color.Red,
+                    checkedBackgroundColor = Color.Green,
+                )
+            assertThat(customColors.focusedBackgroundColor)
+                .isEqualTo(SurfaceDefaults.calculateFocusedColor(Color.Red))
+            assertThat(customColors.focusedCheckedBackgroundColor)
+                .isEqualTo(Color.Green.withTone(newTone = 82f))
+        }
+    }
+
+    @Test
+    fun toggleButtonDefaults_calculateFocusedBackgroundColor() {
+        assertThat(ToggleButtonDefaults.calculateFocusedBackgroundColor(Color.White))
+            .isEqualTo(SurfaceDefaults.calculateFocusedColor(Color.White))
+        assertThat(ToggleButtonDefaults.calculateFocusedBackgroundColor(Color.Red))
+            .isEqualTo(SurfaceDefaults.calculateFocusedColor(Color.Red))
+    }
+
+    @Test
+    fun toggleButtonDefaults_calculateCheckedBackgroundColor() {
+        assertThat(ToggleButtonDefaults.calculateCheckedBackgroundColor(Color.White))
+            .isEqualTo(Color.White.withTone(newTone = 70f))
+        assertThat(ToggleButtonDefaults.calculateCheckedBackgroundColor(Color.Red))
+            .isEqualTo(Color.Red.withTone(newTone = 70f))
+    }
+
+    @Test
+    fun toggleButtonDefaults_calculateFocusedCheckedBackgroundColor() {
+        assertThat(ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(Color.White))
+            .isEqualTo(Color.White.withTone(newTone = 82f))
+        assertThat(ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(Color.Red))
+            .isEqualTo(Color.Red.withTone(newTone = 82f))
+    }
 
     @Test
     fun toggleButton_semantics() {
@@ -104,17 +177,16 @@ class ToggleButtonTest {
 
     @Test
     fun toggleButton_changesShapeAndColor_whenCheckedStateChanges() {
-        lateinit var expectedColors: ToggleButtonColors
+        lateinit var expectedUncheckedShape: Shape
         val checked = mutableStateOf(false)
 
-        rule.setGlimmerThemeContent {
-            expectedColors = ToggleButtonDefaults.colors()
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            expectedUncheckedShape = GlimmerTheme.shapes.large
             Box {
                 ToggleButton(
                     checked = checked.value,
                     onCheckedChange = {},
                     modifier = Modifier.testTag("toggle_button"),
-                    border = null,
                 ) {
                     Box(Modifier.size(100.dp, 100.dp))
                 }
@@ -125,12 +197,10 @@ class ToggleButtonTest {
         rule
             .onNodeWithTag("toggle_button")
             .captureToImage()
-            .assertShape(
+            .assertGlimmerSurfaceShape(
                 density = rule.density,
-                shape = CircleShape,
-                shapeColor = expectedColors.backgroundColor,
+                shape = expectedUncheckedShape,
                 backgroundColor = Color.Black,
-                antiAliasingGap = with(rule.density) { 1.dp.toPx() },
             )
 
         // Toggle the button.
@@ -141,12 +211,10 @@ class ToggleButtonTest {
         rule
             .onNodeWithTag("toggle_button")
             .captureToImage()
-            .assertShape(
+            .assertGlimmerSurfaceShape(
                 density = rule.density,
                 shape = ToggleButtonDefaults.CheckedShape,
-                shapeColor = expectedColors.checkedBackgroundColor,
                 backgroundColor = Color.Black,
-                antiAliasingGap = with(rule.density) { 1.dp.toPx() },
             )
     }
 
@@ -158,12 +226,16 @@ class ToggleButtonTest {
         val expectedColors =
             ToggleButtonColors(
                 backgroundColor = Color.Red,
+                focusedBackgroundColor = Color.Red,
                 checkedBackgroundColor = Color.Green,
+                focusedCheckedBackgroundColor = Color.Green,
                 contentColor = Color.Black,
+                focusedContentColor = Color.Black,
                 checkedContentColor = Color.Black,
+                focusedCheckedContentColor = Color.Black,
             )
 
-        rule.setGlimmerThemeContent {
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
             Box {
                 ToggleButton(
                     checked = checked.value,
@@ -175,41 +247,36 @@ class ToggleButtonTest {
                             uncheckedShape = expectedUncheckedShape,
                         ),
                     onCheckedChange = {},
-                    modifier = Modifier.testTag("icon_toggle_button"),
-                    border = null,
+                    modifier = Modifier.testTag("toggle_button"),
                 ) {
                     Box(Modifier.size(100.dp, 100.dp))
                 }
             }
         }
 
-        // Unchecked state.
-        rule
-            .onNodeWithTag("icon_toggle_button")
-            .captureToImage()
-            .assertShape(
-                density = rule.density,
-                shape = expectedUncheckedShape,
-                shapeColor = expectedColors.backgroundColor,
-                backgroundColor = Color.Black,
-                antiAliasingGap = with(rule.density) { 1.dp.toPx() },
-            )
+        // Unchecked state (Red background).
+        val uncheckedImage = rule.onNodeWithTag("toggle_button").captureToImage()
+        uncheckedImage.assertGlimmerSurfaceShape(
+            density = rule.density,
+            shape = expectedUncheckedShape,
+            backgroundColor = Color.Black,
+        )
+        val uncheckedCenterColor = uncheckedImage.toPixelMap().run { get(width / 2, height / 2) }
+        assertThat(uncheckedCenterColor).isEqualTo(expectedColors.backgroundColor)
 
         // Toggle the button.
         checked.value = true
         rule.waitForIdle()
 
-        // Checked state.
-        rule
-            .onNodeWithTag("icon_toggle_button")
-            .captureToImage()
-            .assertShape(
-                density = rule.density,
-                shape = expectedCheckedShape,
-                shapeColor = expectedColors.checkedBackgroundColor,
-                backgroundColor = Color.Black,
-                antiAliasingGap = with(rule.density) { 1.dp.toPx() },
-            )
+        // Checked state (Green background).
+        val checkedImage = rule.onNodeWithTag("toggle_button").captureToImage()
+        checkedImage.assertGlimmerSurfaceShape(
+            density = rule.density,
+            shape = expectedCheckedShape,
+            backgroundColor = Color.Black,
+        )
+        val checkedCenterColor = checkedImage.toPixelMap().run { get(width / 2, height / 2) }
+        assertThat(checkedCenterColor).isEqualTo(expectedColors.checkedBackgroundColor)
     }
 
     @Test
@@ -219,14 +286,13 @@ class ToggleButtonTest {
         val checkedBackgroundColor = Color.Red
         val density = Density(1f)
 
-        rule.setGlimmerThemeContent(density = density) {
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true, density = density) {
             ToggleButton(
                 checked = checked.value,
                 onCheckedChange = {},
                 colors =
                     ToggleButtonDefaults.colors(checkedBackgroundColor = checkedBackgroundColor),
-                modifier = Modifier.testTag("icon_toggle_button"),
-                border = null,
+                modifier = Modifier.testTag("toggle_button"),
             ) {
                 Box(Modifier.size(100.dp, 100.dp))
             }
@@ -269,15 +335,456 @@ class ToggleButtonTest {
             uncheckedShape.lerp(checkedShape, testAnimationValue.value) as RoundedCornerShape
 
         rule
-            .onNodeWithTag("icon_toggle_button")
+            .onNodeWithTag("toggle_button")
             .captureToImage()
-            .assertShape(
+            .assertGlimmerSurfaceShape(
                 density = density,
                 shape = expectedShape,
-                shapeColor = checkedBackgroundColor,
                 backgroundColor = Color.Black,
-                antiAliasingGap = with(density) { 1.5.dp.toPx() },
             )
+    }
+
+    @Test
+    fun toggleButton_updatesColor_whenThemePrimaryColorChanges() {
+        var themeColors by mutableStateOf(Colors(primary = Color.Red))
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            GlimmerTheme(colors = themeColors) {
+                ToggleButton(
+                    checked = true,
+                    onCheckedChange = {},
+                    modifier = Modifier.size(100.dp).testTag("toggle_button"),
+                ) {
+                    Box(Modifier.size(100.dp, 100.dp))
+                }
+            }
+        }
+
+        val expectedRed = Color.Red.withTone(newTone = 70f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedRed)
+        }
+
+        themeColors = Colors(primary = Color.Blue)
+        rule.waitForIdle()
+
+        val expectedBlue = Color.Blue.withTone(newTone = 70f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedBlue)
+        }
+    }
+
+    @Test
+    fun toggleButton_updatesColor_whenThemePrimaryColorChanges_whenFocusedAndChecked() {
+        rule.mainClock.autoAdvance = false
+        val focusRequester = FocusRequester()
+        var themeColors by mutableStateOf(Colors(primary = Color.Red))
+        rule.setContent {
+            GlimmerTheme(colors = themeColors) {
+                ToggleButton(
+                    checked = true,
+                    onCheckedChange = {},
+                    modifier =
+                        Modifier.focusRequester(focusRequester)
+                            .size(100.dp)
+                            .testTag("toggle_button"),
+                ) {
+                    Box(Modifier.size(100.dp, 100.dp))
+                }
+            }
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(1000)
+
+        val expectedRed = Color.Red.withTone(newTone = 82f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedRed)
+        }
+
+        val darkBlue = Color(0xFF0000CC)
+        themeColors = Colors(primary = darkBlue)
+        rule.mainClock.advanceTimeByFrame()
+
+        val expectedDarkBlue = darkBlue.withTone(newTone = 82f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedDarkBlue)
+        }
+    }
+
+    @Test
+    fun toggleButton_updatesColor_whenThemeSurfaceColorChanges_whenFocusedAndUnchecked() {
+        rule.mainClock.autoAdvance = false
+        val focusRequester = FocusRequester()
+        var themeColors by mutableStateOf(Colors(surface = Color.Red))
+        rule.setContent {
+            GlimmerTheme(colors = themeColors) {
+                ToggleButton(
+                    checked = false,
+                    onCheckedChange = {},
+                    modifier =
+                        Modifier.focusRequester(focusRequester)
+                            .size(100.dp)
+                            .testTag("toggle_button"),
+                ) {
+                    Box(Modifier.size(100.dp, 100.dp))
+                }
+            }
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(1000)
+
+        val expectedRed = Color.Red.withTone(newTone = 34f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedRed)
+        }
+
+        themeColors = Colors(surface = Color.Blue)
+        rule.mainClock.advanceTimeByFrame()
+
+        val expectedBlue = Color.Blue.withTone(newTone = 34f)
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedBlue)
+        }
+    }
+
+    @Test
+    fun toggleButton_focusedBackgroundColor_usedWhenFocused() {
+        rule.mainClock.autoAdvance = false
+
+        val focusRequester = FocusRequester()
+        val backgroundColor = Color.Red
+        val focusedBackgroundColor = Color.Yellow
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(
+                        backgroundColor = backgroundColor,
+                        focusedBackgroundColor = focusedBackgroundColor,
+                    ),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.size(100.dp, 100.dp))
+            }
+        }
+
+        // Center of button should be unfocused background color
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(backgroundColor)
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+
+        // Advance past enter animation
+        rule.mainClock.advanceTimeBy(1000)
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(focusedBackgroundColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_focusedCheckedBackgroundColor_usedWhenFocusedAndChecked() {
+        rule.mainClock.autoAdvance = false
+
+        val focusRequester = FocusRequester()
+        val checkedBackgroundColor = Color.Red
+        val focusedCheckedBackgroundColor = Color.Yellow
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = true,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(
+                        checkedBackgroundColor = checkedBackgroundColor,
+                        focusedCheckedBackgroundColor = focusedCheckedBackgroundColor,
+                    ),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.size(100.dp, 100.dp))
+            }
+        }
+
+        // Center of button should be unfocused checked background color
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(checkedBackgroundColor)
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+
+        // Advance past enter animation
+        rule.mainClock.advanceTimeBy(1000)
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(focusedCheckedBackgroundColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_defaultColors_whenChecked() {
+        rule.mainClock.autoAdvance = false
+
+        var checked by mutableStateOf(false)
+        var expectedUncheckedColor = Color.Unspecified
+        var expectedCheckedColor = Color.Unspecified
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            expectedUncheckedColor = GlimmerTheme.colors.surface
+            expectedCheckedColor =
+                ToggleButtonDefaults.calculateCheckedBackgroundColor(GlimmerTheme.colors.primary)
+
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = {},
+                modifier = Modifier.testTag("toggle_button"),
+            ) {
+                Box(Modifier.size(100.dp, 100.dp))
+            }
+        }
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedUncheckedColor)
+        }
+
+        checked = true
+        rule.mainClock.advanceTimeBy(1000)
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedCheckedColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_defaultColors_whenFocused() {
+        rule.mainClock.autoAdvance = false
+
+        val focusRequester = FocusRequester()
+        var expectedUnfocusedColor = Color.Unspecified
+        var expectedFocusedColor = Color.Unspecified
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            expectedUnfocusedColor = GlimmerTheme.colors.surface
+            expectedFocusedColor =
+                ToggleButtonDefaults.calculateFocusedBackgroundColor(expectedUnfocusedColor)
+
+            ToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.size(100.dp, 100.dp))
+            }
+        }
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedUnfocusedColor)
+        }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(1000)
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedFocusedColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_defaultColors_whenFocusedAndChecked() {
+        rule.mainClock.autoAdvance = false
+
+        val focusRequester = FocusRequester()
+        var checked by mutableStateOf(false)
+        var expectedUncheckedUnfocusedColor = Color.Unspecified
+        var expectedCheckedFocusedColor = Color.Unspecified
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            expectedUncheckedUnfocusedColor = GlimmerTheme.colors.surface
+            expectedCheckedFocusedColor =
+                ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(
+                    GlimmerTheme.colors.primary
+                )
+
+            ToggleButton(
+                checked = checked,
+                onCheckedChange = {},
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.size(100.dp, 100.dp))
+            }
+        }
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedUncheckedUnfocusedColor)
+        }
+
+        checked = true
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.mainClock.advanceTimeBy(1000)
+
+        rule.onNodeWithTag("toggle_button").captureToImage().toPixelMap().run {
+            assertThat(get(width / 2, height / 2)).isEqualTo(expectedCheckedFocusedColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_customContentColor_appliedWhenUnfocused() {
+        val customContentColor = Color.Magenta
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                colors = ToggleButtonDefaults.colors(contentColor = customContentColor),
+                modifier = Modifier.testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(customContentColor) }
+    }
+
+    @Test
+    fun toggleButton_customCheckedContentColor_appliedWhenCheckedAndUnfocused() {
+        val customCheckedContentColor = Color.Cyan
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = true,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(checkedContentColor = customCheckedContentColor),
+                modifier = Modifier.testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        rule.runOnIdle {
+            assertThat(node!!.currentContentColor()).isEqualTo(customCheckedContentColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_focusedColor_resolvesFocusedContentColor() {
+        val focusRequester = FocusRequester()
+        val backgroundColor = Color.Black
+        val focusedBackgroundColor = Color.White
+
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(
+                        backgroundColor = backgroundColor,
+                        focusedBackgroundColor = focusedBackgroundColor,
+                    ),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        // Initial background is black, so calculated content color should be white
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.White) }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        // Focused background is white, so calculated content color should be black
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.Black) }
+    }
+
+    @Test
+    fun toggleButton_focusedCheckedColor_resolvesFocusedCheckedContentColor() {
+        val focusRequester = FocusRequester()
+        val checkedBackgroundColor = Color.Black
+        val focusedCheckedBackgroundColor = Color.White
+
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = true,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(
+                        checkedBackgroundColor = checkedBackgroundColor,
+                        focusedCheckedBackgroundColor = focusedCheckedBackgroundColor,
+                    ),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        // Initial checked background is black, so calculated content color should be white
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.White) }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        // Focused checked background is white, so calculated content color should be black
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.Black) }
+    }
+
+    @Test
+    fun toggleButton_customFocusedContentColor_appliedWhenFocused() {
+        val focusRequester = FocusRequester()
+        val customFocusedContentColor = Color.Magenta
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = false,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(focusedContentColor = customFocusedContentColor),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.White) }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.runOnIdle {
+            assertThat(node!!.currentContentColor()).isEqualTo(customFocusedContentColor)
+        }
+    }
+
+    @Test
+    fun toggleButton_customFocusedCheckedContentColor_appliedWhenFocusedAndChecked() {
+        val focusRequester = FocusRequester()
+        val customFocusedCheckedContentColor = Color.Cyan
+        var node: DelegatableNode? = null
+
+        rule.setGlimmerThemeContent(addInitialFocusInterceptor = true) {
+            ToggleButton(
+                checked = true,
+                onCheckedChange = {},
+                colors =
+                    ToggleButtonDefaults.colors(
+                        focusedCheckedContentColor = customFocusedCheckedContentColor
+                    ),
+                modifier = Modifier.focusRequester(focusRequester).testTag("toggle_button"),
+            ) {
+                Box(Modifier.then(DelegatableNodeProviderElement { node = it }))
+            }
+        }
+
+        rule.runOnIdle { assertThat(node!!.currentContentColor()).isEqualTo(Color.Black) }
+
+        rule.runOnIdle { focusRequester.requestFocus() }
+        rule.runOnIdle {
+            assertThat(node!!.currentContentColor()).isEqualTo(customFocusedCheckedContentColor)
+        }
     }
 
     private fun SemanticsNodeInteraction.assertToggleableSemantics(

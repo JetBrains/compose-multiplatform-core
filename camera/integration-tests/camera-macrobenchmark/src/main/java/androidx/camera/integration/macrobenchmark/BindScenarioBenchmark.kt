@@ -19,25 +19,22 @@ package androidx.camera.integration.macrobenchmark
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.integration.macrobenchmark.CameraBenchmarkUtils.SESSION_CONFIG_BIND_ACTIVITY
-import androidx.camera.integration.macrobenchmark.CameraBenchmarkUtils.grantCameraPermission
 import androidx.camera.integration.macrobenchmark.CameraBenchmarkUtils.measureStartupDefault
 import androidx.camera.testing.impl.CameraUtil
 import androidx.test.filters.LargeTest
-import org.junit.Before
+import androidx.test.filters.SdkSuppress
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
+// Below API 29 Macrobenchmark sideloads tracebox in u:r:shell:s0, which OEM user builds
+// block from tracefs.
 @LargeTest
+@SdkSuppress(minSdkVersion = 29)
 @RunWith(Parameterized::class)
 class BindScenarioBenchmark(private val cameraXConfigName: String, private val lens: Int) {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
-
-    @Before
-    fun setUp() {
-        grantCameraPermission()
-    }
 
     @Test
     fun measureStartupForBindingDefaultSessionConfigOfPVIUseCases() =

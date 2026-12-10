@@ -28,6 +28,7 @@ import androidx.compose.runtime.mock.revalidate
 import androidx.compose.runtime.mock.validate
 import androidx.compose.runtime.mock.view
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.fastForEach
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +40,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.test.TestResult
 
 @Stable
 class MovableContentTests {
@@ -1830,10 +1832,10 @@ class MovableContentTests {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun movableContentInvalidatedWhileDeleted_linkComposer() {
+    fun movableContentInvalidatedWhileDeleted_linkComposer(): TestResult {
         val clock = ManualClock()
 
-        compositionTest(clock = clock, composerToUse = ComposerToUse.Link) {
+        return compositionTest(clock = clock, composerToUse = ComposerToUse.Link) {
             var value by mutableStateOf(true)
             var targetScope: RecomposeScope? = null
             val movableContent = movableContentOf { key: Int ->
@@ -1876,10 +1878,10 @@ class MovableContentTests {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun movableContentInvalidatedWhileDeleted_gapComposer() {
+    fun movableContentInvalidatedWhileDeleted_gapComposer(): TestResult {
         val clock = ManualClock()
 
-        compositionTest(clock = clock, composerToUse = ComposerToUse.Gap) {
+        return compositionTest(clock = clock, composerToUse = ComposerToUse.Gap) {
             var value by mutableStateOf(true)
             var targetScope: RecomposeScope? = null
             val movableContent = movableContentOf { key: Int ->
@@ -1987,6 +1989,306 @@ class MovableContentTests {
 
             validate { Linear { repeat(10) { Text("$it") } } }
         }
+
+    @Test
+    fun testUpdateMovingNestedContent() = compositionTest {
+        var moveContent by mutableStateOf(false)
+        var value by mutableIntStateOf(1)
+
+        val nestedMovable = movableContentOf { param: Int ->
+            Linear { key(1) { use(remember(param) { param }) } }
+        }
+
+        val parentMovable = movableContentOf {
+            Linear {
+                if (!moveContent) {
+                    nestedMovable(value)
+                }
+            }
+        }
+
+        compose {
+            Linear {
+                key("A") { Linear { parentMovable() } }
+
+                key("B") {
+                    Linear {
+                        if (moveContent) {
+                            nestedMovable(value)
+                        }
+                    }
+                }
+            }
+        }
+
+        value++
+        moveContent = true
+        expectChanges()
+
+        value++
+        moveContent = false
+        expectChanges()
+    }
+
+    @Test
+    fun movableContentMoveZeroesOutOldWrapperSlots_linkComposer() =
+        compositionTest(composerToUse = ComposerToUse.Link) {
+            class Payload(val iteration: Int)
+            var iteration by mutableStateOf(0)
+            var inFirstBranch by mutableStateOf(true)
+
+            val content = movableContentOf { payload: Payload ->
+                Text("Iteration ${payload.iteration}")
+            }
+
+            compose {
+                val payload = Payload(iteration)
+                if (inFirstBranch) {
+                    Column { content(payload) }
+                } else {
+                    Row { content(payload) }
+                }
+            }
+
+            val slotTable =
+                (composition as CompositionImpl).slotStorage
+                    as androidx.compose.runtime.composer.linkbuffer.SlotTable
+
+            repeat(20) {
+                iteration++
+                inFirstBranch = !inFirstBranch
+                expectChanges()
+            }
+
+            assertEquals(
+                1,
+                slotTable.addressSpace.slots.filterIsInstance<Payload>().distinct().size,
+            )
+        }
+
+    @Test
+    fun movableContentDeletingInnerInvalidatedScopeClearsInvalidations() = compositionTest {
+        var move by mutableStateOf(false)
+        var showInner by mutableStateOf(true)
+        var innerState by mutableStateOf(0)
+
+        val content = movableContentOf {
+            if (showInner) {
+                Wrap { Text("Inner: $innerState") }
+            }
+        }
+
+        compose {
+            if (!move) {
+                Column { content() }
+            } else {
+                Row { content() }
+            }
+        }
+
+        validate {
+            Column {
+                Text("Inner: 0")
+            }
+        }
+
+        move = true
+        showInner = false
+        innerState = 1
+        expectChanges()
+
+        validate {
+            Row {}
+        }
+
+        assertEquals(0, (composition as CompositionImpl).composer.stacksSize())
+    }
+
+    @Test
+    fun movableContentInvalidatingMainContentDuringMove() = compositionTest {
+        var move by mutableStateOf(false)
+        var trigger by mutableStateOf(0)
+        val holder = MainStateHolder()
+
+        val content = movableContentOf {
+            if (move) {
+                holder.mainText = "UpdatedDuringMove"
+                holder.mainScope?.invalidate()
+            }
+            Text("Movable")
+        }
+
+        compose {
+            Text("Trigger: $trigger")
+            if (!move) {
+                Column { content() }
+            }
+            MainContent(holder)
+            if (move) {
+                Row { content() }
+            }
+        }
+
+        validate {
+            Text("Trigger: 0")
+            Column { Text("Movable") }
+            Text("Main: Initial")
+        }
+
+        move = true
+        expectChanges()
+
+        trigger = 1
+        expectChanges()
+
+        validate {
+            Text("Trigger: 1")
+            Text("Main: UpdatedDuringMove")
+            Row { Text("Movable") }
+        }
+
+        assertEquals(0, (composition as CompositionImpl).composer.stacksSize())
+    }
+
+    @Test // b/574059467
+    fun movableContentInvalidatesCompositionLocalCache() = compositionTest {
+        var items by mutableStateOf(listOf("A"))
+        val compositionLocal = compositionLocalOf { "default" }
+        val child = movableContentOf<String> { Text("child($it)") }
+
+        compose {
+            items.fastForEach { color ->
+                CompositionLocalProvider(compositionLocal provides color) {
+                    child(compositionLocal.current)
+                }
+            }
+            Text("outer(${compositionLocal.current})")
+        }
+
+        validate {
+            items.fastForEach {
+                Text("child($it)")
+            }
+            Text("outer(default)")
+        }
+
+        items = emptyList()
+        expectChanges()
+        revalidate()
+    }
+
+    @Test
+    fun removeAndInsertWithMoveAway_inPlaceLinkTableSlotsCompaction() = compositionTest {
+        var position by mutableIntStateOf(0)
+        var skipItem by mutableIntStateOf(5)
+        val content = movableContentOf { Marker() }
+
+        compose {
+            remember { 0 }
+            remember { 1 }
+            Row {
+                remember { 2 }
+                remember { 3 }
+                if (position == -1) content()
+                Column {
+                    repeat(10) { item ->
+                        key(item) {
+                            if (skipItem != item) Text("Item $item")
+                            if (position == item) content()
+                        }
+                    }
+                }
+            }
+        }
+
+        validate {
+            Row {
+                if (position == -1) Marker()
+                Column {
+                    repeat(10) { item ->
+                        if (skipItem != item) Text("Item $item")
+                        if (position == item) Marker()
+                    }
+                }
+            }
+        }
+
+        repeat(10) { markerPosition ->
+            repeat(10) { skip ->
+                position = -1
+                skipItem = -1
+                expectChanges()
+                revalidate()
+                // Move the marker and delete an item.
+                position = markerPosition
+                skipItem = skip
+                expectChanges()
+                revalidate()
+                // Move the marker away and insert an item
+                position = -1
+                skipItem = -1
+                expectChanges()
+                // Move the marker back
+                position = markerPosition
+                expectChanges()
+                revalidate()
+                // Move the marker way and delete an item
+                position = -1
+                skipItem = skip
+                expectChanges()
+                revalidate()
+            }
+        }
+    }
+
+    @Test // b/591800036
+    fun moveWhileRemovingTailGroups() = compositionTest {
+        var inMain by mutableStateOf(true)
+        var itemCount by mutableIntStateOf(2)
+        val objects = List(itemCount + 1) { RememberedObject() }
+
+        val content = movableContentOf {
+            remember { objects.first() }
+            repeat(itemCount) { index ->
+                remember { objects[index + 1] }
+                Text("Item $index")
+            }
+        }
+
+        compose {
+            if (inMain) {
+                Text("Padding")
+                content()
+            } else {
+                DeferredSubcompose { content() }
+            }
+        }
+        validate {
+            Text("Padding")
+            Text("Item 0")
+            Text("Item 1")
+        }
+        objects.forEach { assertTrue(it.isLive) }
+
+        inMain = false
+        itemCount = 1
+
+        expectChanges()
+        validate { DeferredSubcompose { Text("Item 0") } }
+        objects.forEachIndexed { index, it -> assertEquals(index < 2, it.isLive) }
+    }
+}
+
+@Stable
+private class MainStateHolder {
+    var mainText: String = "Initial"
+    var mainScope: RecomposeScope? = null
+}
+
+@Composable
+private fun MainContent(holder: MainStateHolder) {
+    holder.mainScope = currentRecomposeScope
+    Text("Main: ${holder.mainText}")
 }
 
 @Composable

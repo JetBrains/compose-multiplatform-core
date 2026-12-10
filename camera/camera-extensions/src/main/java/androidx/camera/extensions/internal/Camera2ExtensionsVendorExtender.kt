@@ -35,6 +35,8 @@ import androidx.camera.core.impl.SessionProcessor
 import androidx.camera.core.impl.utils.CompareSizesByArea
 import androidx.camera.core.internal.utils.SizeUtil
 import androidx.camera.extensions.internal.Camera2ExtensionsUtil.convertCameraXModeToCamera2Mode
+import androidx.camera.extensions.internal.compat.quirk.DeviceQuirks
+import androidx.camera.extensions.internal.compat.quirk.ExtensionDisabledQuirk
 import androidx.camera.extensions.internal.compat.workaround.ExtensionCharacteristicsAccessGuard
 import androidx.camera.extensions.internal.sessionprocessor.Camera2ExtensionsSessionProcessor
 import androidx.core.util.Preconditions
@@ -45,22 +47,37 @@ private const val TAG = "Camera2ExtExtender"
 public class Camera2ExtensionsVendorExtender(private val mode: Int) : VendorExtender {
 
     private val extensionCharacteristicsAccessGuard = ExtensionCharacteristicsAccessGuard()
+    private val extensionDisabledQuirk: ExtensionDisabledQuirk? =
+        DeviceQuirks.get(ExtensionDisabledQuirk::class.java)
     private val camera2ExtensionMode: Int = convertCameraXModeToCamera2Mode(mode)
-    private lateinit var cameraExtensionCapabilities: CameraExtensionCapabilities
+    @Volatile private var initializedState: InitializedState? = null
+
+    private val cameraExtensionCapabilities: CameraExtensionCapabilities
+        get() = requireInitializedState().capabilities
 
     @Suppress("UNCHECKED_CAST")
     override fun isExtensionAvailable(cameraInfo: CameraInfo): Boolean {
         val cameraInfoInternal = cameraInfo as CameraInfoInternal
-        return cameraInfoInternal.supportedExtensions.contains(camera2ExtensionMode)
+        // Single source of truth for quirk-disabled extension modes across both VendorExtender and
+        // ExtensionCameraFilter / ExtensionsManager callers.
+        if (
+            extensionDisabledQuirk?.shouldDisableExtension(cameraInfoInternal.cameraId, mode) ==
+                true
+        ) {
+            return false
+        }
+        return cameraInfoInternal.isExtensionSupported(camera2ExtensionMode)
     }
 
     override fun init(cameraInfo: CameraInfo) {
         val cameraInfoInternal = cameraInfo as CameraInfoInternal
-        cameraExtensionCapabilities =
+        val capabilities =
             Preconditions.checkNotNull(
                 cameraInfoInternal.getCameraExtensionCapabilities(camera2ExtensionMode),
                 "VendorExtender#init() failed to initialize capabilities",
             )
+        // Publish capabilities and its lazy holders atomically via a single @Volatile write.
+        initializedState = InitializedState(capabilities)
     }
 
     override fun getEstimatedCaptureLatencyRangeMillis(size: Size?): Range<Long>? {
@@ -79,10 +96,24 @@ public class Camera2ExtensionsVendorExtender(private val mode: Int) : VendorExte
 
     override fun getSupportedCaptureOutputResolutions(): List<Pair<Int, Array<Size>>> {
         checkInitialized()
-        return getExtensionSupportedSizes(
-            intArrayOf(ImageFormat.JPEG, ImageFormat.YUV_420_888, ImageFormat.JPEG_R)
-        )
+        return getExtensionSupportedSizes(getSupportedStillCaptureFormats())
     }
+
+    /**
+     * Returns the still capture formats that can be queried from [CameraExtensionCapabilities].
+     *
+     * [ImageFormat.JPEG_R] is only accepted by
+     * `CameraExtensionCharacteristics#getExtensionSupportedSizes()` and
+     * `CameraExtensionCharacteristics#getPostviewSupportedSizes()` since Android 15 (API 35).
+     * Although the format constant itself was introduced in API 34, the API 34 framework throws
+     * `IllegalArgumentException("Unsupported format: 4101")` when it is queried.
+     */
+    private fun getSupportedStillCaptureFormats(): IntArray =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            intArrayOf(ImageFormat.JPEG, ImageFormat.YUV_420_888, ImageFormat.JPEG_R)
+        } else {
+            intArrayOf(ImageFormat.JPEG, ImageFormat.YUV_420_888)
+        }
 
     private fun getExtensionSupportedSizes(formats: IntArray): List<Pair<Int, Array<Size>>> {
         val camera2SupportedOutputSizesList = mutableListOf<Pair<Int, Array<Size>>>()
@@ -122,7 +153,7 @@ public class Camera2ExtensionsVendorExtender(private val mode: Int) : VendorExte
             return camera2SupportedPostviewResolutions
         }
 
-        for (format in intArrayOf(ImageFormat.JPEG, ImageFormat.YUV_420_888, ImageFormat.JPEG_R)) {
+        for (format in getSupportedStillCaptureFormats()) {
             try {
                 cameraExtensionCapabilities.getPostviewSizes(captureSize, format).let {
                     if (it.isNotEmpty()) {
@@ -207,6 +238,12 @@ public class Camera2ExtensionsVendorExtender(private val mode: Int) : VendorExte
             as List<Pair<CameraCharacteristics.Key<*>, Any>>
     }
 
+    override fun getExtensionZoomRange(): Range<Float>? =
+        requireInitializedState().extensionZoomRange
+
+    override fun getExtensionAvailableStabilizationModes(): IntArray? =
+        requireInitializedState().availableStabilizationModes?.clone()
+
     private fun getCamera2ExtensionsMaximumSupportedSize(): Size {
         val supportedSizes = cameraExtensionCapabilities.getOutputSizes(ImageFormat.JPEG)
         return if (supportedSizes.isEmpty()) {
@@ -217,9 +254,43 @@ public class Camera2ExtensionsVendorExtender(private val mode: Int) : VendorExte
     }
 
     private fun checkInitialized() {
-        Preconditions.checkState(
-            ::cameraExtensionCapabilities.isInitialized,
-            "VendorExtender#init() must be called first",
-        )
+        requireInitializedState()
+    }
+
+    private fun requireInitializedState(): InitializedState =
+        checkNotNull(initializedState) { "VendorExtender#init() must be called first" }
+
+    private class InitializedState(val capabilities: CameraExtensionCapabilities) {
+        // CameraExtensionCharacteristics.get() incurs binder IPC overhead on every query, so cache
+        // the result lazily per (cameraId, mode). Also cache null when the key is unsupported or
+        // throws (some devices throw AssertionError for missing characteristics keys) to avoid
+        // repeated IPCs.
+        val extensionZoomRange: Range<Float>? by
+            lazyExtensionCharacteristic(
+                capabilities,
+                CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE,
+            )
+        val availableStabilizationModes: IntArray? by
+            lazyExtensionCharacteristic(
+                capabilities,
+                CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
+            )
     }
 }
+
+@RequiresApi(31)
+private fun <T> lazyExtensionCharacteristic(
+    capabilities: CameraExtensionCapabilities,
+    key: CameraCharacteristics.Key<T>,
+): Lazy<T?> =
+    lazy(LazyThreadSafetyMode.PUBLICATION) {
+        try {
+            capabilities.get(key)
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Failed to retrieve extension characteristic: ${key.name}", e)
+            null
+        } catch (e: AssertionError) {
+            Log.e(TAG, "Failed to retrieve extension characteristic: ${key.name}", e)
+            null
+        }
+    }

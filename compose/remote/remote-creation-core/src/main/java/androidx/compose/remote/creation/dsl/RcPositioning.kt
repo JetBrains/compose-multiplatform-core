@@ -15,6 +15,7 @@
  */
 
 @file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+@file:JvmName("RcPositionings")
 
 package androidx.compose.remote.creation.dsl
 
@@ -23,11 +24,9 @@ import androidx.annotation.RestrictTo
 /** Base class for child positioning in layouts. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public sealed interface RcPositioning {
-    public val value: Int
-
     public companion object {
         /** Centers children along the axis. */
-        @get:JvmStatic public val Center: RcPositioning = CenterPositioning
+        public val Center: RcPositioning = CenterPositioning
     }
 }
 
@@ -37,16 +36,16 @@ private object CenterPositioning :
     RcVerticalPositioning,
     RcRowHorizontalPositioning,
     RcColumnVerticalPositioning {
-    override val value: Int = 2 // CENTER
+    override fun toString(): String = "RcPositioning.Center"
 }
 
 /** Horizontal child positioning. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public sealed interface RcHorizontalPositioning : RcPositioning {
     public companion object {
-        @get:JvmStatic public val Start: RcHorizontalPositioning = StartPositioning
-        @get:JvmStatic public val Center: RcHorizontalPositioning = CenterPositioning
-        @get:JvmStatic public val End: RcHorizontalPositioning = EndPositioning
+        public val Start: RcHorizontalPositioning = StartPositioning
+        public val Center: RcHorizontalPositioning = CenterPositioning
+        public val End: RcHorizontalPositioning = EndPositioning
     }
 }
 
@@ -54,9 +53,9 @@ public sealed interface RcHorizontalPositioning : RcPositioning {
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public sealed interface RcVerticalPositioning : RcPositioning {
     public companion object {
-        @get:JvmStatic public val Top: RcVerticalPositioning = TopPositioning
-        @get:JvmStatic public val Center: RcVerticalPositioning = CenterPositioning
-        @get:JvmStatic public val Bottom: RcVerticalPositioning = BottomPositioning
+        public val Top: RcVerticalPositioning = TopPositioning
+        public val Center: RcVerticalPositioning = CenterPositioning
+        public val Bottom: RcVerticalPositioning = BottomPositioning
     }
 }
 
@@ -64,12 +63,12 @@ public sealed interface RcVerticalPositioning : RcPositioning {
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public sealed interface RcRowHorizontalPositioning : RcHorizontalPositioning {
     public companion object {
-        @get:JvmStatic public val Start: RcRowHorizontalPositioning = StartPositioning
-        @get:JvmStatic public val Center: RcRowHorizontalPositioning = CenterPositioning
-        @get:JvmStatic public val End: RcRowHorizontalPositioning = EndPositioning
-        @get:JvmStatic public val SpaceBetween: RcRowHorizontalPositioning = SpaceBetweenPositioning
-        @get:JvmStatic public val SpaceEvenly: RcRowHorizontalPositioning = SpaceEvenlyPositioning
-        @get:JvmStatic public val SpaceAround: RcRowHorizontalPositioning = SpaceAroundPositioning
+        public val Start: RcRowHorizontalPositioning = StartPositioning
+        public val Center: RcRowHorizontalPositioning = CenterPositioning
+        public val End: RcRowHorizontalPositioning = EndPositioning
+        public val SpaceBetween: RcRowHorizontalPositioning = SpaceBetweenPositioning
+        public val SpaceEvenly: RcRowHorizontalPositioning = SpaceEvenlyPositioning
+        public val SpaceAround: RcRowHorizontalPositioning = SpaceAroundPositioning
     }
 }
 
@@ -77,40 +76,52 @@ public sealed interface RcRowHorizontalPositioning : RcHorizontalPositioning {
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public sealed interface RcColumnVerticalPositioning : RcVerticalPositioning {
     public companion object {
-        @get:JvmStatic public val Top: RcColumnVerticalPositioning = TopPositioning
-        @get:JvmStatic public val Center: RcColumnVerticalPositioning = CenterPositioning
-        @get:JvmStatic public val Bottom: RcColumnVerticalPositioning = BottomPositioning
-        @get:JvmStatic
+        public val Top: RcColumnVerticalPositioning = TopPositioning
+        public val Center: RcColumnVerticalPositioning = CenterPositioning
+        public val Bottom: RcColumnVerticalPositioning = BottomPositioning
         public val SpaceBetween: RcColumnVerticalPositioning = SpaceBetweenPositioning
-        @get:JvmStatic public val SpaceEvenly: RcColumnVerticalPositioning = SpaceEvenlyPositioning
-        @get:JvmStatic public val SpaceAround: RcColumnVerticalPositioning = SpaceAroundPositioning
+        public val SpaceEvenly: RcColumnVerticalPositioning = SpaceEvenlyPositioning
+        public val SpaceAround: RcColumnVerticalPositioning = SpaceAroundPositioning
     }
 }
 
 private object StartPositioning : RcHorizontalPositioning, RcRowHorizontalPositioning {
-    override val value: Int = 1 // START
+    override fun toString(): String = "RcPositioning.Start"
 }
 
 private object EndPositioning : RcHorizontalPositioning, RcRowHorizontalPositioning {
-    override val value: Int = 3 // END
+    override fun toString(): String = "RcPositioning.End"
 }
 
 private object TopPositioning : RcVerticalPositioning, RcColumnVerticalPositioning {
-    override val value: Int = 4 // TOP
+    override fun toString(): String = "RcPositioning.Top"
 }
 
 private object BottomPositioning : RcVerticalPositioning, RcColumnVerticalPositioning {
-    override val value: Int = 5 // BOTTOM
+    override fun toString(): String = "RcPositioning.Bottom"
 }
 
 private object SpaceBetweenPositioning : RcRowHorizontalPositioning, RcColumnVerticalPositioning {
-    override val value: Int = 6 // SPACE_BETWEEN
+    override fun toString(): String = "RcPositioning.SpaceBetween"
 }
 
 private object SpaceEvenlyPositioning : RcRowHorizontalPositioning, RcColumnVerticalPositioning {
-    override val value: Int = 7 // SPACE_EVENLY
+    override fun toString(): String = "RcPositioning.SpaceEvenly"
 }
 
 private object SpaceAroundPositioning : RcRowHorizontalPositioning, RcColumnVerticalPositioning {
-    override val value: Int = 8 // SPACE_AROUND
+    override fun toString(): String = "RcPositioning.SpaceAround"
 }
+
+internal val RcPositioning.value: Int
+    get() =
+        when (this) {
+            StartPositioning -> 1 // START
+            CenterPositioning -> 2 // CENTER
+            EndPositioning -> 3 // END
+            TopPositioning -> 4 // TOP
+            BottomPositioning -> 5 // BOTTOM
+            SpaceBetweenPositioning -> 6 // SPACE_BETWEEN
+            SpaceEvenlyPositioning -> 7 // SPACE_EVENLY
+            SpaceAroundPositioning -> 8 // SPACE_AROUND
+        }

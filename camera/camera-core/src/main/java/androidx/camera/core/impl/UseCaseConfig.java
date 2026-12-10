@@ -21,6 +21,8 @@ import static java.util.Objects.requireNonNull;
 import android.util.Range;
 import android.util.Size;
 
+import androidx.camera.core.CameraEffect;
+import androidx.camera.core.ColorSpace;
 import androidx.camera.core.ExtendableBuilder;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.UseCase;
@@ -29,6 +31,7 @@ import androidx.camera.core.imagecapture.TakePictureManager;
 import androidx.camera.core.imagecapture.TakePictureManagerImpl;
 import androidx.camera.core.impl.stabilization.StabilizationMode;
 import androidx.camera.core.internal.TargetConfig;
+import androidx.core.util.Predicate;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -101,6 +104,13 @@ public interface UseCaseConfig<T extends UseCase> extends TargetConfig<T>, Image
             Config.Option.create("camerax.core.useCase.isStrictFrameRateRequired", Boolean.class);
 
     /**
+     * Option: camerax.core.useCase.effectResolutionValidator
+     */
+    Option<Predicate<Size>> OPTION_EFFECT_RESOLUTION_VALIDATOR =
+            Config.Option.create("camerax.core.useCase.effectResolutionValidator",
+                    Predicate.class);
+
+    /**
      * Option: camerax.core.useCase.resolutionToMaxFrameRate
      */
     Option<Map<Size, Integer>> OPTION_RESOLUTION_TO_MAX_FRAME_RATES =
@@ -111,6 +121,16 @@ public interface UseCaseConfig<T extends UseCase> extends TargetConfig<T>, Image
      */
     Option<Boolean> OPTION_ZSL_DISABLED =
             Option.create("camerax.core.useCase.zslDisabled", boolean.class);
+
+    /**
+     * Option: camerax.core.useCase.forceEnableSurfaceProcessing
+     *
+     * <p>Whether surface processing is force enabled, i.e. the camera outputs to a
+     * {@link android.graphics.SurfaceTexture} instead of the use case's surface. It's currently
+     * only supported by {@code VideoCapture}.
+     */
+    Option<Boolean> OPTION_FORCE_ENABLE_SURFACE_PROCESSING = Option.create(
+            "camerax.core.useCase.forceEnableSurfaceProcessing", Boolean.class);
 
     /**
      * Option: camerax.core.useCase.highResolutionDisabled
@@ -151,6 +171,12 @@ public interface UseCaseConfig<T extends UseCase> extends TargetConfig<T>, Image
      */
     Option<StreamUseCase> OPTION_STREAM_USE_CASE =
             Option.create("camerax.core.useCase.streamUseCase", StreamUseCase.class);
+
+    /**
+     * Option: camerax.core.useCase.colorSpace
+     */
+    Option<ColorSpace> OPTION_COLOR_SPACE =
+            Option.create("camerax.core.useCase.colorSpace", ColorSpace.class);
 
     // *********************************************************************************************
 
@@ -316,6 +342,35 @@ public interface UseCaseConfig<T extends UseCase> extends TargetConfig<T>, Image
      */
     default int getSessionType() {
         return retrieveOption(OPTION_SESSION_TYPE);
+    }
+
+    /**
+     * Retrieves the session {@link ColorSpace}, or {@code valueIfMissing} if not set.
+     */
+    default @NonNull ColorSpace getColorSpace(@NonNull ColorSpace valueIfMissing) {
+        return requireNonNull(retrieveOption(OPTION_COLOR_SPACE, valueIfMissing));
+    }
+
+    /**
+     * Retrieves the session {@link ColorSpace}.
+     *
+     * @throws IllegalArgumentException if the option does not exist in this configuration.
+     */
+    default @NonNull ColorSpace getColorSpace() {
+        return retrieveOption(OPTION_COLOR_SPACE);
+    }
+
+    /**
+     * Retrieves the resolution validator of the {@link CameraEffect} associated with this use case
+     * config.
+     *
+     * @param valueIfMissing The value to return if this configuration option has not been set.
+     * @return The stored value or {@code valueIfMissing} if the value does not exist in this
+     * configuration.
+     */
+    default @Nullable Predicate<Size> getEffectResolutionValidator(
+            @Nullable Predicate<Size> valueIfMissing) {
+        return retrieveOption(OPTION_EFFECT_RESOLUTION_VALIDATOR, valueIfMissing);
     }
 
     /**

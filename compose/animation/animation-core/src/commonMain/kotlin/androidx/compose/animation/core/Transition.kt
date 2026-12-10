@@ -86,7 +86,7 @@ import kotlinx.coroutines.sync.withLock
  */
 @Composable
 public fun <T> updateTransition(targetState: T, label: String? = null): Transition<T> {
-    val transition = remember { Transition(targetState, label = label) }
+    val transition = remember { TransitionInstance(targetState, label = label) }
     transition.animateTo(targetState)
     DisposableEffect(transition) {
         onDispose {
@@ -111,8 +111,8 @@ public fun <T> updateTransition(targetState: T, label: String? = null): Transiti
  * transition proceeds to the new [targetState], triggering its automatic animations.
  *
  * @param initialState The initial state of the transition.
+ * @sample androidx.compose.animation.core.samples.DeferredTransitionSample
  */
-@ExperimentalDeferredTransitionApi
 public class DeferredTransitionState<S>(initialState: S) : TransitionState<S>() {
     override var currentState: S by mutableStateOf(initialState)
 
@@ -172,14 +172,13 @@ public class DeferredTransitionState<S>(initialState: S) : TransitionState<S>() 
 }
 
 /**
- * A [Transition] that supports a deferred phase, created via [rememberTransition].
+ * A [Transition] that supports a deferred phase, created via [rememberDeferredTransition].
  *
  * [DeferredTransition] extends the standard [Transition] to allow manual manipulation of
  * transformation properties before the automatic transition begins. This is particularly useful for
  * coordinating multi-stage animations like predictive back gestures.
  */
 @Stable
-@ExperimentalDeferredTransitionApi
 public class DeferredTransition<S>
 internal constructor(transitionState: DeferredTransitionState<S>, label: String? = null) :
     Transition<S>(transitionState, null, label)
@@ -200,10 +199,10 @@ internal constructor(transitionState: DeferredTransitionState<S>, label: String?
  * @param label An optional label for the transition to be displayed in Android Studio's Animation
  *   Preview.
  * @return A [DeferredTransition] that will update whenever [transitionState] changes.
+ * @sample androidx.compose.animation.core.samples.DeferredTransitionSample
  */
-@ExperimentalDeferredTransitionApi
 @Composable
-public fun <T> rememberTransition(
+public fun <T> rememberDeferredTransition(
     transitionState: DeferredTransitionState<T>,
     label: String? = null,
 ): DeferredTransition<T> {
@@ -411,11 +410,35 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
      */
     private var durationScale: Float = 0f
 
+    /**
+     * True when the next animation frame is the first frame following
+     * [waitForCompositionAfterTargetStateChange], so that main-thread time spent composing and
+     * laying out the new target state does not advance the animation by multiple frames at once.
+     */
+    private var isFirstFrameAfterTargetStateComposition: Boolean = false
+
     /** Lambda instance used for animating a single frame within [withFrameNanos]. */
     private val animateOneFrameLambda: (Long) -> Unit = { frameTimeNanos ->
-        val delta = frameTimeNanos - lastFrameTimeNanos
+        val rawDelta =
+            if (lastFrameTimeNanos == AnimationConstants.UnspecifiedTime) {
+                0L
+            } else {
+                frameTimeNanos - lastFrameTimeNanos
+            }
+        val delta =
+            if (isFirstFrameAfterTargetStateComposition) {
+                isFirstFrameAfterTargetStateComposition = false
+                rawDelta.coerceAtMost(MaxFirstFrameDeltaNanos)
+            } else {
+                rawDelta
+            }
         lastFrameTimeNanos = frameTimeNanos
-        val deltaPlayTimeNanos = (delta / durationScale.toDouble()).roundToLong()
+        val deltaPlayTimeNanos =
+            if (durationScale <= 0f || durationScale.isNaN()) {
+                0L
+            } else {
+                (delta / durationScale.toDouble()).roundToLong()
+            }
         if (initialValueAnimations.isNotEmpty()) {
             initialValueAnimations.forEach { animation ->
                 // updateInitialValues will set to false if the animation isn't
@@ -463,9 +486,11 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
             // nothing to animate
             return
         }
-        if (coroutineContext.durationScale == 0f) {
+        val durationScale = coroutineContext.durationScale
+        if (durationScale <= 0f || durationScale.isNaN()) {
             endAllAnimations()
             lastFrameTimeNanos = AnimationConstants.UnspecifiedTime
+            isFirstFrameAfterTargetStateComposition = false
             return
         }
         if (lastFrameTimeNanos == AnimationConstants.UnspecifiedTime) {
@@ -476,6 +501,7 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
             animateOneFrame()
         }
         lastFrameTimeNanos = AnimationConstants.UnspecifiedTime
+        isFirstFrameAfterTargetStateComposition = false
     }
 
     /**
@@ -494,11 +520,15 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
     /** Advances all animations by one frame. */
     private suspend fun animateOneFrame() {
         val durationScale = coroutineContext.durationScale
-        if (durationScale <= 0f) {
+        if (durationScale <= 0f || durationScale.isNaN()) {
             endAllAnimations()
         } else {
             this@SeekableTransitionState.durationScale = durationScale
-            withFrameNanos(animateOneFrameLambda)
+            if (lastFrameTimeNanos == AnimationConstants.UnspecifiedTime) {
+                withFrameNanos(firstFrameLambda)
+            } else {
+                withFrameNanos(animateOneFrameLambda)
+            }
         }
     }
 
@@ -514,12 +544,12 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
         val playTimeNanos = animation.progressNanos + deltaPlayTimeNanos
         animation.progressNanos = playTimeNanos
         val durationNanos = animation.animationSpecDuration
-        if (playTimeNanos >= durationNanos) {
+        if (durationNanos <= 0L || playTimeNanos >= durationNanos) {
             animation.value = 1f
         } else {
             val animationSpec = animation.animationSpec
-            if (animationSpec != null) {
-                animation.value =
+            val newValue =
+                if (animationSpec != null) {
                     animationSpec
                         .getValueFromNanos(
                             playTimeNanos,
@@ -527,11 +557,10 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
                             Target1,
                             animation.initialVelocity ?: ZeroVelocity,
                         )[0]
-                        .coerceIn(0f, 1f)
-            } else {
-                animation.value =
+                } else {
                     lerp(animation.start[0], 1f, playTimeNanos.toFloat() / durationNanos)
-            }
+                }
+            animation.value = if (newValue.isNaN()) 1f else newValue.coerceIn(0f, 1f)
         }
     }
 
@@ -558,6 +587,7 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
         mutatorMutex.mutate {
             endAllAnimations()
             lastFrameTimeNanos = AnimationConstants.UnspecifiedTime
+            isFirstFrameAfterTargetStateComposition = false
             fraction = 0f
             val fraction =
                 when (targetState) {
@@ -626,6 +656,7 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
                     launch { runAnimations() }
                 } else {
                     lastFrameTimeNanos = AnimationConstants.UnspecifiedTime
+                    isFirstFrameAfterTargetStateComposition = false
                 }
                 waitForCompositionAfterTargetStateChange()
                 seekToFraction()
@@ -726,12 +757,17 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
                     currentState = oldTargetState
                     this@SeekableTransitionState.targetState = targetState
                 }
-                val composedTargetState =
-                    compositionContinuationMutex.withLock { composedTargetState }
+                val composedTargetState = compositionContinuationMutex.withLock {
+                    composedTargetState
+                }
                 if (targetState != composedTargetState) {
+                    val wasRunning = lastFrameTimeNanos != AnimationConstants.UnspecifiedTime
                     doOneFrame() // We have to wait a frame for the composition, so continue
                     // Now we shouldn't skip a frame while waiting for composition
                     waitForCompositionAfterTargetStateChange()
+                    if (!wasRunning) {
+                        isFirstFrameAfterTargetStateComposition = true
+                    }
                 }
                 if (currentState != targetState) {
                     if (fraction < 1f) {
@@ -894,6 +930,11 @@ public class SeekableTransitionState<S>(initialState: S) : TransitionState<S>() 
 
         // AnimationVector1D with 1 value, used as the target value of 1f
         val Target1 = AnimationVector1D(1f)
+
+        // Maximum frame delta (1/60s in nanoseconds, ~16.67ms) allowed on the first frame after
+        // composing and laying out a new target state when starting from idle, preventing expensive
+        // first-frame composition/layout from skipping initial animation frames.
+        private const val MaxFirstFrameDeltaNanos = 16_666_667L
     }
 }
 
@@ -929,11 +970,10 @@ public fun <T> rememberTransition(
             // Tracked at b/392921611. Until this is fixed, we need to explicitly disable state
             // observation in remember.
             Snapshot.withoutReadObservation {
-                @OptIn(ExperimentalDeferredTransitionApi::class)
                 if (transitionState is DeferredTransitionState) {
                     DeferredTransition(transitionState, label)
                 } else {
-                    Transition(transitionState, label)
+                    TransitionInstance(transitionState, label)
                 }
             }
         }
@@ -951,17 +991,19 @@ public fun <T> rememberTransition(
             transitionState.snapshotStateObserver = snapshotStateObserver
             onDispose { transitionState.snapshotStateObserver = null }
         }
-        LaunchedEffect(transitionState.currentState, transitionState.targetState) {
+        val targetState = transitionState.targetState
+        LaunchedEffect(transitionState.currentState, targetState) {
             transitionState.observeTotalDuration()
             transitionState.compositionContinuationMutex.withLock {
-                transitionState.composedTargetState = transitionState.targetState
-                transitionState.compositionContinuation?.resume(transitionState.targetState)
-                transitionState.compositionContinuation = null
+                if (targetState == transitionState.targetState) {
+                    transitionState.composedTargetState = transitionState.targetState
+                    transitionState.compositionContinuation?.resume(transitionState.targetState)
+                    transitionState.compositionContinuation = null
+                }
             }
         }
     } else {
         transition.animateTo(transitionState.targetState)
-        @OptIn(ExperimentalDeferredTransitionApi::class)
         if (transitionState is DeferredTransitionState) {
             transition.updatePendingTarget(transitionState.pendingTargetState)
         }
@@ -1021,6 +1063,11 @@ public fun <T> updateTransition(
  * values).
  *
  * @sample androidx.compose.animation.core.samples.GestureAnimationSample
+ * @param transitionState The [TransitionState] that holds the [currentState] and [targetState] of
+ *   this [Transition].
+ * @param parentTransition The parent [Transition] if this is a child transition created via
+ *   [createChildTransition], or `null` if this is a root [Transition].
+ * @param label An optional label for differentiating different transitions in Android Studio.
  * @see rememberTransition
  * @see Transition.animateFloat
  * @see Transition.animateValue
@@ -1028,28 +1075,27 @@ public fun <T> updateTransition(
  */
 // TODO: Support creating Transition outside of composition and support imperative use of Transition
 @Stable
-public open class Transition<S>
-internal constructor(
+public sealed class Transition<S>
+protected constructor(
     private val transitionState: TransitionState<S>,
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY) public val parentTransition: Transition<*>?,
-    public val label: String? = null,
+    @Suppress("BanRestrictTo")
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY)
+    public val parentTransition: Transition<*>?,
+    label: String? = null,
 ) {
-    @PublishedApi
-    internal constructor(
-        transitionState: TransitionState<S>,
-        label: String? = null,
-    ) : this(transitionState, null, label)
+    private val _rawLabel: String? = label
 
-    internal constructor(
-        initialState: S,
-        label: String?,
-    ) : this(MutableTransitionState(initialState), null, label)
-
-    @PublishedApi
-    internal constructor(
-        transitionState: MutableTransitionState<S>,
-        label: String? = null,
-    ) : this(transitionState as TransitionState<S>, null, label)
+    /** An optional label for differentiating different transitions in Android Studio. */
+    public val label: String?
+        get() {
+            val parent = parentTransition
+            val parentLabel = parent?.label
+            return when {
+                parentLabel != null && _rawLabel != null -> "$parentLabel > $_rawLabel"
+                parentLabel != null -> parentLabel
+                else -> _rawLabel
+            }
+        }
 
     /**
      * Current state of the transition. This will always be the initialState of the transition until
@@ -1070,13 +1116,29 @@ internal constructor(
      * Pending target state of the transition. This is the state that the transition is waiting to
      * animate to. It is non-null only when a deferred update is in progress.
      */
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var pendingTargetState: S? by mutableStateOf(null)
         private set
 
     @PublishedApi
     internal fun updatePendingTarget(value: S?) {
+        val previousPending = pendingTargetState
+        val wasPendingCleared =
+            previousPending != null && value == null && this.targetState == currentState
         pendingTargetState = value
+        if (wasPendingCleared) {
+            segment = SegmentImpl(previousPending, targetState)
+            // This handles the case where a deferred phase is interrupted by an
+            // animateTo(original state) call. By setting the currentState to the
+            // pendingTargetState, the transition system picks up any manual transformations
+            // from the deferred phase and seamlessly animates them back to the original state.
+            // If no transformations were made during the deferred phase, it will immediately
+            // settle.
+            transitionState.currentState = previousPending
+            if (!isRunning) {
+                updateChildrenNeeded = true
+            }
+            _animations.toList().fastForEach { it.resetAnimation() }
+        }
     }
 
     /**
@@ -1096,6 +1158,7 @@ internal constructor(
      * Play time in nano-seconds. [playTimeNanos] is always non-negative. It starts from 0L at the
      * beginning of the transition and increment until all child animations have finished.
      */
+    @Suppress("BanRestrictTo")
     @get:RestrictTo(RestrictTo.Scope.LIBRARY)
     @set:RestrictTo(RestrictTo.Scope.LIBRARY)
     public var playTimeNanos: Long
@@ -1127,6 +1190,7 @@ internal constructor(
         get() = _animations
 
     // Seeking related
+    @Suppress("BanRestrictTo")
     @get:RestrictTo(RestrictTo.Scope.LIBRARY)
     @set:RestrictTo(RestrictTo.Scope.LIBRARY)
     public var isSeeking: Boolean by mutableStateOf(false)
@@ -1145,8 +1209,8 @@ internal constructor(
     @InternalAnimationApi
     public val hasInitialValueAnimations: Boolean
         get() =
-            _animations.fastAny { it.initialValueState != null } ||
-                _transitions.fastAny { it.hasInitialValueAnimations }
+            _animations.toList().fastAny { it.initialValueState != null } ||
+                _transitions.toList().fastAny { it.hasInitialValueAnimations }
 
     /**
      * Total duration of the [Transition], accounting for all the animations and child transitions
@@ -1160,8 +1224,10 @@ internal constructor(
 
     private fun calculateTotalDurationNanos(): Long {
         var maxDurationNanos = 0L
-        _animations.fastForEach { maxDurationNanos = max(maxDurationNanos, it.durationNanos) }
-        _transitions.fastForEach {
+        _animations.toList().fastForEach {
+            maxDurationNanos = max(maxDurationNanos, it.durationNanos)
+        }
+        _transitions.toList().fastForEach {
             maxDurationNanos = max(maxDurationNanos, it.calculateTotalDurationNanos())
         }
         return maxDurationNanos
@@ -1175,13 +1241,13 @@ internal constructor(
 
         val deltaT = frameTimeNanos - startTimeNanos
         val scaledPlayTimeNanos =
-            if (durationScale == 0f) {
+            if (durationScale <= 0f || durationScale.isNaN()) {
                 deltaT
             } else {
                 (deltaT / durationScale.toDouble()).roundToLong()
             }
         playTimeNanos = scaledPlayTimeNanos
-        onFrame(scaledPlayTimeNanos, durationScale == 0f)
+        onFrame(scaledPlayTimeNanos, durationScale <= 0f || durationScale.isNaN())
     }
 
     internal fun onFrame(scaledPlayTimeNanos: Long, scaleToEnd: Boolean) {
@@ -1194,7 +1260,7 @@ internal constructor(
 
         var allFinished = true
         // Pulse new playtime
-        _animations.fastForEach {
+        _animations.toList().fastForEach {
             if (!it.isFinished) {
                 it.onPlayTimeChanged(scaledPlayTimeNanos, scaleToEnd)
             }
@@ -1203,7 +1269,7 @@ internal constructor(
                 allFinished = false
             }
         }
-        _transitions.fastForEach {
+        _transitions.toList().fastForEach {
             if (it.targetState != it.currentState) {
                 it.onFrame(scaledPlayTimeNanos, scaleToEnd)
             }
@@ -1233,7 +1299,7 @@ internal constructor(
     }
 
     // onTransitionStart and onTransitionEnd are symmetric. Both are called from onFrame
-    @OptIn(InternalAnimationApi::class, ExperimentalDeferredTransitionApi::class)
+    @OptIn(InternalAnimationApi::class)
     internal fun onTransitionEnd() {
         startTimeNanos = AnimationConstants.UnspecifiedTime
         if (
@@ -1243,7 +1309,7 @@ internal constructor(
         }
         playTimeNanos = 0
         transitionState.isRunning = false
-        _transitions.fastForEach { it.onTransitionEnd() }
+        _transitions.toList().fastForEach { it.onTransitionEnd() }
     }
 
     /**
@@ -1260,8 +1326,9 @@ internal constructor(
      * __Caveat:__ This function puts [Transition] in a manual playtime setting mode. From then on
      * the [Transition] will not resume normal animation runs.
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP_PREFIX)
-    @OptIn(InternalAnimationApi::class, ExperimentalDeferredTransitionApi::class)
+    @OptIn(InternalAnimationApi::class)
     @JvmName("seek")
     public fun setPlaytimeAfterInitialAndTargetStateEstablished(
         initialState: S,
@@ -1285,7 +1352,7 @@ internal constructor(
             segment = SegmentImpl(initialState, targetState)
         }
 
-        _transitions.fastForEach {
+        _transitions.toList().fastForEach {
             @Suppress("UNCHECKED_CAST")
             (it as Transition<Any>).let {
                 if (it.isSeeking) {
@@ -1298,7 +1365,7 @@ internal constructor(
             }
         }
 
-        _animations.fastForEach { it.seekTo(playTimeNanos) }
+        _animations.toList().fastForEach { it.seekTo(playTimeNanos) }
         lastSeekedTimeNanos = playTimeNanos
     }
 
@@ -1318,12 +1385,11 @@ internal constructor(
     internal fun updateTarget(targetState: S) {
         // This is needed because child animations rely on this target state and the state pair to
         // update their animation specs
-        if (this.targetState != targetState) {
+        val currentTargetState = this.targetState
+        if (currentTargetState != targetState) {
             // Starting state should be the "next" state when waypoints are impl'ed
-            segment = SegmentImpl(this.targetState, targetState)
-            if (currentState != this.targetState) {
-                transitionState.currentState = this.targetState
-            }
+            segment = SegmentImpl(currentTargetState, targetState)
+            transitionState.currentState = currentTargetState
             this.targetState = targetState
             if (!isRunning) {
                 updateChildrenNeeded = true
@@ -1332,7 +1398,10 @@ internal constructor(
             // If target state is changed, reset all the animations to be re-created in the
             // next frame w/ their new target value. Child animations target values are updated in
             // the side effect that may not have happened when this function in invoked.
-            _animations.fastForEach { it.resetAnimation() }
+            // Copying to a list to avoid ConcurrentModificationException since resetAnimation()
+            // can modify the animations list. This operation is trivial with SnapshotStateList.
+            @Suppress("ListIterator") val animations = animations.toList()
+            animations.fastForEach { it.resetAnimation() }
         }
     }
 
@@ -1389,8 +1458,8 @@ internal constructor(
         updateChildrenNeeded = false
 
         // Pulse new playtime
-        _animations.fastForEach { it.seekTo(playTimeNanos) }
-        _transitions.fastForEach {
+        _animations.toList().fastForEach { it.seekTo(playTimeNanos) }
+        _transitions.toList().fastForEach {
             if (it.targetState != it.currentState) {
                 it.seekAnimations(playTimeNanos)
             }
@@ -1405,8 +1474,8 @@ internal constructor(
     internal fun setInitialAnimations(
         animationState: SeekableTransitionState.SeekingAnimationState
     ) {
-        _animations.fastForEach { it.setInitialValueAnimation(animationState) }
-        _transitions.fastForEach { it.setInitialAnimations(animationState) }
+        _animations.toList().fastForEach { it.setInitialValueAnimation(animationState) }
+        _transitions.toList().fastForEach { it.setInitialAnimations(animationState) }
     }
 
     /**
@@ -1414,14 +1483,14 @@ internal constructor(
      * are no longer valid.
      */
     internal fun resetAnimationFraction(fraction: Float) {
-        _animations.fastForEach { it.resetAnimationValue(fraction) }
-        _transitions.fastForEach { it.resetAnimationFraction(fraction) }
+        _animations.toList().fastForEach { it.resetAnimationValue(fraction) }
+        _transitions.toList().fastForEach { it.resetAnimationFraction(fraction) }
     }
 
     /** Clears all initial value animations. */
     internal fun clearInitialAnimations() {
-        _animations.fastForEach { it.clearInitialAnimation() }
-        _transitions.fastForEach { it.clearInitialAnimations() }
+        _animations.toList().fastForEach { it.clearInitialAnimation() }
+        _transitions.toList().fastForEach { it.clearInitialAnimations() }
     }
 
     /**
@@ -1431,8 +1500,8 @@ internal constructor(
      *   anything.
      */
     internal fun updateInitialValues() {
-        _animations.fastForEach { it.updateInitialValue() }
-        _transitions.fastForEach { it.updateInitialValues() }
+        _animations.toList().fastForEach { it.updateInitialValue() }
+        _transitions.toList().fastForEach { it.updateInitialValues() }
     }
 
     override fun toString(): String {
@@ -1445,7 +1514,7 @@ internal constructor(
         if (isSeeking) {
             // Update total duration
             var maxDurationNanos = 0L
-            _animations.fastForEach {
+            _animations.toList().fastForEach {
                 maxDurationNanos = max(maxDurationNanos, it.durationNanos)
                 it.seekTo(lastSeekedTimeNanos)
             }
@@ -1587,7 +1656,7 @@ internal constructor(
 
         init {
             val visibilityThreshold: T? =
-                VisibilityThresholdMap.get(typeConverter)?.let {
+                defaultVisibilityThresholdFor(typeConverter)?.let {
                     val vector = typeConverter.convertToVector(initialValue)
                     for (id in 0 until vector.size) {
                         vector[id] = it
@@ -1613,12 +1682,18 @@ internal constructor(
                 durationNanos = animation.durationNanos
                 return
             }
+            val currentSpec = animationSpec
             val specWithoutDelay =
                 if (isInterrupted && !isSeeking) {
-                    // When interrupted, use the default spring, unless the spec is also a spring.
-                    if (animationSpec is SpringSpec<*>) animationSpec else interruptionSpec
+                    // When interrupted, use the default spring, unless the spec is also a spring
+                    // or specifies its own interruption spec.
+                    when (currentSpec) {
+                        is SpringSpec<*> -> currentSpec
+                        is InterruptionAwareAnimationSpec<T> -> currentSpec.interruptionSpec
+                        else -> interruptionSpec
+                    }
                 } else {
-                    animationSpec
+                    currentSpec
                 }
             val spec =
                 if (playTimeNanos <= 0L) {
@@ -1725,7 +1800,7 @@ internal constructor(
                     velocityVector = forcedInitialVelocity
                 }
             }
-            updateAnimation(initialValue, isInterrupted = !isFinished)
+            updateAnimation(initialValue, isInterrupted = !isFinished && forcedInitialValue == null)
             isFinished = resetSnapValue == ResetAnimationSnap
             // This is needed because the target change could happen during a transition
             if (resetSnapValue >= 0f) {
@@ -1796,6 +1871,7 @@ internal constructor(
      * Once a [DeferredAnimation] is created, it can be configured and updated as needed using
      * [DeferredAnimation.animate] method.
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY)
     public inner class DeferredAnimation<T, V : AnimationVector>
     internal constructor(
@@ -1858,8 +1934,17 @@ internal constructor(
          * animations such as [Transition.animateFloat], [DeferredAnimation] also expects
          * [transitionSpec] and [targetValueByState] for the mapping from target state to animation
          * spec and target value, respectively.
+         *
+         * This overload of [animate] also allows forcing an initial value and/or velocity for the
+         * animation, which is useful for handoff from a manual deferred phase to the automatic
+         * transition phase.
+         *
+         * @param transitionSpec mapping from segment to animation spec
+         * @param forcedInitialValue optional initial value to use for the animation, instead of the
+         *   current value
+         * @param forcedInitialVelocity optional initial velocity to use for the animation
+         * @param targetValueByState mapping from target state to target value
          */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         public fun animate(
             transitionSpec: Segment<S>.() -> FiniteAnimationSpec<T>,
             forcedInitialValue: T? = null,
@@ -1909,6 +1994,31 @@ internal constructor(
     }
 }
 
+@PublishedApi
+internal class TransitionInstance<S>(
+    transitionState: TransitionState<S>,
+    parentTransition: Transition<*>?,
+    label: String? = null,
+) : Transition<S>(transitionState, parentTransition, label) {
+
+    @PublishedApi
+    internal constructor(
+        transitionState: TransitionState<S>,
+        label: String? = null,
+    ) : this(transitionState, null, label)
+
+    internal constructor(
+        initialState: S,
+        label: String?,
+    ) : this(MutableTransitionState(initialState), null, label)
+
+    @PublishedApi
+    internal constructor(
+        transitionState: MutableTransitionState<S>,
+        label: String? = null,
+    ) : this(transitionState as TransitionState<S>, null, label)
+}
+
 // When a TransitionAnimation doesn't need to be reset
 private const val NoReset = -1f
 
@@ -1934,6 +2044,7 @@ private const val ResetAnimationSnapTarget = -5f
  * @param typeConverter A converter to convert any value of type [T] from/to an [AnimationVector]
  * @param label A label for differentiating this animation from others in android studio.
  */
+@Suppress("BanRestrictTo")
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 @Composable
 public fun <S, T, V : AnimationVector> Transition<S>.createDeferredAnimation(
@@ -1963,7 +2074,6 @@ public fun <S, T, V : AnimationVector> Transition<S>.createDeferredAnimation(
  *
  * @sample androidx.compose.animation.core.samples.CreateChildTransitionSample
  */
-@ExperimentalTransitionApi
 @Composable
 public inline fun <S, T> Transition<S>.createChildTransition(
     label: String = "ChildTransition",
@@ -1989,7 +2099,7 @@ internal fun <S, T> Transition<S>.createChildTransitionInternal(
 ): Transition<T> {
     val transition =
         remember(this) {
-            Transition(MutableTransitionState(initialState), this, "${this.label} > $childLabel")
+            TransitionInstance(MutableTransitionState(initialState), this, childLabel)
         }
 
     DisposableEffect(transition) {

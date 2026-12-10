@@ -80,7 +80,7 @@ class GetMethodsScenarioTest {
         profile(processingConfig) { getEnclosedElements().toList() }
     }
 
-    fun profile(processingConfig: XProcessingEnvConfig, block: XTypeElement.() -> Unit) {
+    fun profile(processingConfig: XProcessingEnvConfig, block: XTypeElement.() -> Any?) {
         val methodCount = 1000
         val contents = buildString {
             appendLine("class Subject {")
@@ -93,7 +93,9 @@ class GetMethodsScenarioTest {
         profileRule.runRepeated(warmUps = 5, repeat = 10) { profileScope ->
             runKspTest(sources = listOf(sources), config = processingConfig) { invocation ->
                 val subject = invocation.processingEnv.requireTypeElement("Subject")
-                profileScope.trace { subject.block() }
+                profileScope.trace {
+                    @Suppress("RETURN_VALUE_NOT_USED_COERCION") subject.block()
+                }
             }
         }
     }

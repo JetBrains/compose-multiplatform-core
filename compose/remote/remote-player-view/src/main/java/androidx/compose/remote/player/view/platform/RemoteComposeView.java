@@ -20,15 +20,18 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Build;
 import android.util.AttributeSet;
 import android.view.Choreographer;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.EdgeEffect;
 import android.widget.FrameLayout;
@@ -36,10 +39,13 @@ import android.widget.FrameLayout;
 import androidx.annotation.RestrictTo;
 import androidx.compose.remote.core.CoreDocument;
 import androidx.compose.remote.core.LayoutCallback;
+import androidx.compose.remote.core.Limiter;
 import androidx.compose.remote.core.Limits;
+import androidx.compose.remote.core.RcResolver;
 import androidx.compose.remote.core.RemoteClock;
 import androidx.compose.remote.core.RemoteContext;
 import androidx.compose.remote.core.SystemClock;
+import androidx.compose.remote.core.input.PointerInputRouter;
 import androidx.compose.remote.core.operations.ColorTheme;
 import androidx.compose.remote.core.operations.Header;
 import androidx.compose.remote.core.operations.RootContentBehavior;
@@ -47,7 +53,9 @@ import androidx.compose.remote.core.operations.Theme;
 import androidx.compose.remote.core.operations.Utils;
 import androidx.compose.remote.core.operations.loom.PatternCallback;
 import androidx.compose.remote.player.core.RemoteDocument;
+import androidx.compose.remote.player.core.platform.AndroidCustomContext;
 import androidx.compose.remote.player.core.platform.AndroidRemoteContext;
+import androidx.compose.remote.player.core.platform.FloatsToPath;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -82,17 +90,23 @@ public class RemoteComposeView extends FrameLayout
     Point mActionDownPoint = new Point(0, 0);
     Point mActionCurrentPoint = new Point(0, 0);
     int mTouchSlop;
+    int mDoubleTapSlop;
     int mDoubleTapSlopSquare;
     long mLongPressTimeout;
     long mDoubleTapTimeout;
 
+    AndroidCustomContext mAndroidCustomContext = null;
+    private @Nullable AndroidTextInputSupport mTextInputSupport = null;
+    @Nullable RcResolver mRcResolver = null;
     AndroidRemoteContext mARContext;
     Map<Integer, Object> mResolvedData = null;
     PatternCallback mPatternCallback = null;
 
     float mDensity = Float.NaN;
     long mStart;
+    long mFrameTimeNanos = 0;
 
+    private final Limiter mLimiter = new Limiter();
     long mLastFrameDelay = 1;
     float mMaxFrameRate = Limits.DEFAULT_MAX_FPS; // frames per seconds
     long mMaxFrameDelay = (long) (1000 / mMaxFrameRate);
@@ -110,8 +124,8 @@ public class RemoteComposeView extends FrameLayout
     private void init(@NonNull Context context) {
         ViewConfiguration vc = ViewConfiguration.get(context);
         mTouchSlop = vc.getScaledTouchSlop();
-        int doubleTapSlop = vc.getScaledDoubleTapSlop();
-        mDoubleTapSlopSquare = doubleTapSlop * doubleTapSlop;
+        mDoubleTapSlop = vc.getScaledDoubleTapSlop();
+        mDoubleTapSlopSquare = mDoubleTapSlop * mDoubleTapSlop;
         mLongPressTimeout = ViewConfiguration.getLongPressTimeout();
         mDoubleTapTimeout = ViewConfiguration.getDoubleTapTimeout();
 
@@ -119,12 +133,22 @@ public class RemoteComposeView extends FrameLayout
         setClock(RemoteClock.SYSTEM);
     }
 
+    @SuppressWarnings("ReferenceEquality") // mClock == RemoteClock.SYSTEM
+    private long computeFrameMillis(long clockNano) {
+        long frameMillis = mClock.millis();
+        if (mClock == RemoteClock.SYSTEM && mFrameTimeNanos > 0) {
+            frameMillis += (mFrameTimeNanos - clockNano) / 1_000_000L;
+        }
+        return frameMillis;
+    }
+
     private Choreographer mChoreographer;
-    private final Choreographer.FrameCallback mFrameCallback =
+    final Choreographer.FrameCallback mFrameCallback =
             new Choreographer.FrameCallback() {
                 @Override
                 public void doFrame(long frameTimeNanos) {
-                    mARContext.currentTime = frameTimeNanos / 1000000;
+                    mFrameTimeNanos = frameTimeNanos;
+                    mARContext.currentTime = computeFrameMillis(mClock.nanoTime());
                     mARContext.setDebug(mDebug);
                     postInvalidateOnAnimation();
                 }
@@ -178,7 +202,7 @@ public class RemoteComposeView extends FrameLayout
      * Constructor for RemoteComposeView.
      *
      * @param context The Context the view is running in.
-     * @param attrs The attributes of the XML tag that is inflating the view.
+     * @param attrs   The attributes of the XML tag that is inflating the view.
      */
     public RemoteComposeView(@NonNull Context context, @NonNull AttributeSet attrs) {
         super(context, attrs);
@@ -188,10 +212,10 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Constructor for RemoteComposeView.
      *
-     * @param context The Context the view is running in.
-     * @param attrs The attributes of the XML tag that is inflating the view.
+     * @param context      The Context the view is running in.
+     * @param attrs        The attributes of the XML tag that is inflating the view.
      * @param defStyleAttr An attribute in the current theme that contains a reference to a style
-     *     resource that supplies default values for the view.
+     *                     resource that supplies default values for the view.
      */
     public RemoteComposeView(
             @NonNull Context context, @NonNull AttributeSet attrs, int defStyleAttr) {
@@ -203,11 +227,11 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Constructor for RemoteComposeView.
      *
-     * @param context The Context the view is running in.
-     * @param attrs The attributes of the XML tag that is inflating the view.
+     * @param context      The Context the view is running in.
+     * @param attrs        The attributes of the XML tag that is inflating the view.
      * @param defStyleAttr An attribute in the current theme that contains a reference to a style
-     *     resource that supplies default values for the view.
-     * @param clock The {@link Clock} to use for timing.
+     *                     resource that supplies default values for the view.
+     * @param clock        The {@link Clock} to use for timing.
      */
     public RemoteComposeView(
             @NonNull Context context,
@@ -229,9 +253,17 @@ public class RemoteComposeView extends FrameLayout
     private void setClock(@NonNull RemoteClock clock) {
         this.mClock = clock;
         mStart = clock.nanoTime();
+        mFrameTimeNanos = 0;
         mLastFrameCall = clock.millis();
         mARContext = new AndroidRemoteContext(clock);
+        mARContext.setAndroidContext(getContext());
         mARContext.setEdgeEffectBuilder(() -> new EdgeEffect(getContext()));
+        mARContext.setRcResolver(mRcResolver);
+        // The platform values for the handlers reached through the PointerInputRouter.
+        mARContext.setTouchSlop(mTouchSlop);
+        mARContext.setDoubleTapSlop(mDoubleTapSlop);
+        mARContext.setLongPressTimeoutMillis(mLongPressTimeout);
+        mARContext.setDoubleTapTimeoutMillis(mDoubleTapTimeout);
     }
 
     /** Sets the debug mode for the view. */
@@ -262,15 +294,24 @@ public class RemoteComposeView extends FrameLayout
         if (newClock != mClock) {
             mClock = newClock;
             mStart = mClock.nanoTime();
+            mFrameTimeNanos = 0;
             mLastFrameCall = mClock.millis();
             mARContext.setClock(mClock);
         }
 
+        if (mTextInputSupport != null && mTextInputSupport.isEditing()) {
+            mTextInputSupport.stopTextInput();
+        }
         mDocument = value;
+        mARContext.setPaintContext(null);
         if (mPatternCallback != null) {
             mDocument.getDocument().setMacroCallback(mPatternCallback);
         }
+        mLimiter.setMaxFps(Limits.DEFAULT_MAX_FPS);
+        mLimiter.setMaxAvgFps(Limits.DEFAULT_MAX_AVG_FPS);
+        mLimiter.setWindow(Limits.DEFAULT_WINDOW_SEC);
         mMaxFrameRate = Limits.DEFAULT_MAX_FPS;
+        mMaxFrameDelay = (long) (1000 / mMaxFrameRate);
         mDocument.initializeContext(mARContext, mResolvedData);
         mDisable = false;
         if (mDocument.getDocument().bitmapMemory() > Limits.MAX_BITMAP_MEMORY) {
@@ -303,6 +344,7 @@ public class RemoteComposeView extends FrameLayout
             mErrorMessage = e.getMessage();
             invalidate();
         }
+        mFocusSupport.onDocumentChanged(getActiveDocument(), mARContext);
         invalidate();
         Integer debug = (Integer) mDocument.getDocument().getProperty(Header.DEBUG);
         if (debug != null) {
@@ -313,14 +355,15 @@ public class RemoteComposeView extends FrameLayout
         }
         Integer fps = (Integer) mDocument.getDocument().getProperty(Header.DOC_DESIRED_FPS);
         if (fps != null && fps > 0) {
-            mMaxFrameRate = Math.min(fps, Limits.MAX_FPS);
-            mMaxFrameDelay = (long) (1000 / mMaxFrameRate);
+            setMaxFps(Math.min(fps, Limits.MAX_FPS));
         }
+        mLimiter.reset();
     }
 
     @Override
     public void onViewAttachedToWindow(@NonNull View view) {
         mIsAttached = true;
+        mLimiter.reset();
         if (mChoreographer == null) {
             mChoreographer = Choreographer.getInstance();
             mChoreographer.postFrameCallback(mFrameCallback);
@@ -378,9 +421,21 @@ public class RemoteComposeView extends FrameLayout
         mDocument.getDocument().setHapticEngine(engine);
     }
 
+    /**
+     * Sets the sound engine for the view. Used by {@link SoundSupport} to enable
+     * low-latency sound-effect playback.
+     *
+     * @param engine the SoundEngine
+     */
+    public void setSoundEngine(CoreDocument.@NonNull SoundEngine engine) {
+        mDocument.getDocument().setSoundEngine(engine);
+    }
+
     @Override
     public void onViewDetachedFromWindow(@NonNull View view) {
         mIsAttached = false;
+        mFrameTimeNanos = 0;
+        mLimiter.reset();
         updateGlobalLayoutListener();
         if (mChoreographer != null) {
             mChoreographer.removeFrameCallback(mFrameCallback);
@@ -420,7 +475,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * set the color associated with this name.
      *
-     * @param colorName Name of color typically "android.xxx"
+     * @param colorName  Name of color typically "android.xxx"
      * @param colorValue "the argb value"
      */
     public void setColor(@NonNull String colorName, int colorValue) {
@@ -430,7 +485,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * set the value of a long associated with this name.
      *
-     * @param name Name of color typically "android.xxx"
+     * @param name  Name of color typically "android.xxx"
      * @param value the long value
      */
     public void setLong(@NonNull String name, long value) {
@@ -449,7 +504,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Set a local named string
      *
-     * @param name name of the string
+     * @param name    name of the string
      * @param content value of the string
      */
     public void setLocalString(@NonNull String name, @NonNull String content) {
@@ -474,7 +529,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Set a local named int
      *
-     * @param name name of the int
+     * @param name    name of the int
      * @param content value of the int
      */
     public void setLocalInt(@NonNull String name, int content) {
@@ -524,7 +579,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Set a local named float
      *
-     * @param name name of the float
+     * @param name    name of the float
      * @param content value of the float
      */
     public void setLocalFloat(@NonNull String name, @NonNull Float content) {
@@ -549,7 +604,7 @@ public class RemoteComposeView extends FrameLayout
     /**
      * Set a local named bitmap
      *
-     * @param name name of the bitmap
+     * @param name    name of the bitmap
      * @param content value of the bitmap
      */
     public void setLocalBitmap(@NonNull String name, @NonNull Bitmap content) {
@@ -599,6 +654,36 @@ public class RemoteComposeView extends FrameLayout
     }
 
     /**
+     * Returns true if the document declares vertical scrolling.
+     *
+     * <p>See {@link CoreDocument#hasVerticalScroll()}.
+     *
+     * @return true if the document contains a vertical scroll container, or its header declares
+     *     vertical scrolling, false otherwise
+     */
+    public boolean isVerticallyScrollable() {
+        if (mDocument == null) {
+            return false;
+        }
+        return mDocument.getDocument().hasVerticalScroll();
+    }
+
+    /**
+     * Returns true if the document declares horizontal scrolling.
+     *
+     * <p>See {@link CoreDocument#hasHorizontalScroll()}.
+     *
+     * @return true if the document contains a horizontal scroll container, or its header declares
+     *     horizontal scrolling, false otherwise
+     */
+    public boolean isHorizontallyScrollable() {
+        if (mDocument == null) {
+            return false;
+        }
+        return mDocument.getDocument().hasHorizontalScroll();
+    }
+
+    /**
      * Check shaders and disable them
      *
      * @param shaderControl the callback to validate the shader
@@ -612,9 +697,97 @@ public class RemoteComposeView extends FrameLayout
         mARContext.setUseChoreographer(value);
     }
 
+    /** Set the instantaneous maximum frame rate (e.g. 60 or 120 fps). */
+    public void setMaxFps(int maxFps) {
+        mLimiter.setMaxFps(maxFps);
+        mMaxFrameRate = mLimiter.getMaxFps();
+        mMaxFrameDelay = (long) (1000 / mMaxFrameRate);
+    }
+
+    /** Returns the instantaneous maximum frame rate. */
+    public int getMaxFps() {
+        return mLimiter.getMaxFps();
+    }
+
+    /** Set the sustained average frame rate limit over the sliding window (e.g. 10 fps). */
+    public void setMaxAvgFps(int maxAvgFps) {
+        mLimiter.setMaxAvgFps(maxAvgFps);
+    }
+
+    /** Returns the sustained average frame rate limit. */
+    public int getMaxAvgFps() {
+        return mLimiter.getMaxAvgFps();
+    }
+
+    /** Set the duration of the rolling average window in seconds. */
+    public void setFpsWindow(int windowSeconds) {
+        mLimiter.setWindow(windowSeconds);
+    }
+
+    /** Returns the duration of the rolling average window in seconds. */
+    public int getFpsWindow() {
+        return mLimiter.getWindow();
+    }
+
+    /** Temporarily boost the frame rate back to maxFps (clears window throttling). */
+    public void touchBoost() {
+        mLimiter.touchBoost();
+    }
+
     /** Returns the current RemoteContext */
     public @NonNull RemoteContext getRemoteContext() {
         return mARContext;
+    }
+
+    /**
+     * Get a named float value.
+     *
+     * @param name name of the float
+     * @return the value
+     */
+    public float getNamedFloat(@NonNull String name) {
+        int id = mARContext.getVariableId(name);
+        if (id == -1) {
+            return Float.NaN;
+        }
+        return mARContext.getFloat(id);
+    }
+
+    /**
+     * Get a named string value.
+     *
+     * @param name name of the string
+     * @return the value
+     */
+    public @Nullable String getNamedString(@NonNull String name) {
+        int id = mARContext.getVariableId(name);
+        if (id == -1) {
+            return null;
+        }
+        return mARContext.getText(id);
+    }
+
+    /**
+     * Get a named path value.
+     *
+     * @param name name of the path
+     * @param path path to set
+     * @return true if the path was set
+     */
+    public boolean getNamedPath(@NonNull String name, @NonNull Path path) {
+        int id = mARContext.getVariableId(name);
+        if (id == -1) {
+            return false;
+        }
+        Path preComputed = (Path) mARContext.mRemoteComposeState.getPath(id);
+        if (preComputed != null) {
+            path.set(preComputed);
+            return true;
+        }
+        float[] pathData = mARContext.mRemoteComposeState.getPathData(id);
+        FloatsToPath.genPath(path, pathData, 0, 1);
+
+        return true;
     }
 
     /**
@@ -623,7 +796,15 @@ public class RemoteComposeView extends FrameLayout
      * @param document document containing updates
      */
     public void applyUpdate(@NonNull RemoteDocument document) {
-        mDocument.getDocument().applyUpdate(document.getDocument());
+        if (mDisable || mDocument == null) {
+            return;
+        }
+        try {
+            mDocument.getDocument().applyUpdate(document.getDocument());
+        } catch (Throwable t) {
+            mErrorMessage = t.getMessage();
+            mDisable = true;
+        }
     }
 
     @Override
@@ -631,12 +812,63 @@ public class RemoteComposeView extends FrameLayout
         requestLayout();
     }
 
+    /**
+     * Set a custom support object
+     *
+     * @param androidCustomSupport the custom support object
+     */
+    public void setCustomSupport(@Nullable AndroidCustomContext androidCustomSupport) {
+        mAndroidCustomContext = androidCustomSupport;
+    }
+
+    /**
+     * Returns the text input support used to edit strings declared editable by a text input
+     * modifier, creating it on first use.
+     */
+    public @NonNull AndroidTextInputSupport getTextInputSupport() {
+        if (mTextInputSupport == null) {
+            mTextInputSupport = new AndroidTextInputSupport(this);
+        }
+        return mTextInputSupport;
+    }
+
+    /**
+     * Set the host {@link RcResolver} plugin used to resolve embedded RemoteCompose document URLs
+     * into serialized {@code byte[]} buffers.
+     *
+     * @param resolver the {@link RcResolver} plugin, or {@code null} to disable resolution
+     */
+    public void setRcResolver(@Nullable RcResolver resolver) {
+        if (mRcResolver == resolver) {
+            return;
+        }
+        mRcResolver = resolver;
+        if (mARContext != null) {
+            mARContext.setRcResolver(resolver);
+        }
+        if (mDocument != null) {
+            mDocument.invalidate();
+            requestLayout();
+            invalidate();
+        }
+    }
+
+    /**
+     * Return the current {@link RcResolver} plugin used to resolve embedded RemoteCompose document
+     * URLs.
+     *
+     * @return the {@link RcResolver} plugin, or {@code null}
+     */
+    public @Nullable RcResolver getRcResolver() {
+        return mRcResolver;
+    }
+
     /** Interface to receive click events on components. */
     public interface ClickCallbacks {
         /**
          * Called to notify the document that something has been clicked on.
          *
-         * @param id The id for component clicked on.
+         * @param id       The id for component clicked on.
          * @param metadata Optional metadata for the event.
          */
         void click(int id, @NonNull String metadata);
@@ -664,6 +896,88 @@ public class RemoteComposeView extends FrameLayout
 
     private VelocityTracker mVelocityTracker = null;
 
+    private boolean useDisallowInterceptTouch() {
+        if (mDocument != null) {
+            return mDocument.useFeature(Header.FEATURE_DISALLOW_INTERCEPT_TOUCH);
+        }
+        return true;
+    }
+
+    PointerInputManager mPointerInputManager = new PointerInputManager();
+    private final @NonNull FocusSupport mFocusSupport = new FocusSupport(this);
+
+    private @Nullable RemoteDocument getActiveDocument() {
+        return mDisable ? null : mDocument;
+    }
+
+    /**
+     * Returns {@code true} if the loaded document contains at least one visible focusable
+     * component.
+     */
+    public boolean hasFocusableComponents() {
+        return mFocusSupport.hasFocusableComponents(getActiveDocument());
+    }
+
+    @Override
+    protected void onFocusChanged(
+            boolean gainFocus, int direction, @Nullable Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        mFocusSupport.onFocusChanged(
+                getActiveDocument(), mARContext, gainFocus, direction, previouslyFocusedRect);
+    }
+
+    @Override
+    public void getFocusedRect(@NonNull Rect r) {
+        if (!mFocusSupport.getFocusedRect(getActiveDocument(), mARContext, r)) {
+            super.getFocusedRect(r);
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(@NonNull KeyEvent event) {
+        return mFocusSupport.dispatchKeyEvent(getActiveDocument(), mARContext, event)
+                || super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * Dispatches touch events through the unified pointer input manager when enabled.
+     *
+     * @param event motion event to dispatch
+     * @return true if event was consumed, false otherwise
+     */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+
+        if (!mDocument.useFeature(Header.FEATURE_UNIFIED_POINTER_INPUT)) {
+            return super.dispatchTouchEvent(event);
+        }
+
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_UP:
+                // Like the legacy touch path, do not limit the frame rate during a touch.
+                mLimiter.touchBoost();
+                break;
+            default:
+                break;
+        }
+
+        int eventStatus = mPointerInputManager.dispatchTouchEvent(mARContext, mDocument, event);
+        // Like Compose, claim the stream whenever it reached a pointer handler, even if nothing
+        // consumed it yet: a scroll container observes the down without consuming it and would
+        // otherwise never see the subsequent moves.
+        boolean handled =
+                (eventStatus
+                                & (PointerInputRouter.POINTER_STATUS_CONSUMED
+                                        | PointerInputRouter.POINTER_STATUS_DISPATCHED))
+                        != 0;
+        if (handled) {
+            invalidate();
+        }
+        return handled;
+    }
+
     @Override
     public boolean onTouchEvent(@NonNull MotionEvent event) {
         int index = event.getActionIndex();
@@ -671,126 +985,169 @@ public class RemoteComposeView extends FrameLayout
         if (USE_VIEW_AREA_CLICK && mHasClickAreas) {
             return super.onTouchEvent(event);
         }
-        CoreDocument doc = mDocument.getDocument();
-        float x = event.getX();
-        float y = event.getY();
-        long time = event.getEventTime();
+        if (mDisable || mDocument == null) {
+            return false;
+        }
+        try {
+            CoreDocument doc = mDocument.getDocument();
+            float x = event.getX();
+            float y = event.getY();
+            long time = event.getEventTime();
 
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                mDownTime = time;
-                mDownX = x;
-                mDownY = y;
-                mInActionDown = true;
-                mHasMoved = false;
-                mIsLongPressPerformed = false;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (mTextInputSupport != null) {
+                        mTextInputSupport.onTouchDown(x, y);
+                    }
+                    mLimiter.touchBoost();
+                    mDownTime = time;
+                    mDownX = x;
+                    mDownY = y;
+                    mInActionDown = true;
+                    mHasMoved = false;
+                    mIsLongPressPerformed = false;
 
-                if (mUseGestureDetector) {
-                    if (time - mLastUpTime < mDoubleTapTimeout) {
-                        float dx = x - mLastUpX;
-                        float dy = y - mLastUpY;
-                        if (dx * dx + dy * dy < mDoubleTapSlopSquare) {
-                            mIsDoubleTap = true;
+                    if (mUseGestureDetector) {
+                        if (time - mLastUpTime < mDoubleTapTimeout) {
+                            float dx = x - mLastUpX;
+                            float dy = y - mLastUpY;
+                            if (dx * dx + dy * dy < mDoubleTapSlopSquare) {
+                                mIsDoubleTap = true;
+                            } else {
+                                mIsDoubleTap = false;
+                            }
                         } else {
                             mIsDoubleTap = false;
                         }
-                    } else {
-                        mIsDoubleTap = false;
                     }
-                }
 
-                if (doc.hasTouchListener()) {
-                    mARContext.loadFloat(
-                            RemoteContext.ID_TOUCH_EVENT_TIME, mARContext.getAnimationTime());
-                    boolean handled = doc.touchDown(mARContext, x, y);
-                    if (handled) {
-                        if (mVelocityTracker == null) {
-                            mVelocityTracker = VelocityTracker.obtain();
-                        } else {
-                            mVelocityTracker.clear();
+                    if (doc.hasTouchListener()) {
+                        mARContext.loadFloat(
+                                RemoteContext.ID_TOUCH_EVENT_TIME, mARContext.getAnimationTime());
+                        boolean handled = doc.touchDown(mARContext, x, y);
+                        if (handled) {
+                            if (mVelocityTracker == null) {
+                                mVelocityTracker = VelocityTracker.obtain();
+                            } else {
+                                mVelocityTracker.clear();
+                            }
+                            mVelocityTracker.addMovement(event);
+                            if (useDisallowInterceptTouch() && doc.hasAppliedTouchOperations()) {
+                                requestDisallowInterceptTouchEvent(true);
+                            }
+                            invalidate();
+                            return true;
                         }
-                        mVelocityTracker.addMovement(event);
+                    }
+                    mInActionDown = false;
+                    return false;
+
+                case MotionEvent.ACTION_CANCEL:
+                    mInActionDown = false;
+                    if (useDisallowInterceptTouch()) {
+                        requestDisallowInterceptTouchEvent(false);
+                    }
+                    if (doc.hasTouchListener()) {
+                        mVelocityTracker.computeCurrentVelocity(1000);
+                        float dx = mVelocityTracker.getXVelocity(pointerId);
+                        float dy = mVelocityTracker.getYVelocity(pointerId);
+                        doc.touchCancel(mARContext, x, y, dx, dy);
                         invalidate();
                         return true;
                     }
-                }
-                mInActionDown = false;
-                return false;
+                    return false;
 
-            case MotionEvent.ACTION_CANCEL:
-                mInActionDown = false;
-                if (doc.hasTouchListener()) {
-                    mVelocityTracker.computeCurrentVelocity(1000);
-                    float dx = mVelocityTracker.getXVelocity(pointerId);
-                    float dy = mVelocityTracker.getYVelocity(pointerId);
-                    doc.touchCancel(mARContext, x, y, dx, dy);
-                    invalidate();
-                    return true;
-                }
-                return false;
-
-            case MotionEvent.ACTION_UP:
-                mInActionDown = false;
-                mActionCurrentPoint.x = (int) x;
-                mActionCurrentPoint.y = (int) y;
-                boolean handled = false;
-                if (!mHasMoved) {
-                    if (mIsDoubleTap) {
-                        doc.onDoubleClick(mARContext, x, y);
-                        mLastUpTime = 0;
-                        mIsDoubleTap = false;
-                    } else if (!mIsLongPressPerformed) {
-                        long duration = time - mDownTime;
-                        if (mUseGestureDetector && duration >= mLongPressTimeout) {
-                            doc.onLongPress(mARContext, x, y);
-                            mLastUpTime = 0;
-                        } else {
-                            performClick();
-                            mLastUpTime = time;
-                            mLastUpX = x;
-                            mLastUpY = y;
-                            handled = true;
-                        }
+                case MotionEvent.ACTION_UP:
+                    mLimiter.touchBoost();
+                    mInActionDown = false;
+                    if (useDisallowInterceptTouch()) {
+                        requestDisallowInterceptTouchEvent(false);
                     }
-                    invalidate();
-                }
-                if (doc.hasTouchListener()) {
-                    mARContext.loadFloat(
-                            RemoteContext.ID_TOUCH_EVENT_TIME, mARContext.getAnimationTime());
-                    mVelocityTracker.computeCurrentVelocity(1000);
-                    float dx = mVelocityTracker.getXVelocity(pointerId);
-                    float dy = mVelocityTracker.getYVelocity(pointerId);
-                    doc.touchUp(mARContext, x, y, dx, dy);
-                    invalidate();
-                    handled = true;
-                }
-                return handled;
-
-            case MotionEvent.ACTION_MOVE:
-                if (!mHasMoved) {
-                    float dx = x - mDownX;
-                    float dy = y - mDownY;
-                    if (dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
-                        mHasMoved = true;
-                    }
-                }
-                if (mInActionDown) {
                     mActionCurrentPoint.x = (int) x;
                     mActionCurrentPoint.y = (int) y;
-                    if (mVelocityTracker != null) {
+                    boolean handled = false;
+                    if (!mHasMoved) {
+                        if (mIsDoubleTap) {
+                            boolean handledDouble = doc.onDoubleClick(mARContext, x, y);
+                            if (useDisallowInterceptTouch() && !handledDouble) {
+                                performClick();
+                            }
+                            mLastUpTime = 0;
+                            mIsDoubleTap = false;
+                            handled = true;
+                        } else if (!mIsLongPressPerformed) {
+                            long duration = time - mDownTime;
+                            if (mUseGestureDetector && duration >= mLongPressTimeout) {
+                                doc.onLongPress(mARContext, x, y);
+                                mLastUpTime = 0;
+                            } else {
+                                performClick();
+                                mLastUpTime = time;
+                                mLastUpX = x;
+                                mLastUpY = y;
+                                handled = true;
+                            }
+                        }
+                        invalidate();
+                    }
+                    if (doc.hasTouchListener()) {
                         mARContext.loadFloat(
                                 RemoteContext.ID_TOUCH_EVENT_TIME, mARContext.getAnimationTime());
-                        mVelocityTracker.addMovement(event);
-                        boolean repaint = doc.touchDrag(mARContext, x, y);
-                        if (repaint) {
-                            invalidate();
+                        mVelocityTracker.computeCurrentVelocity(1000);
+                        float dx = mVelocityTracker.getXVelocity(pointerId);
+                        float dy = mVelocityTracker.getYVelocity(pointerId);
+                        doc.touchUp(mARContext, x, y, dx, dy);
+                        invalidate();
+                        handled = true;
+                    }
+                    return handled;
+
+                case MotionEvent.ACTION_MOVE:
+                    mLimiter.touchBoost();
+                    float dx = x - mDownX;
+                    float dy = y - mDownY;
+                    if (!mHasMoved) {
+                        if (dx * dx + dy * dy > mTouchSlop * mTouchSlop) {
+                            mHasMoved = true;
                         }
                     }
-                    return true;
-                }
-                return false;
+                    if (mInActionDown) {
+                        if (useDisallowInterceptTouch() && mHasMoved) {
+                            boolean isHorizontalDrag = Math.abs(dx) > Math.abs(dy);
+                            boolean isVerticalDrag = Math.abs(dy) > Math.abs(dx);
+
+                            if (isHorizontalDrag && doc.canScrollHorizontally()) {
+                                requestDisallowInterceptTouchEvent(true);
+                            } else if (isVerticalDrag && doc.canScrollVertically()) {
+                                requestDisallowInterceptTouchEvent(true);
+                            } else if (isHorizontalDrag || isVerticalDrag) {
+                                mInActionDown = false;
+                                requestDisallowInterceptTouchEvent(false);
+                                return false;
+                            }
+                        }
+                        mActionCurrentPoint.x = (int) x;
+                        mActionCurrentPoint.y = (int) y;
+                        if (mVelocityTracker != null) {
+                            mARContext.loadFloat(
+                                    RemoteContext.ID_TOUCH_EVENT_TIME,
+                                    mARContext.getAnimationTime());
+                            mVelocityTracker.addMovement(event);
+                            boolean repaint = doc.touchDrag(mARContext, x, y);
+                            if (repaint) {
+                                invalidate();
+                            }
+                        }
+                        return true;
+                    }
+                    return false;
+            }
+            return false;
+        } catch (Throwable e) {
+            mErrorMessage = e.getMessage();
+            mDisable = true;
+            return false;
         }
-        return false;
     }
 
     @Override
@@ -798,10 +1155,68 @@ public class RemoteComposeView extends FrameLayout
         if (USE_VIEW_AREA_CLICK && mHasClickAreas) {
             return super.performClick();
         }
-        mDocument
-                .getDocument()
-                .onClick(mARContext, (float) mActionCurrentPoint.x, (float) mActionCurrentPoint.y);
+        if (mDisable || mDocument == null) {
+            return super.performClick();
+        }
+        boolean handled = false;
+        try {
+            handled =
+                    mDocument
+                            .getDocument()
+                            .onClick(
+                                    mARContext,
+                                    (float) mActionCurrentPoint.x,
+                                    (float) mActionCurrentPoint.y);
+        } catch (Throwable e) {
+            mErrorMessage = e.getMessage();
+            mDisable = true;
+        }
+        if (useDisallowInterceptTouch()) {
+            if (!handled) {
+                ViewParent parent = getParent();
+                if (parent instanceof View) {
+                    ((View) parent).performClick();
+                }
+            }
+            requestDisallowInterceptTouchEvent(false);
+        }
         super.performClick();
+        invalidate();
+        return true;
+    }
+
+    @Override
+    public boolean performLongClick() {
+        if (!useDisallowInterceptTouch()) {
+            return super.performLongClick();
+        }
+        if (USE_VIEW_AREA_CLICK && mHasClickAreas) {
+            return super.performLongClick();
+        }
+        if (mDisable || mDocument == null) {
+            return super.performLongClick();
+        }
+        boolean handled = false;
+        try {
+            handled =
+                    mDocument
+                            .getDocument()
+                            .onLongPress(
+                                    mARContext,
+                                    (float) mActionCurrentPoint.x,
+                                    (float) mActionCurrentPoint.y);
+        } catch (Throwable e) {
+            mErrorMessage = e.getMessage();
+            mDisable = true;
+        }
+        if (!handled) {
+            ViewParent parent = getParent();
+            if (parent instanceof View) {
+                ((View) parent).performLongClick();
+            }
+        }
+        requestDisallowInterceptTouchEvent(false);
+        super.performLongClick();
         invalidate();
         return true;
     }
@@ -828,73 +1243,93 @@ public class RemoteComposeView extends FrameLayout
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        if (mDocument == null) {
+        if (mDocument == null || mDisable) {
+            int w =
+                    mDocument == null
+                            ? 0
+                            : measureDimension(widthMeasureSpec, mDocument.getWidth());
+            int h =
+                    mDocument == null
+                            ? 0
+                            : measureDimension(heightMeasureSpec, mDocument.getHeight());
+            setMeasuredDimension(w, h);
             return;
         }
-        int preWidth = getWidth();
-        int preHeight = getHeight();
+        try {
+            int preWidth = getWidth();
+            int preHeight = getHeight();
 
-        int w;
-        int h;
+            int w;
+            int h;
 
-        if (!mDocument.useFeature(Header.FEATURE_PAINT_MEASURE)) {
-            int widthMode = MeasureSpec.getMode(widthMeasureSpec);
-            int heightMode = MeasureSpec.getMode(heightMeasureSpec);
-            int widthSize = MeasureSpec.getSize(widthMeasureSpec);
-            int heightSize = MeasureSpec.getSize(heightMeasureSpec);
-            float maxWidth = Float.MAX_VALUE;
-            float maxHeight = Float.MAX_VALUE;
-            switch (widthMode) {
-                case MeasureSpec.EXACTLY:
-                    maxWidth = widthSize;
-                    break;
-                case MeasureSpec.AT_MOST:
-                    maxWidth = widthSize;
-                    break;
-                case MeasureSpec.UNSPECIFIED:
-                    break;
-            }
-            switch (heightMode) {
-                case MeasureSpec.EXACTLY:
-                    maxHeight = heightSize;
-                    break;
-                case MeasureSpec.AT_MOST:
-                    maxHeight = heightSize;
-                    break;
-                case MeasureSpec.UNSPECIFIED:
-                    break;
-            }
-
-            if (mARContext.getPaintContext() != null) {
-                mDocument.getDocument().measure(mARContext, 0, maxWidth, 0, maxHeight);
-            }
-
-            w = measureDimension(widthMeasureSpec, mDocument.getWidth());
-            h = measureDimension(heightMeasureSpec, mDocument.getHeight());
-
-            if (mARContext.getPaintContext() == null) {
-                if (w == 0) {
-                    w = (int) maxWidth;
+            if (!mDocument.useFeature(Header.FEATURE_PAINT_MEASURE)) {
+                int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+                int heightMode = MeasureSpec.getMode(heightMeasureSpec);
+                int widthSize = MeasureSpec.getSize(widthMeasureSpec);
+                int heightSize = MeasureSpec.getSize(heightMeasureSpec);
+                float maxWidth = Float.MAX_VALUE;
+                float maxHeight = Float.MAX_VALUE;
+                switch (widthMode) {
+                    case MeasureSpec.EXACTLY:
+                        maxWidth = widthSize;
+                        break;
+                    case MeasureSpec.AT_MOST:
+                        maxWidth = widthSize;
+                        break;
+                    case MeasureSpec.UNSPECIFIED:
+                        break;
                 }
-                if (h == 0) {
-                    h = (int) maxHeight;
+                switch (heightMode) {
+                    case MeasureSpec.EXACTLY:
+                        maxHeight = heightSize;
+                        break;
+                    case MeasureSpec.AT_MOST:
+                        maxHeight = heightSize;
+                        break;
+                    case MeasureSpec.UNSPECIFIED:
+                        break;
+                }
+
+                if (mARContext.getPaintContext() != null) {
+                    mARContext.currentTime = computeFrameMillis(mClock.nanoTime());
+                    mDocument.getDocument().measure(mARContext, 0, maxWidth, 0, maxHeight);
+                }
+
+                w = measureDimension(widthMeasureSpec, mDocument.getWidth());
+                h = measureDimension(heightMeasureSpec, mDocument.getHeight());
+
+                if (mARContext.getPaintContext() == null) {
+                    if (w == 0) {
+                        w = (int) maxWidth;
+                    }
+                    if (h == 0) {
+                        h = (int) maxHeight;
+                    }
+                }
+            } else {
+                w = measureDimension(widthMeasureSpec, mDocument.getWidth());
+                h = measureDimension(heightMeasureSpec, mDocument.getHeight());
+            }
+
+            if (!USE_VIEW_AREA_CLICK) {
+                if (mDocument.getDocument().getContentSizing()
+                        == RootContentBehavior.SIZING_SCALE) {
+                    mDocument.getDocument().computeScale(w, h, sScaleOutput);
+                    w = (int) (mDocument.getWidth() * sScaleOutput[0]);
+                    h = (int) (mDocument.getHeight() * sScaleOutput[1]);
                 }
             }
-        } else {
-            w = measureDimension(widthMeasureSpec, mDocument.getWidth());
-            h = measureDimension(heightMeasureSpec, mDocument.getHeight());
-        }
-
-        if (!USE_VIEW_AREA_CLICK) {
-            if (mDocument.getDocument().getContentSizing() == RootContentBehavior.SIZING_SCALE) {
-                mDocument.getDocument().computeScale(w, h, sScaleOutput);
-                w = (int) (mDocument.getWidth() * sScaleOutput[0]);
-                h = (int) (mDocument.getHeight() * sScaleOutput[1]);
+            setMeasuredDimension(w, h);
+            if (preWidth != w || preHeight != h) {
+                mLimiter.touchBoost();
+                mDocument.getDocument().invalidateMeasure();
             }
-        }
-        setMeasuredDimension(w, h);
-        if (preWidth != w || preHeight != h) {
-            mDocument.getDocument().invalidateMeasure();
+        } catch (Throwable t) {
+            mDisable = true;
+            mErrorMessage = t.getMessage();
+            int w = measureDimension(widthMeasureSpec, mDocument.getWidth());
+            int h = measureDimension(heightMeasureSpec, mDocument.getHeight());
+            setMeasuredDimension(w, h);
         }
     }
 
@@ -924,6 +1359,7 @@ public class RemoteComposeView extends FrameLayout
         return (float) (avg * 1E-6); // ms
     }
 
+    @SuppressWarnings("ReferenceEquality") // mClock == RemoteClock.SYSTEM
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
@@ -945,8 +1381,13 @@ public class RemoteComposeView extends FrameLayout
             }
         } // REMOVE IN PLATFORM
         try {
-            long nanoStart = mClock.nanoTime();
-            long start = mEvalTime ? nanoStart : 0; // measure execution of commands
+            long clockNano = mClock.nanoTime();
+            long nanoStart =
+                    (mClock == RemoteClock.SYSTEM && mFrameTimeNanos > 0)
+                            ? mFrameTimeNanos
+                            : clockNano;
+            mLimiter.recordDrawStart(nanoStart);
+            long start = mEvalTime ? clockNano : 0; // measure execution of commands
             float animationTime = (nanoStart - mStart) * 1E-9f;
             mARContext.setAnimationTime(animationTime);
             mARContext.loadFloat(RemoteContext.ID_ANIMATION_TIME, animationTime);
@@ -954,9 +1395,15 @@ public class RemoteComposeView extends FrameLayout
             mARContext.loadFloat(RemoteContext.ID_ANIMATION_DELTA_TIME, loopTime);
             mLastAnimationTime = animationTime;
             mARContext.setAnimationEnabled(true);
-            mARContext.currentTime = mClock.millis();
+            mARContext.currentTime = computeFrameMillis(clockNano);
             mARContext.setDebug(mDebug);
             mARContext.useCanvas(canvas);
+            if (mARContext.getPaintContext() != null && mAndroidCustomContext != null) {
+                mARContext.getPaintContext().setCustomSupport(mAndroidCustomContext);
+            }
+            if (mARContext.getPaintContext() != null) {
+                mARContext.getPaintContext().setTextInputSupport(getTextInputSupport());
+            }
             mARContext.mWidth = getWidth();
             mARContext.mHeight = getHeight();
             mDocument.paint(mARContext, theme);
@@ -976,7 +1423,15 @@ public class RemoteComposeView extends FrameLayout
                     long elapsed = android.os.SystemClock.uptimeMillis() - mDownTime;
                     if (elapsed >= mLongPressTimeout) {
                         mIsLongPressPerformed = true;
-                        mDocument.getDocument().onLongPress(mARContext, mDownX, mDownY);
+                        mActionCurrentPoint.x = (int) mDownX;
+                        mActionCurrentPoint.y = (int) mDownY;
+                        if (useDisallowInterceptTouch()) {
+                            // b/546006609: it needs to be deferred as otherwise it causes
+                            // IllegalStateException in ShortcutAndWidgetContainer.
+                            post(this::performLongClick);
+                        } else {
+                            mDocument.getDocument().onLongPress(mARContext, mDownX, mDownY);
+                        }
                         nextFrame = 1;
                     } else {
                         int remaining = (int) (mLongPressTimeout - elapsed);
@@ -988,10 +1443,14 @@ public class RemoteComposeView extends FrameLayout
             }
 
             if (nextFrame > 0) {
-                if (mMaxFrameRate >= POST_TO_NEXT_FRAME_THRESHOLD) {
+
+                long actualDelayNs = mLimiter.computeDelay(nextFrame, nanoStart);
+                // if it is faster than we want just use the next frame
+                if (actualDelayNs <= mLimiter.getMinIntervalNs()
+                        && mLimiter.getMaxFps() >= POST_TO_NEXT_FRAME_THRESHOLD) {
                     mLastFrameDelay = nextFrame;
-                } else {
-                    mLastFrameDelay = Math.max(mMaxFrameDelay, nextFrame);
+                } else { // otherwise use the actual delay
+                    mLastFrameDelay = (actualDelayNs + 999_999L) / 1_000_000L;
                 }
                 if (mChoreographer != null) {
                     if (mDebug == 1) {
@@ -1005,14 +1464,26 @@ public class RemoteComposeView extends FrameLayout
                                         + ", "
                                         + " max framerate is "
                                         + mMaxFrameRate
+                                        + ", avg limit "
+                                        + mLimiter.getMaxAvgFps()
                                         + ")");
                     }
-                    mChoreographer.postFrameCallbackDelayed(mFrameCallback, mLastFrameDelay);
+                    mChoreographer.removeFrameCallback(mFrameCallback);
+                    if (mLastFrameDelay <= 1) {
+                        mChoreographer.postFrameCallback(mFrameCallback);
+                    } else {
+                        mChoreographer.postFrameCallbackDelayed(mFrameCallback, mLastFrameDelay);
+                    }
                 }
                 if (!mARContext.getUseChoreographer()) {
-                    invalidate();
+                    if (mLastFrameDelay > 1) {
+                        postInvalidateDelayed(mLastFrameDelay);
+                    } else {
+                        invalidate();
+                    }
                 }
             } else {
+                mFrameTimeNanos = 0;
                 if (mChoreographer != null) {
                     mChoreographer.removeFrameCallback(mFrameCallback);
                 }

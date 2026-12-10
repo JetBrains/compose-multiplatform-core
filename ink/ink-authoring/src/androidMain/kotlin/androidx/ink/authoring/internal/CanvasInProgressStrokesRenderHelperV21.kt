@@ -25,9 +25,9 @@ import android.graphics.PorterDuffXfermode
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.UiThread
+import androidx.annotation.VisibleForTesting
 import androidx.core.graphics.withMatrix
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InProgressShape
 import androidx.ink.authoring.InProgressShapeRenderer
 import androidx.ink.authoring.latency.LatencyData
@@ -41,7 +41,7 @@ import androidx.ink.geometry.MutableBox
  * higher than it would be with [CanvasInProgressStrokesRenderHelperV29] or
  * [CanvasInProgressStrokesRenderHelperV33].
  */
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkLatencyDataApi::class)
 @UiThread
 internal class CanvasInProgressStrokesRenderHelperV21<
     ShapeSpecT : Any,
@@ -50,6 +50,8 @@ internal class CanvasInProgressStrokesRenderHelperV21<
 >(
     private val mainView: ViewGroup,
     private val renderer: InProgressShapeRenderer<InProgressShapeT>,
+    /** Injectable for testing only. */
+    private val getSystemElapsedTimeNanos: () -> Long = System::nanoTime,
 ) : InProgressStrokesRenderHelper<ShapeSpecT, InProgressShapeT, CompletedShapeT>() {
 
     // View hierarchy rendering does not retain its contents between frames, so all contents must be
@@ -77,7 +79,20 @@ internal class CanvasInProgressStrokesRenderHelperV21<
                 val originalSaveCount = canvas.saveCount
                 canvasForCurrentDraw = canvas
                 try {
-                    callback.onDraw()
+                    // Prefer View.getDrawingTime() so shape updates stay aligned with the current
+                    // view-hierarchy frame's Choreographer timestamp. When the view is not attached
+                    // to a
+                    // window (or before its first traversal), getDrawingTime() returns 0, so fall
+                    // back to
+                    // the system clock rather than passing a 0 timestamp.
+                    val drawingTimeMillis = drawingTime
+                    val drawTimeNanos =
+                        if (drawingTimeMillis > 0L) {
+                            drawingTimeMillis * 1_000_000L
+                        } else {
+                            getSystemElapsedTimeNanos()
+                        }
+                    callback.onDraw(drawTimeNanos)
                 } finally {
                     // NOMUTANTS -- Defensive programming.
                     canvasForCurrentDraw = null
@@ -117,13 +132,14 @@ internal class CanvasInProgressStrokesRenderHelperV21<
     init {
         // Not checking that this is used for only pre-Q devices because InProgressStrokesView
         // allows
-        // forcing this implementation as a fallback (with useHighLatencyRenderHelper).
+        // forcing this implementation as a fallback.
         if (mainView.isAttachedToWindow) {
             addInnerToMainView()
         }
         mainView.addOnAttachStateChangeListener(viewListener)
     }
 
+    @VisibleForTesting
     override fun executeOnRenderThread(runnable: Runnable) {
         // This implementation renders asynchronously on the UI thread.
         mainView.post(runnable)

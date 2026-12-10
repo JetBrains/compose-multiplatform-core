@@ -13,12 +13,46 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// VERSION: 41.1.19
+// GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
 
+import androidx.compose.ui.unit.dp
+
 internal object PlainTooltipTokens {
-    val ContainerColor = ColorSchemeKeyTokens.InverseSurface
-    val ContainerShape = ShapeKeyTokens.CornerExtraSmall
-    val SupportingTextColor = ColorSchemeKeyTokens.InverseOnSurface
-    val SupportingTextFont = TypographyKeyTokens.BodySmall
+    // References
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseSurface
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerExtraSmall
+
+    inline val SupportingTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.InverseOnSurface
+
+    inline val SupportingTextType: TypographyToken
+        get() = TypographyKeyTokens.BodySmall
+
+    // Values
+    inline val GapTrigger: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
+
+    inline val MaxHeight: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
+    inline val MaxWidth: androidx.compose.ui.unit.Dp
+        get() = 320.0.dp
+
+    inline val MinHeight: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
+
+    inline val MinWidth: androidx.compose.ui.unit.Dp
+        get() = 40.0.dp
+
+    inline val PaddingHorizontal: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val PaddingVertical: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
 }

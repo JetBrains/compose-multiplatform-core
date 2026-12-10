@@ -25,6 +25,7 @@ import androidx.ink.brush.BrushFamily
 import androidx.ink.brush.BrushPaint
 import androidx.ink.brush.BrushPaint.TilingTexture
 import androidx.ink.brush.BrushTip
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
 import androidx.ink.brush.TextureBitmapStore
 import androidx.ink.brush.Version
 import androidx.ink.brush.behavior.IntegralNode
@@ -47,6 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalInkCustomBrushApi::class)
 class AndroidBrushFamilyExtensionsTest {
 
     private val textureId1: String = "texture_id_1"
@@ -103,11 +105,6 @@ class AndroidBrushFamilyExtensionsTest {
                                             clientTextureId = textureId2,
                                             sizeX = 2f,
                                             sizeY = 2f,
-                                        ),
-                                        TilingTexture(
-                                            clientTextureId = textureId1,
-                                            sizeX = 1f,
-                                            sizeY = 4f,
                                         ),
                                     )
                             ),
@@ -257,7 +254,7 @@ class AndroidBrushFamilyExtensionsTest {
         val original = testFamily
         val encoded =
             ByteArrayOutputStream().use {
-                original.encode(it, textureBitmapStore)
+                AndroidBrushFamilySerialization.encode(original, it, textureBitmapStore)
                 it.toByteArray()
             }
         ByteArrayInputStream(encoded).use {
@@ -288,14 +285,14 @@ class AndroidBrushFamilyExtensionsTest {
         val original = testFamily
         val encoded =
             ByteArrayOutputStream().use {
-                original.encode(it, textureBitmapStore)
+                AndroidBrushFamilySerialization.encode(original, it, textureBitmapStore)
                 it.toByteArray()
             }
         ByteArrayInputStream(encoded).use {
             assertThat(
                     AndroidBrushFamilySerialization.decode(
                         it,
-                        Version.V1_JETPACK1_1_0_ALPHA01,
+                        Version.V1,
                         decodeCallback,
                     )
                 )
@@ -313,9 +310,8 @@ class AndroidBrushFamilyExtensionsTest {
 
     @Test
     fun encode_decode_roundTrip_maxVersion_rejectsHigherVersion_staticApi() {
-        // Create a BrushFamily with a min_version of V1_JETPACK1_0_0_ALPHA01 and try to decode it
-        // with
-        // a maxVersion of V0_JETPACK1_0_0.
+        // Create a BrushFamily with a min_version of V1_ALPHA01 and try to decode it with
+        // a maxVersion of V0.
         val decodedTextureBitmapStore = mutableMapOf<String, Bitmap>()
         val decodeCallback = BrushFamilyDecodeCallback { id: String, bitmap: Bitmap? ->
             if (bitmap != null) {
@@ -327,12 +323,12 @@ class AndroidBrushFamilyExtensionsTest {
         val original = testFamily
         val encoded =
             ByteArrayOutputStream().use {
-                original.encode(it, textureBitmapStore)
+                AndroidBrushFamilySerialization.encode(original, it, textureBitmapStore)
                 it.toByteArray()
             }
         ByteArrayInputStream(encoded).use {
             assertFailsWith<IllegalArgumentException> {
-                AndroidBrushFamilySerialization.decode(it, Version.V0_JETPACK1_0_0, decodeCallback)
+                AndroidBrushFamilySerialization.decode(it, Version.V0, decodeCallback)
             }
         }
     }
@@ -394,8 +390,7 @@ class AndroidBrushFamilyExtensionsTest {
                 it.toByteArray()
             }
         ByteArrayInputStream(encoded).use {
-            assertThat(BrushFamily.decode(it, Version.V1_JETPACK1_1_0_ALPHA01, decodeCallback))
-                .isEqualTo(original)
+            assertThat(BrushFamily.decode(it, Version.V1, decodeCallback)).isEqualTo(original)
         }
         assertEquals(decodedTextureBitmapStore.size, 2)
         val actualBitmap1 = decodedTextureBitmapStore[textureId1]
@@ -425,7 +420,7 @@ class AndroidBrushFamilyExtensionsTest {
             }
         ByteArrayInputStream(encoded).use {
             assertFailsWith<IllegalArgumentException> {
-                BrushFamily.decode(it, Version.V0_JETPACK1_0_0, decodeCallback)
+                BrushFamily.decode(it, Version.V0, decodeCallback)
             }
         }
     }
@@ -481,8 +476,7 @@ class AndroidBrushFamilyExtensionsTest {
             }
 
         ByteArrayInputStream(encoded).use {
-            val decoded =
-                BrushFamily.decode(it, maxVersion = Version.V0_JETPACK1_0_0, decodeCallback)
+            val decoded = BrushFamily.decode(it, maxVersion = Version.V0, decodeCallback)
             assertThat(decoded).isEqualTo(family1)
         }
 
@@ -490,8 +484,7 @@ class AndroidBrushFamilyExtensionsTest {
         assertEquals(decodedTextureBitmapStore.size, 0)
 
         ByteArrayInputStream(encoded).use {
-            val decoded =
-                BrushFamily.decode(it, maxVersion = Version.V1_JETPACK1_1_0_ALPHA01, decodeCallback)
+            val decoded = BrushFamily.decode(it, maxVersion = Version.V1, decodeCallback)
             assertThat(decoded).isEqualTo(family2)
         }
         assertEquals(decodedTextureBitmapStore.size, 2)
@@ -553,7 +546,7 @@ class AndroidBrushFamilyExtensionsTest {
             val decoded =
                 AndroidBrushFamilySerialization.decode(
                     it,
-                    maxVersion = Version.V0_JETPACK1_0_0,
+                    maxVersion = Version.V0,
                     decodeCallback,
                 )
             assertThat(decoded).isEqualTo(family1)
@@ -566,7 +559,7 @@ class AndroidBrushFamilyExtensionsTest {
             val decoded =
                 AndroidBrushFamilySerialization.decode(
                     it,
-                    maxVersion = Version.V1_JETPACK1_1_0_ALPHA01,
+                    maxVersion = Version.V1,
                     decodeCallback,
                 )
             assertThat(decoded).isEqualTo(family2)
@@ -574,5 +567,125 @@ class AndroidBrushFamilyExtensionsTest {
         assertEquals(decodedTextureBitmapStore.size, 2)
         assertTrue(decodedTextureBitmapStore[textureId1]!!.sameAs(textureBitmapStore[textureId1]))
         assertTrue(decodedTextureBitmapStore[textureId2]!!.sameAs(textureBitmapStore[textureId2]))
+    }
+
+    @Test
+    fun encode_textureBitmapStoreGetEncodedTextureId_writesEncodedTextureIds() {
+        val renamingTextureBitmapStore =
+            object : TextureBitmapStore {
+                override fun get(clientTextureId: String): Bitmap? =
+                    textureBitmapStore[clientTextureId.removePrefix("renamed/")]
+
+                override fun getEncodedTextureId(clientTextureId: String): String =
+                    clientTextureId.removePrefix("renamed/")
+            }
+        val renamedFamily =
+            BrushFamily(
+                paint =
+                    BrushPaint(
+                        textureLayers =
+                            listOf(
+                                TilingTexture(
+                                    clientTextureId = "renamed/$textureId1",
+                                    sizeX = 1f,
+                                    sizeY = 4f,
+                                )
+                            )
+                    )
+            )
+
+        val encoded =
+            ByteArrayOutputStream().use {
+                renamedFamily.encode(it, renamingTextureBitmapStore)
+                it.toByteArray()
+            }
+
+        val decodedTextureBitmapStore = mutableMapOf<String, Bitmap?>()
+        val decodeCallback = BrushFamilyDecodeCallback { id: String, bitmap: Bitmap? ->
+            decodedTextureBitmapStore[id] = bitmap
+            id
+        }
+        ByteArrayInputStream(encoded).use {
+            assertThat(BrushFamily.decode(it, decodeCallback))
+                .isEqualTo(
+                    BrushFamily(
+                        paint =
+                            BrushPaint(
+                                textureLayers =
+                                    listOf(
+                                        TilingTexture(
+                                            clientTextureId = textureId1,
+                                            sizeX = 1f,
+                                            sizeY = 4f,
+                                        )
+                                    )
+                            )
+                    )
+                )
+        }
+        assertThat(decodedTextureBitmapStore.keys).containsExactly(textureId1)
+        assertTrue(decodedTextureBitmapStore[textureId1]!!.sameAs(testBitmap1x4))
+    }
+
+    @Test
+    fun encode_textureBitmapStoreGetEncodedTextureId_writesEncodedTextureIds_staticApi() {
+        val renamingTextureBitmapStore =
+            object : TextureBitmapStore {
+                override fun get(clientTextureId: String): Bitmap? =
+                    textureBitmapStore[clientTextureId.removePrefix("renamed/")]
+
+                override fun getEncodedTextureId(clientTextureId: String): String =
+                    clientTextureId.removePrefix("renamed/")
+            }
+        val renamedFamily =
+            BrushFamily(
+                paint =
+                    BrushPaint(
+                        textureLayers =
+                            listOf(
+                                TilingTexture(
+                                    clientTextureId = "renamed/$textureId1",
+                                    sizeX = 1f,
+                                    sizeY = 4f,
+                                )
+                            )
+                    )
+            )
+
+        val encoded =
+            ByteArrayOutputStream().use {
+                AndroidBrushFamilySerialization.encode(
+                    renamedFamily,
+                    it,
+                    renamingTextureBitmapStore,
+                )
+                it.toByteArray()
+            }
+
+        val decodedTextureBitmapStore = mutableMapOf<String, Bitmap?>()
+        val decodeCallback = BrushFamilyDecodeCallback { id: String, bitmap: Bitmap? ->
+            decodedTextureBitmapStore[id] = bitmap
+            id
+        }
+        ByteArrayInputStream(encoded).use {
+            assertThat(AndroidBrushFamilySerialization.decode(it, decodeCallback))
+                .isEqualTo(
+                    BrushFamily(
+                        paint =
+                            BrushPaint(
+                                textureLayers =
+                                    listOf(
+                                        TilingTexture(
+                                            clientTextureId = textureId1,
+                                            sizeX = 1f,
+                                            sizeY = 4f,
+                                        )
+                                    )
+                            )
+                    )
+                )
+        }
+        assertThat(decodedTextureBitmapStore.keys).containsExactly(textureId1)
+        assertTrue(decodedTextureBitmapStore[textureId1]!!.sameAs(testBitmap1x4))
     }
 }

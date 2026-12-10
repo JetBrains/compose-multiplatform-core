@@ -18,25 +18,41 @@
 
 package androidx.compose.ui.test
 
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.snapshots.ObserverHandle
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.node.RootForTest.UncaughtExceptionHandler
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
+import androidx.compose.ui.platform.TestMode
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.ComposeRootRegistry.OnRegistrationChangedListener
+import androidx.compose.ui.test.failure.FailurePipelineRunner
+import androidx.compose.ui.test.snapshots.StateIntegrityRegistry
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.util.fastAny
+import androidx.core.os.HandlerCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.PrintStream
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -49,6 +65,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -66,7 +83,7 @@ import kotlinx.coroutines.withContext
     message = "Replaced with same function, but with suspend block, runTextContext, testTimeout",
 )
 @JvmName("runComposeUiTest")
-fun runComposeUiTestNonSuspendingLambda(
+public fun runComposeUiTestNonSuspendingLambda(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     block: ComposeUiTest.() -> Unit,
 ) {
@@ -86,7 +103,7 @@ fun runComposeUiTestNonSuspendingLambda(
     message = "Replaced with same function, but with suspend block, runTextContext, testTimeout",
 )
 @JvmName("runAndroidComposeUiTest")
-fun <A : ComponentActivity> runAndroidComposeUiTestNonSuspendingLambda(
+public fun <A : ComponentActivity> runAndroidComposeUiTestNonSuspendingLambda(
     activityClass: Class<A>,
     effectContext: CoroutineContext = EmptyCoroutineContext,
     block: AndroidComposeUiTest<A>.() -> Unit,
@@ -107,7 +124,7 @@ fun <A : ComponentActivity> runAndroidComposeUiTestNonSuspendingLambda(
     message = "Replaced with same function, but with suspend block, runTextContext, testTimeout",
 )
 @JvmName("runAndroidComposeUiTest")
-inline fun <reified A : ComponentActivity> runAndroidComposeUiTestNonSuspendingLambda(
+public inline fun <reified A : ComponentActivity> runAndroidComposeUiTestNonSuspendingLambda(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     noinline block: AndroidComposeUiTest<A>.() -> Unit,
 ) {
@@ -127,7 +144,7 @@ inline fun <reified A : ComponentActivity> runAndroidComposeUiTestNonSuspendingL
     message = "Replaced with same function, but with runTextContext and testTimeout",
 )
 @JvmName("AndroidComposeUiTestEnvironment")
-fun <A : ComponentActivity> AndroidComposeUiTestEnvironmentNoSuspendingLambda(
+public fun <A : ComponentActivity> AndroidComposeUiTestEnvironmentNoSuspendingLambda(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     activityProvider: () -> A?,
 ): AndroidComposeUiTestEnvironment<A> {
@@ -180,7 +197,7 @@ fun <A : ComponentActivity> AndroidComposeUiTestEnvironmentNoSuspendingLambda(
 )
 @Suppress("RedundantUnitReturnType")
 @ExperimentalTestApi
-actual fun runComposeUiTest(
+public actual fun runComposeUiTest(
     effectContext: CoroutineContext,
     runTestContext: CoroutineContext,
     testTimeout: Duration,
@@ -228,7 +245,7 @@ actual fun runComposeUiTest(
 )
 @Suppress("RedundantUnitReturnType")
 @ExperimentalTestApi
-inline fun <reified A : ComponentActivity> runAndroidComposeUiTest(
+public inline fun <reified A : ComponentActivity> runAndroidComposeUiTest(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     runTestContext: CoroutineContext = EmptyCoroutineContext,
     testTimeout: Duration = 60.seconds,
@@ -272,7 +289,7 @@ inline fun <reified A : ComponentActivity> runAndroidComposeUiTest(
 )
 @Suppress("RedundantUnitReturnType")
 @ExperimentalTestApi
-fun <A : ComponentActivity> runAndroidComposeUiTest(
+public fun <A : ComponentActivity> runAndroidComposeUiTest(
     activityClass: Class<A>,
     effectContext: CoroutineContext = EmptyCoroutineContext,
     runTestContext: CoroutineContext = EmptyCoroutineContext,
@@ -302,12 +319,14 @@ fun <A : ComponentActivity> runAndroidComposeUiTest(
             try {
                 // Run the test
                 block()
+                // Surface any coroutine / recomposer errors before ActivityScenario closes
+                environment.checkPendingExceptions()
             } catch (t: Throwable) {
                 blockException = t
             }
 
-            // Throw the aggregate exception. May be from the test body or from the cleanup.
-            blockException?.let { throw it }
+            // Handle test failure before ActivityScenario closes
+            blockException?.let { environment.handleTestFailureAndRethrow(it) }
         }
     } finally {
         // Close the scenario outside runTest to avoid getting stuck.
@@ -348,7 +367,7 @@ fun <A : ComponentActivity> runAndroidComposeUiTest(
 )
 @Suppress("RedundantUnitReturnType")
 @ExperimentalTestApi
-fun runEmptyComposeUiTest(block: ComposeUiTest.() -> Unit): TestResult {
+public fun runEmptyComposeUiTest(block: ComposeUiTest.() -> Unit): TestResult {
     return AndroidComposeUiTestEnvironment {
             error(
                 "runEmptyComposeUiTest {} does not provide an Activity to set Compose content in. " +
@@ -375,8 +394,8 @@ fun runEmptyComposeUiTest(block: ComposeUiTest.() -> Unit): TestResult {
  * @param A The Activity type to be interacted with, which typically (but not necessarily) is the
  *   activity that was launched and hosts the Compose content
  */
-@ExperimentalTestApi
-sealed interface AndroidComposeUiTest<A : ComponentActivity> : ComposeUiTest, IdlingResourceOwner {
+public sealed interface AndroidComposeUiTest<A : ComponentActivity> :
+    ComposeUiTest, IdlingResourceOwner {
     /**
      * Returns the current activity of type [A] used in this [ComposeUiTest]. If no such activity is
      * available, for example if you've navigated to a different activity and the original host has
@@ -385,14 +404,15 @@ sealed interface AndroidComposeUiTest<A : ComponentActivity> : ComposeUiTest, Id
      * Note that you should never hold on to a reference to the Activity, always use [activity] to
      * interact with the Activity.
      */
-    val activity: A?
+    public val activity: A?
 
     /**
      * Sets the [ComposeAccessibilityValidator] to perform the accessibility checks with. Providing
      * `null` means disabling the accessibility checks
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    fun setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?)
+    public fun setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?)
 }
 
 /**
@@ -436,7 +456,7 @@ sealed interface AndroidComposeUiTest<A : ComponentActivity> : ComposeUiTest, Id
     level = DeprecationLevel.WARNING,
 )
 @ExperimentalTestApi
-fun <A : ComponentActivity> AndroidComposeUiTestEnvironment(
+public fun <A : ComponentActivity> AndroidComposeUiTestEnvironment(
     effectContext: CoroutineContext = EmptyCoroutineContext,
     runTestContext: CoroutineContext = EmptyCoroutineContext,
     testTimeout: Duration = 60.seconds,
@@ -444,10 +464,14 @@ fun <A : ComponentActivity> AndroidComposeUiTestEnvironment(
 ): AndroidComposeUiTestEnvironment<A> {
     return object :
         AndroidComposeUiTestEnvironment<A>(
-            effectContext = effectContext,
-            runTestContext = runTestContext,
-            testTimeout = testTimeout,
+            config =
+                ComposeUiTestConfig(
+                    effectContext = effectContext,
+                    runTestContext = runTestContext,
+                    testTimeout = testTimeout,
+                ),
             useStandardTestDispatcherForComposition = false,
+            enforceInputModeFromConfig = false,
         ) {
         override val activity: A?
             get() = activityProvider.invoke()
@@ -459,47 +483,91 @@ fun <A : ComponentActivity> AndroidComposeUiTestEnvironment(
  * some of the properties and methods on [test] will only work during the call to [runTest], as they
  * require that the environment has been set up.
  *
- * If the [effectContext] contains a [TestDispatcher], that dispatcher will be used to run
- * composition, and its [TestCoroutineScheduler] will be used to construct the [MainTestClock]. If
- * the `effectContext` does not contain a `TestDispatcher`, a [StandardTestDispatcher] will be
- * created for `androidx.compose.ui.test.v2.*` APIs; otherwise, an [UnconfinedTestDispatcher] will
- * be created. In both cases, the `TestCoroutineScheduler` from the `effectContext` will be used if
- * present.
+ * If the [ComposeUiTestConfig.effectContext] contains a [TestDispatcher], that dispatcher will be
+ * used to run composition, and its [TestCoroutineScheduler] will be used to construct the
+ * [MainTestClock]. If the `effectContext` does not contain a `TestDispatcher`, a
+ * [StandardTestDispatcher] will be created for `androidx.compose.ui.test.v2.*` APIs; otherwise, an
+ * [UnconfinedTestDispatcher] will be created. In both cases, the `TestCoroutineScheduler` from the
+ * `effectContext` will be used if present.
  *
  * @param A The Activity type to be interacted with, which typically (but not necessarily) is the
  *   activity that was launched and hosts the Compose content.
- * @param effectContext The [CoroutineContext] used to run the composition. The context for
- *   `LaunchedEffect`s and `rememberCoroutineScope` will be derived from this context. If this
- *   context contains a [TestDispatcher] or [TestCoroutineScheduler] (in that order), it will be
- *   used for composition and the [MainTestClock].
- * @param runTestContext The [CoroutineContext] used to create the context to run the test. By
- *   default it will run using [kotlinx.coroutines.test.StandardTestDispatcher]. [runTestContext]
- *   and [effectContext] must not share [TestCoroutineScheduler].
- * @param testTimeout The [Duration] within which the test is expected to complete, otherwise a
- *   platform specific timeout exception will be thrown.
+ * @param config The [ComposeUiTestConfig] used to set up the test environment, providing control
+ *   over the [CoroutineContext] used for composition, the test timeout, and other
+ *   environment-specific settings.
  */
-@ExperimentalTestApi
-@OptIn(ExperimentalCoroutinesApi::class)
-abstract class AndroidComposeUiTestEnvironment<A : ComponentActivity>
+// Added OptIn(ExperimentalTestApi::class) for TestMonotonicFrameClock.
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+public abstract class AndroidComposeUiTestEnvironment<A : ComponentActivity>
 internal constructor(
-    private val effectContext: CoroutineContext = EmptyCoroutineContext,
-    private val runTestContext: CoroutineContext = EmptyCoroutineContext,
-    private val testTimeout: Duration = 60.seconds,
+    private val config: ComposeUiTestConfig,
+    private val enforceInputModeFromConfig: Boolean = false,
     private val useStandardTestDispatcherForComposition: Boolean,
 ) {
 
-    @Suppress("unused") constructor() : this(EmptyCoroutineContext)
+    @Suppress("unused") public constructor() : this(EmptyCoroutineContext)
 
+    /**
+     * A test environment that can [run tests][runTest] using the [test receiver scope][test]. Note
+     * that some of the properties and methods on [test] will only work during the call to
+     * [runTest], as they require that the environment has been set up.
+     *
+     * If the [ComposeUiTestConfig.effectContext] contains a [TestDispatcher], that dispatcher will
+     * be used to run composition, and its [TestCoroutineScheduler] will be used to construct the
+     * [MainTestClock]. If the `effectContext` does not contain a `TestDispatcher`, a
+     * [StandardTestDispatcher] will be created for `androidx.compose.ui.test.v2.*` APIs; otherwise,
+     * an [UnconfinedTestDispatcher] will be created. In both cases, the `TestCoroutineScheduler`
+     * from the `effectContext` will be used if present.
+     *
+     * @param effectContext The [CoroutineContext] used to run the composition. The context for
+     *   `LaunchedEffect`s and `rememberCoroutineScope` will be derived from this context. If this
+     *   context contains a [TestDispatcher] or [TestCoroutineScheduler] (in that order), it will be
+     *   used for composition and the [MainTestClock].
+     */
     @Suppress("unused")
-    constructor(
+    public constructor(
         effectContext: CoroutineContext = EmptyCoroutineContext
     ) : this(effectContext, EmptyCoroutineContext, 60.seconds)
 
-    constructor(
+    /**
+     * A test environment that can [run tests][runTest] using the [test receiver scope][test]. Note
+     * that some of the properties and methods on [test] will only work during the call to
+     * [runTest], as they require that the environment has been set up.
+     *
+     * If the [effectContext] contains a [TestDispatcher], that dispatcher will be used to run
+     * composition, and its [TestCoroutineScheduler] will be used to construct the [MainTestClock].
+     * If the `effectContext` does not contain a `TestDispatcher`, a [StandardTestDispatcher] will
+     * be created for `androidx.compose.ui.test.v2.*` APIs; otherwise, an [UnconfinedTestDispatcher]
+     * will be created. In both cases, the `TestCoroutineScheduler` from the `effectContext` will be
+     * used if present.
+     *
+     * @param effectContext The [CoroutineContext] used to run the composition. The context for
+     *   `LaunchedEffect`s and `rememberCoroutineScope` will be derived from this context. If this
+     *   context contains a [TestDispatcher] or [TestCoroutineScheduler] (in that order), it will be
+     *   used for composition and the [MainTestClock].
+     * @param runTestContext The [CoroutineContext] used to create the context to run the test. By
+     *   default, it will run using [kotlinx.coroutines.test.StandardTestDispatcher].
+     *   [runTestContext] and [effectContext] must not share [TestCoroutineScheduler].
+     * @param testTimeout The [Duration] within which the test is expected to complete, otherwise a
+     *   platform specific timeout exception will be thrown.
+     */
+    public constructor(
         effectContext: CoroutineContext = EmptyCoroutineContext,
         runTestContext: CoroutineContext = EmptyCoroutineContext,
         testTimeout: Duration = 60.seconds,
-    ) : this(effectContext, runTestContext, testTimeout, true)
+    ) : this(
+        ComposeUiTestConfig(effectContext, runTestContext, testTimeout),
+        enforceInputModeFromConfig = false,
+        useStandardTestDispatcherForComposition = true,
+    )
+
+    public constructor(
+        config: ComposeUiTestConfig
+    ) : this(
+        config = config,
+        enforceInputModeFromConfig = true,
+        useStandardTestDispatcherForComposition = true,
+    )
 
     /**
      * Returns the current host activity of type [A]. If no such activity is available, for example
@@ -508,18 +576,31 @@ internal constructor(
      */
     protected abstract val activity: A?
 
-    private val idlingResourceRegistry = IdlingResourceRegistry()
+    @OptIn(InternalTestApi::class)
+    private val idlingResourceRegistry =
+        IdlingResourceRegistry(
+            pollDispatcher =
+                HandlerCompat.createAsync(Looper.getMainLooper()).asCoroutineDispatcher().immediate
+        )
 
     internal val composeRootRegistry = ComposeRootRegistry()
 
+    private val failurePipelineRunner = FailurePipelineRunner(config)
+
+    private val stateIntegrityRegistry =
+        StateIntegrityRegistry(::withSnapshotApplyGuard, ::sendApplyNotificationsOnUiThread)
+    // Whether runOnEachSnapshotApply blocks are running on the current thread
+    private val isInSnapshotApplyBlock = ThreadLocal<Boolean>()
     private val mainClockImpl: MainTestClockImpl
     private lateinit var composeIdlingResource: ComposeIdlingResource
     private var idlingStrategy: IdlingStrategy = EspressoLink(idlingResourceRegistry)
 
+    private val mainChoreographer by lazy { runOnUiThread { Choreographer.getInstance() } }
+
     private lateinit var recomposer: Recomposer
 
     private val customTestDispatcher: TestDispatcher? =
-        effectContext[ContinuationInterceptor] as? TestDispatcher
+        config.effectContext[ContinuationInterceptor] as? TestDispatcher
 
     /**
      * We can only accept a TestDispatcher here because we need to access its scheduler. Use the
@@ -528,12 +609,12 @@ internal constructor(
      */
     private val compositionCoroutineDispatcher: TestDispatcher =
         customTestDispatcher
-            ?: effectContext.createDefaultTestDispatcher(useStandardTestDispatcherForComposition)
+            ?: config.createDefaultTestDispatcher(useStandardTestDispatcherForComposition)
 
     private val frameClockCoroutineScope = TestScope(compositionCoroutineDispatcher)
     private lateinit var recomposerCoroutineScope: CoroutineScope
     private val coroutineExceptionHandler =
-        UncaughtExceptionHandler(effectContext[CoroutineExceptionHandler])
+        UncaughtExceptionHandler(config.effectContext[CoroutineExceptionHandler])
 
     private val frameClock: TestMonotonicFrameClock
     private val recomposerContinuationInterceptor: ApplyingContinuationInterceptor
@@ -584,21 +665,24 @@ internal constructor(
 
         @OptIn(kotlin.ExperimentalStdlibApi::class)
         val testDispatcher =
-            runTestContext[CoroutineDispatcher] as? TestDispatcher ?: StandardTestDispatcher()
+            config.runTestContext[CoroutineDispatcher] as? TestDispatcher
+                ?: StandardTestDispatcher()
 
         combinedRunTestCoroutineContext =
             recomposer.effectCoroutineContext
                 .minusKey(CoroutineExceptionHandler.Key)
                 .minusKey(Job.Key)
                 .minusKey(TestCoroutineScheduler.Key)
-                .plus(runTestContext)
+                .plus(config.runTestContext)
                 .plus(testDispatcher)
     }
 
     private fun createRecomposer() {
         recomposerCoroutineScope =
             CoroutineScope(
-                effectContext +
+                // A TestMode in config.effectContext replaces this one.
+                TestMode.Default +
+                    config.effectContext +
                     recomposerContinuationInterceptor +
                     frameClock +
                     infiniteAnimationPolicy +
@@ -629,64 +713,94 @@ internal constructor(
      * To see full test:
      * click_viewAddedAndRemovedWithRecomposerCancelledAndRecreated_clickStillWorks
      */
-    fun cancelAndRecreateRecomposer() {
+    public fun cancelAndRecreateRecomposer() {
         recomposer.cancel()
         createRecomposer()
     }
 
     internal val testReceiverScope = AndroidComposeUiTestImpl()
     private val testOwner = AndroidTestOwner()
-    private val testContext = TestContext(testOwner)
+    private val testContext = TestContext(testOwner, config.boundsAssertionTolerance)
 
     /**
      * The receiver scope of the test passed to [runTest]. Note that some of the properties and
      * methods will only work during the call to [runTest], as they require that the environment has
      * been set up.
      */
-    val test: AndroidComposeUiTest<A> = testReceiverScope
+    public val test: AndroidComposeUiTest<A> = testReceiverScope
 
     @Deprecated(
         level = DeprecationLevel.HIDDEN,
         message = "Replace with the same function, but with suspend block",
     )
     @JvmName("runTest") // for binary compatibility
-    fun <R> runTestNonSuspendingLambda(block: AndroidComposeUiTest<A>.() -> R?): R? {
+    public fun <R> runTestNonSuspendingLambda(block: AndroidComposeUiTest<A>.() -> R?): R? {
         var result: R? = null
         runTest { result = block() }
         return result
     }
 
     /**
+     * Checks if there are any pending uncaught coroutine, recomposition or
+     * [runOnEachSnapshotApply][ComposeUiTest.runOnEachSnapshotApply] exceptions.
+     */
+    @Suppress("BanRestrictTo")
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun checkPendingExceptions() {
+        throwPendingException()
+        coroutineExceptionHandler.throwUncaught()
+        stateIntegrityRegistry.throwIfFailed()
+    }
+
+    /**
+     * Runs the test failure pipeline and rethrows the given [throwable].
+     *
+     * @param throwable error that caused the test failure
+     */
+    @Suppress("BanRestrictTo")
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public fun handleTestFailureAndRethrow(throwable: Throwable): Nothing {
+        failurePipelineRunner.runPipeline(
+            throwable = throwable,
+            composeRoots = composeRootRegistry.getCurrentOrPreTearDownRoots(),
+        )
+    }
+
+    /**
      * Runs the given [block], setting up all test hooks before running the test and tearing them
      * down after running the test.
      */
-    fun <R> runTest(block: suspend AndroidComposeUiTest<A>.() -> R): TestResult =
-        runCatching {
-                kotlinx.coroutines.test.runTest(
-                    context = combinedRunTestCoroutineContext,
-                    timeout = testTimeout,
-                ) {
-                    if (HasRobolectricFingerprint) {
-                        idlingStrategy =
-                            RobolectricIdlingStrategy(
-                                composeRootRegistry,
-                                composeIdlingResource,
-                                idlingResourceRegistry,
-                            )
-                    }
-                    // Need to await quiescence before registering our ComposeIdlingResource because
-                    // the
-                    // host activity might still be launching. If it is going to set compose
-                    // content,
-                    // we want that to happen before we install our hooks to avoid a race.
-                    idlingStrategy.runUntilIdle()
+    @Suppress("RedundantUnitReturnType")
+    public fun <R> runTest(block: suspend AndroidComposeUiTest<A>.() -> R): TestResult {
+        try {
+            return kotlinx.coroutines.test.runTest(
+                context = combinedRunTestCoroutineContext,
+                timeout = config.testTimeout,
+            ) {
+                if (HasRobolectricFingerprint) {
+                    idlingStrategy =
+                        RobolectricIdlingStrategy(
+                            composeRootRegistry,
+                            composeIdlingResource,
+                            idlingResourceRegistry,
+                        )
+                }
+                // Need to await quiescence before registering our ComposeIdlingResource because
+                // the host activity might still be launching. If it is going to set compose
+                // content, we want that to happen before we install our hooks to avoid a race.
+                idlingStrategy.runUntilIdle()
 
-                    composeRootRegistry.withRegistry {
-                        idlingResourceRegistry.withRegistry {
-                            idlingStrategy.withStrategy {
-                                withTestCoroutines {
-                                    withWindowRecomposer {
-                                        withComposeIdlingResource { testReceiverScope.block() }
+                composeRootRegistry.withRegistry {
+                    idlingResourceRegistry.withRegistry {
+                        idlingStrategy.withStrategy {
+                            withTestCoroutines {
+                                withWindowRecomposer {
+                                    withComposeIdlingResource {
+                                        withConfiguredInputMode {
+                                            stateIntegrityRegistry.withRegistry {
+                                                val _ = testReceiverScope.block()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -694,22 +808,54 @@ internal constructor(
                     }
                 }
             }
-            .onFailure { throwable ->
-                if (
-                    throwable.javaClass.name == "kotlinx.coroutines.test.UncompletedCoroutinesError"
-                ) {
-                    throw AndroidComposeUiTestTimeoutException(
-                            "runTest did not complete within the testTimeout of $testTimeout",
-                            throwable,
-                        )
-                        .also { it.addSuppressed(throwable) }
-                } else {
-                    throw throwable
-                }
-            }
-            .getOrNull() ?: error("runTest failed with an unhandled exception")
+        } catch (throwable: Throwable) {
+            handleTestFailureAndRethrow(throwable)
+        } finally {
+            composeRootRegistry.clearRegisteredComposeRootsBeforeTearDown()
+        }
+    }
+
+    private inline fun <R> withConfiguredInputMode(block: () -> R): R {
+        if (!enforceInputModeFromConfig) {
+            return block()
+        }
+
+        try {
+            setInputMode(config.inputMode)
+            return block()
+        } finally {
+            resetInputMode()
+        }
+    }
+
+    /**
+     * Applies the [InputMode] specified in the [ComposeUiTestConfig] to the
+     * [android.app.Instrumentation].
+     */
+    private fun setInputMode(inputMode: InputMode) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (inputMode == InputMode.Touch) {
+            instrumentation.setInTouchMode(true)
+        } else {
+            instrumentation.setInTouchMode(false)
+        }
+    }
+
+    /**
+     * Resets the [android.app.Instrumentation] input mode to the system default, effectively
+     * reverting the input mode specified in the test configuration [ComposeUiTestConfig].
+     */
+    private fun resetInputMode() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (Build.VERSION.SDK_INT < 33) {
+            instrumentation.setInTouchMode(true)
+        } else {
+            instrumentation.resetInTouchMode()
+        }
+    }
 
     private fun waitForIdle(atLeastOneRootExpected: Boolean) {
+        checkNotInSnapshotApplyBlock()
         // First wait until we have a compose root (in case an Activity is being started)
         composeRootRegistry.waitForComposeRoots(atLeastOneRootExpected)
         // Then await composition(s)
@@ -719,20 +865,23 @@ internal constructor(
         waitForNextChoreographerFrame()
         // Check if a coroutine threw an uncaught exception
         coroutineExceptionHandler.throwUncaught()
+        // Check if a runOnEachSnapshotApply block failed
+        stateIntegrityRegistry.throwIfFailed()
     }
 
     private fun waitForNextChoreographerFrame() {
-        val view =
-            composeRootRegistry
-                .getRegisteredComposeRoots()
-                .map { it.view.rootView }
-                .firstOrNull { it.isAttachedToWindow }
-        if (view != null) {
-            var frameHit = false
+        val anyRootAttached =
+            composeRootRegistry.getRegisteredComposeRoots().any {
+                it.view.rootView.isAttachedToWindow
+            }
+        if (anyRootAttached) {
+            val frameHit = AtomicBoolean(false)
+            val handler = Handler(Looper.getMainLooper())
             // The animation callback is called before draw, so post a message from the callback
-            // that will be executed after draw happened
-            view.postOnAnimation { view.post { frameHit = true } }
-            while (!frameHit) {
+            // that will be executed after draw happened. Neither callback may depend on the
+            // selected view remaining attached.
+            mainChoreographer.postFrameCallback { handler.post { frameHit.set(true) } }
+            while (!frameHit.get()) {
                 idlingStrategy.runUntilIdle()
                 throwPendingException()
             }
@@ -787,11 +936,13 @@ internal constructor(
                 }
                 block()
             } finally {
-                // Stop the recomposer:
-                recomposer.cancel()
-                // Cancel our scope to ensure there are no active coroutines when
-                // cleanupTestCoroutines is called in the CleanupCoroutinesStatement
-                recomposerCoroutineScope.cancel()
+                runOnUiThread {
+                    // Stop the recomposer:
+                    recomposer.cancel()
+                    // Cancel our scope to ensure there are no active coroutines when
+                    // cleanupTestCoroutines is called in the CleanupCoroutinesStatement
+                    recomposerCoroutineScope.cancel()
+                }
                 // Remove the exception handler installer
                 composeRootRegistry.removeOnRegistrationChangedListener(rootRegistrationListener)
 
@@ -806,8 +957,10 @@ internal constructor(
         } finally {
             // runTest {} as the last step -
             // to replace deprecated TestCoroutineScope.cleanupTestCoroutines
-            frameClockCoroutineScope.runTest {}
-            frameClockCoroutineScope.cancel()
+            runOnUiThread {
+                frameClockCoroutineScope.runTest {}
+                frameClockCoroutineScope.cancel()
+            }
             coroutineExceptionHandler.throwUncaught()
         }
     }
@@ -861,6 +1014,7 @@ internal constructor(
         }
 
         override suspend fun awaitIdle() {
+            checkNotInSnapshotApplyBlock()
             // First wait until we have a compose root (in case an Activity is being started)
             composeRootRegistry.awaitComposeRoots()
             // Switch to a thread where we're allowed to call synchronization methods
@@ -874,6 +1028,8 @@ internal constructor(
             }
             // Check if a coroutine threw an uncaught exception
             coroutineExceptionHandler.throwUncaught()
+            // Check if a runOnEachSnapshotApply block failed
+            stateIntegrityRegistry.throwIfFailed()
         }
 
         @Suppress("BanThreadSleep")
@@ -882,6 +1038,7 @@ internal constructor(
             timeoutMillis: Long,
             condition: () -> Boolean,
         ) {
+            checkNotInSnapshotApplyBlock()
             val startTime = System.nanoTime()
 
             // With a StandardTestDispatcher, it could be that tasks are due which can satisfy the
@@ -897,12 +1054,16 @@ internal constructor(
                 // Let Android run measure, draw and in general any other async operations.
                 Thread.sleep(10)
                 throwPendingException()
+                // Check if a runOnEachSnapshotApply block failed, before it can cause a timeout
+                stateIntegrityRegistry.throwIfFailed()
                 if (System.nanoTime() - startTime > timeoutMillis * NanoSecondsPerMilliSecond) {
                     throw ComposeTimeoutException(
                         buildWaitUntilTimeoutMessage(timeoutMillis, conditionDescription)
                     )
                 }
             }
+            // Check if a runOnEachSnapshotApply block failed, also when the condition was met
+            stateIntegrityRegistry.throwIfFailed()
         }
 
         override fun registerIdlingResource(idlingResource: IdlingResource) {
@@ -911,6 +1072,10 @@ internal constructor(
 
         override fun unregisterIdlingResource(idlingResource: IdlingResource) {
             idlingResourceRegistry.unregisterIdlingResource(idlingResource)
+        }
+
+        override fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
+            return stateIntegrityRegistry.runOnEachSnapshotApply(block)
         }
 
         override fun onNode(
@@ -942,10 +1107,30 @@ internal constructor(
 
             runOnUiThread { currentActivity.setContent(recomposer, composable) }
 
-            // Synchronizing from the UI thread when we can't leads to a dead lock
-            if (idlingStrategy.canSynchronizeOnUiThread || !isOnUiThread()) {
-                waitForIdle()
-            }
+            waitForIdle()
+            // Gaining focus can change the input mode and isWindowFocused, so settle again.
+            if (waitForInitialWindowFocus()) waitForIdle()
+        }
+
+        /**
+         * Before API 33, ViewRootImpl re-applies the system touch mode when a window gains focus.
+         * If that happens after setContent returns, a test already in keyboard mode loses key
+         * focus. Waits (best effort) for a focusable compose root to gain window focus, and returns
+         * whether it had to wait and focus arrived.
+         */
+        private fun waitForInitialWindowFocus(): Boolean =
+            Build.VERSION.SDK_INT < 33 &&
+                !focusableRootHasWindowFocus() &&
+                pollOnUiThread { focusableRootHasWindowFocus() }
+
+        private fun focusableRootHasWindowFocus(): Boolean = runOnUiThread {
+            val roots =
+                composeRootRegistry.getRegisteredComposeRoots().filter {
+                    val flags =
+                        (it.view.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
+                    (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
+                }
+            roots.isEmpty() || roots.fastAny { it.view.hasWindowFocus() }
         }
 
         override fun hasPendingWork(): Boolean {
@@ -975,8 +1160,52 @@ internal constructor(
         }
     }
 
+    /**
+     * Runs [block] with the current thread marked as running runOnEachSnapshotApply blocks, so that
+     * [checkNotInSnapshotApplyBlock] catches the blocks that synchronize or look up nodes.
+     */
+    private fun withSnapshotApplyGuard(block: () -> Unit) {
+        val wasInBlock = isInSnapshotApplyBlock.get()
+        isInSnapshotApplyBlock.set(true)
+        try {
+            block()
+        } finally {
+            isInSnapshotApplyBlock.set(wasInBlock)
+        }
+    }
+
+    /**
+     * Sends the apply notifications of pending writes to global state on the main thread, where
+     * Compose sends them, so that it also waits until the main thread finishes sending the ones
+     * that it already started to send.
+     */
+    private fun sendApplyNotificationsOnUiThread() {
+        runOnUiThread { Snapshot.sendApplyNotifications() }
+    }
+
+    private fun checkNotInSnapshotApplyBlock() {
+        check(isInSnapshotApplyBlock.get() != true) {
+            "A runOnEachSnapshotApply block can't synchronize or look up nodes, e.g. with " +
+                "waitForIdle(), waitUntil(), assertExists() or performClick(). It runs while a " +
+                "snapshot is being applied, before the UI updates. Assert on the state that " +
+                "drives the UI instead, and move these calls out of the block."
+        }
+    }
+
     private inner class AndroidTestOwner : TestOwner {
+        /**
+         * Inside [ComposeUiTest.runWithoutImplicitWait] the UI is expected to be stable, so node
+         * queries reuse the collected semantics nodes instead of walking the semantics trees for
+         * every query. The cache is cleared when the suppression state changes or due tasks are
+         * run, as both can change the semantics trees.
+         */
+        private val semanticsNodesCache = SemanticsNodesCache(mainClockImpl)
+
         override var isImplicitWaitSuppressed: Boolean = false
+            set(value) {
+                field = value
+                semanticsNodesCache.clear()
+            }
 
         override val mainClock: MainTestClock
             get() = mainClockImpl
@@ -984,14 +1213,27 @@ internal constructor(
         override fun <T> runOnUiThread(action: () -> T): T = testReceiverScope.runOnUiThread(action)
 
         override fun getRoots(atLeastOneRootExpected: Boolean): Set<RootForTest> {
+            checkNotInSnapshotApplyBlock()
             if (!isImplicitWaitSuppressed) {
                 waitForIdle(atLeastOneRootExpected)
             }
             return composeRootRegistry.getRegisteredComposeRoots()
         }
 
+        override fun getSemanticsNodes(
+            roots: Set<RootForTest>,
+            useUnmergedTree: Boolean,
+            skipDeactivatedNodes: Boolean,
+        ): List<SemanticsNode> =
+            if (isImplicitWaitSuppressed) {
+                semanticsNodesCache.getOrCollect(roots, useUnmergedTree, skipDeactivatedNodes)
+            } else {
+                collectSemanticsNodes(roots, useUnmergedTree, skipDeactivatedNodes)
+            }
+
         override fun runCurrent() {
             mainClockImpl.runCurrent()
+            semanticsNodesCache.clear()
         }
     }
 
@@ -1039,22 +1281,23 @@ internal class BeginningOfCascadingComposeErrors() : RuntimeException(MESSAGE) {
  * A validator that is used to run accessibility checks before every action through
  * [tryPerformAccessibilityChecks]
  */
+@Suppress("BanRestrictTo")
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-interface ComposeAccessibilityValidator {
-    fun check(view: View)
+public interface ComposeAccessibilityValidator {
+    public fun check(view: View)
 }
 
 internal class AndroidComposeUiTestTimeoutException(message: String, cause: Throwable?) :
     Exception(message, cause)
 
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun CoroutineContext.createDefaultTestDispatcher(
+private fun ComposeUiTestConfig.createDefaultTestDispatcher(
     useStandardTestDispatcher: Boolean
 ): TestDispatcher {
     if (useStandardTestDispatcher) {
-        return StandardTestDispatcher(this[TestCoroutineScheduler])
+        return StandardTestDispatcher(effectContext[TestCoroutineScheduler])
     }
-    return UnconfinedTestDispatcher(this[TestCoroutineScheduler])
+    return UnconfinedTestDispatcher(effectContext[TestCoroutineScheduler])
 }
 
 /**
@@ -1072,9 +1315,11 @@ internal interface TestOwnerProvider {
  * [androidx.compose.ui.test.accessibility.disableAccessibilityChecks] to manage accessibility
  * checks in your tests. Passing `null` here disables the checks.
  */
-@ExperimentalTestApi
+@Suppress("BanRestrictTo")
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-fun ComposeUiTest.setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?) {
+public fun ComposeUiTest.setComposeAccessibilityValidator(
+    validator: ComposeAccessibilityValidator?
+) {
     val owner =
         this as? AndroidComposeUiTest<*>
             ?: error(

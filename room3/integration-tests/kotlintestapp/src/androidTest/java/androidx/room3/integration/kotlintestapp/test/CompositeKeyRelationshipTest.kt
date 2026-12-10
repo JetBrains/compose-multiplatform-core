@@ -31,27 +31,42 @@ import androidx.room3.Relation
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.Transaction
+import androidx.room3.integration.kotlintestapp.test.TestDatabaseTest.UseDriver
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+import org.junit.runners.Parameterized.Parameters
 
 @SmallTest
-@RunWith(AndroidJUnit4::class)
-class CompositeKeyRelationshipTest {
+@RunWith(Parameterized::class)
+class CompositeKeyRelationshipTest(private val useDriver: UseDriver) {
     private lateinit var db: MyDatabase
     private lateinit var dao: MyDao
+
+    private companion object {
+        @JvmStatic
+        @Parameters(name = "useDriver={0}")
+        fun parameters() = arrayOf(UseDriver.BUNDLED, UseDriver.ANDROID)
+    }
 
     @Before
     fun createDb() {
         val context: Context = ApplicationProvider.getApplicationContext()
         db =
             Room.inMemoryDatabaseBuilder<MyDatabase>(context)
-                .setDriver(BundledSQLiteDriver())
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
+                    }
+                )
                 .build()
         dao = db.getDao()
     }
@@ -135,6 +150,36 @@ class CompositeKeyRelationshipTest {
         val classInfo: List<ClassInfo>,
     )
 
+    @Entity(primaryKeys = ["k1", "k2", "k3", "k4", "k5", "k6"])
+    data class SixKeyParent(
+        val k1: Long,
+        val k2: Long,
+        val k3: Long,
+        val k4: Long,
+        val k5: Long,
+        val k6: Long,
+    )
+
+    @Entity
+    data class SixKeyChild(
+        @PrimaryKey val childId: Long,
+        val p1: Long,
+        val p2: Long,
+        val p3: Long,
+        val p4: Long,
+        val p5: Long,
+        val p6: Long,
+    )
+
+    data class SixKeyParentWithChildren(
+        @Embedded val parent: SixKeyParent,
+        @Relation(
+            parentColumns = ["k1", "k2", "k3", "k4", "k5", "k6"],
+            entityColumns = ["p1", "p2", "p3", "p4", "p5", "p6"],
+        )
+        val children: List<SixKeyChild>,
+    )
+
     @Dao
     interface MyDao {
         @Insert fun insertStudent(student: Student)
@@ -160,10 +205,26 @@ class CompositeKeyRelationshipTest {
         @Transaction
         @Query("SELECT * FROM Student")
         fun getStudentsWithClassNames(): List<StudentWithClassNames>
+
+        @Insert fun insertSixKeyParents(parents: List<SixKeyParent>)
+
+        @Insert fun insertSixKeyChildren(children: List<SixKeyChild>)
+
+        @Transaction
+        @Query("SELECT * FROM SixKeyParent")
+        fun getSixKeyParentsWithChildren(): List<SixKeyParentWithChildren>
     }
 
     @Database(
-        entities = [Student::class, Class::class, Enrollment::class, ClubMembership::class],
+        entities =
+            [
+                Student::class,
+                Class::class,
+                Enrollment::class,
+                ClubMembership::class,
+                SixKeyParent::class,
+                SixKeyChild::class,
+            ],
         version = 1,
         exportSchema = false,
     )
@@ -251,5 +312,23 @@ class CompositeKeyRelationshipTest {
         assertThat(result.first().student).isEqualTo(student)
         assertThat(result.first().classInfo)
             .containsExactly(ClassInfo("Math"), ClassInfo("History"))
+    }
+
+    @Test
+    fun testQueryForManyParentsStaysUnderVariableLimit() {
+        // Skipped with the Android driver
+        // The query binds 911 parents * 6 key columns = 5,466 values
+        // The bundled SQLite allows up to 32,766 per query
+        // The device's SQLite on older Android versions allows only 999
+        assumeTrue(useDriver == UseDriver.BUNDLED)
+        val parents = (1L..911L).map { SixKeyParent(it, it, it, it, it, it) }
+        val child = SixKeyChild(1, 5, 5, 5, 5, 5, 5)
+        dao.insertSixKeyParents(parents)
+        dao.insertSixKeyChildren(listOf(child))
+
+        val result = dao.getSixKeyParentsWithChildren()
+        assertThat(result).hasSize(911)
+        assertThat(result.single { it.parent.k1 == 5L }.children).containsExactly(child)
+        assertThat(result.filter { it.parent.k1 != 5L }.all { it.children.isEmpty() }).isTrue()
     }
 }

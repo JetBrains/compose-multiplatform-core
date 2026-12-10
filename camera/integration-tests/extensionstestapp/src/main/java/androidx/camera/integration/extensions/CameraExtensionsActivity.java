@@ -114,6 +114,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.math.MathUtils;
 import androidx.core.util.Consumer;
 import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.Observer;
 import androidx.test.espresso.idling.CountingIdlingResource;
 
 import com.google.common.base.Preconditions;
@@ -156,7 +157,6 @@ public class CameraExtensionsActivity extends AppCompatActivity
 
     private @Nullable Recording mActiveRecording = null;
 
-    @ExtensionMode.Mode
     private int mCurrentExtensionMode = ExtensionMode.BOKEH;
 
     // Espresso testing variables
@@ -204,6 +204,17 @@ public class CameraExtensionsActivity extends AppCompatActivity
 
     private PreviewView.StreamState mCurrentStreamState = null;
 
+    private final Observer<PreviewView.StreamState> mStreamStateObserver = streamState -> {
+        mCurrentStreamState = streamState;
+        if (streamState == PreviewView.StreamState.STREAMING
+                && !mPreviewViewStreamingStateIdlingResource.isIdleNow()) {
+            mPreviewViewStreamingStateIdlingResource.decrement();
+        } else if (streamState == PreviewView.StreamState.IDLE
+                && !mPreviewViewIdleStateIdlingResource.isIdleNow()) {
+            mPreviewViewIdleStateIdlingResource.decrement();
+        }
+    };
+
     private @ImageCapture.OutputFormat int mImageOutputFormat = OUTPUT_FORMAT_JPEG;
     private Button mButtonImageOutputFormat;
     private boolean mAutoRotationEnabled = true;
@@ -240,6 +251,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
                 Log.e(TAG, "Cannot find next camera id that supports the extensions mode");
                 return;
             }
+            mCurrentCameraId = nextCameraId;
             mCurrentCameraSelector = CameraSelectorUtil.createCameraSelectorById(mCurrentCameraId);
         } else {
             mCurrentCameraSelector = (mCurrentCameraSelector == CameraSelector.DEFAULT_BACK_CAMERA)
@@ -251,7 +263,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
     }
 
     @VisibleForTesting
-    boolean switchToExtensionMode(@ExtensionMode.Mode int extensionMode) {
+    boolean switchToExtensionMode(int extensionMode) {
         if (mCamera == null || mExtensionsManager == null) {
             return false;
         }
@@ -273,6 +285,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
     }
 
     @OptIn(markerClass = {ExperimentalCamera2Interop.class})
+    @SuppressWarnings("deprecation")
     boolean bindUseCasesWithCurrentExtensionMode() {
         if (!mExtensionsManager.isExtensionAvailable(mCurrentCameraSelector,
                 mCurrentExtensionMode)) {
@@ -317,21 +330,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
                     }
                 });
         mPreview = previewBuilder.build();
-        mCurrentStreamState = null;
         mPreview.setSurfaceProvider(mPreviewView.getSurfaceProvider());
-
-        // Observes the stream state for the unit tests to know the preview status.
-        mPreviewView.getPreviewStreamState().removeObservers(this);
-        mPreviewView.getPreviewStreamState().observeForever(streamState -> {
-            mCurrentStreamState = streamState;
-            if (streamState == PreviewView.StreamState.STREAMING
-                    && !mPreviewViewStreamingStateIdlingResource.isIdleNow()) {
-                mPreviewViewStreamingStateIdlingResource.decrement();
-            } else if (streamState == PreviewView.StreamState.IDLE
-                    && !mPreviewViewIdleStateIdlingResource.isIdleNow()) {
-                mPreviewViewIdleStateIdlingResource.decrement();
-            }
-        });
 
         FpsRecorder fpsRecorder = new FpsRecorder(10 /* sample count */);
         // Calls internal API PreviewView#setFrameUpdateListener to calculate the frame latency.
@@ -466,6 +465,9 @@ public class CameraExtensionsActivity extends AppCompatActivity
                             mLastTakePictureErrorMessage = getImageCaptureErrorMessage(exception);
                             if (!mTakePictureIdlingResource.isIdleNow()) {
                                 mTakePictureIdlingResource.decrement();
+                            }
+                            if (!mPostviewIdlingResource.isIdleNow()) {
+                                mPostviewIdlingResource.decrement();
                             }
                         }
 
@@ -638,6 +640,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
         ViewStub viewFinderStub = findViewById(R.id.viewFinderStub);
         viewFinderStub.setLayoutResource(R.layout.full_previewview);
         mPreviewView = (PreviewView) viewFinderStub.inflate();
+        mPreviewView.getPreviewStreamState().observeForever(mStreamStateObserver);
         mPreviewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
         setupPinchToZoomAndTapToFocus(mPreviewView);
         Pair<ListenableFuture<Boolean>, CallbackToFutureAdapter.Completer<Boolean>>
@@ -679,6 +682,14 @@ public class CameraExtensionsActivity extends AppCompatActivity
                 throw new RuntimeException("Failed to get permissions", t);
             }
         }, ContextCompat.getMainExecutor(this));
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (mPreviewView != null) {
+            mPreviewView.getPreviewStreamState().removeObserver(mStreamStateObserver);
+        }
     }
 
     @Override
@@ -879,8 +890,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
         mPermissionCompleter.set(allPermissionGranted);
     }
 
-    @ExtensionMode.Mode
-    private int getNextExtensionMode(@ExtensionMode.Mode int extensionMode) {
+    private int getNextExtensionMode(int extensionMode) {
         switch (extensionMode) {
             case ExtensionMode.NONE:
                 return ExtensionMode.BOKEH;
@@ -900,7 +910,7 @@ public class CameraExtensionsActivity extends AppCompatActivity
     }
 
     @VisibleForTesting
-    boolean isExtensionModeSupported(@NonNull String cameraId, @ExtensionMode.Mode int mode) {
+    boolean isExtensionModeSupported(@NonNull String cameraId, int mode) {
         CameraSelector cameraSelector = CameraSelectorUtil.createCameraSelectorById(cameraId);
 
         return mExtensionsManager.isExtensionAvailable(cameraSelector, mode);
@@ -908,12 +918,11 @@ public class CameraExtensionsActivity extends AppCompatActivity
 
     @VisibleForTesting
     boolean isExtensionModeSupported(@NonNull CameraSelector cameraSelector,
-            @ExtensionMode.Mode int mode) {
+            int mode) {
         return mExtensionsManager.isExtensionAvailable(cameraSelector, mode);
     }
 
     @VisibleForTesting
-    @ExtensionMode.Mode
     public int getCurrentExtensionMode() {
         return mCurrentExtensionMode;
     }

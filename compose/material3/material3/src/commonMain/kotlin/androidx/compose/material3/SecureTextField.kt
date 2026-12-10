@@ -29,6 +29,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.OutlinedTextFieldDefaults.normalize as normalizeOutlined
+import androidx.compose.material3.TextFieldDefaults.normalize
 import androidx.compose.material3.internal.Strings
 import androidx.compose.material3.internal.defaultErrorSemantics
 import androidx.compose.material3.internal.getString
@@ -123,7 +125,7 @@ import androidx.compose.ui.unit.Density
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SecureTextField(
+public fun SecureTextField(
     state: TextFieldState,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -138,7 +140,7 @@ fun SecureTextField(
     supportingText: @Composable (() -> Unit)? = null,
     isError: Boolean = false,
     inputTransformation: InputTransformation? = null,
-    textObfuscationMode: TextObfuscationMode = TextObfuscationMode.RevealLastTyped,
+    textObfuscationMode: TextObfuscationMode = TextObfuscationMode.System,
     textObfuscationCharacter: Char = DefaultObfuscationCharacter,
     keyboardOptions: KeyboardOptions = SecureTextFieldKeyboardOptions,
     onKeyboardAction: KeyboardActionHandler? = null,
@@ -162,6 +164,8 @@ fun SecureTextField(
             colors.textColor(enabled, isError, focused)
         }
     val mergedTextStyle = textStyle.merge(TextStyle(color = textColor))
+    // Normalize labelPosition before passing down
+    val labelPosition = labelPosition.normalize()
 
     CompositionLocalProvider(LocalTextSelectionColors provides colors.textSelectionColors) {
         BasicSecureTextField(
@@ -289,7 +293,7 @@ fun SecureTextField(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OutlinedSecureTextField(
+public fun OutlinedSecureTextField(
     state: TextFieldState,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -304,7 +308,7 @@ fun OutlinedSecureTextField(
     supportingText: @Composable (() -> Unit)? = null,
     isError: Boolean = false,
     inputTransformation: InputTransformation? = null,
-    textObfuscationMode: TextObfuscationMode = TextObfuscationMode.RevealLastTyped,
+    textObfuscationMode: TextObfuscationMode = TextObfuscationMode.System,
     textObfuscationCharacter: Char = DefaultObfuscationCharacter,
     keyboardOptions: KeyboardOptions = SecureTextFieldKeyboardOptions,
     onKeyboardAction: KeyboardActionHandler? = null,
@@ -324,6 +328,8 @@ fun OutlinedSecureTextField(
             colors.textColor(enabled, isError, focused)
         }
     val mergedTextStyle = textStyle.merge(TextStyle(color = textColor))
+    // Normalize labelPosition before passing down
+    val labelPosition = labelPosition.normalizeOutlined()
 
     CompositionLocalProvider(LocalTextSelectionColors provides colors.textSelectionColors) {
         BasicSecureTextField(

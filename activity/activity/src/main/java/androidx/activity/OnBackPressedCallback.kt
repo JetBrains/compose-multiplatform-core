@@ -36,6 +36,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * added to. It is strongly recommended to instead disable this callback to handle temporary changes
  * in state.
  *
+ * **Important:** Register each instance with at most one [OnBackPressedDispatcher] once. Although
+ * multiple registrations are allowed for backward compatibility, sharing one callback can mix
+ * predictive back gestures.
+ *
  * @param enabled The default enabled state for this callback.
  * @see OnBackPressedDispatcher
  */
@@ -45,8 +49,6 @@ public abstract class OnBackPressedCallback(enabled: Boolean) {
      * This [OnBackPressedCallback] class will delegate all interactions to [eventHandlers], which
      * provides a KMP-compatible API while preserving behavior compatibility with existing callback
      * mechanisms.
-     *
-     * @see [OnBackPressedDispatcher.eventDispatcher]
      */
     private val eventHandlers: MutableList<OnBackPressedEventHandler> = mutableListOf()
 

@@ -27,8 +27,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.tokens.FilledIconButtonTokens
 import androidx.compose.material3.tokens.FilledTonalIconButtonTokens
+import androidx.compose.material3.tokens.IconButtonSmallTokens
 import androidx.compose.material3.tokens.OutlinedIconButtonTokens
-import androidx.compose.material3.tokens.SmallIconButtonTokens
 import androidx.compose.material3.tokens.StandardIconButtonTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,7 +73,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -84,7 +83,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 /** Tests for icon buttons. */
 class IconButtonTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun iconButton_xsmall_visualBounds() {
@@ -1352,7 +1351,9 @@ class IconButtonTest {
                         contentColor = localContentColor,
                         disabledContainerColor = Color.Transparent,
                         disabledContentColor =
-                            localContentColor.copy(alpha = OutlinedIconButtonTokens.DisabledOpacity),
+                            localContentColor.copy(
+                                alpha = OutlinedIconButtonTokens.DisabledOpacity
+                            ),
                     )
                 )
         }
@@ -1423,7 +1424,7 @@ class IconButtonTest {
         rule.setMaterialContent(lightColorScheme()) {
             CompositionLocalProvider(LocalContentColor provides Color.Blue) {
                 Truth.assertThat(IconButtonDefaults.outlinedIconButtonBorder(enabled = true))
-                    .isEqualTo(BorderStroke(SmallIconButtonTokens.OutlinedOutlineWidth, Color.Blue))
+                    .isEqualTo(BorderStroke(IconButtonSmallTokens.OutlinedOutlineWidth, Color.Blue))
             }
         }
     }
@@ -1440,7 +1441,7 @@ class IconButtonTest {
                 )
                 .isEqualTo(
                     BorderStroke(
-                        SmallIconButtonTokens.OutlinedOutlineWidth,
+                        IconButtonSmallTokens.OutlinedOutlineWidth,
                         outlineColor.copy(alpha = OutlinedIconButtonTokens.DisabledOpacity),
                     )
                 )

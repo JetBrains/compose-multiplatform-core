@@ -28,6 +28,7 @@ import android.view.inputmethod.SelectGesture
 import android.view.inputmethod.SelectRangeGesture
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.text.handwriting.isStylusHandwritingSupported
+import androidx.compose.foundation.text.isPassword
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
@@ -169,8 +170,8 @@ internal fun EditorInfo.update(
         }
     }
 
-    this.initialSelStart = selection.start
-    this.initialSelEnd = selection.end
+    this.initialSelStart = selection.min
+    this.initialSelEnd = selection.max
 
     EditorInfoCompat.setInitialSurroundingText(this, text)
 
@@ -178,11 +179,14 @@ internal fun EditorInfo.update(
         EditorInfoCompat.setContentMimeTypes(this, contentMimeTypes)
     }
 
+    // TODO(b/521833073): Remove this after Extracted Mode support.
     this.imeOptions = this.imeOptions or EditorInfo.IME_FLAG_NO_FULLSCREEN
 
     if (shouldEnableStylusHandwriting(imeOptions)) {
         EditorInfoCompat.setStylusHandwritingEnabled(this, true)
-        EditorInfoApi34.setHandwritingGestures(this)
+        if (Build.VERSION.SDK_INT >= 34) {
+            EditorInfoApi34.setHandwritingGestures(this)
+        }
     } else {
         EditorInfoCompat.setStylusHandwritingEnabled(this, false)
     }
@@ -193,13 +197,7 @@ internal fun EditorInfo.update(
  * password.
  */
 private fun EditorInfo.shouldEnableStylusHandwriting(imeOptions: ImeOptions) =
-    isStylusHandwritingSupported &&
-        imeOptions.keyboardType != KeyboardType.Password &&
-        imeOptions.keyboardType != KeyboardType.PasswordVisible &&
-        imeOptions.keyboardType != KeyboardType.NumberPassword &&
-        imeOptions.keyboardType != KeyboardType.DecimalPassword &&
-        imeOptions.keyboardType != KeyboardType.NumberPasswordSigned &&
-        imeOptions.keyboardType != KeyboardType.DecimalPasswordSigned
+    isStylusHandwritingSupported && !imeOptions.keyboardType.isPassword()
 
 /**
  * This class is here to ensure that the classes that use this API will get verified and can be AOT

@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.contextmenu.modifier.textContextMenuTool
 import androidx.compose.foundation.text.contextmenu.modifier.translateRootToDestination
 import androidx.compose.foundation.text.input.internal.coerceIn
 import androidx.compose.foundation.text.isPositionInsideSelection
+import androidx.compose.foundation.text.modifiers.DefaultMouseSelectionObserver
 import androidx.compose.foundation.text.selection.Selection.AnchorInfo
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.RememberObserver
@@ -195,6 +196,16 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
                         false
                     }
                 }
+                .then(
+                    @OptIn(ExperimentalFoundationApi::class)
+                    if (ComposeFoundationFlags.isMouseSelectionBetweenTextEnabled) {
+                        Modifier.pointerInput(Unit) {
+                            awaitSelectionGestures(mouseSelectionObserver, null)
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .then(if (shouldShowMagnifier) Modifier.selectionMagnifier(this) else Modifier)
                 .addContextMenuComponents()
 
@@ -328,6 +339,14 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
     /** Maps selectable ids to the corresponding [PinnedHandle], if that selectable is pinned. */
     private val pinnedHandleBySelectableId = mutableLongObjectMapOf<PinnedHandle>()
 
+    private val mouseSelectionObserver by
+        lazy(LazyThreadSafetyMode.NONE) {
+            selectionRegistrar.DefaultMouseSelectionObserver(
+                selectableIdProvider = null,
+                layoutCoordinatesProvider = { containerLayoutCoordinates },
+            )
+        }
+
     init {
         selectionRegistrar.onPositionChangeCallback = { selectableId ->
             if (selectableId in selectionRegistrar.subselections) {
@@ -360,7 +379,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
                     )
 
                     focusRequester.requestFocus()
-                    showToolbar = false
+                    hideSelectionToolbar()
                     isLongPressOrClickSelection = true
                 }
             }
@@ -375,7 +394,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
             this.isInTouchMode = isInTouchMode
             focusRequester.requestFocus()
-            showToolbar = false
+            hideSelectionToolbar()
         }
 
         selectionRegistrar.onSelectionUpdateCallback =
@@ -401,7 +420,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
             }
 
         selectionRegistrar.onSelectionUpdateEndCallback = {
-            showToolbar = true
+            showSelectionToolbar()
             // This property is set by updateSelection while dragging, so we need to clear it after
             // the original selection drag.
             draggingHandle = null
@@ -582,34 +601,28 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
         }
 
         val visibleBounds = containerCoordinates.visibleBounds()
-        this.startHandlePosition =
-            startLayoutCoordinates?.let { handleCoordinates ->
-                // Set the new handle position only if the handle is in visible bounds or
-                // the handle is still dragging. If handle goes out of visible bounds during drag,
-                // handle popup is also removed from composition, halting the drag gesture. This
-                // affects multiple text selection when selected text is configured with maxLines=1
-                // and overflow=clip.
-                val handlePosition =
-                    startSelectable.getHandlePosition(selection, isStartHandle = true)
-                if (handlePosition.isUnspecified) return@let null
-                val position =
-                    containerCoordinates.localPositionOf(handleCoordinates, handlePosition)
-                position.takeIf {
-                    draggingHandle == Handle.SelectionStart || visibleBounds.containsInclusive(it)
-                }
+        this.startHandlePosition = startLayoutCoordinates?.let { handleCoordinates ->
+            // Set the new handle position only if the handle is in visible bounds or
+            // the handle is still dragging. If handle goes out of visible bounds during drag,
+            // handle popup is also removed from composition, halting the drag gesture. This
+            // affects multiple text selection when selected text is configured with maxLines=1
+            // and overflow=clip.
+            val handlePosition = startSelectable.getHandlePosition(selection, isStartHandle = true)
+            if (handlePosition.isUnspecified) return@let null
+            val position = containerCoordinates.localPositionOf(handleCoordinates, handlePosition)
+            position.takeIf {
+                draggingHandle == Handle.SelectionStart || visibleBounds.containsInclusive(it)
             }
+        }
 
-        this.endHandlePosition =
-            endLayoutCoordinates?.let { handleCoordinates ->
-                val handlePosition =
-                    endSelectable.getHandlePosition(selection, isStartHandle = false)
-                if (handlePosition.isUnspecified) return@let null
-                val position =
-                    containerCoordinates.localPositionOf(handleCoordinates, handlePosition)
-                position.takeIf {
-                    draggingHandle == Handle.SelectionEnd || visibleBounds.containsInclusive(it)
-                }
+        this.endHandlePosition = endLayoutCoordinates?.let { handleCoordinates ->
+            val handlePosition = endSelectable.getHandlePosition(selection, isStartHandle = false)
+            if (handlePosition.isUnspecified) return@let null
+            val position = containerCoordinates.localPositionOf(handleCoordinates, handlePosition)
+            position.takeIf {
+                draggingHandle == Handle.SelectionEnd || visibleBounds.containsInclusive(it)
             }
+        }
     }
 
     /** Returns non-nullable [containerLayoutCoordinates]. */
@@ -689,7 +702,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
                         }
                     }
                 },
-                createBoundarySelection = { selectable, isStart, offset, isCrossed ->
+                createBoundarySelection = { selectable, isStart, _, isCrossed ->
                     selectable.getSelectAllSelection()?.let { selectAll ->
                         if (isStart) {
                             if (isCrossed) {
@@ -718,7 +731,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
         // Request focus to show selection handles
         focusRequester.requestFocus()
-        showToolbar = true
+        showSelectionToolbar()
     }
 
     /**
@@ -747,7 +760,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
         // Request focus to show selection handles
         focusRequester.requestFocus()
-        showToolbar = true
+        showSelectionToolbar()
     }
 
     /** Helper for setSelection function. */
@@ -811,7 +824,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
         // Request focus to show selection handles
         focusRequester.requestFocus()
-        showToolbar = true
+        showSelectionToolbar()
     }
 
     /**
@@ -854,7 +867,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
             // Request focus to show selection handles
             focusRequester.requestFocus()
-            showToolbar = true
+            showSelectionToolbar()
             return
         }
 
@@ -936,10 +949,9 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
             if (currentSelection.start.selectableId == currentSelectableId) {
                 currentSelection.start.offset > currentOffset
             } else {
-                val startIndex =
-                    selectables.indexOfFirst {
-                        it.selectableId == currentSelection.start.selectableId
-                    }
+                val startIndex = selectables.indexOfFirst {
+                    it.selectableId == currentSelection.start.selectableId
+                }
                 startIndex > currentIndex
             }
 
@@ -951,7 +963,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
         // Request focus to show selection handles
         focusRequester.requestFocus()
-        showToolbar = true
+        showSelectionToolbar()
     }
 
     /**
@@ -1104,11 +1116,10 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
             ) -> Boolean
     ) {
         val sortedSelectables = selectionRegistrar.sort(requireContainerCoordinates())
-        val lastSelectableIndex =
-            sortedSelectables.indexOfLast {
-                val subSelection = selectionRegistrar.subselections[it.selectableId]
-                subSelection != null && subSelection.start.offset != subSelection.end.offset
-            }
+        val lastSelectableIndex = sortedSelectables.indexOfLast {
+            val subSelection = selectionRegistrar.subselections[it.selectableId]
+            subSelection != null && subSelection.start.offset != subSelection.end.offset
+        }
         // No selectable is selected.
         if (lastSelectableIndex == -1) return
 
@@ -1135,10 +1146,24 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
      * selection. Hide it during selection. Hide it when no selection exists.
      */
     internal var showToolbar = false
-        set(value) {
-            field = value
+        private set
+
+    /**
+     * Shows the selection toolbar. The toolbar is refreshed even if it is already requested to be
+     * shown, so that its position and items reflect the current selection.
+     */
+    fun showSelectionToolbar() {
+        showToolbar = true
+        updateSelectionToolbar()
+    }
+
+    /** Hides the selection toolbar if it is currently requested to be shown. */
+    fun hideSelectionToolbar() {
+        if (showToolbar) {
+            showToolbar = false
             updateSelectionToolbar()
         }
+    }
 
     private fun toolbarCopy() {
         copy()
@@ -1152,8 +1177,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
         }
 
         if (ComposeFoundationFlags.isNewContextMenuEnabled) {
-            if (showToolbar && isInTouchMode) {
-                derivedContentRect ?: return
+            if (showToolbar && isInTouchMode && derivedContentRect != null) {
                 toolbarRequester.show()
             } else {
                 toolbarRequester.hide()
@@ -1168,8 +1192,8 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
 
     private fun updateSelectionTextToolbar() {
         val textToolbar = textToolbar ?: return
-        if (showToolbar && isInTouchMode) {
-            val rect = getContentRect() ?: return
+        val rect = if (showToolbar && isInTouchMode) getContentRect() else null
+        if (rect != null) {
             textToolbar.showMenu(
                 rect = rect,
                 onCopyRequested = if (canCopy()) ::toolbarCopy else null,
@@ -1221,7 +1245,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
     // This is for PressGestureDetector to cancel the selection.
     fun onRelease() {
         selectionRegistrar.subselections = emptyLongObjectMap()
-        showToolbar = false
+        hideSelectionToolbar()
         previousSelectionLayout = null
         if (selection != null) {
             onSelectionChange(null)
@@ -1263,7 +1287,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
                     requireContainerCoordinates()
                         .localPositionOf(beginLayoutCoordinates, beginCoordinates)
                 draggingHandle = if (isStartHandle) Handle.SelectionStart else Handle.SelectionEnd
-                showToolbar = false
+                hideSelectionToolbar()
             }
 
             override fun onStart(startPoint: Offset, selectionAdjustment: SelectionAdjustment) {
@@ -1321,7 +1345,7 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
             }
 
             private fun done() {
-                showToolbar = true
+                showSelectionToolbar()
                 draggingHandle = null
                 currentDragPosition = null
             }
@@ -1516,9 +1540,17 @@ internal class SelectionManager(private val selectionRegistrar: SelectionRegistr
                 previousSelection = previousSelection,
                 previousLayout = previousLayout,
                 selectableIdOrderingComparator = selectableIdOrderingComparator,
+                allowSelectionBetweenSelectables =
+                    @OptIn(ExperimentalFoundationApi::class)
+                    ComposeFoundationFlags.isMouseSelectionBetweenTextEnabled && !isInTouchMode,
             )
 
-        sortedSelectables.fastForEach { it.appendSelectableInfoToBuilder(builder) }
+        sortedSelectables.fastForEachIndexed { i, selectable ->
+            selectable.appendSelectableInfoToBuilder(
+                builder = builder,
+                isLast = i == sortedSelectables.lastIndex,
+            )
+        }
 
         return builder.build()
     }
@@ -1583,10 +1615,8 @@ internal fun SelectionManager.contextMenuBuilder(
         TextItem(state, label, enabled, operation)
     }
 
-    listOf(
-        selectionItem(Copy, enabled = isNonEmptySelection()) { copy() },
-        selectionItem(SelectAll, enabled = !isEntireContainerSelected()) { selectAll() },
-    )
+    selectionItem(Copy, enabled = isNonEmptySelection()) { copy() }
+    selectionItem(SelectAll, enabled = !isEntireContainerSelected()) { selectAll() }
 }
 
 private val invertedInfiniteRect =

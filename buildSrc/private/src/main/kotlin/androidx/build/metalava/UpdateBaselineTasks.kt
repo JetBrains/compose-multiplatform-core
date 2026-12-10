@@ -42,28 +42,35 @@ constructor(workerExecutor: WorkerExecutor) : SourceMetalavaTask(workerExecutor)
 
     @TaskAction
     fun updateBaseline() {
+        val baselineFile = baselines.get().apiLintFile
+        val filteredSourcePaths = filteredSourcePaths()
+        // If there are no sources, there are no APIs, so there are no API lint issues.
+        if (filteredSourcePaths.isEmpty()) {
+            baselineFile.delete()
+            return
+        }
         // Only require android jar if there is a main jvm/android target.
         if (hasJvmOrAndroidTarget.get()) {
             check(bootClasspath.files.isNotEmpty()) { "Android boot classpath not set." }
         }
-        val baselineFile = baselines.get().apiLintFile
-        val checkArgs =
-            getGenerateApiArgs(
-                createProjectXmlFile(),
-                sourcePaths.files.filter { it.exists() },
+        val multiSurfaceArgs =
+            getMultiSurfaceArgs(
+                createProjectXmlFile(sourceSets.get()),
+                filteredSourcePaths,
                 // API lint is not run on bytecode-only APIs, so don't bother processing the jar
                 // when generating a baseline.
-                compiledSources = null,
-                null,
+                includeCompiledSources = false,
+            )
+        val singleSurfaceArgs =
+            getSingleSurfaceArgs(
+                outputLocation = null,
                 GenerateApiMode.PublicApi,
                 ApiLintMode.CheckBaseline(baselineFile, targetsJavaConsumers.get()),
                 // API version history doesn't need to be generated
-                emptyList(),
-                manifestPath.orNull?.asFile?.absolutePath,
-                multiplatform.get(),
-                hasJvmOrAndroidTarget.get(),
+                apiLevelsArgs = emptyList(),
+                multiplatform = multiplatform.get(),
             )
-        val args = checkArgs + getCommonBaselineUpdateArgs(baselineFile)
+        val args = multiSurfaceArgs + singleSurfaceArgs + getCommonBaselineUpdateArgs(baselineFile)
 
         runWithArgs(args)
     }

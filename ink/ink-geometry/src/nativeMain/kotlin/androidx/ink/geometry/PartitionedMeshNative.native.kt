@@ -31,7 +31,6 @@ import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_getRenderGroupMe
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_initializeSpatialIndex
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_isEmpty
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_isSpatialIndexInitialized
-import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_newCopyOfRenderGroupFormat
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_parallelogramCoverage
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_parallelogramCoverageIsGreaterThan
 import androidx.ink.nativeloader.cinterop.PartitionedMeshNative_partitionedMeshCoverage
@@ -68,11 +67,13 @@ actual internal object PartitionedMeshNative {
     actual fun free(nativePointer: Long) = PartitionedMeshNative_free(nativePointer)
 
     actual fun getRenderGroupMeshPointers(nativePointer: Long, groupIndex: Int): LongArray {
+        val renderGroupCount = getRenderGroupCount(nativePointer)
+        check(groupIndex >= 0 && groupIndex < renderGroupCount) {
+            "groupIndex $groupIndex is out of range [0, ${renderGroupCount})"
+        }
         val outPointers =
             LongArray(PartitionedMeshNative_getRenderGroupMeshCount(nativePointer, groupIndex))
-        check(groupIndex >= 0 && groupIndex < outPointers.size) {
-            "groupIndex $groupIndex is out of range [0, ${outPointers.size})"
-        }
+        if (outPointers.isEmpty()) return outPointers
         outPointers.usePinned {
             // addressOf(0) is safe because outPointers is non-empty.
             PartitionedMeshNative_fillRenderGroupMeshPointers(
@@ -86,9 +87,6 @@ actual internal object PartitionedMeshNative {
 
     actual fun getRenderGroupCount(nativePointer: Long): Int =
         PartitionedMeshNative_getRenderGroupCount(nativePointer)
-
-    actual fun newCopyOfRenderGroupFormat(nativePointer: Long, groupIndex: Int): Long =
-        PartitionedMeshNative_newCopyOfRenderGroupFormat(nativePointer, groupIndex)
 
     actual fun getOutlineCount(nativePointer: Long, groupIndex: Int): Int =
         PartitionedMeshNative_getOutlineCount(nativePointer, groupIndex)

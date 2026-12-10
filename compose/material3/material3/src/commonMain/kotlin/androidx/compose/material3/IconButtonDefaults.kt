@@ -20,13 +20,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.tokens.FilledIconButtonTokens
 import androidx.compose.material3.tokens.FilledTonalIconButtonTokens
-import androidx.compose.material3.tokens.LargeIconButtonTokens
-import androidx.compose.material3.tokens.MediumIconButtonTokens
+import androidx.compose.material3.tokens.IconButtonLargeTokens
+import androidx.compose.material3.tokens.IconButtonMediumTokens
+import androidx.compose.material3.tokens.IconButtonSmallTokens
+import androidx.compose.material3.tokens.IconButtonXLargeTokens
+import androidx.compose.material3.tokens.IconButtonXSmallTokens
 import androidx.compose.material3.tokens.OutlinedIconButtonTokens
-import androidx.compose.material3.tokens.SmallIconButtonTokens
 import androidx.compose.material3.tokens.StandardIconButtonTokens
-import androidx.compose.material3.tokens.XLargeIconButtonTokens
-import androidx.compose.material3.tokens.XSmallIconButtonTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -38,7 +38,7 @@ import kotlin.jvm.JvmInline
 import kotlin.jvm.JvmName
 
 /** Contains the default values for all four icon and icon toggle button types. */
-object IconButtonDefaults {
+public object IconButtonDefaults {
     /**
      * Contains the default values used by [IconButton]. [LocalContentColor] will be applied to the
      * icon and down the UI tree.
@@ -47,7 +47,7 @@ object IconButtonDefaults {
      * colors.
      */
     @Composable
-    fun iconButtonColors(): IconButtonColors {
+    public fun iconButtonColors(): IconButtonColors {
         val contentColor = LocalContentColor.current
         val colors = MaterialTheme.colorScheme.defaultIconButtonColors(contentColor)
         return if (colors.contentColor == contentColor) {
@@ -76,7 +76,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun iconButtonColors(
+    public fun iconButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = LocalContentColor.current,
         disabledContainerColor: Color = Color.Unspecified,
@@ -100,7 +100,9 @@ object IconButtonDefaults {
                         contentColor = localContentColor,
                         disabledContainerColor = Color.Transparent,
                         disabledContentColor =
-                            localContentColor.copy(alpha = StandardIconButtonTokens.DisabledOpacity),
+                            localContentColor.copy(
+                                alpha = StandardIconButtonTokens.DisabledOpacity
+                            ),
                     )
                     .also { defaultIconButtonColorsCached = it }
             }
@@ -114,7 +116,7 @@ object IconButtonDefaults {
      * down the UI tree.
      */
     @Composable
-    fun iconButtonVibrantColors(): IconButtonColors =
+    public fun iconButtonVibrantColors(): IconButtonColors =
         MaterialTheme.colorScheme.defaultIconButtonVibrantColors()
 
     /**
@@ -130,7 +132,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun iconButtonVibrantColors(
+    public fun iconButtonVibrantColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = Color.Unspecified,
         disabledContainerColor: Color = Color.Unspecified,
@@ -169,7 +171,7 @@ object IconButtonDefaults {
      * contrast colors.
      */
     @Composable
-    fun iconToggleButtonColors(): IconToggleButtonColors {
+    public fun iconToggleButtonColors(): IconToggleButtonColors {
         val contentColor = LocalContentColor.current
         val colors = MaterialTheme.colorScheme.defaultIconToggleButtonColors(contentColor)
         if (colors.contentColor == contentColor) {
@@ -199,7 +201,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun iconToggleButtonColors(
+    public fun iconToggleButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = LocalContentColor.current,
         disabledContainerColor: Color = Color.Unspecified,
@@ -245,7 +247,7 @@ object IconButtonDefaults {
      * [LocalContentColor] to the icon and down the UI tree.
      */
     @Composable
-    fun iconToggleButtonVibrantColors(): IconToggleButtonColors =
+    public fun iconToggleButtonVibrantColors(): IconToggleButtonColors =
         MaterialTheme.colorScheme.defaultIconToggleButtonVibrantColors()
 
     /**
@@ -263,7 +265,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun iconToggleButtonVibrantColors(
+    public fun iconToggleButtonVibrantColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = Color.Unspecified,
         disabledContainerColor: Color = Color.Unspecified,
@@ -304,7 +306,7 @@ object IconButtonDefaults {
      * Creates a [IconButtonColors] that represents the default colors used in a [FilledIconButton].
      */
     @Composable
-    fun filledIconButtonColors(): IconButtonColors =
+    public fun filledIconButtonColors(): IconButtonColors =
         MaterialTheme.colorScheme.defaultFilledIconButtonColors
 
     /**
@@ -316,7 +318,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun filledIconButtonColors(
+    public fun filledIconButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = contentColorFor(containerColor),
         disabledContainerColor: Color = Color.Unspecified,
@@ -350,7 +352,7 @@ object IconButtonDefaults {
      * [FilledIconToggleButton].
      */
     @Composable
-    fun filledIconToggleButtonColors(): IconToggleButtonColors =
+    public fun filledIconToggleButtonColors(): IconToggleButtonColors =
         MaterialTheme.colorScheme.defaultFilledIconToggleButtonColors
 
     /**
@@ -365,7 +367,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun filledIconToggleButtonColors(
+    public fun filledIconToggleButtonColors(
         containerColor: Color = Color.Unspecified,
         // TODO(b/228455081): Using contentColorFor here will return OnSurfaceVariant,
         //  while the token value is Primary.
@@ -411,7 +413,7 @@ object IconButtonDefaults {
      * [FilledTonalIconButton].
      */
     @Composable
-    fun filledTonalIconButtonColors(): IconButtonColors =
+    public fun filledTonalIconButtonColors(): IconButtonColors =
         MaterialTheme.colorScheme.defaultFilledTonalIconButtonColors
 
     /**
@@ -424,7 +426,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun filledTonalIconButtonColors(
+    public fun filledTonalIconButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = contentColorFor(containerColor),
         disabledContainerColor: Color = Color.Unspecified,
@@ -458,7 +460,7 @@ object IconButtonDefaults {
      * [FilledTonalIconToggleButton].
      */
     @Composable
-    fun filledTonalIconToggleButtonColors(): IconToggleButtonColors =
+    public fun filledTonalIconToggleButtonColors(): IconToggleButtonColors =
         MaterialTheme.colorScheme.defaultFilledTonalIconToggleButtonColors
 
     /**
@@ -473,7 +475,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun filledTonalIconToggleButtonColors(
+    public fun filledTonalIconToggleButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = contentColorFor(containerColor),
         disabledContainerColor: Color = Color.Unspecified,
@@ -518,7 +520,7 @@ object IconButtonDefaults {
      * contrast colors.
      */
     @Composable
-    fun outlinedIconButtonColors(): IconButtonColors {
+    public fun outlinedIconButtonColors(): IconButtonColors {
         val contentColor = LocalContentColor.current
         val colors = MaterialTheme.colorScheme.defaultOutlinedIconButtonColors(contentColor)
         if (colors.contentColor == contentColor) {
@@ -545,7 +547,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun outlinedIconButtonColors(
+    public fun outlinedIconButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = LocalContentColor.current,
         disabledContainerColor: Color = Color.Unspecified,
@@ -571,7 +573,9 @@ object IconButtonDefaults {
                         contentColor = localContentColor,
                         disabledContainerColor = Color.Transparent,
                         disabledContentColor =
-                            localContentColor.copy(alpha = OutlinedIconButtonTokens.DisabledOpacity),
+                            localContentColor.copy(
+                                alpha = OutlinedIconButtonTokens.DisabledOpacity
+                            ),
                     )
                     .also { defaultOutlinedIconButtonColorsCached = it }
             }
@@ -585,7 +589,7 @@ object IconButtonDefaults {
      * icon and down the UI tree.
      */
     @Composable
-    fun outlinedIconButtonVibrantColors(): IconButtonColors =
+    public fun outlinedIconButtonVibrantColors(): IconButtonColors =
         MaterialTheme.colorScheme.defaultOutlinedIconButtonVibrantColors()
 
     /**
@@ -601,7 +605,7 @@ object IconButtonDefaults {
      * @param disabledContentColor the content color of this icon button when not enabled.
      */
     @Composable
-    fun outlinedIconButtonVibrantColors(
+    public fun outlinedIconButtonVibrantColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = Color.Unspecified,
         disabledContainerColor: Color = Color.Unspecified,
@@ -641,7 +645,7 @@ object IconButtonDefaults {
      * contrast colors.
      */
     @Composable
-    fun outlinedIconToggleButtonColors(): IconToggleButtonColors {
+    public fun outlinedIconToggleButtonColors(): IconToggleButtonColors {
         val contentColor = LocalContentColor.current
         val colors = MaterialTheme.colorScheme.defaultOutlinedIconToggleButtonColors(contentColor)
         if (colors.contentColor == contentColor) {
@@ -671,7 +675,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun outlinedIconToggleButtonColors(
+    public fun outlinedIconToggleButtonColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = LocalContentColor.current,
         disabledContainerColor: Color = Color.Unspecified,
@@ -723,7 +727,7 @@ object IconButtonDefaults {
      * the icon and down the UI tree.
      */
     @Composable
-    fun outlinedIconToggleButtonVibrantColors(): IconToggleButtonColors =
+    public fun outlinedIconToggleButtonVibrantColors(): IconToggleButtonColors =
         MaterialTheme.colorScheme.defaultOutlinedIconToggleButtonVibrantColors()
 
     /**
@@ -741,7 +745,7 @@ object IconButtonDefaults {
      * @param checkedContentColor the content color of this icon button when checked.
      */
     @Composable
-    fun outlinedIconToggleButtonVibrantColors(
+    public fun outlinedIconToggleButtonVibrantColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = Color.Unspecified,
         disabledContainerColor: Color = Color.Unspecified,
@@ -791,7 +795,7 @@ object IconButtonDefaults {
      * @param checked whether the icon button is checked
      */
     @Composable
-    fun outlinedIconToggleButtonBorder(enabled: Boolean, checked: Boolean): BorderStroke? {
+    public fun outlinedIconToggleButtonBorder(enabled: Boolean, checked: Boolean): BorderStroke? {
         if (checked) {
             return null
         }
@@ -806,7 +810,10 @@ object IconButtonDefaults {
      * @param checked whether the icon button is checked
      */
     @Composable
-    fun outlinedIconToggleButtonVibrantBorder(enabled: Boolean, checked: Boolean): BorderStroke? {
+    public fun outlinedIconToggleButtonVibrantBorder(
+        enabled: Boolean,
+        checked: Boolean,
+    ): BorderStroke? {
         if (checked) {
             return null
         }
@@ -823,7 +830,7 @@ object IconButtonDefaults {
      * @param enabled whether the icon button is enabled
      */
     @Composable
-    fun outlinedIconButtonBorder(enabled: Boolean): BorderStroke {
+    public fun outlinedIconButtonBorder(enabled: Boolean): BorderStroke {
         val outlineColor = LocalContentColor.current
         val color: Color =
             if (enabled) {
@@ -831,7 +838,7 @@ object IconButtonDefaults {
             } else {
                 outlineColor.copy(alpha = OutlinedIconButtonTokens.DisabledOpacity)
             }
-        return remember(color) { BorderStroke(SmallIconButtonTokens.OutlinedOutlineWidth, color) }
+        return remember(color) { BorderStroke(IconButtonSmallTokens.OutlinedOutlineWidth, color) }
     }
 
     /**
@@ -841,7 +848,7 @@ object IconButtonDefaults {
      * @param enabled whether the icon button is enabled
      */
     @Composable
-    fun outlinedIconButtonVibrantBorder(enabled: Boolean): BorderStroke {
+    public fun outlinedIconButtonVibrantBorder(enabled: Boolean): BorderStroke {
         val outlineColor = OutlinedIconButtonTokens.OutlineColor.value
         val color: Color =
             if (enabled) {
@@ -849,70 +856,60 @@ object IconButtonDefaults {
             } else {
                 outlineColor.copy(alpha = OutlinedIconButtonTokens.DisabledOpacity)
             }
-        return remember(color) { BorderStroke(SmallIconButtonTokens.OutlinedOutlineWidth, color) }
+        return remember(color) { BorderStroke(IconButtonSmallTokens.OutlinedOutlineWidth, color) }
     }
 
     /** Default ripple shape for a standard icon button. */
-    val standardShape: Shape
-        @Composable get() = SmallIconButtonTokens.ContainerShapeRound.value
+    public val standardShape: Shape
+        @Composable get() = IconButtonSmallTokens.ContainerShapeRound.value
 
     /** Default shape for a filled icon button. */
-    val filledShape: Shape
-        @Composable get() = SmallIconButtonTokens.ContainerShapeRound.value
+    public val filledShape: Shape
+        @Composable get() = IconButtonSmallTokens.ContainerShapeRound.value
 
     /** Default shape for an outlined icon button. */
-    val outlinedShape: Shape
-        @Composable get() = SmallIconButtonTokens.ContainerShapeRound.value
+    public val outlinedShape: Shape
+        @Composable get() = IconButtonSmallTokens.ContainerShapeRound.value
 
     /** Default round shape for any extra small icon button. */
-    @Material3ExpressiveApi
-    val extraSmallRoundShape: Shape
-        @Composable get() = XSmallIconButtonTokens.ContainerShapeRound.value
+    public val extraSmallRoundShape: Shape
+        @Composable get() = IconButtonXSmallTokens.ContainerShapeRound.value
 
     /** Default square shape for any extra small icon button. */
-    @Material3ExpressiveApi
-    val extraSmallSquareShape: Shape
-        @Composable get() = XSmallIconButtonTokens.ContainerShapeSquare.value
+    public val extraSmallSquareShape: Shape
+        @Composable get() = IconButtonXSmallTokens.ContainerShapeSquare.value
 
     /** Default pressed shape for any extra small icon button. */
-    @Material3ExpressiveApi
-    val extraSmallPressedShape: Shape
-        @Composable get() = XSmallIconButtonTokens.PressedContainerShape.value
+    public val extraSmallPressedShape: Shape
+        @Composable get() = IconButtonXSmallTokens.PressedContainerShape.value
 
     /** Default selected shape for any extra small icon button. */
-    @Material3ExpressiveApi
-    val extraSmallSelectedRoundShape: Shape
-        @Composable get() = XSmallIconButtonTokens.SelectedContainerShapeRound.value
+    public val extraSmallSelectedRoundShape: Shape
+        @Composable get() = IconButtonXSmallTokens.SelectedContainerShapeRound.value
 
     /** Default selected shape for any extra small, square icon button. */
-    @Material3ExpressiveApi
-    val extraSmallSelectedSquareShape: Shape
-        @Composable get() = XSmallIconButtonTokens.SelectedContainerShapeSquare.value
+    public val extraSmallSelectedSquareShape: Shape
+        @Composable get() = IconButtonXSmallTokens.SelectedContainerShapeSquare.value
 
     /** Default shape for any small icon button. */
-    @Material3ExpressiveApi
-    val smallRoundShape: Shape
-        @Composable get() = SmallIconButtonTokens.ContainerShapeRound.value
+    public val smallRoundShape: Shape
+        @Composable get() = IconButtonSmallTokens.ContainerShapeRound.value
 
     /** Default square shape for any small icon button. */
-    @Material3ExpressiveApi
-    val smallSquareShape: Shape
-        @Composable get() = SmallIconButtonTokens.ContainerShapeSquare.value
+    public val smallSquareShape: Shape
+        @Composable get() = IconButtonSmallTokens.ContainerShapeSquare.value
 
     /** Default pressed shape for any small icon button. */
-    @Material3ExpressiveApi
-    val smallPressedShape: Shape
-        @Composable get() = SmallIconButtonTokens.PressedContainerShape.value
+    public val smallPressedShape: Shape
+        @Composable get() = IconButtonSmallTokens.PressedContainerShape.value
 
     /** Default selected shape for any small icon button. */
-    @Material3ExpressiveApi
-    val smallSelectedRoundShape: Shape
-        @Composable get() = SmallIconButtonTokens.SelectedContainerShapeRound.value
+    public val smallSelectedRoundShape: Shape
+        @Composable get() = IconButtonSmallTokens.SelectedContainerShapeRound.value
 
     /** Default selected shape for any small, square icon button. */
-    @Material3ExpressiveApi
-    val smallSelectedSquareShape: Shape
-        @Composable get() = SmallIconButtonTokens.SelectedContainerShapeSquare.value
+    public val smallSelectedSquareShape: Shape
+        @Composable get() = IconButtonSmallTokens.SelectedContainerShapeSquare.value
 
     @Deprecated(
         message = "Use the camel case version",
@@ -920,83 +917,68 @@ object IconButtonDefaults {
         level = DeprecationLevel.HIDDEN,
     )
     @get:JvmName("getSmallSelectedSquareShape_pascalName") // Renames the JVM signature
-    val SmallSelectedSquareShape: Shape
-        @Composable get() = SmallIconButtonTokens.SelectedContainerShapeSquare.value
+    public val SmallSelectedSquareShape: Shape
+        @Composable get() = IconButtonSmallTokens.SelectedContainerShapeSquare.value
 
     /** Default shape for any medium icon button. */
-    @Material3ExpressiveApi
-    val mediumRoundShape: Shape
-        @Composable get() = MediumIconButtonTokens.ContainerShapeRound.value
+    public val mediumRoundShape: Shape
+        @Composable get() = IconButtonMediumTokens.ContainerShapeRound.value
 
     /** Default shape for any medium icon button. */
-    @Material3ExpressiveApi
-    val mediumSquareShape: Shape
-        @Composable get() = MediumIconButtonTokens.ContainerShapeSquare.value
+    public val mediumSquareShape: Shape
+        @Composable get() = IconButtonMediumTokens.ContainerShapeSquare.value
 
     /** Default pressed shape for any medium icon button. */
-    @Material3ExpressiveApi
-    val mediumPressedShape: Shape
-        @Composable get() = MediumIconButtonTokens.PressedContainerShape.value
+    public val mediumPressedShape: Shape
+        @Composable get() = IconButtonMediumTokens.PressedContainerShape.value
 
     /** Default selected shape for any medium icon button. */
-    @Material3ExpressiveApi
-    val mediumSelectedRoundShape: Shape
-        @Composable get() = MediumIconButtonTokens.SelectedContainerShapeRound.value
+    public val mediumSelectedRoundShape: Shape
+        @Composable get() = IconButtonMediumTokens.SelectedContainerShapeRound.value
 
     /** Default selected shape for any medium, square icon button. */
-    @Material3ExpressiveApi
-    val mediumSelectedSquareShape: Shape
-        @Composable get() = MediumIconButtonTokens.SelectedContainerShapeSquare.value
+    public val mediumSelectedSquareShape: Shape
+        @Composable get() = IconButtonMediumTokens.SelectedContainerShapeSquare.value
 
     /** Default shape for any large icon button. */
-    @Material3ExpressiveApi
-    val largeRoundShape: Shape
-        @Composable get() = LargeIconButtonTokens.ContainerShapeRound.value
+    public val largeRoundShape: Shape
+        @Composable get() = IconButtonLargeTokens.ContainerShapeRound.value
 
     /** Default shape for any large icon button. */
-    @Material3ExpressiveApi
-    val largeSquareShape: Shape
-        @Composable get() = LargeIconButtonTokens.ContainerShapeSquare.value
+    public val largeSquareShape: Shape
+        @Composable get() = IconButtonLargeTokens.ContainerShapeSquare.value
 
     /** Default pressed shape for any large icon button. */
-    @Material3ExpressiveApi
-    val largePressedShape: Shape
-        @Composable get() = LargeIconButtonTokens.PressedContainerShape.value
+    public val largePressedShape: Shape
+        @Composable get() = IconButtonLargeTokens.PressedContainerShape.value
 
     /** Default selected shape for any large icon button. */
-    @Material3ExpressiveApi
-    val largeSelectedRoundShape: Shape
-        @Composable get() = LargeIconButtonTokens.SelectedContainerShapeRound.value
+    public val largeSelectedRoundShape: Shape
+        @Composable get() = IconButtonLargeTokens.SelectedContainerShapeRound.value
 
     /** Default selected shape for any large, square icon button. */
-    @Material3ExpressiveApi
-    val largeSelectedSquareShape: Shape
-        @Composable get() = LargeIconButtonTokens.SelectedContainerShapeSquare.value
+    public val largeSelectedSquareShape: Shape
+        @Composable get() = IconButtonLargeTokens.SelectedContainerShapeSquare.value
 
     /** Default shape for any extra large icon button. */
-    @Material3ExpressiveApi
-    val extraLargeRoundShape: Shape
-        @Composable get() = XLargeIconButtonTokens.ContainerShapeRound.value
+    public val extraLargeRoundShape: Shape
+        @Composable get() = IconButtonXLargeTokens.ContainerShapeRound.value
 
     /** Default shape for any extra large icon button. */
-    @Material3ExpressiveApi
-    val extraLargeSquareShape: Shape
-        @Composable get() = XLargeIconButtonTokens.ContainerShapeSquare.value
+    public val extraLargeSquareShape: Shape
+        @Composable get() = IconButtonXLargeTokens.ContainerShapeSquare.value
 
     /** Default pressed shape for any extra large icon button. */
-    @Material3ExpressiveApi
-    val extraLargePressedShape: Shape
-        @Composable get() = XLargeIconButtonTokens.PressedContainerShape.value
+    public val extraLargePressedShape: Shape
+        @Composable get() = IconButtonXLargeTokens.PressedContainerShape.value
 
     /** Default selected shape for any extra large icon button. */
-    @Material3ExpressiveApi
-    val extraLargeSelectedRoundShape: Shape
-        @Composable get() = XLargeIconButtonTokens.SelectedContainerShapeRound.value
+    public val extraLargeSelectedRoundShape: Shape
+        @Composable get() = IconButtonXLargeTokens.SelectedContainerShapeRound.value
 
     /** Default selected shape for any extra large, square icon button. */
-    @Material3ExpressiveApi
-    val extraLargeSelectedSquareShape: Shape
-        @Composable get() = XLargeIconButtonTokens.SelectedContainerShapeSquare.value
+    public val extraLargeSelectedSquareShape: Shape
+        @Composable get() = IconButtonXLargeTokens.SelectedContainerShapeSquare.value
 
     /**
      * Creates a [IconButtonShapes] that correspond to the shapes in the default or pressed states.
@@ -1007,8 +989,7 @@ object IconButtonDefaults {
      * @param pressedShape the unchecked shape for [ButtonShapes]
      */
     @Composable
-    @Material3ExpressiveApi
-    fun shapes(shape: Shape? = null, pressedShape: Shape? = null): IconButtonShapes =
+    public fun shapes(shape: Shape? = null, pressedShape: Shape? = null): IconButtonShapes =
         MaterialTheme.shapes.defaultIconButtonShapes.copy(
             shape = shape,
             pressedShape = pressedShape,
@@ -1019,17 +1000,15 @@ object IconButtonDefaults {
      * pressed states. [IconButton] will morph between these shapes as long as the shapes are all
      * [CornerBasedShape]s.
      */
-    @Material3ExpressiveApi
-    @Composable
-    fun shapes(): IconButtonShapes = MaterialTheme.shapes.defaultIconButtonShapes
+    @Composable public fun shapes(): IconButtonShapes = MaterialTheme.shapes.defaultIconButtonShapes
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     internal val Shapes.defaultIconButtonShapes: IconButtonShapes
         get() {
             return defaultIconButtonShapesCached
                 ?: IconButtonShapes(
-                        shape = fromToken(SmallIconButtonTokens.ContainerShapeRound),
-                        pressedShape = fromToken(SmallIconButtonTokens.PressedContainerShape),
+                        shape = fromToken(IconButtonSmallTokens.ContainerShapeRound),
+                        pressedShape = fromToken(IconButtonSmallTokens.PressedContainerShape),
                     )
                     .also { defaultIconButtonShapesCached = it }
         }
@@ -1043,9 +1022,8 @@ object IconButtonDefaults {
      * @param pressedShape the pressed shape for [IconToggleButtonShapes]
      * @param checkedShape the checked shape for [IconToggleButtonShapes]
      */
-    @Material3ExpressiveApi
     @Composable
-    fun toggleableShapes(
+    public fun toggleableShapes(
         shape: Shape? = null,
         pressedShape: Shape? = null,
         checkedShape: Shape? = null,
@@ -1061,9 +1039,8 @@ object IconButtonDefaults {
      * pressed and selected states. [IconToggleButton] will morph between these shapes as long as
      * the shapes are all [CornerBasedShape]s.
      */
-    @Material3ExpressiveApi
     @Composable
-    fun toggleableShapes(): IconToggleButtonShapes =
+    public fun toggleableShapes(): IconToggleButtonShapes =
         MaterialTheme.shapes.defaultIconToggleButtonShapes
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1071,57 +1048,52 @@ object IconButtonDefaults {
         get() {
             return defaultIconToggleButtonShapesCached
                 ?: IconToggleButtonShapes(
-                        shape = fromToken(SmallIconButtonTokens.ContainerShapeRound),
-                        pressedShape = fromToken(SmallIconButtonTokens.PressedContainerShape),
-                        checkedShape = fromToken(SmallIconButtonTokens.SelectedContainerShapeRound),
+                        shape = fromToken(IconButtonSmallTokens.ContainerShapeRound),
+                        pressedShape = fromToken(IconButtonSmallTokens.PressedContainerShape),
+                        checkedShape = fromToken(IconButtonSmallTokens.SelectedContainerShapeRound),
                     )
                     .also { defaultIconToggleButtonShapesCached = it }
         }
 
-    @Material3ExpressiveApi
     /** Default container for any extra small icon button. */
-    val extraSmallIconSize: Dp = XSmallIconButtonTokens.IconSize
+    public val extraSmallIconSize: Dp = IconButtonXSmallTokens.IconSize
 
-    @Material3ExpressiveApi
     /** Default size for any small icon button. */
-    val smallIconSize: Dp = SmallIconButtonTokens.IconSize
+    public val smallIconSize: Dp = IconButtonSmallTokens.IconSize
 
-    @Material3ExpressiveApi
     /** Default container size for any medium icon button. */
-    val mediumIconSize: Dp = MediumIconButtonTokens.IconSize
+    public val mediumIconSize: Dp = IconButtonMediumTokens.IconSize
 
-    @Material3ExpressiveApi
     /** Default size for any large icon button. */
-    val largeIconSize: Dp = LargeIconButtonTokens.IconSize
+    public val largeIconSize: Dp = IconButtonLargeTokens.IconSize
 
     /** Default size for any xlarge icon button. */
-    @Material3ExpressiveApi val extraLargeIconSize: Dp = XLargeIconButtonTokens.IconSize
+    public val extraLargeIconSize: Dp = IconButtonXLargeTokens.IconSize
 
     /**
      * Default container size for any extra small icon button.
      *
      * @param widthOption the width of the container
      */
-    @Material3ExpressiveApi
-    fun extraSmallContainerSize(
+    public fun extraSmallContainerSize(
         widthOption: IconButtonWidthOption = IconButtonWidthOption.Uniform
     ): DpSize {
         val horizontalSpace =
             when (widthOption) {
                 IconButtonWidthOption.Narrow ->
-                    XSmallIconButtonTokens.NarrowLeadingSpace +
-                        XSmallIconButtonTokens.NarrowTrailingSpace
+                    IconButtonXSmallTokens.NarrowLeadingSpace +
+                        IconButtonXSmallTokens.NarrowTrailingSpace
                 IconButtonWidthOption.Uniform ->
-                    XSmallIconButtonTokens.DefaultLeadingSpace +
-                        XSmallIconButtonTokens.DefaultLeadingSpace
+                    IconButtonXSmallTokens.DefaultLeadingSpace +
+                        IconButtonXSmallTokens.DefaultLeadingSpace
                 IconButtonWidthOption.Wide ->
-                    XSmallIconButtonTokens.WideLeadingSpace +
-                        XSmallIconButtonTokens.WideTrailingSpace
+                    IconButtonXSmallTokens.WideLeadingSpace +
+                        IconButtonXSmallTokens.WideTrailingSpace
                 else -> 0.dp
             }
         return DpSize(
-            XSmallIconButtonTokens.IconSize + horizontalSpace,
-            XSmallIconButtonTokens.ContainerHeight,
+            IconButtonXSmallTokens.IconSize + horizontalSpace,
+            IconButtonXSmallTokens.ContainerHeight,
         )
     }
 
@@ -1130,25 +1102,24 @@ object IconButtonDefaults {
      *
      * @param widthOption the width of the container
      */
-    @Material3ExpressiveApi
-    fun smallContainerSize(
+    public fun smallContainerSize(
         widthOption: IconButtonWidthOption = IconButtonWidthOption.Uniform
     ): DpSize {
         val horizontalSpace =
             when (widthOption) {
                 IconButtonWidthOption.Narrow ->
-                    SmallIconButtonTokens.NarrowLeadingSpace +
-                        SmallIconButtonTokens.NarrowTrailingSpace
+                    IconButtonSmallTokens.NarrowLeadingSpace +
+                        IconButtonSmallTokens.NarrowTrailingSpace
                 IconButtonWidthOption.Uniform ->
-                    SmallIconButtonTokens.DefaultLeadingSpace +
-                        SmallIconButtonTokens.DefaultLeadingSpace
+                    IconButtonSmallTokens.DefaultLeadingSpace +
+                        IconButtonSmallTokens.DefaultLeadingSpace
                 IconButtonWidthOption.Wide ->
-                    SmallIconButtonTokens.WideLeadingSpace + SmallIconButtonTokens.WideTrailingSpace
+                    IconButtonSmallTokens.WideLeadingSpace + IconButtonSmallTokens.WideTrailingSpace
                 else -> 0.dp
             }
         return DpSize(
-            SmallIconButtonTokens.IconSize + horizontalSpace,
-            SmallIconButtonTokens.ContainerHeight,
+            IconButtonSmallTokens.IconSize + horizontalSpace,
+            IconButtonSmallTokens.ContainerHeight,
         )
     }
 
@@ -1157,26 +1128,25 @@ object IconButtonDefaults {
      *
      * @param widthOption the width of the container
      */
-    @Material3ExpressiveApi
-    fun mediumContainerSize(
+    public fun mediumContainerSize(
         widthOption: IconButtonWidthOption = IconButtonWidthOption.Uniform
     ): DpSize {
         val horizontalSpace =
             when (widthOption) {
                 IconButtonWidthOption.Narrow ->
-                    MediumIconButtonTokens.NarrowLeadingSpace +
-                        MediumIconButtonTokens.NarrowTrailingSpace
+                    IconButtonMediumTokens.NarrowLeadingSpace +
+                        IconButtonMediumTokens.NarrowTrailingSpace
                 IconButtonWidthOption.Uniform ->
-                    MediumIconButtonTokens.DefaultLeadingSpace +
-                        MediumIconButtonTokens.DefaultLeadingSpace
+                    IconButtonMediumTokens.DefaultLeadingSpace +
+                        IconButtonMediumTokens.DefaultLeadingSpace
                 IconButtonWidthOption.Wide ->
-                    MediumIconButtonTokens.WideLeadingSpace +
-                        MediumIconButtonTokens.WideTrailingSpace
+                    IconButtonMediumTokens.WideLeadingSpace +
+                        IconButtonMediumTokens.WideTrailingSpace
                 else -> 0.dp
             }
         return DpSize(
-            MediumIconButtonTokens.IconSize + horizontalSpace,
-            MediumIconButtonTokens.ContainerHeight,
+            IconButtonMediumTokens.IconSize + horizontalSpace,
+            IconButtonMediumTokens.ContainerHeight,
         )
     }
 
@@ -1185,25 +1155,24 @@ object IconButtonDefaults {
      *
      * @param widthOption the width of the container
      */
-    @Material3ExpressiveApi
-    fun largeContainerSize(
+    public fun largeContainerSize(
         widthOption: IconButtonWidthOption = IconButtonWidthOption.Uniform
     ): DpSize {
         val horizontalSpace =
             when (widthOption) {
                 IconButtonWidthOption.Narrow ->
-                    LargeIconButtonTokens.NarrowLeadingSpace +
-                        LargeIconButtonTokens.NarrowTrailingSpace
+                    IconButtonLargeTokens.NarrowLeadingSpace +
+                        IconButtonLargeTokens.NarrowTrailingSpace
                 IconButtonWidthOption.Uniform ->
-                    LargeIconButtonTokens.UniformLeadingSpace +
-                        LargeIconButtonTokens.UniformLeadingSpace
+                    IconButtonLargeTokens.DefaultLeadingSpace +
+                        IconButtonLargeTokens.DefaultLeadingSpace
                 IconButtonWidthOption.Wide ->
-                    LargeIconButtonTokens.WideLeadingSpace + LargeIconButtonTokens.WideTrailingSpace
+                    IconButtonLargeTokens.WideLeadingSpace + IconButtonLargeTokens.WideTrailingSpace
                 else -> 0.dp
             }
         return DpSize(
-            LargeIconButtonTokens.IconSize + horizontalSpace,
-            LargeIconButtonTokens.ContainerHeight,
+            IconButtonLargeTokens.IconSize + horizontalSpace,
+            IconButtonLargeTokens.ContainerHeight,
         )
     }
 
@@ -1212,52 +1181,47 @@ object IconButtonDefaults {
      *
      * @param widthOption the width of the container
      */
-    @Material3ExpressiveApi
-    fun extraLargeContainerSize(
+    public fun extraLargeContainerSize(
         widthOption: IconButtonWidthOption = IconButtonWidthOption.Uniform
     ): DpSize {
         val horizontalSpace =
             when (widthOption) {
                 IconButtonWidthOption.Narrow ->
-                    XLargeIconButtonTokens.NarrowLeadingSpace +
-                        XLargeIconButtonTokens.NarrowTrailingSpace
+                    IconButtonXLargeTokens.NarrowLeadingSpace +
+                        IconButtonXLargeTokens.NarrowTrailingSpace
                 IconButtonWidthOption.Uniform ->
-                    XLargeIconButtonTokens.DefaultLeadingSpace +
-                        XLargeIconButtonTokens.DefaultLeadingSpace
+                    IconButtonXLargeTokens.DefaultLeadingSpace +
+                        IconButtonXLargeTokens.DefaultLeadingSpace
                 IconButtonWidthOption.Wide ->
-                    XLargeIconButtonTokens.WideLeadingSpace +
-                        XLargeIconButtonTokens.WideTrailingSpace
+                    IconButtonXLargeTokens.WideLeadingSpace +
+                        IconButtonXLargeTokens.WideTrailingSpace
                 else -> 0.dp
             }
         return DpSize(
-            XLargeIconButtonTokens.IconSize + horizontalSpace,
-            XLargeIconButtonTokens.ContainerHeight,
+            IconButtonXLargeTokens.IconSize + horizontalSpace,
+            IconButtonXLargeTokens.ContainerHeight,
         )
     }
 
     /** Class that describes the different supported widths of the [IconButton]. */
-    @Material3ExpressiveApi
     @JvmInline
-    value class IconButtonWidthOption private constructor(private val value: Int) {
-        companion object {
+    public value class IconButtonWidthOption private constructor(private val value: Int) {
+        public companion object {
             // TODO(b/342666275): update this kdoc with spec guidance
-            /*
-             * This configuration is recommended for small screens.
-             */
-            val Narrow = IconButtonWidthOption(0)
+            /** This configuration is recommended for small screens. */
+            public val Narrow: IconButtonWidthOption
+                get() = IconButtonWidthOption(0)
 
-            /*
-             * This configuration is recommended for medium width screens.
-             */
-            val Uniform = IconButtonWidthOption(1)
+            /** This configuration is recommended for medium width screens. */
+            public val Uniform: IconButtonWidthOption
+                get() = IconButtonWidthOption(1)
 
-            /*
-             * This configuration is recommended for wide screens.
-             */
-            val Wide = IconButtonWidthOption(2)
+            /** This configuration is recommended for wide screens. */
+            public val Wide: IconButtonWidthOption
+                get() = IconButtonWidthOption(2)
         }
 
-        override fun toString() =
+        public override fun toString(): String =
             when (this) {
                 Narrow -> "Narrow"
                 Uniform -> "Uniform"

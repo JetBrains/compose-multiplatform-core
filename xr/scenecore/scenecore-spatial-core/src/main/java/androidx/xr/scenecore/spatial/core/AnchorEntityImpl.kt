@@ -26,7 +26,7 @@ import androidx.xr.scenecore.runtime.Entity
 import androidx.xr.scenecore.runtime.PerceptionSpaceScenePose
 import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.runtime.SpaceValue
-import androidx.xr.scenecore.runtime.impl.OpenXrScenePoseHelper
+import androidx.xr.scenecore.runtime.impl.PlatformReferenceScenePoseHelper
 import com.android.extensions.xr.XrExtensions
 import com.android.extensions.xr.node.Node
 import java.util.concurrent.ScheduledExecutorService
@@ -36,10 +36,7 @@ import java.util.concurrent.ScheduledExecutorService
  *
  * This entity creates trackable anchors in space.
  */
-@SuppressLint(
-    "NewApi",
-    "WrongConstant",
-) // TODO: b/413661481 - Remove this suppression prior to JXR stable release.
+@SuppressLint("WrongConstant")
 internal class AnchorEntityImpl(
     context: Context,
     node: Node,
@@ -48,15 +45,11 @@ internal class AnchorEntityImpl(
     sceneNodeRegistry: SceneNodeRegistry,
     executor: ScheduledExecutorService,
 ) : SystemSpaceEntityImpl(context, node, extensions, sceneNodeRegistry, executor), AnchorEntity {
-    private val openXrScenePoseHelper = OpenXrScenePoseHelper(activitySpace)
+    private val platformReferenceScenePoseHelper = PlatformReferenceScenePoseHelper(activitySpace)
     private var onStateChangedListener: AnchorEntity.OnStateChangedListener? = null
-    private var _state: @AnchorEntity.State Int = AnchorEntity.State.UNANCHORED
+    @Volatile private var _state: @AnchorEntity.State Int = AnchorEntity.State.UNANCHORED
     override val state: @AnchorEntity.State Int
-        get() {
-            synchronized(this) {
-                return _state
-            }
-        }
+        get() = _state
 
     private val anchorCleanupAction: AnchorEntityCleanupAction
 
@@ -76,24 +69,41 @@ internal class AnchorEntityImpl(
         })
 
     override fun setAnchor(anchor: Anchor): Boolean {
+        val previousState: Int
+        val didAnchor: Boolean
         synchronized(this) {
             if (_state == AnchorEntity.State.ERROR) {
                 return false
             }
-            return anchor.anchorToken?.let { anchorToken ->
-                extensions.createNodeTransaction().use { transaction ->
-                    // Attach to the root CPM node. This will enable the anchored content to be
-                    // visible. Note that the parent of the Entity is null, but the CPM Node is
-                    // still attached.
-                    transaction
-                        .setParent(node, activitySpace.node)
-                        .setAnchorId(node, anchorToken)
-                        .apply()
-                }
-                updateState(AnchorEntity.State.ANCHORED)
-                return true
-            } ?: false
+            previousState = _state
+            val anchorToken = anchor.anchorToken
+            if (anchorToken == null) {
+                updateState(AnchorEntity.State.ERROR)
+                didAnchor = false
+            } else {
+                didAnchor =
+                    try {
+                        extensions.createNodeTransaction().use { transaction ->
+                            // Attach to the root CPM node. This will enable the anchored content
+                            // to be visible. Note that the parent of the Entity is null, but the
+                            // CPM Node is still attached.
+                            transaction
+                                .setParent(node, activitySpace.node)
+                                .setAnchorId(node, anchorToken)
+                                .apply()
+                        }
+                        updateState(AnchorEntity.State.ANCHORED)
+                        true
+                    } catch (e: Throwable) {
+                        updateState(AnchorEntity.State.ERROR)
+                        false
+                    }
+            }
         }
+        if (didAnchor || previousState == AnchorEntity.State.ANCHORED) {
+            sceneNodeRegistry.onNodeHierarchyChanged?.invoke()
+        }
+        return didAnchor
     }
 
     private fun updateState(newState: @AnchorEntity.State Int) {
@@ -141,7 +151,7 @@ internal class AnchorEntityImpl(
                 )
 
             Space.ACTIVITY -> activitySpaceScale
-            Space.REAL_WORLD -> super.worldSpaceScale
+            Space.REAL_WORLD -> worldSpaceScale
             else -> throw IllegalArgumentException("Unsupported relativeTo value: $relativeTo")
         }
     }
@@ -152,7 +162,9 @@ internal class AnchorEntityImpl(
                 if (_state != AnchorEntity.State.ANCHORED) {
                     return Pose()
                 }
-                return openXrScenePoseHelper.getActivitySpacePose(poseInOpenXrReferenceSpace)
+                return platformReferenceScenePoseHelper.getActivitySpacePose(
+                    poseInPlatformReferenceSpace
+                )
             }
         }
 
@@ -162,8 +174,10 @@ internal class AnchorEntityImpl(
         return transformPoseTo(Pose(), perceptionSpaceScenePose)
     }
 
+    override val worldSpaceScale: Vector3 = Vector3.One
+
     override val activitySpaceScale: Vector3
-        get() = openXrScenePoseHelper.getActivitySpaceScale(worldSpaceScale)
+        get() = platformReferenceScenePoseHelper.getActivitySpaceScale(worldSpaceScale)
 
     override var parent: Entity? = null
         set(_) {

@@ -41,12 +41,14 @@ import android.content.Context
         "FontFamily.ResourceLoader during upgrade.",
     replaceWith = ReplaceWith("createFontFamilyResolver()"),
 )
-fun createFontFamilyResolver(
+public fun createFontFamilyResolver(
     fontResourceLoader: Font.ResourceLoader,
     context: Context,
 ): FontFamily.Resolver {
     return FontFamilyResolverImpl(
-        DelegatingFontLoaderForBridgeUsage(fontResourceLoader, context.applicationContext)
+        DelegatingFontLoaderForBridgeUsage(fontResourceLoader, context.applicationContext),
+        platformFamilyTypefaceAdapter =
+            PlatformFontFamilyTypefaceAdapter(context.applicationContext),
     )
 }
 

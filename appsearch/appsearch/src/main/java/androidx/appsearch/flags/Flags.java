@@ -20,7 +20,6 @@ package androidx.appsearch.flags;
 
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.app.AppSearchSchema;
-import androidx.appsearch.app.AppSearchSchema.StringPropertyConfig;
 
 import java.util.Collection;
 
@@ -53,10 +52,6 @@ public final class Flags {
     /** Enable the "hasProperty" function in list filter query expressions. */
     public static final String FLAG_ENABLE_LIST_FILTER_HAS_PROPERTY_FUNCTION =
             FLAG_PREFIX + "enable_list_filter_has_property_function";
-
-    /** Enable the "matchScoreExpression" function in list filter query expressions. */
-    public static final String FLAG_ENABLE_LIST_FILTER_MATCH_SCORE_EXPRESSION_FUNCTION =
-            FLAG_PREFIX + "enable_list_filter_match_score_expression_function";
 
     /** Enable Schema Type Grouping related features. */
     public static final String FLAG_ENABLE_GROUPING_TYPE_PER_SCHEMA =
@@ -136,14 +131,6 @@ public final class Flags {
     public static final String FLAG_ENABLE_INFORMATIONAL_RANKING_EXPRESSIONS =
             FLAG_PREFIX + "enable_informational_ranking_expressions";
 
-    /** Enable {@link androidx.appsearch.app.AppSearchResult#RESULT_ALREADY_EXISTS}. */
-    public static final String FLAG_ENABLE_RESULT_ALREADY_EXISTS =
-            FLAG_PREFIX + "enable_result_already_exists";
-
-    /** Enable {@link androidx.appsearch.app.GenericDocument#writeToParcel}. */
-    public static final String FLAG_ENABLE_GENERIC_DOCUMENT_OVER_IPC =
-            FLAG_PREFIX + "enable_generic_document_over_ipc";
-
     /** Enable empty batch result fix for enterprise GetDocuments. */
     public static final String FLAG_ENABLE_ENTERPRISE_EMPTY_BATCH_RESULT_FIX =
             FLAG_PREFIX + "enable_enterprise_empty_batch_result_fix";
@@ -180,6 +167,14 @@ public final class Flags {
     public static final String FLAG_ENABLE_SEARCH_RESULT_PARENT_TYPES =
             FLAG_PREFIX + "enable_search_result_parent_types";
 
+    /** Enable multi-certificate support in PackageIdentifier for PWAs and key rotation. */
+    public static final String FLAG_ENABLE_PACKAGE_IDENTIFIER_MULTI_CERT =
+            FLAG_PREFIX + "enable_package_identifier_multi_cert";
+
+    /** Enable multi-certificate apps indexing and visibility support for PWAs. */
+    public static final String FLAG_ENABLE_APPS_INDEXER_PWA_MULTI_CERT =
+            FLAG_PREFIX + "enable_apps_indexer_pwa_multi_cert";
+
     /** Enables AppSearch to manage blob files. */
     public static final String FLAG_ENABLE_APP_SEARCH_MANAGE_BLOB_FILES =
             FLAG_PREFIX + "enable_app_search_manage_blob_files";
@@ -192,33 +187,23 @@ public final class Flags {
     public static final String FLAG_ENABLE_RESULT_ABORTED =
             FLAG_PREFIX + "enable_result_aborted";
 
-    /** Enables {@link androidx.appsearch.app.AppSearchResult#RESULT_UNAVAILABLE}. */
-    public static final String FLAG_ENABLE_RESULT_UNAVAILABLE =
-            FLAG_PREFIX + "enable_result_unavailable";
-
-    /**
-     * Enables throwing {@link androidx.appsearch.exceptions.AppSearchException} with code
-     * {@link androidx.appsearch.app.AppSearchResult#RESULT_ABORTED} if the search result page token
-     * is not found in native.
-     */
-    public static final String FLAG_ENABLE_THROW_EXCEPTION_FOR_NATIVE_NOT_FOUND_PAGE_TOKEN =
-            FLAG_PREFIX + "enable_throw_exception_for_native_not_found_page_token";
-
     /**
      * Enable retrying the critical section of initialization before resetting as a last resort.
      */
     public static final String FLAG_ENABLE_INITIALIZATION_RETRIES_BEFORE_RESET =
             FLAG_PREFIX + "enable_initialization_retries_before_reset";
 
-    /** Enable reset visibility store during initialization. */
-    public static final String FLAG_ENABLE_RESET_VISIBILITY_STORE =
-            FLAG_PREFIX + "enable_reset_visibility_store";
-
     /**
      * Whether to skip interacting with icing if the set schema call is a noop.
      */
     public static final String FLAG_ENABLE_EARLY_SET_SCHEMA_EXIT =
             FLAG_PREFIX + "enable_early_set_schema_exit";
+
+    /**
+     * Enables committing encrypted blobs with a DEK that AppSearch stores in the AiSeal pVM.
+     */
+    public static final String FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB =
+            FLAG_PREFIX + "enable_commit_encrypted_blob";
 
     /**
      * Whether to directly write data to parcel data for remove and commit blob.
@@ -242,13 +227,6 @@ public final class Flags {
     public static final String FLAG_ENABLE_OPTIMIZE_IMPROVEMENTS =
             FLAG_PREFIX + "enable_optimize_improvements";
 
-    /**
-     * Controls whether repeated fields may set joinable value type to
-     * {@link StringPropertyConfig#JOINABLE_VALUE_TYPE_QUALIFIED_ID}.
-     */
-    public static final String FLAG_ENABLE_REPEATED_FIELD_JOINS =
-            FLAG_PREFIX + "enable_repeated_field_joins";
-
     /** Enables delete propagation API. */
     public static final String FLAG_ENABLE_DELETE_PROPAGATION_RW =
             FLAG_PREFIX + "enable_delete_propagation_rw";
@@ -265,16 +243,6 @@ public final class Flags {
      */
     public static final String FLAG_ENABLE_NON_EXISTENT_QUALIFIED_ID_JOIN =
             FLAG_PREFIX + "enable_non_existent_qualified_id_join";
-
-    /** Enables visibility access for Private Compute Core UIDs. */
-    public static final String FLAG_ENABLE_PRIVATE_COMPUTE_CORE_UID_ACCESS =
-            FLAG_PREFIX + "enable_private_compute_core_uid_access";
-
-    /**
-     * Whether to enable skipping the unnecessary schema type equality check.
-     */
-    public static final String FLAG_ENABLE_SKIP_SET_SCHEMA_TYPE_EQUALITY_CHECK =
-            FLAG_PREFIX + "enable_skip_set_schema_type_equality_check";
 
     /** Enables set SearchFeatures and RankingFeatures APIs. */
     public static final String FLAG_ENABLE_SET_SEARCH_AND_RANKING_FEATURE =
@@ -294,6 +262,116 @@ public final class Flags {
     public static final String FLAG_ENABLE_EMBEDDING_PRE_QUANTIZED_DATA =
             FLAG_PREFIX + "enable_embedding_pre_quantized_data";
 
+    /** Enables database stableness log in Icing. */
+    public static final String FLAG_ENABLE_DATABASE_STABLENESS_LOG =
+            FLAG_PREFIX + "enable_database_stableness_log";
+
+    /** Enables incompatibility check when promoting a regular property to an account property. */
+    public static final String FLAG_ENABLE_ACCOUNT_PROPERTY_INCOMPATIBILITY_CHECK =
+            FLAG_PREFIX + "enable_account_property_incompatibility_check";
+
+    /** Controls whether to release schema store cached proto after initialization. */
+    public static final String FLAG_RELEASE_SCHEMA_CACHE_AFTER_INITIALIZATION =
+            FLAG_PREFIX + "release_schema_cache_after_initialization";
+
+    /**
+     * Controls whether to remove schema store move assignment during schema store set schema.
+     */
+    public static final String FLAG_REMOVE_SCHEMA_STORE_MOVE_ASSIGNMENT =
+            FLAG_PREFIX + "remove_schema_store_move_assignment";
+
+    /**
+     * Whether to enable fine-grained index rebuilding when schema changes occur.
+     */
+    public static final String FLAG_ENABLE_FINE_GRAINED_INDEX_REBUILD =
+            FLAG_PREFIX + "enable_fine_grained_index_rebuild";
+
+    /**
+     * Whether to unblock read requests during ANN index maintenance.
+     */
+    public static final String FLAG_ENABLE_READ_DURING_ANN_MAINTENANCE =
+            FLAG_PREFIX + "enable_read_during_ann_maintenance";
+
+    /** Whether to enable result states optimization. */
+    public static final String FLAG_ENABLE_OPTIMIZE_RESULT_STATES =
+            FLAG_PREFIX + "enable_optimize_result_states";
+
+    /** Whether to enable the fix for index restoration critical error handling. */
+    public static final String FLAG_ENABLE_INDEX_RESTORATION_CRITICAL_ERROR_HANDLING_FIX =
+            FLAG_PREFIX + "enable_index_restoration_critical_error_handling_fix";
+
+    /** Whether to enable AppSearch to use needsPersistType decided by Icing. */
+    public static final String FLAG_ENABLE_USE_NEEDS_PERSIST_TYPE_FROM_ICING =
+            FLAG_PREFIX + "enable_use_needs_persist_type_from_icing";
+
+    /**
+     * Enables encapsulation and isolation for Private Compute Core data in AppSearch.
+     */
+    public static final String FLAG_ENABLE_PCC_DATA_ENCAPSULATION =
+            FLAG_PREFIX + "enable_pcc_data_encapsulation";
+
+    /** Whether to enable optimized scoring of 8-bit quantized embeddings in Icing. */
+    public static final String FLAG_ENABLE_QUANTIZATION_SCORING_OPTIMIZATION =
+            FLAG_PREFIX + "enable_quantization_scoring_optimization";
+
+    /** Whether to enable the fix for term index flush in Icing. */
+    public static final String FLAG_ENABLE_ICING_TERM_INDEX_FLUSH_FIX =
+            FLAG_PREFIX + "enable_icing_term_index_flush_fix";
+
+    /**
+     * Enables {@link androidx.appsearch.app.SetSchemaRequest#MANAGED_PROFILE_CALENDAR_ACCESS} and
+     * {@link androidx.appsearch.app.SetSchemaRequest#MANAGED_PROFILE_SCREENSHOTS_ACCESS} in {@link
+     * androidx.appsearch.app.SetSchemaRequest.Builder
+     * #addRequiredPermissionsForSchemaTypeVisibility}.
+     */
+    public static final String FLAG_ENABLE_MANAGED_PROFILE_CALENDAR_SCREENSHOTS =
+            FLAG_PREFIX + "enable_managed_profile_calendar_screenshots";
+
+    /**
+     * Whether to use the 2-stage Icing optimize (prepare under read lock, then swap under write
+     * lock) instead of the single-stage optimize.
+     */
+    public static final String FLAG_ENABLE_UPGRADABLE_LOCK_AND_TWO_STAGE_OPTIMIZE =
+            FLAG_PREFIX + "enable_upgradable_lock_and_two_stage_optimize";
+
+    /**
+     * Caches verified PackageIdentifier signing certificates in VisibilityCheckerImpl and SHA-256
+     * digests in PackageManagerUtil.
+     */
+    public static final String FLAG_ENABLE_PACKAGE_SIGNING_CERTIFICATE_CACHE =
+            FLAG_PREFIX + "enable_package_signing_certificate_cache";
+
+    /**
+     * Enables offline observers, which allow callers to retrieve document changes that happened
+     * since a given point in time via
+     * {@link androidx.appsearch.app.ReadOnlyGlobalSearchSession#getDocumentChangesAsync}.
+     */
+    public static final String FLAG_ENABLE_OFFLINE_OBSERVERS =
+            FLAG_PREFIX + "enable_offline_observers";
+
+    /**
+     * Enables {@link
+     * androidx.appsearch.app.SchemaVisibilityConfig.Builder#setAllowedPackageWithTags}, which
+     * restricts schema visibility to callers from a package that present specific attribution
+     * tags.
+     */
+    public static final String FLAG_ENABLE_SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS =
+            FLAG_PREFIX + "enable_schema_visible_to_package_with_tags";
+
+    /**
+     * Whether to truncate the document log and continue with partial data loss when encountering a
+     * zero-filled entry during Icing document store recovery.
+     */
+    public static final String FLAG_ENABLE_HANDLE_ZERO_FILLED_MAGIC_RECOVERY =
+            FLAG_PREFIX + "enable_handle_zero_filled_magic_recovery";
+
+    /**
+     * Whether to transliterate Hanzi characters to Pinyin during document indexing and
+     * snippeting in Icing.
+     */
+    public static final String FLAG_ENABLE_PINYIN_TRANSLITERATION =
+            FLAG_PREFIX + "enable_pinyin_transliteration";
+
     // Whether the features should be enabled.
     //
     // In Jetpack, those should always return true.
@@ -305,14 +383,6 @@ public final class Flags {
 
     /** Whether the "hasProperty" function in list filter query expressions should be enabled. */
     public static boolean enableListFilterHasPropertyFunction() {
-        return true;
-    }
-
-    /**
-     * Whether the "matchScoreExpression" function in list filter query expressions should be
-     * enabled.
-     */
-    public static boolean enableListFilterMatchScoreExpressionFunction() {
         return true;
     }
 
@@ -406,14 +476,6 @@ public final class Flags {
         return true;
     }
 
-    /**
-     * Whether {@link androidx.appsearch.app.AppSearchResult#RESULT_ALREADY_EXISTS} should be
-     * enabled.
-     */
-    public static boolean enableResultAlreadyExists() {
-        return true;
-    }
-
     /** Whether AppSearch manages blob files. */
     public static boolean enableAppSearchManageBlobFiles() {
         return true;
@@ -494,23 +556,6 @@ public final class Flags {
     }
 
     /**
-     * Whether {@link androidx.appsearch.app.AppSearchResult#RESULT_UNAVAILABLE} should be
-     * enabled.
-     */
-    public static boolean enableResultUnavailable() {
-        return true;
-    }
-
-    /**
-     * Whether {@link androidx.appsearch.exceptions.AppSearchException} with code
-     * {@link androidx.appsearch.app.AppSearchResult#RESULT_ABORTED} should be thrown if the search
-     * result page token is not found in native.
-     */
-    public static boolean enableThrowExceptionForNativeNotFoundPageToken() {
-        return true;
-    }
-
-    /**
      * Whether to batch put visibility documents.
      */
     public static boolean enableBatchPutVisibilityDocuments() {
@@ -525,12 +570,6 @@ public final class Flags {
         return true;
     }
 
-    /**
-     * Whether to enable reset visibility store during initialization.
-     */
-    public static boolean enableResetVisibilityStore() {
-        return true;
-    }
 
     /**
      * Whether to skip interacting with icing if the set schema call is a noop.
@@ -538,6 +577,14 @@ public final class Flags {
     public static boolean enableEarlySetSchemaExit() {
         // TODO(b/436813583): Enable this once the feature is rolled out to Nextfood in platform.
         return false;
+    }
+
+    /**
+     * Whether to enable committing encrypted blobs with a DEK that AppSearch stores in the AiSeal
+     * pVM.
+     */
+    public static boolean enableCommitEncryptedBlob() {
+        return true;
     }
 
     /**
@@ -568,14 +615,6 @@ public final class Flags {
     }
 
     /**
-     * Controls whether repeated fields may set joinable value type to
-     * {@link StringPropertyConfig#JOINABLE_VALUE_TYPE_QUALIFIED_ID}.
-     */
-    public static boolean enableRepeatedFieldJoins() {
-        return true;
-    }
-
-    /**
      * Whether delete propagation API should be enabled.
      *
      * <p>Note: delete propagation depends on qualified id join index v3 and soft index restoration.
@@ -596,20 +635,6 @@ public final class Flags {
      * Whether to enable indexing non existent parent qualified id in the join index.
      */
     public static boolean enableNonExistentQualifiedIdJoin() {
-        return true;
-    }
-
-    /**
-     * Whether visibility access for Private Compute Core UIDs should be enabled.
-     */
-    public static boolean enablePrivateComputeCoreUidAccess() {
-        return true;
-    }
-
-    /*
-     * Whether to enable skipping the unnecessary schema type equality check.
-     */
-    public static boolean enableSkipSetSchemaTypeEqualityCheck() {
         return true;
     }
 
@@ -638,5 +663,156 @@ public final class Flags {
     /** Whether embedding pre-quantized data should be enabled. */
     public static boolean enableEmbeddingPreQuantizedData() {
         return true;
+    }
+
+    /** Whether to enable database stableness log in Icing. */
+    public static boolean enableDatabaseStablenessLog() {
+        return false;
+    }
+
+    /**
+     * Whether incompatibility check when promoting a regular property to an account property
+     * should be enabled.
+     */
+    public static boolean enableAccountPropertyIncompatibilityCheck() {
+        // TODO(b/506060010): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Controls whether to release schema store cached proto after initialization.
+     */
+    public static boolean releaseSchemaCacheAfterInitialization() {
+        // TODO(b/490448633): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Controls whether to remove schema store move assignment during schema store set schema.
+     */
+    public static boolean removeSchemaStoreMoveAssignment() {
+        // TODO(b/521549968): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether to enable fine-grained index rebuilding when schema changes occur.
+     */
+    public static boolean enableFineGrainedIndexRebuild() {
+        return true;
+    }
+
+    /**
+     * Whether to unblock read requests during ANN index maintenance.
+     */
+    public static boolean enableReadDuringAnnMaintenance() {
+        return true;
+    }
+    /** Whether to enable result states optimization. */
+    public static boolean enableOptimizeResultStates() {
+        // TODO(b/446719537): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /** Whether to enable the fix for index restoration critical error handling. */
+    public static boolean enableIndexRestorationCriticalErrorHandlingFix() {
+        // TODO(b/494334634): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /** Whether multi-certificate support in PackageIdentifier should be enabled. */
+    public static boolean enablePackageIdentifierMultiCert() {
+        return true;
+    }
+
+    /**
+     * Whether multi-certificate apps indexing and visibility support for PWAs should be enabled.
+     */
+    public static boolean enableAppsIndexerPwaMultiCert() {
+        return true;
+    }
+
+    /** Whether to enable AppSearch to use needsPersistType decided by Icing. */
+    public static boolean enableUseNeedsPersistTypeFromIcing() {
+        // TODO(b/417463182): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether Private Compute Core data encapsulation should be enabled.
+     *
+     * <p>PCC is a framework-side feature so this should remain false in Jetpack
+     */
+    public static boolean enablePccDataEncapsulation() {
+        return false;
+    }
+
+    /** Whether to enable optimized scoring of 8-bit quantized embeddings in Icing. */
+    public static boolean enableQuantizationScoringOptimization() {
+        // TODO(b/520391841): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /** Whether to enable the fix for term index flush in Icing. */
+    public static boolean enableIcingTermIndexFlushFix() {
+        // TODO(b/439850795): Enable this once the fix is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether {@link androidx.appsearch.app.SetSchemaRequest#MANAGED_PROFILE_CALENDAR_ACCESS} and
+     * {@link androidx.appsearch.app.SetSchemaRequest#MANAGED_PROFILE_SCREENSHOTS_ACCESS} should be
+     * enabled in {@link androidx.appsearch.app.SetSchemaRequest.Builder
+     * #addRequiredPermissionsForSchemaTypeVisibility}.
+     */
+    public static boolean enableManagedProfileCalendarScreenshots() {
+        // TODO(b/573265642): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether to use the 2-stage Icing optimize (prepare under read lock, then swap under write
+     * lock) instead of the single-stage optimize.
+     */
+    public static boolean enableUpgradableLockAndTwoStageOptimize() {
+        // TODO(b/448657720): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether offline observers should be enabled.
+     *
+     * <p>This enables tracking of document changes in Icing, and the
+     * {@link androidx.appsearch.app.ReadOnlyGlobalSearchSession#getDocumentChangesAsync} API.
+     */
+    public static boolean enableOfflineObservers() {
+        // TODO(b/568469783): Enable this once the offline observers feature is ready.
+        return false;
+    }
+
+    /**
+     * Whether restricting schema visibility to callers from a package that present specific
+     * attribution tags should be enabled.
+     */
+    public static boolean enableSchemaVisibleToPackageWithTags() {
+        return true;
+    }
+
+    /**
+     * Whether to truncate the document log and continue with partial data loss when encountering a
+     * zero-filled entry during Icing document store recovery.
+     */
+    public static boolean enableHandleZeroFilledMagicRecovery() {
+        // TODO(b/518301754): Enable this once the fix is rolled out to Nextfood in platform.
+        return false;
+    }
+
+    /**
+     * Whether to transliterate Hanzi characters to Pinyin during document indexing and
+     * snippeting in Icing.
+     */
+    public static boolean enablePinyinTransliteration() {
+        // TODO(b/475099184): Enable this once the feature is rolled out to Nextfood in platform.
+        return false;
     }
 }

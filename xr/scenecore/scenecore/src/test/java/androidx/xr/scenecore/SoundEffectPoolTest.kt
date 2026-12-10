@@ -26,6 +26,7 @@ import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.scenecore.testing.SceneCoreTestRule
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
@@ -47,7 +48,7 @@ class SoundEffectPoolTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         activity = Robolectric.buildActivity(ComponentActivity::class.java).create().start().get()
         val testDispatcher = StandardTestDispatcher()
         val result =
@@ -134,12 +135,11 @@ class SoundEffectPoolTest {
         var loadedSoundEffect: SoundEffect? = null
         var loadedSuccess = false
 
-        val listener =
-            SoundEffectPool.LoadCompleteListener { soundEffect, success ->
-                callbackCalled = true
-                loadedSoundEffect = soundEffect
-                loadedSuccess = success
-            }
+        val listener = SoundEffectPool.LoadCompleteListener { soundEffect, success ->
+            callbackCalled = true
+            loadedSoundEffect = soundEffect
+            loadedSuccess = success
+        }
 
         soundEffectPool.addLoadCompleteListener(listener)
 

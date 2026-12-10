@@ -23,22 +23,34 @@ import android.hardware.display.DisplayManager
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import androidx.xr.runtime.math.BoundingBox
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.Entity
+import androidx.xr.scenecore.runtime.GeometryAffordanceState
+import androidx.xr.scenecore.runtime.GltfFeature
+import androidx.xr.scenecore.runtime.MeshFeature
 import androidx.xr.scenecore.runtime.MoveEventListener
 import androidx.xr.scenecore.runtime.NodeHolder
 import androidx.xr.scenecore.runtime.PanelEntity
+import androidx.xr.scenecore.runtime.ReformAffordanceFlag
+import androidx.xr.scenecore.runtime.ResizableComponent
 import androidx.xr.scenecore.runtime.ResizeEvent
 import androidx.xr.scenecore.runtime.ResizeEventListener
+import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.runtime.SurfaceEntity
 import androidx.xr.scenecore.testing.FakeScheduledExecutorService
 import androidx.xr.scenecore.testing.FakeSurfaceFeature
+import com.android.extensions.xr.node.InputEvent
 import com.android.extensions.xr.node.Node
 import com.android.extensions.xr.node.NodeRepository
 import com.android.extensions.xr.node.ReformEvent
 import com.android.extensions.xr.node.ReformOptions
+import com.android.extensions.xr.node.ShadowInputEvent
+import com.android.extensions.xr.node.ShadowNode
 import com.android.extensions.xr.node.ShadowReformEvent
 import com.android.extensions.xr.node.Vec3
 import com.google.common.truth.Truth.assertThat
@@ -54,6 +66,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -70,6 +83,8 @@ class ResizableComponentImplTest {
     private val xrExtensions = SpatialCoreXrExtensionsHolderProvider.extensionsLegacy
     private val sceneNodeRegistry = SceneNodeRegistry()
     private val panelShadowRenderer: EntityShadowRenderer = mock<EntityShadowRenderer>()
+    private val mockGltfFeature: GltfFeature = mock<GltfFeature>()
+    private val mockMeshFeature: MeshFeature = mock<MeshFeature>()
     private val nodeRepository: NodeRepository = NodeRepository.getInstance()
     private lateinit var activitySpaceImpl: ActivitySpaceImpl
     private lateinit var fakeSceneRuntime: SpatialSceneRuntime
@@ -1593,7 +1608,7 @@ class ResizableComponentImplTest {
 
         // Trigger a size update, which will now be pending due to the paused callback.
         entity.size = Dimensions(100f, 100f, 100f)
-        assertThat(entity.isWaitingForSetSize()).isTrue()
+        assertThat(entity.isWaitingForSetSize).isTrue()
 
         // 3. End the resize event
         // This triggers the localReformEventConsumer which should evaluate the anti-flicker logic.
@@ -1621,6 +1636,857 @@ class ResizableComponentImplTest {
 
         // 5. Cleanup
         shadowExtensions.deferSetMainWindowSizeCallbacks(false)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Geometry (GltfEntity / MeshEntity) resize affordance tests.
+    // ---------------------------------------------------------------------------------------------
+
+    private fun createGltfEntity(): GltfEntityImpl {
+        whenever(mockGltfFeature.getGltfModelBoundingBox())
+            .thenReturn(BoundingBox.fromMinMax(Vector3.Zero, Vector3.One))
+        whenever(mockGltfFeature.getNodeHolder())
+            .thenReturn(NodeHolder<Node>(xrExtensions.createNode(), Node::class.java))
+        return GltfEntityImpl(
+            activity,
+            mockGltfFeature,
+            activitySpaceImpl,
+            xrExtensions,
+            sceneNodeRegistry,
+            fakeExecutor,
+        )
+    }
+
+    private fun createMeshEntity(): MeshEntityImpl {
+        whenever(mockMeshFeature.getNodeHolder())
+            .thenReturn(NodeHolder<Node>(xrExtensions.createNode(), Node::class.java))
+        return MeshEntityImpl(
+            activity,
+            mockMeshFeature,
+            activitySpaceImpl,
+            xrExtensions,
+            sceneNodeRegistry,
+            fakeExecutor,
+        )
+    }
+
+    private fun createResizableComponent(
+        executor: FakeScheduledExecutorService = fakeExecutor
+    ): ResizableComponentImpl =
+        ResizableComponentImpl(executor, xrExtensions, MIN_DIMENSIONS, MAX_DIMENSIONS)
+
+    private fun createInputEvent(action: Int): InputEvent =
+        ShadowInputEvent.create(
+            InputEvent.SOURCE_UNKNOWN,
+            InputEvent.POINTER_TYPE_DEFAULT,
+            /* timestamp= */ 0,
+            Vec3(0f, 0f, 0f),
+            Vec3(0f, 0f, 1f),
+            InputEvent.DISPATCH_FLAG_NONE,
+            action,
+        )
+
+    /**
+     * Mirrors what the rendering layer does for every input event on a geometry with an enabled
+     * reform affordance: it publishes the affordance [state] and recommended [scale] on the entity
+     * and then dispatches the input event to the entity's node.
+     */
+    private fun sendAffordanceInputEvent(
+        entity: AndroidXrEntity,
+        state: GeometryAffordanceState,
+        scale: Vector3 = Vector3.One,
+        action: Int = InputEvent.ACTION_MOVE,
+    ) {
+        when (entity) {
+            is GltfEntityImpl -> {
+                entity.affordanceState = state
+                entity.recommendedAffordanceScale = scale
+            }
+            is MeshEntityImpl -> {
+                entity.affordanceState = state
+                entity.recommendedAffordanceScale = scale
+            }
+            else -> throw IllegalArgumentException("Unsupported entity: $entity")
+        }
+        val shadowNode = ShadowNode.extract(entity.node)
+        shadowNode.inputExecutor.execute {
+            shadowNode.inputListener.accept(createInputEvent(action))
+        }
+        fakeExecutor.runAll()
+    }
+
+    /** Verifies [listener] received exactly [count] events and returns their resize states. */
+    private fun resizeStatesOf(listener: ResizeEventListener, count: Int): List<Int> {
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(count)).onResizeEvent(captor.capture())
+        return captor.allValues.map { it.resizeState }
+    }
+
+    @Test
+    fun addResizableComponentToGltfEntity_enablesResizableAffordanceAndListensForInput() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+
+        verify(mockGltfFeature)
+            .setReformAffordanceEnabled(gltfEntity, true, ReformAffordanceFlag.RESIZABLE)
+        assertThat(ShadowNode.extract(gltfEntity.node).inputListener).isNotNull()
+    }
+
+    @Test
+    fun addResizableComponentToMeshEntity_enablesResizableAffordanceAndListensForInput() {
+        val meshEntity = createMeshEntity()
+        val resizableComponent = createResizableComponent()
+
+        assertThat(meshEntity.addComponent(resizableComponent)).isTrue()
+
+        verify(mockMeshFeature)
+            .setReformAffordanceEnabled(meshEntity, true, ReformAffordanceFlag.RESIZABLE)
+        assertThat(ShadowNode.extract(meshEntity.node).inputListener).isNotNull()
+    }
+
+    @Test
+    fun addAndRemoveResizableComponentOnGltfEntity_doesNotEnableReformOptionsOnNode() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        // Geometry is resized through the rendering layer's affordance, not the system reform
+        // overlay, so no reform options may be applied to the node.
+        assertThat(nodeRepository.getReformOptions(gltfEntity.node)).isNull()
+
+        gltfEntity.removeComponent(resizableComponent)
+        assertThat(nodeRepository.getReformOptions(gltfEntity.node)).isNull()
+    }
+
+    @Test
+    fun addAndRemoveResizableComponentOnMeshEntity_doesNotEnableReformOptionsOnNode() {
+        val meshEntity = createMeshEntity()
+        val resizableComponent = createResizableComponent()
+
+        assertThat(meshEntity.addComponent(resizableComponent)).isTrue()
+        assertThat(nodeRepository.getReformOptions(meshEntity.node)).isNull()
+
+        meshEntity.removeComponent(resizableComponent)
+        assertThat(nodeRepository.getReformOptions(meshEntity.node)).isNull()
+    }
+
+    @Test
+    fun addResizableComponentWithGestureTypeNone_doesNotEnableAffordanceOrListenForInput() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.NONE
+
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+
+        verify(mockGltfFeature, never())
+            .setReformAffordanceEnabled(gltfEntity, true, ReformAffordanceFlag.RESIZABLE)
+        assertThat(ShadowNode.extract(gltfEntity.node).inputListener).isNull()
+    }
+
+    @Test
+    fun removeResizableComponentFromGltfEntity_disablesResizableAffordanceAndStopsListening() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+
+        gltfEntity.removeComponent(resizableComponent)
+
+        verify(mockGltfFeature)
+            .setReformAffordanceEnabled(gltfEntity, false, ReformAffordanceFlag.RESIZABLE)
+        assertThat(ShadowNode.extract(gltfEntity.node).inputListener).isNull()
+    }
+
+    @Test
+    fun removeResizableComponentFromMeshEntity_disablesResizableAffordanceAndStopsListening() {
+        val meshEntity = createMeshEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(meshEntity.addComponent(resizableComponent)).isTrue()
+
+        meshEntity.removeComponent(resizableComponent)
+
+        verify(mockMeshFeature)
+            .setReformAffordanceEnabled(meshEntity, false, ReformAffordanceFlag.RESIZABLE)
+        assertThat(ShadowNode.extract(meshEntity.node).inputListener).isNull()
+    }
+
+    @Test
+    fun setGeometryGestureTypeOnAttachedGltfEntity_togglesResizableAffordance() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.NONE
+
+        verify(mockGltfFeature)
+            .setReformAffordanceEnabled(gltfEntity, false, ReformAffordanceFlag.RESIZABLE)
+
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.TWO_HANDED
+
+        // Once on attach and once more when the gesture type was re-enabled.
+        verify(mockGltfFeature, times(2))
+            .setReformAffordanceEnabled(gltfEntity, true, ReformAffordanceFlag.RESIZABLE)
+        assertThat(resizableComponent.geometryGestureType)
+            .isEqualTo(ResizableComponent.GeometryGestureType.TWO_HANDED)
+    }
+
+    @Test
+    fun gltfEntityScaleGesture_taskScaledRecommendation_startsFromParentScaleWithZeroJump() {
+        val gltfEntity = createGltfEntity()
+        gltfEntity.setScale(Vector3(0.5f, 0.5f, 0.5f), Space.PARENT)
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        // Simulate SpaceFlinger task scale A = 1.785 -> recommended starts at 0.5 / 1.785 = 0.28011
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            Vector3(0.28f, 0.28f, 0.28f),
+            InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            Vector3(0.42f, 0.42f, 0.42f),
+            InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            Vector3(0.56f, 0.56f, 0.56f),
+            InputEvent.ACTION_UP,
+        )
+
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(3)).onResizeEvent(captor.capture())
+        val sizes = captor.allValues.map { it.newSize }
+        assertThat(sizes[0].width).isWithin(1e-4f).of(0.5f)
+        assertThat(sizes[1].width).isWithin(1e-4f).of(0.75f)
+        assertThat(sizes[2].width).isWithin(1e-4f).of(1.0f)
+
+        // Programmatic reset between gestures -> next gesture starts from the new entity scale.
+        gltfEntity.setScale(Vector3(0.25f, 0.25f, 0.25f), Space.PARENT)
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(0.14f, 0.14f, 0.14f),
+            InputEvent.ACTION_DOWN,
+        )
+        verify(listener, times(4)).onResizeEvent(captor.capture())
+        assertThat(captor.lastValue.newSize.width).isWithin(1e-4f).of(0.25f)
+    }
+
+    @Test
+    fun gltfEntity_directOneHandedToTwoHandedScaleTransition_rebaselinesWithoutJump() {
+        val gltfEntity = createGltfEntity()
+        gltfEntity.setScale(Vector3(0.5f, 0.5f, 0.5f), Space.PARENT)
+        val resizable = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizable)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizable.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        // Start 1H scale at 0.5x (recommended 0.25 -> entity 0.5) and drag to 2x (entity 1.0).
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            Vector3(0.25f, 0.25f, 0.25f),
+            InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            Vector3(0.50f, 0.50f, 0.50f),
+            InputEvent.ACTION_MOVE,
+        )
+        // Direct transition to 2H scale with a different recommended baseline (0.30): must stay at
+        // 1.0 without jumping, then scale 1.5x from 1.0 -> 1.5 when recommended reaches 0.45.
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(0.30f, 0.30f, 0.30f),
+            InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(0.45f, 0.45f, 0.45f),
+            InputEvent.ACTION_MOVE,
+        )
+
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(4)).onResizeEvent(captor.capture())
+        val events = captor.allValues
+        assertThat(events[0].resizeState).isEqualTo(ResizeEvent.ResizeState.RESIZE_STATE_START)
+        assertThat(events[0].newSize.width).isWithin(1e-4f).of(0.5f)
+        assertThat(events[1].resizeState).isEqualTo(ResizeEvent.ResizeState.RESIZE_STATE_ONGOING)
+        assertThat(events[1].newSize.width).isWithin(1e-4f).of(1.0f)
+        assertThat(events[2].resizeState).isEqualTo(ResizeEvent.ResizeState.RESIZE_STATE_ONGOING)
+        assertThat(events[2].newSize.width).isWithin(1e-4f).of(1.0f)
+        assertThat(events[3].resizeState).isEqualTo(ResizeEvent.ResizeState.RESIZE_STATE_ONGOING)
+        assertThat(events[3].newSize.width).isWithin(1e-4f).of(1.5f)
+    }
+
+    private fun assertScaleGestureDispatchesStartOngoingEnd(
+        entity: AndroidXrEntity,
+        scaleState: GeometryAffordanceState,
+    ) {
+        entity.setScale(Vector3(2f, 2f, 2f), Space.PARENT)
+        val resizableComponent = createResizableComponent()
+        assertThat(entity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        sendAffordanceInputEvent(entity, scaleState, Vector3(2f, 2f, 2f), InputEvent.ACTION_DOWN)
+        sendAffordanceInputEvent(entity, scaleState, Vector3(3f, 3f, 3f), InputEvent.ACTION_MOVE)
+        // On release the rendering layer has already reset the affordance state.
+        sendAffordanceInputEvent(
+            entity,
+            GeometryAffordanceState.IDLE,
+            Vector3(4f, 4f, 4f),
+            InputEvent.ACTION_UP,
+        )
+
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(3)).onResizeEvent(captor.capture())
+        assertThat(captor.allValues.map { it.resizeState })
+            .containsExactly(
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+                ResizeEvent.ResizeState.RESIZE_STATE_ONGOING,
+                ResizeEvent.ResizeState.RESIZE_STATE_END,
+            )
+            .inOrder()
+        assertThat(captor.allValues.map { it.newSize })
+            .containsExactly(
+                Dimensions(2f, 2f, 2f),
+                Dimensions(3f, 3f, 3f),
+                Dimensions(4f, 4f, 4f),
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun gltfEntityOneHandedScaleGesture_dispatchesResizeStartOngoingEnd() {
+        assertScaleGestureDispatchesStartOngoingEnd(
+            createGltfEntity(),
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+        )
+    }
+
+    @Test
+    fun gltfEntityTwoHandedScaleGesture_dispatchesResizeStartOngoingEnd() {
+        assertScaleGestureDispatchesStartOngoingEnd(
+            createGltfEntity(),
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+        )
+    }
+
+    @Test
+    fun meshEntityOneHandedScaleGesture_dispatchesResizeStartOngoingEnd() {
+        assertScaleGestureDispatchesStartOngoingEnd(
+            createMeshEntity(),
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+        )
+    }
+
+    @Test
+    fun meshEntityTwoHandedScaleGesture_dispatchesResizeStartOngoingEnd() {
+        assertScaleGestureDispatchesStartOngoingEnd(
+            createMeshEntity(),
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+        )
+    }
+
+    @Test
+    fun gltfEntityScaleGesture_multipleListeners_eachReceivesStartOngoingEnd() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val firstListener = mock<ResizeEventListener>()
+        val secondListener = mock<ResizeEventListener>()
+        val secondExecutor = FakeScheduledExecutorService()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), firstListener)
+        resizableComponent.addResizeEventListener(secondExecutor, secondListener)
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            action = InputEvent.ACTION_UP,
+        )
+        assertThat(secondExecutor.hasNext()).isTrue()
+        secondExecutor.runAll()
+
+        val expectedStates =
+            listOf(
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+                ResizeEvent.ResizeState.RESIZE_STATE_ONGOING,
+                ResizeEvent.ResizeState.RESIZE_STATE_END,
+            )
+        assertThat(resizeStatesOf(firstListener, 3))
+            .containsExactlyElementsIn(expectedStates)
+            .inOrder()
+        assertThat(resizeStatesOf(secondListener, 3))
+            .containsExactlyElementsIn(expectedStates)
+            .inOrder()
+    }
+
+    @Test
+    fun gltfEntityScaleGesture_listenerAddedMidGesture_receivesOngoingThenEnd() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+
+        // The gesture starts while no listener is registered.
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            action = InputEvent.ACTION_UP,
+        )
+
+        assertThat(resizeStatesOf(listener, 2))
+            .containsExactly(
+                ResizeEvent.ResizeState.RESIZE_STATE_ONGOING,
+                ResizeEvent.ResizeState.RESIZE_STATE_END,
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun gltfEntityWithOneHandedGestureType_ignoresTwoHandedScale() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.ONE_HANDED
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            action = InputEvent.ACTION_UP,
+        )
+        verify(listener, never()).onResizeEvent(any())
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        assertThat(resizeStatesOf(listener, 1))
+            .containsExactly(ResizeEvent.ResizeState.RESIZE_STATE_START)
+    }
+
+    @Test
+    fun gltfEntityWithTwoHandedGestureType_ignoresOneHandedScale() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.TWO_HANDED
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            action = InputEvent.ACTION_UP,
+        )
+        verify(listener, never()).onResizeEvent(any())
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        assertThat(resizeStatesOf(listener, 1))
+            .containsExactly(ResizeEvent.ResizeState.RESIZE_STATE_START)
+    }
+
+    @Test
+    fun gltfEntityTranslationGesture_doesNotDispatchResizeEvents() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TRANSLATION,
+            action = InputEvent.ACTION_DOWN,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TRANSLATION,
+            action = InputEvent.ACTION_MOVE,
+        )
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.IDLE,
+            action = InputEvent.ACTION_UP,
+        )
+
+        verify(listener, never()).onResizeEvent(any())
+    }
+
+    @Test
+    fun gltfEntityInputEventPendingOnDetach_isDroppedWithoutCrashing() {
+        val gltfEntity = createGltfEntity()
+        val componentExecutor = FakeScheduledExecutorService()
+        val resizableComponent = createResizableComponent(componentExecutor)
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        // The node delivers the event on the entity executor, which queues the component's input
+        // listener on the component executor...
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        assertThat(componentExecutor.hasNext()).isTrue()
+        // ...and the component is detached before that queued task runs.
+        gltfEntity.removeComponent(resizableComponent)
+        componentExecutor.runAll()
+
+        verify(listener, never()).onResizeEvent(any())
+    }
+
+    @Test
+    fun gltfEntityDetachedMidGesture_reattachStartsNewGesture() {
+        val gltfEntity = createGltfEntity()
+        val resizableComponent = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+
+        gltfEntity.removeComponent(resizableComponent)
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+
+        assertThat(resizeStatesOf(listener, 2))
+            .containsExactly(
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun gltfEntityReattachedWithQueuedInputEvent_nextEventStartsNewGesture() {
+        val gltfEntity = createGltfEntity()
+        val componentExecutor = FakeScheduledExecutorService()
+        val resizableComponent = createResizableComponent(componentExecutor)
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_DOWN,
+        )
+        componentExecutor.runAll()
+
+        // The next input event is still queued on the component executor when the component is
+        // detached and reattached, so it runs after the reattach.
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        gltfEntity.removeComponent(resizableComponent)
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        componentExecutor.runAll()
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.ONE_HANDED_SCALE,
+            action = InputEvent.ACTION_MOVE,
+        )
+        componentExecutor.runAll()
+
+        assertThat(resizeStatesOf(listener, 3).last())
+            .isEqualTo(ResizeEvent.ResizeState.RESIZE_STATE_START)
+    }
+
+    @Test
+    fun setGeometryGestureTypeNoneWithQueuedInputEvent_reenabledGestureStartsFromCurrentScale() {
+        val gltfEntity = createGltfEntity()
+        gltfEntity.setScale(Vector3(2f, 2f, 2f), Space.PARENT)
+        val componentExecutor = FakeScheduledExecutorService()
+        val resizableComponent = createResizableComponent(componentExecutor)
+        assertThat(gltfEntity.addComponent(resizableComponent)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizableComponent.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(2f, 2f, 2f),
+            InputEvent.ACTION_DOWN,
+        )
+        componentExecutor.runAll()
+
+        // The next input event of the gesture is still queued on the component executor when the
+        // gesture type is set to NONE, so it runs after the listener was removed.
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(3f, 3f, 3f),
+            InputEvent.ACTION_MOVE,
+        )
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.NONE
+        componentExecutor.runAll()
+
+        // Re-enabling the gesture type mid-gesture starts a new resize from the current scale
+        // rather than continuing the old one from its stale baseline.
+        gltfEntity.setScale(Vector3(4f, 4f, 4f), Space.PARENT)
+        resizableComponent.geometryGestureType = ResizableComponent.GeometryGestureType.ALL
+        sendAffordanceInputEvent(
+            gltfEntity,
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(5f, 5f, 5f),
+            InputEvent.ACTION_MOVE,
+        )
+        componentExecutor.runAll()
+
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(2)).onResizeEvent(captor.capture())
+        assertThat(captor.allValues.map { it.resizeState })
+            .containsExactly(
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+            )
+            .inOrder()
+        assertThat(captor.allValues[1].newSize).isEqualTo(Dimensions(4f, 4f, 4f))
+    }
+
+    @Test
+    fun gltfEntityCollider_rotatableDetachedFirst_staysEnabledUntilResizableDetaches() {
+        val gltfEntity = createGltfEntity()
+        val resizable = createResizableComponent()
+        val rotatable = RotatableComponentImpl(runtimeExecutor = fakeExecutor)
+
+        assertThat(gltfEntity.addComponent(rotatable)).isTrue()
+        assertThat(gltfEntity.addComponent(resizable)).isTrue()
+
+        // Detaching Rotatable while Resizable is still attached must NOT disable the model
+        // collider.
+        gltfEntity.removeComponent(rotatable)
+        verify(mockGltfFeature, never()).setColliderEnabled(false)
+
+        // Detaching the last collider-using component disables the collider.
+        gltfEntity.removeComponent(resizable)
+        verify(mockGltfFeature).setColliderEnabled(false)
+    }
+
+    private fun createTestMovableComponent(): MovableComponentImpl =
+        MovableComponentImpl(
+            systemMovable = true,
+            scaleInZ = false,
+            userAnchorable = false,
+            activitySpaceImpl = activitySpaceImpl,
+            entityShadowRenderer = null,
+            runtimeExecutor = fakeExecutor,
+        )
+
+    private fun AndroidXrEntity.hasPoseRelativeToParentFlag(): Boolean =
+        (nodeRepository.getReformOptions(getNode()).flags and
+            ReformOptions.FLAG_POSE_RELATIVE_TO_PARENT) != 0
+
+    @Test
+    fun addResizableComponent_setsPoseRelativeToParentFlag() {
+        val entity = createTestEntity() as AndroidXrEntity
+        val resizableComponent =
+            ResizableComponentImpl(fakeExecutor, xrExtensions, MIN_DIMENSIONS, MAX_DIMENSIONS)
+
+        assertThat(entity.addComponent(resizableComponent)).isTrue()
+
+        assertThat(entity.hasPoseRelativeToParentFlag()).isTrue()
+    }
+
+    @Test
+    fun resizableThenMovable_attachAndDetachInEitherOrder_keepsPoseRelativeToParentFlag() {
+        val entity = createTestEntity() as AndroidXrEntity
+        val resizableComponent =
+            ResizableComponentImpl(fakeExecutor, xrExtensions, MIN_DIMENSIONS, MAX_DIMENSIONS)
+        val movableComponent = createTestMovableComponent()
+
+        assertThat(entity.addComponent(resizableComponent)).isTrue()
+        assertThat(entity.addComponent(movableComponent)).isTrue()
+        assertThat(entity.hasPoseRelativeToParentFlag()).isTrue()
+
+        entity.removeComponent(movableComponent)
+        assertThat(entity.hasPoseRelativeToParentFlag()).isTrue()
+
+        entity.removeComponent(resizableComponent)
+        assertThat(nodeRepository.getReformOptions(entity.getNode())).isNull()
+        assertThat(entity.getReformOptions().flags and ReformOptions.FLAG_POSE_RELATIVE_TO_PARENT)
+            .isNotEqualTo(0)
+    }
+
+    @Test
+    fun movableThenResizable_attachAndDetachInEitherOrder_keepsPoseRelativeToParentFlag() {
+        val entity = createTestEntity() as AndroidXrEntity
+        val resizableComponent =
+            ResizableComponentImpl(fakeExecutor, xrExtensions, MIN_DIMENSIONS, MAX_DIMENSIONS)
+        val movableComponent = createTestMovableComponent()
+
+        assertThat(entity.addComponent(movableComponent)).isTrue()
+        assertThat(entity.addComponent(resizableComponent)).isTrue()
+        assertThat(entity.hasPoseRelativeToParentFlag()).isTrue()
+
+        entity.removeComponent(resizableComponent)
+        assertThat(entity.hasPoseRelativeToParentFlag()).isTrue()
+
+        entity.removeComponent(movableComponent)
+        assertThat(nodeRepository.getReformOptions(entity.getNode())).isNull()
+        assertThat(entity.getReformOptions().flags and ReformOptions.FLAG_POSE_RELATIVE_TO_PARENT)
+            .isNotEqualTo(0)
+    }
+
+    @Test
+    fun geometryEntities_propertyMutationsAndListeners_doNotCreateSystemReformOptions() {
+        for (geometry in listOf<AndroidXrEntity>(createGltfEntity(), createMeshEntity())) {
+            val resizable = createResizableComponent()
+            val listener = mock<ResizeEventListener>()
+            assertThat(geometry.addComponent(resizable)).isTrue()
+
+            resizable.minimumSize = Dimensions(0.2f, 0.2f, 0.2f)
+            resizable.maximumSize = Dimensions(5f, 5f, 5f)
+            resizable.size = Dimensions(1.5f, 1.5f, 1.5f)
+            resizable.isFixedAspectRatioEnabled = true
+            resizable.forceShowResizeOverlay = true
+            resizable.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+            resizable.removeResizeEventListener(listener)
+
+            assertThat(resizable.minimumSize).isEqualTo(Dimensions(0.2f, 0.2f, 0.2f))
+            assertThat(resizable.maximumSize).isEqualTo(Dimensions(5f, 5f, 5f))
+            assertThat(resizable.size).isEqualTo(Dimensions(1.5f, 1.5f, 1.5f))
+            assertThat(resizable.isFixedAspectRatioEnabled).isTrue()
+            assertThat(resizable.forceShowResizeOverlay).isTrue()
+            assertThat(nodeRepository.getReformOptions(geometry.getNode())).isNull()
+        }
+    }
+
+    @Test
+    fun handleGeometryInputEvent_queuesPerEventAffordanceSnapshotsWithoutCrossEventOverwrite() {
+        val gltfEntity = createGltfEntity()
+        gltfEntity.setScale(Vector3(2f, 2f, 2f), Space.PARENT)
+        val resizable = createResizableComponent()
+        assertThat(gltfEntity.addComponent(resizable)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizable.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        // Enqueue both DOWN (TWO_HANDED_SCALE) and UP (IDLE) before fakeExecutor drains, simulating
+        // rapid main-thread delivery before scheduledExecutor runs.
+        gltfEntity.handleGeometryInputEvent(
+            createInputEvent(InputEvent.ACTION_DOWN),
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3(2f, 2f, 2f),
+            Quaternion.Identity,
+        )
+        gltfEntity.handleGeometryInputEvent(
+            createInputEvent(InputEvent.ACTION_UP),
+            GeometryAffordanceState.IDLE,
+            Vector3(3f, 3f, 3f),
+            Quaternion.Identity,
+        )
+        fakeExecutor.runAll()
+
+        val captor = argumentCaptor<ResizeEvent>()
+        verify(listener, times(2)).onResizeEvent(captor.capture())
+        assertThat(captor.allValues.map { it.resizeState })
+            .containsExactly(
+                ResizeEvent.ResizeState.RESIZE_STATE_START,
+                ResizeEvent.ResizeState.RESIZE_STATE_END,
+            )
+            .inOrder()
+        assertThat(captor.allValues[0].newSize).isEqualTo(Dimensions(2f, 2f, 2f))
+        assertThat(captor.allValues[1].newSize).isEqualTo(Dimensions(3f, 3f, 3f))
+    }
+
+    @Test
+    fun setGeometryGestureType_noneToAll_startsDeliveringResizeEvents() {
+        val gltfEntity = createGltfEntity()
+        val resizable = createResizableComponent()
+        resizable.geometryGestureType = ResizableComponent.GeometryGestureType.NONE
+        assertThat(gltfEntity.addComponent(resizable)).isTrue()
+        val listener = mock<ResizeEventListener>()
+        resizable.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        resizable.geometryGestureType = ResizableComponent.GeometryGestureType.ALL
+        gltfEntity.handleGeometryInputEvent(
+            createInputEvent(InputEvent.ACTION_DOWN),
+            GeometryAffordanceState.TWO_HANDED_SCALE,
+            Vector3.One,
+            Quaternion.Identity,
+        )
+        fakeExecutor.runAll()
+
+        verify(listener).onResizeEvent(any())
+    }
+
+    @Test
+    fun removeLastResizeEventListener_whileDetached_doesNotThrow() {
+        val resizable = createResizableComponent()
+        val listener = mock<ResizeEventListener>()
+        resizable.addResizeEventListener(MoreExecutors.directExecutor(), listener)
+
+        resizable.removeResizeEventListener(listener)
+
+        assertThat(resizable.reformEventConsumer).isNull()
     }
 
     companion object {

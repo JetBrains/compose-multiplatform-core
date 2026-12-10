@@ -61,7 +61,7 @@ class RelationQueryWriter(val relation: Relation, val queryParam: QueryParameter
         // The real query is built at runtime due to dynamic amount of IN arguments.
         if (relation.hasCompositeKey) {
             val placeholders = List(whereClauseColumns.size) { ":p$it" }.joinToString(", ")
-            append(" WHERE (${whereClauseColumns.joinToString(", ")}) IN (($placeholders))")
+            append(" WHERE (${whereClauseColumns.joinToString(", ")}) IN (VALUES ($placeholders))")
         } else {
             append(" WHERE ${whereClauseColumns.single()} IN (:args)")
         }
@@ -107,24 +107,18 @@ class RelationQueryWriter(val relation: Relation, val queryParam: QueryParameter
 
             val whereClause =
                 if (relation.hasCompositeKey) {
-                    " WHERE (${whereClauseColumns.joinToString(", ")}) IN ("
+                    " WHERE (${whereClauseColumns.joinToString(", ")}) IN (VALUES "
                 } else {
                     " WHERE ${whereClauseColumns.single()} IN ("
                 }
             addStatement("%L.append(%S)", sbVar, whereClause)
 
-            val countVar = scope.getTmpVar("_inputSize")
             checkNotNull(queryParam.queryParamAdapter) {
                 "RelationQueryWriter param adapter must not be null for relationships."
             }
-            queryParam.queryParamAdapter.getArgCount(
-                inputVarName = inputVarName,
-                outputVarName = countVar,
-                scope = scope,
-            )
 
             if (relation.hasCompositeKey) {
-                // Composite key placeholders (row values), e.g: (?, ?), (?, ?)
+                // Composite key placeholders (row values), e.g: VALUES (?, ?), (?, ?)
                 val columnsSize =
                     if (relation.junction != null) {
                         relation.junction.parentProperties.size
@@ -132,14 +126,20 @@ class RelationQueryWriter(val relation: Relation, val queryParam: QueryParameter
                         relation.entityProperties.size
                     }
                 addStatement(
-                    "%M(%L, %L, %L)",
+                    "%M(%L, %L.size, %L)",
                     RoomTypeNames.STRING_UTIL.packageMember("appendRowValuePlaceholders"),
                     sbVar,
-                    countVar,
+                    inputVarName,
                     columnsSize,
                 )
             } else {
                 // Single key placeholders: ?, ?, ?
+                val countVar = scope.getTmpVar("_inputSize")
+                queryParam.queryParamAdapter.getArgCount(
+                    inputVarName = inputVarName,
+                    outputVarName = countVar,
+                    scope = scope,
+                )
                 addStatement(
                     "%M(%L, %L)",
                     RoomTypeNames.STRING_UTIL.packageMember("appendPlaceholders"),

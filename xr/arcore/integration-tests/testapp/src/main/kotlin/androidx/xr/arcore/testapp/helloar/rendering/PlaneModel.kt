@@ -19,7 +19,7 @@ package androidx.xr.arcore.testapp.helloar.rendering
 
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.PlaneType
-import androidx.xr.scenecore.GltfModelEntity
+import androidx.xr.scenecore.MeshEntity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 
@@ -27,6 +27,6 @@ data class PlaneModel(
     val id: Int,
     val planeType: PlaneType,
     val stateFlow: StateFlow<Plane.State>,
-    internal val modelEntity: GltfModelEntity,
-    internal val renderJob: Job?,
-) {}
+    internal var modelEntity: MeshEntity,
+    internal var renderJob: Job? = null,
+)

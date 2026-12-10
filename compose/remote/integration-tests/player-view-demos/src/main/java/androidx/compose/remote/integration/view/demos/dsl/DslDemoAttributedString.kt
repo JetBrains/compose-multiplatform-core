@@ -61,7 +61,7 @@ fun demoAttributedString(): ByteArray {
         }
     }
 
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         Box(modifier = Modifier.fillMaxSize().background(Color.WHITE).padding(4.rdp)) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -93,7 +93,7 @@ private fun RcScope.emitText(text: RcText, keyValues: IntArray) {
     var strikethrough = false
     var color = 0xFF000000.toInt()
     var fontSize = 46f
-    var fontStyle = FontStyle.Normal
+    var fontStyle = RcFontStyle.Normal
     var fontWeight = 400f
     var modifier: Modifier = Modifier.alignByBaseline()
 
@@ -103,7 +103,7 @@ private fun RcScope.emitText(text: RcText, keyValues: IntArray) {
             AttributeRun.POSTURE -> {
                 when (keyValues[i + 1]) {
                     AttributeRun.POSTURE_BOLD -> fontWeight = 700f
-                    AttributeRun.POSTURE_ITALIC -> fontStyle = FontStyle.Italic
+                    AttributeRun.POSTURE_ITALIC -> fontStyle = RcFontStyle.Italic
                 }
             }
 
@@ -116,17 +116,16 @@ private fun RcScope.emitText(text: RcText, keyValues: IntArray) {
         i += 2
     }
 
-    Text(text = text, modifier = modifier, color = color, fontSize = fontSize.rsp)
-    //    Text(
-    //        text = text,
-    //        modifier = modifier,
-    //        color = color,
-    //        fontSize = fontSize.rsp,
-    //        fontStyle = fontStyle,
-    //        fontWeight = fontWeight,
-    //        underline = underline,
-    //        strikethrough = strikethrough,
-    //    )
+    Text(
+        text = text,
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize.rsp,
+        fontStyle = fontStyle,
+        fontWeight = RcFontWeight(fontWeight),
+        underline = underline,
+        strikethrough = strikethrough,
+    )
 }
 
 // Replicate the AttributedString generation

@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.FocusStateImpl.ActiveParent
 import androidx.compose.ui.focus.FocusStateImpl.Captured
 import androidx.compose.ui.focus.FocusStateImpl.Inactive
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
+import androidx.compose.ui.isOccludedByInteractionBarrier
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.requireOwner
@@ -157,7 +159,11 @@ internal fun FocusTargetNode.focusRect(): Rect {
 
 /** Whether this node should be considered when searching for the next item during a traversal. */
 internal val FocusTargetNode.isEligibleForFocusSearch: Boolean
-    get() = coordinator?.layoutNode?.isPlaced == true && coordinator?.layoutNode?.isAttached == true
+    get() =
+        coordinator?.layoutNode?.isPlaced == true &&
+            coordinator?.layoutNode?.isAttached == true &&
+            !isInUserInteractionDisabledSubtree() &&
+            !isOccludedByInteractionBarrier()
 
 internal val FocusTargetNode.activeChild: FocusTargetNode?
     get() {
@@ -183,4 +189,12 @@ internal fun FocusTargetNode.findActiveFocusNode(): FocusTargetNode? {
 private fun FocusTargetNode.findNonDeactivatedParent(): FocusTargetNode? {
     visitAncestors(Nodes.FocusTarget) { if (it.fetchFocusProperties().canFocus) return it }
     return null
+}
+
+internal fun FocusTargetNode.isOccludedByInteractionBarrier(): Boolean {
+    val myCoordinator = coordinator ?: return false
+    return myCoordinator.layoutNode.isOccludedByInteractionBarrier(
+        targetCoordinator = myCoordinator,
+        clipTargetBounds = false,
+    )
 }

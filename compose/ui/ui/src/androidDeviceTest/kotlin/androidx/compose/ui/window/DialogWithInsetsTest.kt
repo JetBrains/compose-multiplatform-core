@@ -19,6 +19,7 @@ import android.animation.ValueAnimator
 import android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
 import android.os.Build
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.TextField
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +38,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.background
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.Insets
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsAnimationCompat.BoundsCompat
@@ -69,7 +71,6 @@ import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertNotEquals
 import org.junit.Before
@@ -80,7 +81,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class DialogWithInsetsTest {
-    @get:Rule val rule = createAndroidComposeRule<ActivityWithInsets>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<ActivityWithInsets>()
 
     private val durationSetter =
         ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.java)
@@ -90,9 +91,18 @@ class DialogWithInsetsTest {
         durationSetter.invoke(null, 1f)
     }
 
+    /** View inside the Dialog that requested the IME, used to hide it after the test. */
+    private var imeView: View? = null
+
     @After
-    fun resetDurationScale() {
-        durationSetter.invoke(null, 0f)
+    fun tearDown() {
+        try {
+            val view = imeView
+            imeView = null
+            view?.let { hideImeAndWait(it) }
+        } finally {
+            durationSetter.invoke(null, 0f)
+        }
     }
 
     /** Make sure that insets are available in the Dialog. */
@@ -108,6 +118,7 @@ class DialogWithInsetsTest {
                 properties = DialogProperties(decorFitsSystemWindows = false),
             ) {
                 val view = LocalView.current
+                imeView = view
                 SideEffect {
                     val dialogWindowProvider = findDialogWindowProviderInParent(view)
                     if (dialogWindowProvider != null) {
@@ -125,8 +136,7 @@ class DialogWithInsetsTest {
                 Box(Modifier.fillMaxSize().background(Color.White).imePadding()) {
                     Box(Modifier.fillMaxSize().onSizeChanged { dialogSize = it }) {
                         TextField(
-                            value = "Hello World",
-                            onValueChange = {},
+                            rememberTextFieldState("Hello World"),
                             modifier =
                                 Modifier.focusRequester(focusRequester).align(Alignment.Center),
                         )
@@ -196,6 +206,7 @@ class DialogWithInsetsTest {
                             usePlatformDefaultWidth = false,
                         ),
                 ) {
+                    imeView = LocalView.current
                     val insets = WindowInsets.safeDrawing
 
                     Box(
@@ -212,8 +223,7 @@ class DialogWithInsetsTest {
                             .safeDrawingPadding()
                     ) {
                         TextField(
-                            value = "Hello",
-                            onValueChange = {},
+                            rememberTextFieldState("Hello"),
                             Modifier.align(Alignment.BottomStart).testTag("textField").onPlaced {
                                 layoutCoordinates ->
                                 textTop = layoutCoordinates.positionInRoot().y.roundToInt()
@@ -240,8 +250,9 @@ class DialogWithInsetsTest {
         // There is going to be some insets
         assertThat(maxOf(insetsLeft, insetsTop, insetsRight, insetsBottom)).isNotEqualTo(0)
 
-        val hardKeyboardHidden =
-            rule.runOnUiThread { rule.activity.resources.configuration.hardKeyboardHidden }
+        val hardKeyboardHidden = rule.runOnUiThread {
+            rule.activity.resources.configuration.hardKeyboardHidden
+        }
         if (hardKeyboardHidden == HARDKEYBOARDHIDDEN_NO) {
             return // can't launch the IME when the hardware keyboard is up.
         }
@@ -284,6 +295,7 @@ class DialogWithInsetsTest {
                         ),
                 ) {
                     dialogView = LocalView.current
+                    imeView = dialogView
                     var view = dialogView
                     while (view !is AbstractComposeView) {
                         view = view.parent as View
@@ -294,8 +306,7 @@ class DialogWithInsetsTest {
                     val height = with(LocalDensity.current) { maxOf(0, fullHeight - 34).toDp() }
                     Box(Modifier.fillMaxWidth().height(height)) {
                         TextField(
-                            "Hello World",
-                            onValueChange = {},
+                            rememberTextFieldState("Hello World"),
                             Modifier.focusRequester(focusRequester).safeDrawingPadding(),
                         )
                         AndroidView(
@@ -383,6 +394,16 @@ class DialogWithInsetsTest {
                 val inside = insideImeInsets[i]
                 val outside = outsideImeInsets[i + outsideImeInsets.size - insideImeInsets.size]
                 assertThat(inside.bottom).isEqualTo(maxOf(0, outside.bottom - 17))
+            }
+        }
+    }
+
+    private fun hideImeAndWait(view: View) {
+        rule.runOnIdle { SoftwareKeyboardControllerCompat(view).hide() }
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.runOnUiThread {
+                ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) !=
+                    true
             }
         }
     }

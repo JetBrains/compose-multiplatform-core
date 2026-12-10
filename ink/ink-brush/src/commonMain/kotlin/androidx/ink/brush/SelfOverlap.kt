@@ -17,6 +17,7 @@
 package androidx.ink.brush
 
 import androidx.collection.MutableIntObjectMap
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import kotlin.jvm.JvmField
 
 /**
@@ -32,6 +33,17 @@ private constructor(@JvmField internal val value: Int, private val name: String)
     }
 
     override fun toString(): String = "SelfOverlap.$name"
+
+    /**
+     * Returns the minimum required [Version] for this [SelfOverlap].
+     *
+     * By default, decoding a [BrushFamily] containing a [SelfOverlap] with a minimum required
+     * version higher than [Version.MAX_SUPPORTED] will fail.
+     */
+    @OptIn(InkInternalOnlyApi::class)
+    @ExperimentalInkCustomBrushApi
+    public fun calculateMinimumRequiredVersion(): Version =
+        Version.fromInt(SelfOverlapNative.calculateMinimumRequiredVersion(value))
 
     public companion object {
         private val VALUE_TO_INSTANCE = MutableIntObjectMap<SelfOverlap>()
@@ -63,7 +75,17 @@ private constructor(@JvmField internal val value: Int, private val name: String)
          * a stroke can be filled only with a solid color or textures using
          * [BrushPaint.TilingTexture]. This is the default behavior for Android T and below when
          * [ANY] is used, and can also be used on Android U and above if desired.
+         *
+         * This is incompatible with [BrushBehavior]s which target opacity or color, and with
+         * [BrushPaint.StampingTexture]. This is because [SelfOverlap.DISCARD] forces usage of the
+         * path renderer, and the aforementioned features require the mesh renderer. In the case
+         * where both are specified on the same [BrushCoat], the effects of the [BrushBehavior] or
+         * [BrushPaint.StampingTexture] will not be rendered.
          */
         @JvmField public val DISCARD: SelfOverlap = SelfOverlap(2, "DISCARD")
     }
+}
+
+expect internal object SelfOverlapNative {
+    fun calculateMinimumRequiredVersion(selfOverlapInt: Int): Int
 }

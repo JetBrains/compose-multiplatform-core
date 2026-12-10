@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.camera2.config
 
@@ -35,7 +36,6 @@ import androidx.camera.camera2.compat.EvCompCompat
 import androidx.camera.camera2.compat.ZoomCompat
 import androidx.camera.camera2.compat.quirk.CameraQuirks
 import androidx.camera.camera2.compat.workaround.ExtraSupportedSurfaceCombinationsContainer
-import androidx.camera.camera2.impl.Camera2Logger
 import androidx.camera.camera2.impl.CameraPipeCameraProperties
 import androidx.camera.camera2.impl.CameraProperties
 import androidx.camera.camera2.impl.ComboRequestListener
@@ -53,10 +53,10 @@ import androidx.camera.camera2.impl.ZoomControl
 import androidx.camera.camera2.internal.IntrinsicZoomCalculator
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.CameraPipe
-import androidx.camera.camera2.pipe.DoNotDisturbException
+import androidx.camera.common.CameraId
+import androidx.camera.core.CameraXConfig
 import androidx.camera.core.featuregroup.impl.FeatureCombinationQuery
 import androidx.camera.core.impl.CameraControlInternal
 import androidx.camera.core.impl.CameraInfoInternal
@@ -64,6 +64,7 @@ import androidx.camera.core.impl.CameraInternal
 import androidx.camera.core.impl.CameraThreadConfig
 import androidx.camera.core.impl.EncoderProfilesProvider
 import androidx.camera.core.impl.Quirks
+import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.core.internal.StreamSpecsCalculator
 import dagger.Binds
 import dagger.BindsInstance
@@ -112,7 +113,15 @@ public abstract class CameraModule {
         ): UseCaseThreads {
 
             val executor = cameraThreadConfig.cameraExecutor
-            val dispatcher = cameraThreadConfig.cameraExecutor.asCoroutineDispatcher()
+            // Route coroutine timers (e.g. delay, withTimeout) through the scheduler handler if the
+            // executor cannot schedule them, so kotlinx.coroutines never falls back to its own
+            // DefaultExecutor thread.
+            val dispatcher =
+                CameraXExecutors.asScheduledExecutor(
+                        executor,
+                        cameraThreadConfig.schedulerHandler,
+                    )
+                    .asCoroutineDispatcher()
 
             val cameraScope =
                 CoroutineScope(
@@ -121,16 +130,20 @@ public abstract class CameraModule {
                         CoroutineName("CXCP-UseCase-${cameraConfig.cameraId.value}")
                 )
 
-            return UseCaseThreads(cameraScope, executor, dispatcher)
+            return UseCaseThreads(
+                cameraScope,
+                executor,
+                dispatcher,
+                cameraThreadConfig.schedulerHandler,
+            )
         }
 
         @CameraScope
         @Provides
         public fun provideCamera2CameraControl(
             compat: Camera2CameraControlCompat,
-            threads: UseCaseThreads,
             @VisibleForTesting requestListener: ComboRequestListener,
-        ): Camera2CameraControl = Camera2CameraControl.create(compat, threads, requestListener)
+        ): Camera2CameraControl = Camera2CameraControl.create(compat, requestListener)
 
         @CameraScope
         @Nullable
@@ -138,16 +151,7 @@ public abstract class CameraModule {
         public fun provideCameraMetadata(
             cameraPipe: CameraPipe,
             config: CameraConfig,
-        ): CameraMetadata? {
-            try {
-                return cameraPipe.cameras().awaitCameraMetadata(config.cameraId)
-            } catch (_: DoNotDisturbException) {
-                Camera2Logger.error {
-                    "Failed to inject camera metadata: Do Not Disturb mode is on."
-                }
-            }
-            return null
-        }
+        ): CameraMetadata? = cameraPipe.cameras().awaitCameraMetadata(config.cameraId)
 
         @CameraScope
         @Provides
@@ -191,6 +195,7 @@ public abstract class CameraModule {
             cameraProperties: CameraProperties,
             encoderProfilesProvider: EncoderProfilesProvider,
             extraSupportedSurfaceCombinationsContainer: ExtraSupportedSurfaceCombinationsContainer,
+            cameraXConfig: CameraXConfig,
         ): SupportedSurfaceCombination {
             return SupportedSurfaceCombination(
                 context,
@@ -198,6 +203,7 @@ public abstract class CameraModule {
                 encoderProfilesProvider,
                 FeatureCombinationQuery.NO_OP_FEATURE_COMBINATION_QUERY,
                 extraSupportedSurfaceCombinationsContainer,
+                isRepeatingStreamForced = cameraXConfig.isRepeatingStreamForced,
             )
         }
     }

@@ -22,12 +22,12 @@ import androidx.camera.camera2.pipe.CameraContext
 import androidx.camera.camera2.pipe.CameraController
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.GraphState.GraphStateError
 import androidx.camera.camera2.pipe.StreamGraph
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.graph.GraphListener
 import androidx.camera.camera2.pipe.graph.GraphRequestProcessor
+import androidx.camera.common.CameraId
 
 /**
  * The CameraControllerSimulator is a [CameraController] implementation designed to simulate actions
@@ -41,7 +41,7 @@ import androidx.camera.camera2.pipe.graph.GraphRequestProcessor
  * take time to configure and become ready.
  */
 public class CameraControllerSimulator(
-    cameraContext: CameraContext,
+    private val cameraContext: CameraContext,
     private val graphId: CameraGraphId,
     private val graphConfig: CameraGraph.Config,
     private val graphListener: GraphListener,
@@ -99,8 +99,19 @@ public class CameraControllerSimulator(
             }
             cameraStarted = true
 
+            val cameraBackend =
+                graphConfig.cameraBackendId?.let { cameraContext.cameraBackends[it] }
+                    ?: cameraContext.cameraBackends.default
+            val requestTemplateParameters =
+                (cameraBackend.awaitCameraMetadata(graphConfig.camera) as? FakeCameraMetadata)
+                    ?.requestTemplateParameters
+                    .orEmpty()
             val captureSequenceProcessor =
-                FakeCaptureSequenceProcessor(graphConfig.camera, graphConfig.defaultTemplate)
+                FakeCaptureSequenceProcessor(
+                    graphConfig.camera,
+                    graphConfig.defaultTemplate,
+                    requestTemplateParameters,
+                )
             val graphRequestProcessor = GraphRequestProcessor.from(captureSequenceProcessor)
             captureSequenceProcessor.surfaceMap =
                 checkNotNull(currentSurfaceMap) { "Surfaces have not been initialized!" }

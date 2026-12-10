@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastForEach
-import androidx.compose.ui.util.fastForEachIndexed
+import androidx.compose.ui.util.fastMap
 import androidx.xr.compose.subspace.layout.CoreEntity
 import androidx.xr.compose.subspace.layout.CoreEntityNode
 import androidx.xr.compose.subspace.layout.LayoutSubspaceMeasureScope
@@ -39,11 +39,15 @@ import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.SubspacePlaceable
 import androidx.xr.compose.subspace.layout.SubspaceRootMeasurePolicy
 import androidx.xr.compose.subspace.layout.applyCoreEntityNodes
+import androidx.xr.compose.subspace.layout.metersToPx
 import androidx.xr.compose.subspace.layout.requireCoordinator
+import androidx.xr.compose.subspace.semantics.SubspaceSemanticsConfiguration
+import androidx.xr.compose.subspace.semantics.createSubspaceSemanticsPropertyReceiver
 import androidx.xr.compose.unit.IntVolumeSize
 import androidx.xr.compose.unit.VolumeConstraints
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Entity
+import androidx.xr.scenecore.Space
 import java.util.concurrent.atomic.AtomicInteger
 
 private var lastIdentifier = AtomicInteger(0)
@@ -116,6 +120,15 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
      * ensuring parents are measured and laid out before their children.
      */
     internal var depth: Int = 0
+
+    /** Whether a system movement/drag is currently ongoing for this layout node. */
+    internal var isSystemMoveOngoing: Boolean = false
+        private set
+
+    /** Marks whether a system movement/drag is currently ongoing for this layout node. */
+    internal fun markSystemMoveOngoing(isOngoing: Boolean) {
+        isSystemMoveOngoing = isOngoing
+    }
 
     override var measurePolicy: SubspaceMeasurePolicy = ErrorMeasurePolicy
         set(value) {
@@ -230,8 +243,8 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
 
     /** Removes all children nodes. */
     internal fun removeAll() {
-        children.reversed().fastForEachIndexed { i, child ->
-            onChildRemoved(child, children.size - i - 1)
+        for (i in children.size - 1 downTo 0) {
+            onChildRemoved(children[i], i)
         }
 
         children.clear()
@@ -264,7 +277,7 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
         }
 
         owner = subspaceOwner
-        depth = ancestors().fold(0) { i, _ -> i + 1 }
+        depth = (parent?.depth ?: -1) + 1
 
         subspaceOwner.onAttach(this)
         syncCoreEntityHierarchy()
@@ -283,7 +296,7 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
      * relationships of the corresponding SubspaceLayoutNodes. This should be called any time the
      * `parent` or `coreEntity` fields are updated.
      */
-    private fun syncCoreEntityHierarchy() {
+    internal fun syncCoreEntityHierarchy() {
         coreEntity?.parent = findCoreEntityParent()
     }
 
@@ -349,7 +362,7 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
 
         val contentDescription =
             measurableLayout.semanticsConfiguration
-                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.getOrNull(SemanticsProperties.ContentDescription)
                 ?.firstOrNull()
         coreEntity?.contentDescription = contentDescription
 
@@ -368,9 +381,8 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
     internal fun replace() = outerCoordinator?.replace() ?: measurableLayout.replace()
 
     override fun toString(): String {
-        return measurableLayout.semanticsConfiguration.getOrElse(SemanticsProperties.TestTag) {
-            super.toString()
-        }
+        return measurableLayout.semanticsConfiguration?.getOrNull(SemanticsProperties.TestTag)
+            ?: super.toString()
     }
 
     /**
@@ -388,6 +400,10 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
 
         /** Unique ID used by semantics libraries. */
         override val semanticsId: Int = generateSemanticsId()
+
+        /** The density of this node. */
+        override val density: Density
+            get() = this@SubspaceLayoutNode.density
 
         /**
          * The tail node of [SubspaceModifierNodeChain].
@@ -408,6 +424,20 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
         /** The position of this node relative to the root of this Compose hierarchy, in pixels. */
         override val poseInRoot: Pose
             get() = parentCoordinates?.poseInRoot?.compose(pose) ?: pose
+
+        /** The position of this node relative to ActivitySpace, in pixels. */
+        override val poseInActivitySpace: Pose
+            get() {
+                // Nodes under the subspace root have a parentCoordinates value.
+                parentCoordinates?.let {
+                    return it.poseInActivitySpace.compose(pose)
+                }
+
+                // For the subspace root, return its pose in ActivitySpace.
+                val pixelDensity = coreEntity?.pixelDensity ?: return Pose.Identity
+                return coreEntity?.getPose(Space.ACTIVITY)?.metersToPx(pixelDensity)
+                    ?: Pose.Identity
+            }
 
         /**
          * The coordinates of the immediate parent in the layout hierarchy.
@@ -466,18 +496,36 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
         override val size: IntVolumeSize
             get() = IntVolumeSize(measuredWidth, measuredHeight, measuredDepth)
 
+        private var _semanticsConfiguration: SubspaceSemanticsConfiguration? = null
+
+        internal fun invalidateSemantics() {
+            _semanticsConfiguration = null
+        }
+
         /**
          * The semantics configuration of this node.
          *
          * This includes all properties attached as modifiers to the current layout node.
          */
-        override val semanticsConfiguration: SemanticsConfiguration
-            get() =
-                SemanticsConfiguration().apply {
-                    nodes.forEachOf(SubspaceNodes.Semantics) { semanticsModifierNode ->
-                        with(semanticsModifierNode) { applySemantics() }
-                    }
+        override val semanticsConfiguration: SubspaceSemanticsConfiguration?
+            get() {
+                var config = _semanticsConfiguration
+
+                if (config == null) {
+                    config =
+                        SubspaceSemanticsConfiguration(
+                            SemanticsConfiguration().apply {
+                                val receiver = createSubspaceSemanticsPropertyReceiver(this)
+                                nodes.forEachOf(SubspaceNodes.Semantics) { semanticsModifierNode ->
+                                    with(semanticsModifierNode) { receiver.applySemantics() }
+                                }
+                            }
+                        )
+                    _semanticsConfiguration = config
                 }
+
+                return config
+            }
 
         override fun measure(constraints: VolumeConstraints): SubspacePlaceable {
             layoutState = LayoutState.Measuring
@@ -495,7 +543,7 @@ internal class SubspaceLayoutNode : ComposeSubspaceNode {
                 with(measurePolicy) {
                     LayoutSubspaceMeasureScope(this@SubspaceLayoutNode)
                         .measure(
-                            this@SubspaceLayoutNode.children.map { it.measurableLayout }.toList(),
+                            this@SubspaceLayoutNode.children.fastMap { it.measurableLayout },
                             constraints,
                         )
                 }
@@ -625,11 +673,6 @@ internal fun SubspaceLayoutNode.debugTreeToString(depth: Int = 0): String = buil
     }
 
     children.fastForEach { child -> append(child.debugTreeToString(depth + 1)) }
-
-    if (depth == 0 && isNotEmpty()) {
-        // Delete trailing newline
-        dropLast(1)
-    }
 }
 
 /** Call this method to see a dump of the Jetpack XR node hierarchy. */
@@ -642,11 +685,6 @@ internal fun SubspaceLayoutNode.debugEntityTreeToString(depth: Int = 0): String 
     }
 
     children.fastForEach { child -> append(child.debugEntityTreeToString(nextDepth)) }
-
-    if (depth == 0 && isNotEmpty()) {
-        // Delete trailing newline
-        dropLast(1)
-    }
 }
 
 private fun SubspaceLayoutNode.fillOneLayerOfSemanticsWrappers(

@@ -27,7 +27,7 @@
 
   <uses-sdk
       android:minSdkVersion="29"
-      android:targetSdkVersion="34" />
+      android:targetSdkVersion="35" />
 
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -45,6 +45,9 @@
 
   <!-- SDK 33 onwards, apps require this permission to send any notifications to the system -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- Required on API < 33 for ContextCompat.registerReceiver with RECEIVER_NOT_EXPORTED -->
+  <uses-permission android:name="androidx.car.app.sample.showcase.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
 
   <!-- For Access to Car Hardware. -->
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>

@@ -16,40 +16,44 @@
 
 package androidx.core.locationbutton
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.permissionui.LocationButtonClient
-import android.app.permissionui.LocationButtonProvider
-import android.app.permissionui.LocationButtonProviderFactory
-import android.app.permissionui.LocationButtonRequest
 import android.app.permissionui.LocationButtonSession
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
 import android.os.Build
-import android.os.Trace
+import android.os.LocaleList
 import android.util.AttributeSet
-import android.util.Log
+import android.view.Display
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.IntDef
 import androidx.annotation.RequiresApi
 import androidx.annotation.RestrictTo
 import androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.use
 
 /**
  * A widget that provides a session-based precise location permission button. It either draws the
- * button remotely rendered by System on supported platforms on and after
- * `Build.VERSION_CODES.CINNAMON_BUN`, or falls back to a locally rendered button on older
- * platforms. On older platforms, the button click delegates to
- * [LocationButtonListener.onRequestPermissions], allowing the app to handle the click (e.g., by
- * requesting permissions or performing actions).
+ * button remotely rendered by the system on [Build.VERSION_CODES.CINNAMON_BUN] and above platforms,
+ * or falls back to a locally rendered button on platforms before
+ * [Build.VERSION_CODES.CINNAMON_BUN].
+ *
+ * On platforms before [Build.VERSION_CODES.CINNAMON_BUN], the button click delegates to
+ * [OnRequestPermissionsListener] if provided, allowing the app to handle the click manually (e.g.,
+ * by requesting permissions or displaying rationale). If no custom listener is provided, the
+ * library automatically requests location permissions.
  */
-@SuppressLint("NewApi")
 public class LocationButton
 @JvmOverloads
 constructor(
@@ -71,38 +75,105 @@ constructor(
     public annotation class LocationButtonTextType
 
     /** Remotely rendered location button is hosted in this surface view */
-    private var surfaceView: SurfaceView? = null
+    internal var surfaceView: SurfaceView? = null
 
     /**
      * Locally rendered location button, this button provides an alternate to remote location button
-     * on older platforms. Clicking on this button will trigger existing permission request dialog.
+     * on platforms before [Build.VERSION_CODES.CINNAMON_BUN]. Clicking on this button will trigger
+     * regular permission request flow.
      *
      * This button is also used in measuring the width for remote location button to help implement
      * wrap_content for SurfaceView.
      */
-    private val localButtonView: LocalLocationButton
+    internal val localButtonView: LocalLocationButton
 
-    /** Location button provider entry point for remote location button rendering */
-    private var provider: LocationButtonProvider? = null
+    /**
+     * Location button provider helper for remote rendering on [Build.VERSION_CODES.CINNAMON_BUN]
+     * and above
+     */
+    internal var remoteDelegate: RemoteLocationButtonDelegate? = null
 
-    /** Location button session handle to communicate to remote with remote rendering service. */
-    private var session: LocationButtonSession? = null
+    internal var onPermissionResultListener: OnPermissionResultListener? = null
+    internal var onRequestPermissionsListener: OnRequestPermissionsListener? = null
+    internal var onErrorListener: OnErrorListener? = null
 
-    /** Client callback for location button events, provided by apps. */
-    private var locationButtonListener: LocationButtonListener? = null
+    internal var activityResultLauncher: ActivityResultLauncher<Array<String>>? = null
+
+    /**
+     * The [Activity] that hosts this button.
+     *
+     * This activity is used to host the location button. If not explicitly set, the library will
+     * attempt to resolve the hosting activity by traversing the [Context] wrapper chain of the
+     * context passed to the constructor.
+     */
+    public var parentActivity: Activity? = null
+        set(value) {
+            if (!isAttachedToWindow) {
+                field = value
+                return
+            }
+
+            val oldActivity = findActivityOrNull()
+            field = value
+            val newActivity = findActivityOrNull()
+
+            if (oldActivity == newActivity) {
+                return
+            }
+
+            if (isRemoteButtonSupported) {
+                if (isRemoteSessionActive) {
+                    closeSession()
+                }
+                if (newActivity != null) {
+                    openSession()
+                }
+            } else {
+                if (newActivity != null) {
+                    registerForPermissionResult()
+                } else {
+                    activityResultLauncher?.unregister()
+                    activityResultLauncher = null
+                }
+            }
+        }
+
+    /**
+     * Sets the [LocaleList] that should be used by the button.
+     *
+     * This controls the localized string resolution of the button. If empty, the button will
+     * fallback to using the host [Context]'s configuration locales.
+     */
+    public var locales: LocaleList = LocaleList.getEmptyLocaleList()
+        set(value) {
+            field = value
+            remoteDelegate?.changeConfiguration(effectiveConfiguration)
+            syncLocalButton()
+        }
+
+    internal val effectiveConfiguration: Configuration
+        get() {
+            val currentLocales = locales
+            if (currentLocales.isEmpty) {
+                return context.resources.configuration
+            }
+            val config = Configuration(context.resources.configuration)
+            config.setLocales(currentLocales)
+            return config
+        }
 
     /** Once initialized, can't add more views. */
     private var initialized = false
 
     // -- Style Attributes --
-    private var textColor = 0
-    private var backgroundColor = 0
-    private var iconTint = 0
-    private var cornerRadius = 0f
-    private var pressedCornerRadius = 0f
-    private var strokeColor = 0
-    private var strokeWidth = 0
-    private var textType = LocationButtonSession.TEXT_TYPE_PRECISE_LOCATION
+    internal var textColor = 0
+    internal var backgroundColor = 0
+    internal var iconTint = 0
+    internal var cornerRadius = -1f
+    internal var pressedCornerRadius = -1f
+    internal var strokeColor = 0
+    internal var strokeWidth = 0
+    internal var textType = TEXT_TYPE_PRECISE_LOCATION
     private var maxLines = -1
     private var textAllCaps = false
     private var includeFontPadding = true
@@ -110,7 +181,7 @@ constructor(
     init {
         // Setup SurfaceView if remote rendering is supported
         if (isRemoteButtonSupported) {
-            provider = LocationButtonProviderFactory.create(context)
+            remoteDelegate = Api37Impl.create(this, context)
             surfaceView =
                 SurfaceView(context).apply {
                     holder.setFormat(PixelFormat.TRANSPARENT)
@@ -121,7 +192,14 @@ constructor(
 
         localButtonView = LocalLocationButton(context)
         if (!isRemoteButtonSupported) {
-            localButtonView.setOnClickListener { locationButtonListener?.onRequestPermissions() }
+            localButtonView.setOnClickListener {
+                val requestListener = onRequestPermissionsListener
+                if (requestListener != null) {
+                    requestListener.onRequestPermissions()
+                } else {
+                    handleDefaultPermissionRequest()
+                }
+            }
         }
         addView(localButtonView)
 
@@ -130,62 +208,53 @@ constructor(
     }
 
     private val openSessionRunnable = Runnable {
-        @Suppress("DEPRECATION") val hostToken = surfaceView!!.hostToken ?: return@Runnable
-        Trace.beginAsyncSection("LocationButton.openSession", 0)
+        val surfaceView = surfaceView ?: return@Runnable
+        val delegate = remoteDelegate ?: return@Runnable
+        // The session must be opened for the display the surface is shown on, which isn't
+        // necessarily the default display or the display of the hosting activity.
+        val display =
+            checkNotNull(surfaceView.display) {
+                "LocationButton's surface has no display while attached"
+            }
 
-        val request = createButtonRequest()
+        delegate.openSession(requireActivity(), display.displayId, surfaceView)
+    }
 
-        val clientCallback =
-            Api37Impl.createClient(
-                onPermissionResultHandler = { isGranted ->
-                    locationButtonListener?.onPermissionResult(isGranted)
-                },
-                onSessionErrorHandler = { t ->
-                    closeSession()
-                    locationButtonListener?.onSessionError(t)
-                },
-                onSessionOpenedHandler = { openedSession ->
-                    try {
-                        if (!isAttachedToWindow) {
-                            openedSession.close()
-                            return@createClient
-                        }
-
-                        session = openedSession
-                        surfaceView!!.apply {
-                            visibility = VISIBLE
-                            setChildSurfacePackage(openedSession.surfacePackage)
-                            setCompositionOrder(DEFAULT_COMPOSITION_ORDER)
-                            invalidate()
-                        }
-                        localButtonView.visibility = INVISIBLE
-                    } finally {
-                        Trace.endAsyncSection("LocationButton.openSession", 0)
-                    }
-                },
-            )
-
-        provider?.openSession(
-            findActivity(),
-            hostToken,
-            getDisplayId(),
-            request,
-            handler::post, // Force all client callbacks to the UI thread
-            clientCallback,
-        )
+    // A window that moves to another display is laid out again, with or without a configuration
+    // change, so each layout checks the display.
+    private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+        // A layout pass still calls a listener that was removed during the pass, so this can run
+        // right after the button is detached.
+        if (!isAttachedToWindow) {
+            return@OnGlobalLayoutListener
+        }
+        if (isDisplayChanged()) {
+            closeSession()
+            if (findActivityOrNull() != null) {
+                openSession()
+            }
+        }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (isRemoteButtonSupported) {
+            viewTreeObserver.addOnGlobalLayoutListener(globalLayoutListener)
             openSession()
+        } else {
+            registerForPermissionResult()
         }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        if (isRemoteButtonSupported) {
+            viewTreeObserver.removeOnGlobalLayoutListener(globalLayoutListener)
+        }
         removeCallbacks(openSessionRunnable)
         closeSession()
+        activityResultLauncher?.unregister()
+        activityResultLauncher = null
     }
 
     private fun openSession() {
@@ -193,10 +262,24 @@ constructor(
     }
 
     private fun closeSession() {
-        session?.close()
-        session = null
-        surfaceView?.clearChildSurfacePackage()
-        surfaceView?.visibility = INVISIBLE
+        remoteDelegate?.closeSession(surfaceView)
+    }
+
+    private fun registerForPermissionResult() {
+        activityResultLauncher?.unregister()
+        activityResultLauncher = null
+        val activity = findActivityOrNull() ?: return
+
+        if (activity is ActivityResultRegistryOwner && id != View.NO_ID) {
+            activityResultLauncher =
+                activity.activityResultRegistry.register(
+                    "androidx.core.locationbutton.PERMISSION_REQUEST_KEY_$id",
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { results ->
+                    val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] ?: false
+                    onPermissionResultListener?.onPermissionResult(granted)
+                }
+        }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -272,13 +355,46 @@ constructor(
     }
 
     /**
-     * Sets the listener to receive permission results and session error events.
+     * Sets the listener to receive permission results.
      *
-     * @param client The [LocationButtonListener] that will handle callbacks, or null to clear a
+     * **Note:** On platforms before [Build.VERSION_CODES.CINNAMON_BUN], if you rely on the default
+     * permission request flow (i.e. you do not provide a custom [OnRequestPermissionsListener]),
+     * the hosting [Activity] must implement [androidx.activity.result.ActivityResultRegistryOwner]
+     * and the [LocationButton] must have an `android:id` to deliver the permission result to this
+     * listener.
+     *
+     * @param listener The [OnPermissionResultListener] that will handle callbacks, or null to clear
+     *   a previously set listener.
+     */
+    public fun setOnPermissionResultListener(listener: OnPermissionResultListener?) {
+        onPermissionResultListener = listener
+    }
+
+    /**
+     * Sets the listener to handle permission requests on platforms before
+     * [Build.VERSION_CODES.CINNAMON_BUN].
+     *
+     * Provide this listener if you want to customize the permission request flow (e.g. to show
+     * rationale) or if the hosting [Activity] does not implement
+     * [androidx.activity.result.ActivityResultRegistryOwner] on platforms before
+     * [Build.VERSION_CODES.CINNAMON_BUN].
+     *
+     * @param listener The [OnRequestPermissionsListener] that will handle callbacks, or null to
+     *   clear a previously set listener.
+     */
+    public fun setOnRequestPermissionsListener(listener: OnRequestPermissionsListener?) {
+        onRequestPermissionsListener = listener
+    }
+
+    /**
+     * Sets the listener to receive remote session errors on [Build.VERSION_CODES.CINNAMON_BUN] and
+     * above platforms.
+     *
+     * @param listener The [OnErrorListener] that will handle callbacks, or null to clear a
      *   previously set listener.
      */
-    public fun setLocationButtonListener(client: LocationButtonListener?) {
-        this.locationButtonListener = client
+    public fun setOnErrorListener(listener: OnErrorListener?) {
+        onErrorListener = listener
     }
 
     private fun applyStyleAttributes(attrs: AttributeSet?, defStyleAttr: Int, defStyleRes: Int) {
@@ -290,13 +406,13 @@ constructor(
                 iconTint = a.getColor(R.styleable.LocationButton_iconTint, textColor)
                 strokeColor = a.getColor(R.styleable.LocationButton_strokeColor, 0)
                 strokeWidth = a.getDimensionPixelSize(R.styleable.LocationButton_strokeWidth, 0)
-                cornerRadius = a.getDimension(R.styleable.LocationButton_cornerRadius, 0f)
+                cornerRadius = a.getDimension(R.styleable.LocationButton_cornerRadius, -1f)
                 pressedCornerRadius =
-                    a.getDimension(R.styleable.LocationButton_pressedCornerRadius, 0f)
+                    a.getDimension(R.styleable.LocationButton_pressedCornerRadius, -1f)
                 textType =
                     a.getInt(
                         R.styleable.LocationButton_locationButtonTextType,
-                        LocationButtonSession.TEXT_TYPE_PRECISE_LOCATION,
+                        TEXT_TYPE_PRECISE_LOCATION,
                     )
                 maxLines = a.getInt(R.styleable.LocationButton_android_maxLines, -1)
                 textAllCaps = a.getBoolean(R.styleable.LocationButton_android_textAllCaps, false)
@@ -320,11 +436,15 @@ constructor(
             maxLines = maxLines,
             textAllCaps = textAllCaps,
             includeFontPadding = includeFontPadding,
+            locales = locales,
         )
     }
 
     /**
      * Controls the composition order of the underlying SurfaceView.
+     *
+     * This only applies on [Build.VERSION_CODES.CINNAMON_BUN] and later. On older platforms, where
+     * the library falls back to a local button, this call is a safe no-op.
      *
      * By default, this is set on Top in Z-order, as this button is a secure system component.
      * * For developers migrating from legacy SurfaceView APIs:
@@ -337,7 +457,7 @@ constructor(
      * @param order The exact Z-order integer. Default is 1 (on top of the app window).
      */
     public fun setCompositionOrder(order: Int) {
-        surfaceView?.setCompositionOrder(order)
+        remoteDelegate?.setCompositionOrder(order)
     }
 
     /**
@@ -346,7 +466,7 @@ constructor(
      * @return The exact Z-order integer.
      */
     public fun getCompositionOrder(): Int {
-        return surfaceView?.getCompositionOrder() ?: DEFAULT_COMPOSITION_ORDER
+        return remoteDelegate?.getCompositionOrder() ?: DEFAULT_COMPOSITION_ORDER
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -355,13 +475,18 @@ constructor(
         if ((w == oldw && h == oldh) || w == 0 || h == 0) {
             return
         }
-        session?.resize(w, h)
+        remoteDelegate?.onSizeChanged(w, h)
     }
 
     override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
         super.setPadding(left, top, right, bottom)
 
-        session?.setPadding(safePaddingLeft, safePaddingTop, safePaddingRight, safePaddingBottom)
+        remoteDelegate?.setPadding(
+            safePaddingLeft,
+            safePaddingTop,
+            safePaddingRight,
+            safePaddingBottom,
+        )
         syncLocalButton()
         localButtonView.setPadding(
             safePaddingLeft,
@@ -374,7 +499,12 @@ constructor(
     override fun setPaddingRelative(start: Int, top: Int, end: Int, bottom: Int) {
         super.setPaddingRelative(start, top, end, bottom)
 
-        session?.setPadding(safePaddingLeft, safePaddingTop, safePaddingRight, safePaddingBottom)
+        remoteDelegate?.setPadding(
+            safePaddingLeft,
+            safePaddingTop,
+            safePaddingRight,
+            safePaddingBottom,
+        )
         syncLocalButton()
         localButtonView.setPadding(
             safePaddingLeft,
@@ -386,9 +516,20 @@ constructor(
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
-        if (newConfig != null) {
-            session?.changeConfiguration(newConfig)
+        // After a move to another display, the next layout opens a new session, so the session
+        // for the previous display isn't updated.
+        if (newConfig != null && !isDisplayChanged()) {
+            remoteDelegate?.changeConfiguration(newConfig)
         }
+    }
+
+    /** Whether the session was opened for a display other than the one this button is on now. */
+    private fun isDisplayChanged(): Boolean {
+        val sessionDisplayId = remoteDelegate?.getSessionDisplayId() ?: Display.INVALID_DISPLAY
+        val currentDisplayId = surfaceView?.display?.displayId ?: Display.INVALID_DISPLAY
+        return sessionDisplayId != Display.INVALID_DISPLAY &&
+            currentDisplayId != Display.INVALID_DISPLAY &&
+            currentDisplayId != sessionDisplayId
     }
 
     /**
@@ -398,7 +539,7 @@ constructor(
      */
     public fun setCornerRadius(radius: Float) {
         cornerRadius = radius
-        session?.setCornerRadius(radius)
+        remoteDelegate?.setCornerRadius(radius)
         syncLocalButton()
     }
 
@@ -409,7 +550,7 @@ constructor(
      */
     public fun setPressedCornerRadius(radius: Float) {
         pressedCornerRadius = radius
-        session?.setPressedCornerRadius(radius)
+        remoteDelegate?.setPressedCornerRadius(radius)
         syncLocalButton()
     }
 
@@ -420,13 +561,13 @@ constructor(
      */
     public fun setTextColor(color: Int) {
         textColor = color
-        session?.setTextColor(color)
+        remoteDelegate?.setTextColor(color)
         syncLocalButton()
     }
 
     override fun setBackgroundColor(color: Int) {
         backgroundColor = color
-        session?.setBackgroundColor(color)
+        remoteDelegate?.setBackgroundColor(color)
         syncLocalButton()
     }
 
@@ -437,7 +578,7 @@ constructor(
      */
     public fun setIconTint(color: Int) {
         iconTint = color
-        session?.setIconTint(color)
+        remoteDelegate?.setIconTint(color)
         syncLocalButton()
     }
 
@@ -448,7 +589,7 @@ constructor(
      */
     public fun setStrokeColor(color: Int) {
         strokeColor = color
-        session?.setStrokeColor(color)
+        remoteDelegate?.setStrokeColor(color)
         syncLocalButton()
     }
 
@@ -459,7 +600,7 @@ constructor(
      */
     public fun setStrokeWidth(strokeWidth: Int) {
         this@LocationButton.strokeWidth = strokeWidth
-        session?.setStrokeWidth(strokeWidth)
+        remoteDelegate?.setStrokeWidth(strokeWidth)
         syncLocalButton()
     }
 
@@ -474,44 +615,49 @@ constructor(
     public fun setTextType(@LocationButtonTextType textType: Int) {
 
         this.textType = textType
-        session?.setTextType(textType)
+        remoteDelegate?.setTextType(textType)
         syncLocalButton()
         requestLayout()
     }
 
-    private fun createButtonRequest(): LocationButtonRequest {
-        return LocationButtonRequest.Builder(width, height, resources.configuration)
-            .setPaddingLeft(safePaddingLeft)
-            .setPaddingTop(safePaddingTop)
-            .setPaddingRight(safePaddingRight)
-            .setPaddingBottom(safePaddingBottom)
-            .setBackgroundColor(backgroundColor)
-            .setStrokeColor(strokeColor)
-            .setStrokeWidth(strokeWidth)
-            .setCornerRadius(cornerRadius)
-            .setIconTint(iconTint)
-            .setTextType(textType)
-            .setTextColor(textColor)
-            .setPressedCornerRadius(pressedCornerRadius)
-            .build()
-    }
+    private fun requireActivity(): Activity =
+        checkNotNull(findActivityOrNull()) {
+            "LocationButton must be hosted within an Activity context"
+        }
 
-    private fun getDisplayId(): Int {
-        val displayManager = context.getSystemService(DisplayManager::class.java)
-        return displayManager?.displays?.firstOrNull()?.displayId
-            ?: run {
-                Log.w(LOG_TAG, "Display is null, defaulting to ID 0")
-                0
-            }
-    }
-
-    private fun findActivity(): Activity {
+    private fun findActivityOrNull(): Activity? {
+        parentActivity?.let {
+            return it
+        }
         var context = context
         while (context is ContextWrapper) {
             if (context is Activity) return context
             context = context.baseContext
         }
-        throw IllegalStateException("LocationButton must be hosted within an Activity context")
+        return null
+    }
+
+    private fun handleDefaultPermissionRequest() {
+        val launcher =
+            checkNotNull(activityResultLauncher) {
+                "Activity should support ActivityResultRegistry and LocationButton should have an `android:id`."
+            }
+
+        val hasFineLocation =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+
+        if (hasFineLocation) {
+            onPermissionResultListener?.onPermissionResult(true)
+            return
+        }
+
+        val permissions =
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            )
+        launcher.launch(permissions)
     }
 
     // enforce restrictions on adding child views to this ViewGroup
@@ -554,33 +700,36 @@ constructor(
         }
     }
 
-    private val safePaddingLeft: Int
-        get() = paddingLeft.coerceAtMost(maxPaddingPx)
+    internal val safePaddingLeft: Int
+        get() = getSafePadding(paddingLeft)
 
-    private val safePaddingTop: Int
-        get() = paddingTop.coerceAtMost(maxPaddingPx)
+    internal val safePaddingTop: Int
+        get() = getSafePadding(paddingTop)
 
-    private val safePaddingRight: Int
-        get() = paddingRight.coerceAtMost(maxPaddingPx)
+    internal val safePaddingRight: Int
+        get() = getSafePadding(paddingRight)
 
-    private val safePaddingBottom: Int
-        get() = paddingBottom.coerceAtMost(maxPaddingPx)
+    internal val safePaddingBottom: Int
+        get() = getSafePadding(paddingBottom)
+
+    private fun getSafePadding(padding: Int): Int {
+        val maxPadding = maxPaddingPx
+        val minPadding = minPaddingPx
+        return padding.coerceIn(minPadding, maxPadding)
+    }
 
     private val maxPaddingPx: Int
         get() = (MAX_PADDING_DP * resources.displayMetrics.density).toInt()
 
+    private val minPaddingPx: Int
+        get() = (MIN_PADDING_DP * resources.displayMetrics.density).toInt()
+
     private val maxHeightPx: Int
         get() = (MAX_HEIGHT_DP * resources.displayMetrics.density).toInt()
 
-    /** Test-only hook to inject a fake provider. */
-    @RestrictTo(LIBRARY_GROUP_PREFIX)
-    public fun setLocationButtonProviderForTesting(provider: LocationButtonProvider) {
-        this.provider = provider
-    }
-
     @get:RestrictTo(LIBRARY_GROUP_PREFIX)
     public val isRemoteSessionActive: Boolean
-        get() = session != null
+        get() = remoteDelegate?.isSessionActive() ?: false
 
     @get:RestrictTo(LIBRARY_GROUP_PREFIX)
     public val isSurfaceViewVisible: Boolean
@@ -591,40 +740,24 @@ constructor(
         get() = localButtonView.visibility == View.VISIBLE
 
     @RestrictTo(LIBRARY_GROUP_PREFIX)
-    public fun checkActivityContextForTesting() {
-        findActivity()
+    public fun resolveActivityForTesting(): Activity {
+        return requireActivity()
     }
 
-    @RequiresApi(37)
-    private object Api37Impl {
-        fun createClient(
-            onPermissionResultHandler: (Boolean) -> Unit,
-            onSessionErrorHandler: (Throwable) -> Unit,
-            onSessionOpenedHandler: (LocationButtonSession) -> Unit,
-        ): LocationButtonClient {
-            return object : LocationButtonClient {
-                override fun onPermissionResult(granted: Boolean) {
-                    onPermissionResultHandler(granted)
-                }
-
-                override fun onSessionError(t: Throwable) {
-                    onSessionErrorHandler(t)
-                }
-
-                override fun onSessionOpened(openedSession: LocationButtonSession) {
-                    onSessionOpenedHandler(openedSession)
-                }
-            }
+    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+    internal object Api37Impl {
+        fun create(view: LocationButton, context: Context): RemoteLocationButtonDelegate {
+            return RemoteLocationButtonDelegateApi37(view, context)
         }
     }
 
     public companion object {
-        private const val LOG_TAG = "LocationButton"
         private const val DEBUG = false
 
         // Equivalent to android.view.WindowManagerPolicyConstants.APPLICATION_PANEL_SUBLAYER
-        private const val DEFAULT_COMPOSITION_ORDER = 1
+        internal const val DEFAULT_COMPOSITION_ORDER = 1
         private const val MAX_PADDING_DP = 8
+        private const val MIN_PADDING_DP = 4
         private const val MAX_HEIGHT_DP = 136
 
         public const val TEXT_TYPE_NONE: Int = LocationButtonSession.TEXT_TYPE_NONE
@@ -645,34 +778,34 @@ constructor(
     }
 }
 
-/** Callbacks for location button events triggered by user interaction. */
-public interface LocationButtonListener {
+/** Callback for location button permission result. */
+public fun interface OnPermissionResultListener {
     /**
-     * Triggered when the user interacts with the button and a permission decision is made. This
-     * callback is only invoked on platforms on and after `Build.VERSION_CODES.CINNAMON_BUN`
-     * supporting remote rendering, after the system-managed permission flow completes.
+     * Triggered after the user interacts with the system rendered location button and makes a
+     * decision.
      *
      * @param isGranted True if the precise location permission was granted, false otherwise.
      */
     public fun onPermissionResult(isGranted: Boolean)
+}
 
+/**
+ * Callback to handle permission requests on platforms before [Build.VERSION_CODES.CINNAMON_BUN].
+ */
+public fun interface OnRequestPermissionsListener {
+    /**
+     * Developers can override this to handle the location button click (e.g., by requesting
+     * permissions or showing UI to explain why the permission is needed).
+     */
+    public fun onRequestPermissions()
+}
+
+/** Callback for remote session errors on [Build.VERSION_CODES.CINNAMON_BUN] and above platforms. */
+public fun interface OnErrorListener {
     /**
      * Triggered when a critical error occurs while establishing or maintaining the remote session.
-     * This callback is only invoked on platforms on and after `Build.VERSION_CODES.CINNAMON_BUN`
-     * supporting remote rendering. Apps typically do not need to handle this, as the library
-     * automatically falls back to local rendering on failure.
      *
      * @param throwable The underlying exception that caused the session failure.
      */
-    public fun onSessionError(throwable: Throwable) {}
-
-    /**
-     * Triggered when the button is clicked on platforms before `Build.VERSION_CODES.CINNAMON_BUN`
-     * that do not support remote rendering.
-     *
-     * Developers should implement this to handle the button click. They should check if the
-     * required permissions are already granted; if so, they can proceed with the location-based
-     * action, otherwise they should request the permissions.
-     */
-    public fun onRequestPermissions()
+    public fun onError(throwable: Throwable)
 }

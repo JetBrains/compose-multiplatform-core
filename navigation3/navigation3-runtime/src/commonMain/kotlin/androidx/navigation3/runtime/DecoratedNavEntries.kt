@@ -18,6 +18,7 @@ package androidx.navigation3.runtime
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -120,11 +121,22 @@ public fun <T : Any> rememberDecoratedNavEntries(
     entryDecorators: List<@JvmSuppressWildcards NavEntryDecorator<T>> = listOf(),
     entryProvider: (key: T) -> NavEntry<T>,
 ): List<NavEntry<T>> {
-    @Suppress("ListIterator")
-    val entries =
-        remember(backStack.toList()) { backStack.fastMapOrMap { key -> entryProvider.invoke(key) } }
-
-    return rememberDecoratedNavEntries(entries, entryDecorators)
+    @Suppress("ListIterator") val keys = backStack.toList()
+    val entries by
+        remember(keys) {
+            derivedStateOf { keys.fastMapOrMap { key -> entryProvider.invoke(key) } }
+        }
+    return rememberDecoratedNavEntries(
+        entries = entries,
+        entryDecorators = entryDecorators,
+        latestContentKeys = {
+            // since this is for clean up, we need to rely on back stack as the source of truth,
+            // since it is up to date even if entries didn't get to run after a pop
+            backStack.fastMapNotNull { key ->
+                entries.getOrNull(keys.indexOf(key))?.contentKey
+            }
+        },
+    )
 }
 
 /**
@@ -164,15 +176,37 @@ public fun <T : Any> rememberDecoratedNavEntries(
 public fun <T : Any> rememberDecoratedNavEntries(
     entries: List<NavEntry<T>>,
     entryDecorators: List<@JvmSuppressWildcards NavEntryDecorator<T>> = listOf(),
+): List<NavEntry<T>> =
+    rememberDecoratedNavEntries(
+        entries = entries,
+        entryDecorators = entryDecorators,
+        latestContentKeys = { entries.fastMapOrMap { it.contentKey } },
+    )
+
+/**
+ * This overload takes a [latestContentKeys] lambda to ensure that the onDisposed called by
+ * [PrepareBackStack] and [decorateEntry] has access to the latest backstack state even if the
+ * composable scope calling rememberDecoratedNavEntries is removed in the same frame as the pop,
+ * thereby ensuring the popped entries will still have its decorator states cleared.
+ */
+@Composable
+private fun <T : Any> rememberDecoratedNavEntries(
+    entries: List<NavEntry<T>>,
+    entryDecorators: List<@JvmSuppressWildcards NavEntryDecorator<T>>,
+    latestContentKeys: () -> List<Any>,
 ): List<NavEntry<T>> {
     val keysInBackstack: MutableSet<Any> = remember { mutableSetOf() }
     val keysInComposition: MutableSet<Any> = remember { mutableSetOf() }
-    val decoratedEntries =
-        entries.fastMapOrMap { entry ->
-            decorateEntry(entry, entryDecorators, keysInBackstack, keysInComposition)
-        }
-
-    PrepareBackStack(decoratedEntries, entryDecorators, keysInBackstack, keysInComposition)
+    val decoratedEntries = entries.fastMapOrMap { entry ->
+        decorateEntry(entry, entryDecorators, keysInBackstack, keysInComposition)
+    }
+    PrepareBackStack(
+        decoratedEntries,
+        entryDecorators,
+        keysInBackstack,
+        keysInComposition,
+        latestContentKeys,
+    )
     return decoratedEntries
 }
 
@@ -244,12 +278,13 @@ private fun <T : Any> PrepareBackStack(
     decorators: List<NavEntryDecorator<T>>,
     keysInBackstack: MutableSet<Any>,
     keysInComposition: MutableSet<Any>,
+    latestContentKeys: () -> List<Any>,
 ) {
     val keysInBackStack = keysInBackstack
 
     // update this backStack so that onDispose has access to the latest backStack to check
     // if an entry has been popped
-    val latestEntries by rememberUpdatedState(entries)
+    val latestContentKeysProvider by rememberUpdatedState(latestContentKeys)
     val latestDecorators by rememberUpdatedState(decorators)
     entries.fastForEachOrForEach {
         val contentKey = it.contentKey
@@ -257,7 +292,7 @@ private fun <T : Any> PrepareBackStack(
         @Suppress("ListIterator")
         DisposableEffect(contentKey, entries.toList()) {
             onDispose {
-                val latestBackStack = latestEntries.fastMapOrMap { entry -> entry.contentKey }
+                val latestBackStack = latestContentKeysProvider()
                 val popped =
                     if (!latestBackStack.contains(contentKey)) {
                         keysInBackStack.remove(contentKey)

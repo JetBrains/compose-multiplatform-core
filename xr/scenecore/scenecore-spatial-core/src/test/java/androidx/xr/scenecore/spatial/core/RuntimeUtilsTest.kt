@@ -16,11 +16,14 @@
 package androidx.xr.scenecore.spatial.core
 
 import android.app.Activity
+import android.extensions.xr.node.NodeTransaction as NewNodeTransaction
 import androidx.xr.runtime.math.Matrix4
 import androidx.xr.runtime.math.Pose
+import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.runtime.testing.math.assertVector3
 import androidx.xr.scenecore.runtime.InputEvent as RuntimeInputEvent
+import androidx.xr.scenecore.runtime.PanelEntity
 import androidx.xr.scenecore.runtime.PixelDimensions
 import androidx.xr.scenecore.runtime.ResizeEvent
 import androidx.xr.scenecore.runtime.ScenePose
@@ -597,7 +600,7 @@ class RuntimeUtilsTest {
         Truth.assertThat(hitTestResult.hitPosition).isNotNull()
         assertVector3(hitTestResult.hitPosition!!, Vector3(1f, 2f, 3f))
         Truth.assertThat(hitTestResult.surfaceNormal).isNotNull()
-        assertVector3(hitTestResult.surfaceNormal!!, Vector3(4f, 5f, 6f))
+        assertVector3(hitTestResult.surfaceNormal!!, Vector3(4f, 5f, 6f).toNormalized())
         Truth.assertThat(hitTestResult.surfaceType)
             .isEqualTo(
                 androidx.xr.scenecore.runtime.HitTestResult.HitTestSurfaceType
@@ -702,6 +705,23 @@ class RuntimeUtilsTest {
     }
 
     @Test
+    fun convertBlendingMode_convertsFromRuntimeBlendingMode() {
+        Truth.assertThat(
+                RuntimeUtils.convertPanelBlendingMode(PanelEntity.BlendingMode.TRANSPARENT)
+            )
+            .isEqualTo(NewNodeTransaction.PANEL_BLEND_MODE_TRANSPARENT)
+        Truth.assertThat(RuntimeUtils.convertPanelBlendingMode(PanelEntity.BlendingMode.OPAQUE))
+            .isEqualTo(NewNodeTransaction.PANEL_BLEND_MODE_OPAQUE)
+    }
+
+    @Test
+    fun convertPanelBlendingMode_throwsExceptionForInvalidValue() {
+        Assert.assertThrows(IllegalArgumentException::class.java) {
+            RuntimeUtils.convertPanelBlendingMode(100)
+        }
+    }
+
+    @Test
     fun getPositionFromTransform_returnsCorrectPosition() {
         val transformData =
             floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, -10.5f, 20.1f, -30.0f, 1f)
@@ -744,28 +764,33 @@ class RuntimeUtilsTest {
     }
 
     @Test
-    fun getInputEvent_appliesActivitySpaceScale() {
+    fun getInputEvent_appliesOriginCompensationScaleAndRotation() {
         val sceneNodeRegistry = SceneNodeRegistry()
         val sceneRuntime = createSceneRuntime(sceneNodeRegistry)
         val activitySpace = sceneRuntime.activitySpace as ActivitySpaceImpl
         val scaleFactor = 2.0f
-        activitySpace.sceneParentScaleAbs = Vector3(scaleFactor, scaleFactor, scaleFactor)
+        activitySpace.originCompensation.set(
+            OriginCompensation(scaleFactor, Quaternion.fromEulerAngles(0f, 90f, 0f))
+        )
 
         val xrInputEvent =
             ShadowInputEvent.create(
                 InputEvent.SOURCE_UNKNOWN,
                 InputEvent.POINTER_TYPE_DEFAULT,
                 1000L,
-                Vec3(1f, 1f, 1f),
-                Vec3(0f, 0f, 1f),
+                Vec3(1f, 2f, 3f),
+                Vec3(2f, 0f, 0f),
                 InputEvent.DISPATCH_FLAG_NONE,
                 InputEvent.ACTION_MOVE,
             )
 
         val inputEvent = RuntimeUtils.getInputEvent(xrInputEvent, sceneNodeRegistry)
 
-        assertVector3(inputEvent.origin, Vector3(scaleFactor, scaleFactor, scaleFactor))
-        assertVector3(inputEvent.direction, Vector3(0f, 0f, scaleFactor))
+        // Inverse rotation (-90 deg yaw) on (1, 2, 3) -> (-3, 2, 1), scaled by 2 -> (-6, 4, 2)
+        assertVector3(inputEvent.origin, Vector3(-6f, 4f, 2f))
+        // Direction is inverse rotated and normalized to unit length -> (0, 0, 1)
+        assertVector3(inputEvent.direction, Vector3(0f, 0f, 1f))
+        Truth.assertThat(inputEvent.direction.length).isWithin(1e-5f).of(1.0f)
     }
 
     @Test
@@ -774,7 +799,7 @@ class RuntimeUtilsTest {
         val sceneRuntime = createSceneRuntime(sceneNodeRegistry)
         val activitySpace = sceneRuntime.activitySpace as ActivitySpaceImpl
         val scaleFactor = 3.0f
-        activitySpace.sceneParentScaleAbs = Vector3(scaleFactor, scaleFactor, scaleFactor)
+        activitySpace.originCompensation.set(OriginCompensation(scaleFactor, Quaternion.Identity))
 
         val testEntity = sceneRuntime.createEntity(Pose(), "testEntity", activitySpace)
         val testNode = (testEntity as AndroidXrEntity).getNode()
@@ -786,5 +811,164 @@ class RuntimeUtilsTest {
 
         Truth.assertThat(hitInfo).isNotNull()
         assertVector3(hitInfo!!.hitPosition!!, Vector3(scaleFactor, scaleFactor, scaleFactor))
+    }
+
+    @Test
+    fun getHitInfo_composesTransformWithCompensation() {
+        val sceneNodeRegistry = SceneNodeRegistry()
+        val sceneRuntime = createSceneRuntime(sceneNodeRegistry)
+        val activitySpace = sceneRuntime.activitySpace as ActivitySpaceImpl
+        val compensation = OriginCompensation(2f, Quaternion.fromEulerAngles(0f, 90f, 0f))
+        activitySpace.originCompensation.set(compensation)
+
+        val testEntity = sceneRuntime.createEntity(Pose(), "testEntity", activitySpace)
+        val testNode = (testEntity as AndroidXrEntity).getNode()
+
+        val rawTransform = Matrix4.fromTranslation(Vector3(10f, 0f, 0f))
+        val xrHitInfo = InputEvent.HitInfo(1, testNode, Mat4f(rawTransform.data), Vec3(1f, 2f, 3f))
+
+        val hitInfo = RuntimeUtils.getHitInfo(xrHitInfo, sceneNodeRegistry)
+
+        Truth.assertThat(hitInfo).isNotNull()
+        // Hit position transformed to activity space (90 deg yaw + scale 2 => (-6, 4, 2))
+        assertVector3(hitInfo!!.hitPosition!!, Vector3(-6f, 4f, 2f))
+        // Transform composed with activity space compensation
+        val expectedTransform =
+            Matrix4.fromTrs(
+                Vector3(10f, 0f, 0f),
+                Quaternion.fromEulerAngles(0f, 90f, 0f),
+                Vector3(0.5f, 0.5f, 0.5f),
+            )
+        Truth.assertThat(hitInfo.transform).isEqualTo(expectedTransform)
+    }
+
+    @Test
+    fun getInputEvent_appliesSnapshotToPrimaryAndSecondaryHitInfo() {
+        val sceneNodeRegistry = SceneNodeRegistry()
+        val sceneRuntime = createSceneRuntime(sceneNodeRegistry)
+        val activitySpace = sceneRuntime.activitySpace as ActivitySpaceImpl
+        // Set live compensation to a different value to verify the explicit snapshot is used
+        // consistently across ray origin, direction, primary hitInfo, and secondaryHitInfo.
+        activitySpace.originCompensation.set(OriginCompensation(5f, Quaternion.Identity))
+
+        val primaryEntity = sceneRuntime.createEntity(Pose(), "primaryEntity", activitySpace)
+        val secondaryEntity = sceneRuntime.createEntity(Pose(), "secondaryEntity", activitySpace)
+        val primaryNode = (primaryEntity as AndroidXrEntity).getNode()
+        val secondaryNode = (secondaryEntity as AndroidXrEntity).getNode()
+
+        val primaryRawTransform = Matrix4.fromTranslation(Vector3(10f, 0f, 0f))
+        val secondaryRawTransform = Matrix4.fromTranslation(Vector3(0f, 20f, 0f))
+        val xrHitInfo =
+            InputEvent.HitInfo(1, primaryNode, Mat4f(primaryRawTransform.data), Vec3(1f, 2f, 3f))
+        val xrSecondaryHitInfo =
+            InputEvent.HitInfo(
+                2,
+                secondaryNode,
+                Mat4f(secondaryRawTransform.data),
+                Vec3(4f, 5f, 6f),
+            )
+        val xrInputEvent =
+            ShadowInputEvent.create(
+                InputEvent.SOURCE_UNKNOWN,
+                InputEvent.POINTER_TYPE_DEFAULT,
+                1000L,
+                Vec3(1f, 0f, 0f),
+                Vec3(2f, 0f, 0f),
+                xrHitInfo,
+                xrSecondaryHitInfo,
+                InputEvent.DISPATCH_FLAG_NONE,
+                InputEvent.ACTION_DOWN,
+            )
+
+        val snapshot = OriginCompensation(2f, Quaternion.fromEulerAngles(0f, 90f, 0f))
+        val inputEvent = RuntimeUtils.getInputEvent(xrInputEvent, sceneNodeRegistry, snapshot)
+
+        assertVector3(inputEvent.origin, Vector3(0f, 0f, 2f))
+        assertVector3(inputEvent.direction, Vector3(0f, 0f, 1f))
+        Truth.assertThat(inputEvent.hitInfoList).hasSize(2)
+        assertVector3(inputEvent.hitInfoList[0].hitPosition!!, Vector3(-6f, 4f, 2f))
+        Truth.assertThat(inputEvent.hitInfoList[0].transform)
+            .isEqualTo(
+                Matrix4.fromTrs(
+                    Vector3(10f, 0f, 0f),
+                    Quaternion.fromEulerAngles(0f, 90f, 0f),
+                    Vector3(0.5f, 0.5f, 0.5f),
+                )
+            )
+        assertVector3(inputEvent.hitInfoList[1].hitPosition!!, Vector3(-12f, 10f, 8f))
+        Truth.assertThat(inputEvent.hitInfoList[1].transform)
+            .isEqualTo(
+                Matrix4.fromTrs(
+                    Vector3(0f, 20f, 0f),
+                    Quaternion.fromEulerAngles(0f, 90f, 0f),
+                    Vector3(0.5f, 0.5f, 0.5f),
+                )
+            )
+    }
+
+    @Test
+    fun handleInputEvent_capturesOriginCompensationSnapshotAtDispatchTime() {
+        val sceneNodeRegistry = SceneNodeRegistry()
+        val sceneRuntime = createSceneRuntime(sceneNodeRegistry)
+        val activitySpace = sceneRuntime.activitySpace as ActivitySpaceImpl
+        activitySpace.originCompensation.set(
+            OriginCompensation(2f, Quaternion.fromEulerAngles(0f, 90f, 0f))
+        )
+
+        val testEntity =
+            sceneRuntime.createEntity(Pose(), "testEntity", activitySpace) as AndroidXrEntity
+        val listenerExecutor = FakeScheduledExecutorService()
+        var receivedEvent: RuntimeInputEvent? = null
+        testEntity.addInputEventListener(listenerExecutor) { event -> receivedEvent = event }
+
+        val xrInputEvent =
+            ShadowInputEvent.create(
+                InputEvent.SOURCE_UNKNOWN,
+                InputEvent.POINTER_TYPE_DEFAULT,
+                1000L,
+                Vec3(1f, 2f, 3f),
+                Vec3(2f, 0f, 0f),
+                InputEvent.DISPATCH_FLAG_NONE,
+                InputEvent.ACTION_MOVE,
+            )
+
+        testEntity.handleInputEvent(xrInputEvent)
+        // Mutate compensation after dispatch but before the listener executor runs.
+        activitySpace.originCompensation.set(OriginCompensation(10f, Quaternion.Identity))
+        listenerExecutor.runAll()
+
+        Truth.assertThat(receivedEvent).isNotNull()
+        assertVector3(receivedEvent!!.origin, Vector3(-6f, 4f, 2f))
+        assertVector3(receivedEvent.direction, Vector3(0f, 0f, 1f))
+    }
+
+    @Test
+    fun getHitTestResult_withNonIdentityCompensation_transformsPositionNormalAndDistance() {
+        val rawDistance = 2.5f
+        val rawHitPosition = Vec3(2f, 0f, 0f)
+        val rawNormal = Vec3(1f, 0f, 0f)
+
+        val extensionsResult =
+            HitTestResult.Builder(rawDistance, rawHitPosition, true, HitTestResult.SURFACE_PANEL)
+                .setSurfaceNormal(rawNormal)
+                .build()
+
+        // 90 deg yaw rotation + 2x uniform scale
+        val compensation = OriginCompensation(2f, Quaternion.fromEulerAngles(0f, 90f, 0f))
+
+        val result = RuntimeUtils.getHitTestResult(extensionsResult, compensation)
+
+        // Distance is already reported in unscaled meters by extensions and should not be scaled.
+        Truth.assertThat(result.distance).isEqualTo(rawDistance)
+
+        // Position transformed into activity space:
+        // Inverse rotation (-90 deg yaw) on (2, 0, 0) -> (0, 0, 2), then scaled by 2 -> (0, 0, 4)
+        Truth.assertThat(result.hitPosition).isNotNull()
+        assertVector3(result.hitPosition!!, Vector3(0f, 0f, 4f))
+
+        // Normal should be inverse rotated (-90 deg yaw) and normalized without scaling -> (0, 0,
+        // 1)
+        Truth.assertThat(result.surfaceNormal).isNotNull()
+        assertVector3(result.surfaceNormal!!, Vector3(0f, 0f, 1f))
     }
 }

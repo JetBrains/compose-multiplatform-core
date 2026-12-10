@@ -59,11 +59,8 @@ val ALLOW_RERUNNING_TASKS =
          * https://github.com/GradleUp/shadow/issues/561
          */
         "relocateShadowJar",
-        "testDebugUnitTest",
         "verifyDependencyVersions",
         "zipTestConfigsWithApks",
-        "zipHtmlResultsOfTestDebugUnitTest",
-        "zipXmlResultsOfTestDebugUnitTest",
         ":camera:integration-tests:camera-testapp-core:mergeLibDexDebug",
         ":camera:integration-tests:camera-testapp-core:packageDebug",
         ":camera:integration-tests:camera-testapp-extensions:mergeLibDexDebug",
@@ -121,7 +118,6 @@ val ALLOW_RERUNNING_TASKS =
         ":lint-checks:integration-tests:copyDebugAndroidLintReports",
 
         // https://github.com/google/protobuf-gradle-plugin/issues/667
-        ":appactions:interaction:interaction-service-proto:extractIncludeTestProto",
         ":datastore:datastore-preferences-proto:extractIncludeTestProto",
         ":glance:glance-appwidget-proto:extractIncludeTestProto",
         ":health:connect:connect-client-proto:extractIncludeTestProto",
@@ -131,6 +127,9 @@ val ALLOW_RERUNNING_TASKS =
 
         // https://youtrack.jetbrains.com/issue/KT-61931
         "checkKotlinGradlePluginConfigurationErrors",
+
+        // https://youtrack.jetbrains.com/issue/KT-92357
+        "validateLocalSwiftPMDependencies",
 
         // https://youtrack.jetbrains.com/issue/KT-70008
         "kotlinNpmCachesSetup",
@@ -167,6 +166,9 @@ val DONT_TRY_RERUNNING_TASKS =
 
         // Input is all of frameworks/support with a filter sometimes causing invalidations.
         "zipOwnersFiles",
+
+        // Part of cleanup before PublishToMavenRepository that also rerun
+        "deletePerProjectRepo",
     )
 
 val DONT_TRY_RERUNNING_TASK_TYPES =
@@ -184,6 +186,8 @@ val DONT_TRY_RERUNNING_TASK_TYPES =
         "org.gradle.api.publish.maven.tasks.PublishToMavenRepository_Decorated",
         // This task is not cacheable by design due to large number of inputs
         "androidx.build.license.CheckExternalDependencyLicensesTask_Decorated",
+        // Opportunistic GCS upload task with no local outputs
+        "androidx.build.testConfiguration.UploadApkToGcsTask_Decorated",
     )
 
 abstract class TaskUpToDateValidator :

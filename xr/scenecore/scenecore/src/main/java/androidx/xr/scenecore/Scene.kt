@@ -109,12 +109,13 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
      * consistency when the current activity transitions to the Home Space or when a new activity is
      * launched.
      *
-     * Unmovable Entities, such as [AnchorEntity] or [ActivitySpace], cannot be set as the
-     * [Scene.keyEntity] and will throw [IllegalArgumentException] if set.
+     * Spaces, such as [AnchorSpace] or [ActivitySpace], cannot be set as the [Scene.keyEntity] and
+     * will throw [IllegalArgumentException] if set.
      *
      * By default, this is set to [mainPanelEntity]. This field can be `null` if the key entity was
-     * cleared by setting this value to `null`. When `null`, the default listener takes no action
-     * during spatial mode changes.
+     * cleared by setting this value to `null` or if the active key entity is disposed. When
+     * [keyEntity] is `null` or not attached to a root space in the scene graph, the default
+     * space-changed listener takes no action during spatial mode changes.
      *
      * When a new non-null [Entity] is assigned as [keyEntity], the [spaceChangedListener] is
      * immediately invoked with the last known recommended pose and scale values if the following
@@ -126,8 +127,8 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
     public var keyEntity: Entity? = null
         set(value) {
             when (value) {
-                is AnchorEntity ->
-                    throw IllegalArgumentException("AnchorEntity cannot be set as the keyEntity.")
+                is AnchorSpace ->
+                    throw IllegalArgumentException("AnchorSpace cannot be set as the keyEntity.")
 
                 is ActivitySpace ->
                     throw IllegalArgumentException("ActivitySpace cannot be set as the keyEntity.")
@@ -135,9 +136,10 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
                 else -> {
                     // If the previous keyEntity was from null value, invoke the
                     // spatialModeChangedListener to apply cached values to new keyEntity.
+                    val rtEntity = value?.rtEntity
                     val wasNull = field == null
                     field = value
-                    sceneRuntime.keyEntity = value?.rtEntity
+                    sceneRuntime.keyEntity = rtEntity
                     // If we've just transitioned from a null to a non-null entity,
                     // and we have cached values, apply them to the new entity.
                     if (wasNull && value != null) {
@@ -173,8 +175,11 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
 
     private val defaultSpaceChangedListener =
         Consumer<SpaceChangeEvent> { event ->
-            keyEntity?.setPose(event.recommendedPose, Space.ACTIVITY)
-            keyEntity?.setScale(event.recommendedScale, Space.ACTIVITY)
+            val currentKeyEntity = keyEntity
+            if (currentKeyEntity != null && currentKeyEntity.isAttachedToSceneSpace()) {
+                currentKeyEntity.setPose(event.recommendedPose, Space.ACTIVITY)
+                currentKeyEntity.setScale(event.recommendedScale, Space.ACTIVITY)
+            }
         }
     private var spaceChangedListener = defaultSpaceChangedListener
     private var spaceChangedExecutor: Executor = HandlerExecutor.mainThreadExecutor
@@ -192,10 +197,22 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
     @RestrictTo(RestrictTo.Scope.LIBRARY)
     override fun initialize(runtimes: List<JxrRuntime>) {
         this.sceneRuntime = runtimes.filterIsInstance<SceneRuntime>().first()
+        entityRegistry.onEntityDisposed = { disposedEntity ->
+            if (keyEntity === disposedEntity) {
+                keyEntity = null
+            }
+        }
         spatialEnvironment = SpatialEnvironment(sceneRuntime, entityRegistry)
         perceptionSpace = PerceptionSpace.create(sceneRuntime)
         activitySpace = ActivitySpace.create(sceneRuntime, entityRegistry)
-        mainPanelEntity = MainPanelEntity.create(sceneRuntime, perceptionSpace, entityRegistry)
+        mainPanelEntity =
+            MainPanelEntity.create(sceneRuntime, perceptionSpace, entityRegistry).also {
+                // Production and fake runtimes attach mainPanelEntity to activitySpace at startup;
+                // skip when mock/delegating test runtimes leave the runtime parent unset.
+                if (sceneRuntime.mainPanelEntity.parent != null) {
+                    it.initializeParent(activitySpace)
+                }
+            }
         keyEntity = mainPanelEntity
 
         sceneRuntime.spatialModeChangeListener =
@@ -229,7 +246,6 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
         spatialVisibilityChangedListeners.clear()
         keyEntity = null
         clearSpaceChangedListener()
-        removeSceneFromCache(this)
     }
 
     /**
@@ -346,9 +362,9 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
 
     /**
      * Adds a listener to be invoked when the spatial visibility of the rendered content of the
-     * entire scene (all entities, including children of [AnchorEntity]s and [ActivitySpace])
-     * changes within the user's field of view. In Home Space Mode, the listener continues to
-     * monitor the spatial visibility of the application's main panel.
+     * entire scene (all entities, including children of [AnchorSpace]s and [ActivitySpace]) changes
+     * within the user's field of view. In Home Space Mode, the listener continues to monitor the
+     * spatial visibility of the application's main panel.
      *
      * This API only checks if the bounding box of all rendered content (even if partially
      * transparent) is within the user's field of view. Content not rendered due to full
@@ -372,7 +388,7 @@ public class Scene @RestrictTo(RestrictTo.Scope.LIBRARY) public constructor() : 
 
     /**
      * Adds a listener to be invoked on the main thread executor when the spatial visibility of the
-     * rendered content of the entire scene (all entities, including children of [AnchorEntity]s and
+     * rendered content of the entire scene (all entities, including children of [AnchorSpace]s and
      * [ActivitySpace]) changes within the user's field of view. In Home Space Mode, the listener
      * continues to monitor the spatial visibility of the application's main panel.
      *

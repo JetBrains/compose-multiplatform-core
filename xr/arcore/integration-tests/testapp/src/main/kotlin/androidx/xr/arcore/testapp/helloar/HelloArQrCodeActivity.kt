@@ -46,9 +46,9 @@ import androidx.xr.arcore.testapp.ui.theme.GoogleYellow
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.movable
+import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.size
-import androidx.xr.compose.subspace.layout.transformingMovable
-import androidx.xr.compose.subspace.layout.transformingResizable
 import androidx.xr.compose.unit.DpVolumeSize
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
@@ -57,7 +57,7 @@ import androidx.xr.runtime.Session
 
 class HelloArQrCodeActivity : ComponentActivity() {
 
-    private lateinit var session: Session
+    private var session: Session? = null
     private lateinit var sessionHelper: SessionLifecycleHelper
     private val qrCodeRenderer = QrCodeRenderer()
 
@@ -74,14 +74,15 @@ class HelloArQrCodeActivity : ComponentActivity() {
                     .build(),
                 onSessionAvailable = { session ->
                     this.session = session
+                    qrCodeRenderer.startRendering(session, lifecycleScope)
 
                     setContent {
                         Subspace {
                             SpatialPanel(
                                 modifier =
                                     SubspaceModifier.size(DpVolumeSize(640.dp, 480.dp, 0.dp))
-                                        .transformingMovable()
-                                        .transformingResizable()
+                                        .movable()
+                                        .resizable()
                             ) {
                                 HelloQrCodes(session)
                             }
@@ -99,7 +100,7 @@ class HelloArQrCodeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::session.isInitialized) qrCodeRenderer.startRendering(session, lifecycleScope)
+        session?.let { qrCodeRenderer.startRendering(it, lifecycleScope) }
     }
 
     @Composable

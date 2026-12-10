@@ -18,6 +18,7 @@ package androidx.compose.remote.integration.view.demos.examples
 
 import android.annotation.SuppressLint
 import android.graphics.Paint
+import androidx.compose.remote.core.RcProfiles
 import androidx.compose.remote.core.RemoteContext.FLOAT_CONTINUOUS_SEC
 import androidx.compose.remote.core.operations.ConditionalOperations
 import androidx.compose.remote.core.operations.Header
@@ -90,6 +91,13 @@ fun cube3d(): RemoteComposeContext {
 
     addHeaderParam(Header.DOC_CONTENT_DESCRIPTION, "Cube")
     addHeaderParam(Header.DOC_DESIRED_FPS, 120)
+    addHeaderParam(
+        Header.DOC_PROFILES,
+        RcProfiles.PROFILE_ANDROIDX or
+            RcProfiles.PROFILE_WIDGETS or
+            RcProfiles.PROFILE_EXPERIMENTAL,
+    )
+    addHeaderParam(Header.DEBUG, 0)
 
     return demo7 {
         root {

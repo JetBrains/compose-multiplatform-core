@@ -75,7 +75,7 @@ fun listOfLabels(): List<String> {
         "Hello world again?",
         "More content as we add stuff",
         "I don't know if this will fit now, testing",
-        "Really long text that it's going to take multiple lines",
+        "Really long text that is going to take multiple lines",
         "And now we are really pushing it because the screen is really small",
     )
 }
@@ -485,7 +485,7 @@ fun EdgeButtonConfigurableDemo() {
 fun EdgeButtonListDemo() {
     val state = rememberScalingLazyListState()
     val horizontalPadding = LocalConfiguration.current.screenWidthDp.dp * 0.052f
-    val verticalPadding = LocalConfiguration.current.screenHeightDp.dp * 0.16f
+    val verticalPadding = LocalConfiguration.current.screenWidthDp.dp * 0.16f
     val colors =
         listOf(
             "Filled" to ButtonDefaults.buttonColors(),

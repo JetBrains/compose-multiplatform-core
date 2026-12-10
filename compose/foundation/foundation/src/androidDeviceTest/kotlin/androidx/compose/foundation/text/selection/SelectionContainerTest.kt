@@ -23,7 +23,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,9 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListPrefetchScope
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.layout.PrefetchScheduler
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.TestPrefetchScheduler
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.selection.gestures.util.longPress
@@ -1009,7 +1010,7 @@ internal class SelectionContainerTest : AbstractSelectionContainerTest() {
             assertAnchorInfo(
                 selectionState.selection?.end,
                 offset = 6, // "Line49".length
-                selectableId = 50,
+                selectableId = selectionState.selection?.end?.selectableId ?: 50,
             )
             assertThat(selectionManager.getSelectedText()?.text)
                 .isEqualTo((0 until 50).joinToString(separator = "\n") { "Line$it" })
@@ -1085,8 +1086,12 @@ internal class SelectionContainerTest : AbstractSelectionContainerTest() {
         lateinit var selectionRegistrar: SelectionRegistrarImpl
         lateinit var layoutCoordinates: LayoutCoordinates
         val composedItemIndices = mutableSetOf<Int>()
+        val scheduler = TestPrefetchScheduler()
         val prefetchStrategy =
             object : LazyListPrefetchStrategy by LazyListPrefetchStrategy() {
+                @Deprecated("override")
+                override val prefetchScheduler: PrefetchScheduler = scheduler
+
                 override fun LazyListPrefetchScope.onVisibleItemsUpdated(
                     layoutInfo: LazyListLayoutInfo
                 ) {
@@ -1111,6 +1116,8 @@ internal class SelectionContainerTest : AbstractSelectionContainerTest() {
                 }
             }
         }
+
+        rule.runOnIdle { scheduler.executeActiveRequests() }
 
         // Verify prefetching worked
         assertThat(composedItemIndices.size).isAtLeast(6)
@@ -1182,6 +1189,8 @@ private fun ComposeTestRule.rootWidth(): Dp = onRoot().getUnclippedBoundsInRoot(
  */
 fun SemanticsNodeInteraction.fetchTextLayoutResult(): TextLayoutResult {
     val textLayoutResults = mutableListOf<TextLayoutResult>()
-    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayoutResults) }
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+        val _ = it(textLayoutResults)
+    }
     return textLayoutResults.first()
 }

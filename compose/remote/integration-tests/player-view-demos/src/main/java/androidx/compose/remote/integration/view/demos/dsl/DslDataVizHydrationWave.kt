@@ -16,15 +16,14 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
 import androidx.compose.remote.creation.dsl.RcTileMode
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
@@ -48,11 +47,10 @@ public fun dslDemoHydrationWave(): ByteArray {
     val data = floatArrayOf(5f, 8f) // cupsConsumed, goalCups
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 400),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 450),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Hydration Progress Wave"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(400),
+        RcHeaderTag.docHeight(450),
+        RcHeaderTag.contentDescription("Hydration Progress Wave"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF0F172A.toInt())) {
             val w = componentWidth()
@@ -132,16 +130,16 @@ public fun dslDemoHydrationWave(): ByteArray {
                     (glassRight - density * 2f).toFloat(),
                     (glassBottom - density * 2f).toFloat(),
                 )
-                drawPath(wavePath.getPath())
+                drawPath(wavePath.toPath())
             }
-            paint { raw.setShader(0) }
+            paint { clearShader() }
 
             // Cup count display.
             paint {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 42f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val cupsText =
                 createTextFromFloat(
@@ -150,12 +148,12 @@ public fun dslDemoHydrationWave(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            drawTextAnchored(cupsText, cx, h * 0.83f, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(cupsText, cx, h * 0.83f, 0f.rf, 0f.rf)
 
             paint {
                 color(0xAAFFFFFF.toInt())
                 textSize((density * 16f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
             }
             val goalText =
                 createTextFromFloat(
@@ -164,14 +162,14 @@ public fun dslDemoHydrationWave(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            val label = textMerge(textMerge(remoteText("of "), goalText), remoteText(" cups"))
-            drawTextAnchored(label, cx, h * 0.90f, 0f.rf, 0f.rf, 0)
+            val label = remoteText("of ") + goalText + " cups"
+            drawTextAnchored(label, cx, h * 0.90f, 0f.rf, 0f.rf)
 
             // Progress percentage inside glass.
             paint {
                 color(0xCCFFFFFF.toInt())
                 textSize((density * 20f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val pctVal = progress * 100f
             val pctText =
@@ -181,20 +179,20 @@ public fun dslDemoHydrationWave(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            val pctLabel = textMerge(pctText, remoteText("%"))
-            drawTextAnchored(pctLabel, cx, glassTop + glassH * 0.4f, 0f.rf, 0f.rf, 0)
+            val pctLabel = pctText + "%"
+            drawTextAnchored(pctLabel, cx, glassTop + glassH * 0.4f, 0f.rf, 0f.rf)
 
             // Water drop icon + label.
             paint {
                 color(0xFF38BDF8.toInt())
                 textSize((density * 24f).toFloat())
             }
-            drawTextAnchored(remoteText("⬩"), cx, h * 0.10f, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(remoteText("⬩"), cx, h * 0.10f, 0f.rf, 0f.rf)
             paint {
                 color(0xFFFFFFFF.toInt())
                 textSize((density * 14f).toFloat())
             }
-            drawTextAnchored(remoteText("Hydration"), cx, h * 0.10f, 0f.rf, 3f.rf, 0)
+            drawTextAnchored(remoteText("Hydration"), cx, h * 0.10f, 0f.rf, 3f.rf)
         }
     }
 }

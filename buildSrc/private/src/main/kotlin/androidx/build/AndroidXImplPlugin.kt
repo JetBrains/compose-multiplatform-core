@@ -26,22 +26,27 @@ import androidx.build.checkapi.KmpJvmApiTaskConfig
 import androidx.build.checkapi.KmpNoJvmApiTaskConfig
 import androidx.build.checkapi.LibraryApiTaskConfig
 import androidx.build.checkapi.configureProjectForApiTasks
+import androidx.build.clang.AndroidXNativeExtension
 import androidx.build.dependencyTracker.AffectedModuleDetector
 import androidx.build.docs.CheckTipOfTreeDocsTask.Companion.setUpCheckDocsTask
 import androidx.build.gitclient.getHeadShaProvider
 import androidx.build.gradle.isRoot
+import androidx.build.ide.ManagedIdeTask
 import androidx.build.kythe.configureProjectForKzipTasks
 import androidx.build.license.addLicensesToPublishedArtifacts
 import androidx.build.lint.ValidateLintChecks
+import androidx.build.optimization.configureKeepRulesAnalysis
+import androidx.build.optimization.configureKeepRulesAnalysisForJar
+import androidx.build.pinneddependencies.configureDependencyExemptionsReport
 import androidx.build.resources.configurePublicResourcesStub
 import androidx.build.sbom.configureSbomPublishing
 import androidx.build.sbom.validateAllArchiveInputsRecognized
+import androidx.build.sources.CreateRJavaTask
 import androidx.build.sources.configureMultiplatformSourcesForAndroid
 import androidx.build.sources.configureSourceJarForAndroid
 import androidx.build.sources.configureSourceJarForJava
 import androidx.build.sources.configureSourceJarForMultiplatform
 import androidx.build.sources.registerValidateMultiplatformSourceSetNamingTask
-import androidx.build.studio.StudioTask
 import androidx.build.testConfiguration.addAppApkToTestConfigGeneration
 import androidx.build.testConfiguration.addToModuleInfo
 import androidx.build.testConfiguration.configureTestConfigGeneration
@@ -74,6 +79,7 @@ import com.google.devtools.ksp.gradle.KspGradleSubplugin
 import com.google.protobuf.gradle.ProtobufExtension
 import com.google.protobuf.gradle.ProtobufPlugin
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.time.Duration
 import java.util.Locale
 import javax.inject.Inject
@@ -97,20 +103,25 @@ import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Provider
+import org.gradle.api.publish.maven.plugins.MavenPublishPlugin
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.Zip
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.AbstractTestTask
+import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.gradle.build.event.BuildEventsListenerRegistry
 import org.gradle.jvm.tasks.Jar
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
+import org.gradle.kotlin.dsl.the
 import org.gradle.kotlin.dsl.withModule
 import org.gradle.kotlin.dsl.withType
 import org.gradle.plugin.devel.plugins.JavaGradlePluginPlugin
@@ -177,6 +188,13 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                         androidXKmpExtension,
                     )
                 is ProtobufPlugin -> configureProtobufPlugin(project)
+                is MavenPublishPlugin ->
+                    if (!buildFeatures.isIsolatedProjectsEnabled()) {
+                        project.addCreateLibraryBuildInfoFileTasks(
+                            androidXExtension,
+                            androidXKmpExtension,
+                        )
+                    }
             }
         }
 
@@ -201,12 +219,21 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         project.tasks.withType(AbstractTestTask::class.java) { task ->
             configureTestTask(project, task, allHostTests, androidXExtension)
         }
+        project.tasks.withType(Test::class.java).configureEach { task ->
+            task.javaLauncher.set(
+                project.the<JavaToolchainService>().launcherFor {
+                    it.languageVersion.set(JavaLanguageVersion.of(25))
+                }
+            )
+            // Keep JDK 24+ native access warnings (e.g. sqlite) out of the build log.
+            task.jvmArgs("--enable-native-access=ALL-UNNAMED")
+            // Keep JDK 24+ sun.misc.Unsafe warnings (e.g. protobuf) out of the build log.
+            task.systemProperty("sun.misc.unsafe.memory.access", "allow")
+            task.jvmArgumentProviders.add(HostAllowlistArgumentProvider())
+        }
 
         project.configureTaskTimeouts()
-        project.configureMavenArtifactUpload(androidXExtension, androidXKmpExtension) {
-            if (buildFeatures.isIsolatedProjectsEnabled()) return@configureMavenArtifactUpload
-            project.addCreateLibraryBuildInfoFileTasks(androidXExtension, androidXKmpExtension)
-        }
+        project.configureMavenArtifactUpload(androidXExtension, androidXKmpExtension)
         project.publishInspectionArtifacts()
         project.configureProjectStructureValidation(androidXExtension)
         project.configureProjectVersionValidation(androidXExtension)
@@ -216,6 +243,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             it.configureWithAndroidXExtension(androidXExtension)
         }
         project.configureConstraintsWithinGroup(androidXExtension)
+        project.configureDependencyVerification(androidXExtension)
         project.validateProjectParser(androidXExtension)
         project.validateAllArchiveInputsRecognized()
         project.afterEvaluate {
@@ -224,7 +252,10 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             }
             if (androidXExtension.shouldPublish.get()) {
                 project.validatePublishedMultiplatformHasDefault()
-                project.addLicensesToPublishedArtifacts(androidXExtension.license)
+                project.addLicensesToPublishedArtifacts(
+                    androidXExtension.license,
+                    androidXExtension.extraLicenses.get(),
+                )
                 project.registerValidateRelocatedDependenciesTask()
             }
             project.registerValidateMultiplatformSourceSetNamingTask()
@@ -249,13 +280,16 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 project,
                 versionService.libraryVersions,
                 versionService.libraryGroups.values.toList(),
-                versionService.libraryGroupsByGroupId,
-                versionService.overrideLibraryGroupsByProjectPath,
+                versionService.mavenCoordinatesToProjectPathMap,
                 listProjectsService.map { it.allPossibleProjects },
                 { project.getHeadShaProvider() },
                 { configurationName: String ->
                     configureAarAsJarForConfiguration(project, configurationName)
                 },
+                { projectPath: String, explanationBuilder: MutableList<String>? ->
+                    versionService.getLibraryGroupFromProjectPath(projectPath, explanationBuilder)
+                },
+                project.coordinatesOf(project.path, project.buildFile),
             )
             .apply { kotlinTarget.set(KotlinTarget.DEFAULT) }
     }
@@ -310,10 +344,9 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 minGranularity = 1000
             }
             val testTaskName = task.name
-            val capitalizedTestTaskName =
-                testTaskName.replaceFirstChar {
-                    if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
-                }
+            val capitalizedTestTaskName = testTaskName.replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+            }
             val xmlReport = task.reports.junitXml
             if (xmlReport.required.get()) {
                 val zipXmlTask =
@@ -427,13 +460,12 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         plugin: Any,
         androidXMultiplatformExtension: AndroidXMultiplatformExtension,
     ) {
-        val targetsAndroid =
-            project.provider {
-                project.plugins.hasPlugin(LibraryPlugin::class.java) ||
-                    project.plugins.hasPlugin(AppPlugin::class.java) ||
-                    project.plugins.hasPlugin(TestPlugin::class.java) ||
-                    project.plugins.hasPlugin(KotlinMultiplatformAndroidPlugin::class.java)
-            }
+        val targetsAndroid = project.provider {
+            project.plugins.hasPlugin(LibraryPlugin::class.java) ||
+                project.plugins.hasPlugin(AppPlugin::class.java) ||
+                project.plugins.hasPlugin(TestPlugin::class.java) ||
+                project.plugins.hasPlugin(KotlinMultiplatformAndroidPlugin::class.java)
+        }
         val defaultJavaTargetVersion =
             androidXExtension.type.map { getDefaultTargetJavaVersion(it, project.name).toString() }
         val defaultJvmTarget = defaultJavaTargetVersion.map { JvmTarget.fromTarget(it) }
@@ -472,8 +504,9 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
 
                     val jvmTargetEnum = resolvedJvmVersion.map { JvmTarget.fromTarget(it) }
 
-                    val jdkReleaseArgs =
-                        resolvedJvmVersion.map { version -> listOf("-Xjdk-release=$version") }
+                    val jdkReleaseArgs = resolvedJvmVersion.map { version ->
+                        listOf("-Xjdk-release=$version")
+                    }
 
                     target.compilations.configureEach { compilation ->
                         compilation.compileJavaTaskProvider?.configure { javaCompile ->
@@ -517,32 +550,73 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             }
         }
         project.tasks.withType(KotlinCompile::class.java).configureEach { task ->
-            val kotlinCompilerArgs =
-                project.provider {
-                    val args =
-                        mutableListOf(
-                            "-Xskip-metadata-version-check",
-                            "-jvm-default=no-compatibility",
-                        )
-                    if (androidXExtension.type.get().targetsKotlinConsumersOnly) {
-                        // The Kotlin Compiler adds intrinsic assertions which are only relevant
-                        // when the code is consumed by Java users. Therefore we can turn this off
-                        // when code is being consumed by Kotlin users.
-
-                        // Additional Context:
-                        // https://github.com/JetBrains/kotlin/blob/master/compiler/cli/cli-common/src/org/jetbrains/kotlin/cli/common/arguments/K2JVMCompilerArguments.kt#L239
-                        // b/280633711
-                        args +=
-                            listOf(
-                                "-Xno-param-assertions",
-                                "-Xno-call-assertions",
-                                "-Xno-receiver-assertions",
-                            )
-                    }
-
-                    args
+            val kotlinCompilerArgs = project.provider {
+                val args =
+                    mutableListOf(
+                        "-Xskip-metadata-version-check",
+                        "-jvm-default=no-compatibility",
+                        // Allow explicit APIs for projects that don't require explicit API mode
+                        "-Xwarning-level=REDUNDANT_VISIBILITY_MODIFIER:disabled",
+                        "-Xwarning-level=REDUNDANT_RETURN_UNIT_TYPE:disabled",
+                        "-Xwarning-level=REDUNDANT_SETTER_PARAMETER_TYPE:disabled",
+                        "-Xwarning-level=REDUNDANT_MODALITY_MODIFIER:disabled",
+                        // This warning has frequent false positives
+                        // (https://youtrack.jetbrains.com/issue/KT-85719)
+                        "-Xwarning-level=CAN_BE_VAL_LATEINIT:disabled",
+                        // https://youtrack.jetbrains.com/issue/KT-90674
+                        "-Xwarning-level=CAN_BE_VAL:disabled",
+                        "-Xwarning-level=CAN_BE_VAL_DELAYED_INITIALIZATION:disabled",
+                    )
+                // Below language version 2.4, Kotlin metadata only records whether a function has
+                // annotations, so adding e.g. @Deprecated to an already-annotated function doesn't
+                // change the classpath snapshot that dependents use as their KotlinCompile cache
+                // key.
+                if (androidXExtension.kotlinApiVersion.get() < KotlinVersion.KOTLIN_2_4) {
+                    args += "-Xannotations-in-metadata"
                 }
+                val softwareType = androidXExtension.type.get()
+                if (softwareType.targetsKotlinConsumersOnly) {
+                    // The Kotlin Compiler adds intrinsic assertions which are only relevant
+                    // when the code is consumed by Java users. Therefore we can turn this off
+                    // when code is being consumed by Kotlin users.
+
+                    // Additional Context:
+                    // https://github.com/JetBrains/kotlin/blob/master/compiler/cli/cli-common/src/org/jetbrains/kotlin/cli/common/arguments/K2JVMCompilerArguments.kt#L239
+                    // b/280633711
+                    args +=
+                        listOf(
+                            "-Xno-param-assertions",
+                            "-Xno-call-assertions",
+                            "-Xno-receiver-assertions",
+                        )
+                }
+                if (
+                    softwareType == SoftwareType.SAMPLES || softwareType == SoftwareType.BENCHMARK
+                ) {
+                    // Allow unused variables in samples and benchmarks as this is a common
+                    // pattern.
+                    args +=
+                        listOf(
+                            "-Xwarning-level=UNUSED_VARIABLE:disabled",
+                            "-Xwarning-level=ASSIGNED_VALUE_IS_NEVER_READ:disabled",
+                            "-Xwarning-level=VARIABLE_NEVER_READ:disabled",
+                            "-Xwarning-level=UNUSED_EXPRESSION:disabled",
+                            "-Xwarning-level=UNUSED_ANONYMOUS_PARAMETER:disabled",
+                        )
+                }
+                // The `commonStubsMain` source sets use a pattern of throwing an exception for
+                // all unimplemented APIs which is flagged as `UNREACHABLE_CODE`.
+                if (task.name.endsWith("Stubs")) {
+                    args += listOf("-Xwarning-level=UNREACHABLE_CODE:disabled")
+                }
+
+                args
+            }
             task.compilerOptions.freeCompilerArgs.addAll(kotlinCompilerArgs)
+            task.compilerOptions.extraWarnings.set(true)
+            task.compilerOptions.freeCompilerArgs.addAll(
+                androidXExtension.getKotlinVersionDependentArgProvider()
+            )
         }
         if (plugin is KotlinMultiplatformPluginWrapper) {
             KonanPrebuiltsSetup.configureKonanDirectory(project)
@@ -560,7 +634,13 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 }
             }
             project.configureKmp()
-            project.configureSourceJarForMultiplatform()
+
+            // CreateRJavaTask is set up in configureWithKotlinMultiplatformAndroidPlugin
+            val rJavaSource = project.files(project.tasks.withType(CreateRJavaTask::class.java))
+            project.configureSourceJarForMultiplatform(
+                rJavaSource,
+                buildFeatures.isIsolatedProjectsEnabled(),
+            )
 
             // Disable any source JAR task(s) added by KotlinMultiplatformPlugin.
             // https://youtrack.jetbrains.com/issue/KT-55881
@@ -579,7 +659,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         project.afterEvaluate {
             val kotlinExtension = project.kotlinExtensionOrNull
             kotlinExtension?.explicitApi =
-                if (androidXExtension.shouldEnforceKotlinStrictApiMode().get()) {
+                if (androidXExtension.type.get().checkApi is RunApiTasks.Yes) {
                     ExplicitApiMode.Strict
                 } else {
                     ExplicitApiMode.Disabled
@@ -602,6 +682,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
     }
 
     private fun configureWithAppPlugin(project: Project, androidXExtension: AndroidXExtension) {
+        project.extensions.create("androidXNative", AndroidXNativeExtension::class.java, project)
         project.extensions.getByType<ApplicationExtension>().apply {
             configureAndroidBaseOptions(project, androidXExtension)
             defaultConfig.targetSdk = project.defaultAndroidConfig.targetSdk
@@ -671,6 +752,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 variant.name,
                 variant.artifacts.get(SingleArtifact.AAR),
             )
+            project.configureKeepRulesAnalysis(variant, androidXExtension)
         }
 
         project.disableStrictVersionConstraints()
@@ -692,7 +774,14 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                     34 -> "8.1.1"
                     35 -> "8.6.0"
                     36 -> "8.9.1"
-                    37 -> "9.1.0"
+                    37 ->
+                        when (value.minorApiLevel) {
+                            0 -> "9.1.0"
+                            1 -> "9.3.1"
+                            2 -> "9.4.0"
+                            else ->
+                                throw Exception("Unknown minorApiLevel to minAgpVersion mapping")
+                        }
                     else -> throw Exception("Unknown compileSdk to minAgpVersion mapping")
                 }
             }
@@ -733,15 +822,17 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             project.configureMultiplatformSourcesForAndroid(androidXExtension.samplesProjects)
             project.configureVerifyELFRegionAlignment(variant)
             variant.aarMetadata.configureMinAgpVersion()
+            if (kotlinMultiplatformAndroidTarget.androidResources.enable) {
+                // Create R.java file for the source jar.
+                CreateRJavaTask.setupTask(
+                    project,
+                    variant,
+                    kotlinMultiplatformAndroidComponentsExtension,
+                )
+            }
         }
 
         project.configureVersionFileWriter(project.multiplatformExtension!!, androidXExtension)
-
-        project.configureDependencyVerification(androidXExtension) { taskProvider ->
-            kotlinMultiplatformAndroidTarget.compilations.configureEach {
-                taskProvider.configure { task -> task.dependsOn(it.compileTaskProvider) }
-            }
-        }
         project.afterEvaluate {
             project.addToBuildOnServer("assembleAndroidMain")
             project.addToBuildOnServer("lint")
@@ -831,6 +922,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
     }
 
     private fun configureWithLibraryPlugin(project: Project, androidXExtension: AndroidXExtension) {
+        project.extensions.create("androidXNative", AndroidXNativeExtension::class.java, project)
         val buildTypeForTests = "release"
         val libraryExtension = project.extensions.getByType<LibraryExtension>()
         libraryExtension.apply {
@@ -885,11 +977,14 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 )
             }
             if (variant.name == DEFAULT_PUBLISH_CONFIG) {
-                project.configureSourceJarForAndroid(variant, androidXExtension.samplesProjects)
+                val rJavaSource =
+                    CreateRJavaTask.setupTask(project, variant, libraryAndroidComponentsExtension)
+                project.configureSourceJarForAndroid(
+                    variant,
+                    androidXExtension.samplesProjects,
+                    rJavaSource,
+                )
                 project.configurePublicResourcesStub(variant)
-                project.configureDependencyVerification(androidXExtension) { taskProvider ->
-                    taskProvider.configure { task -> task.dependsOn("compileReleaseJavaWithJavac") }
-                }
             }
             project.configureVerifyELFRegionAlignment(variant)
             variant.aarMetadata.configureMinAgpVersion()
@@ -915,7 +1010,8 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         }
         project.configureErrorProneForJava()
 
-        // Force Java 1.8 source- and target-compatibility for all Java libraries.
+        // Set source- and target-compatibility for all Java libraries to the default for their
+        // software type, see getDefaultTargetJavaVersion.
         val javaExtension = project.extensions.getByType<JavaPluginExtension>()
         project.afterEvaluate {
             javaExtension.apply {
@@ -934,17 +1030,6 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
 
         project.configureJavaCompilationWarnings(androidXExtension)
 
-        if (
-            project.multiplatformExtension == null ||
-                project.multiplatformExtension!!.hasJavaEnabled()
-        ) {
-            project.configureDependencyVerification(androidXExtension) { taskProvider ->
-                taskProvider.configure { task ->
-                    task.dependsOn(project.tasks.named(JavaPlugin.COMPILE_JAVA_TASK_NAME))
-                }
-            }
-        }
-
         val apiTaskConfig =
             if (project.multiplatformExtension != null) {
                 KmpJvmApiTaskConfig
@@ -956,13 +1041,16 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         project.configureProjectForKzipTasks(apiTaskConfig, androidXExtension)
 
         if (project.multiplatformExtension == null) {
-            project.addToBuildOnServer("jar")
+            val jarTask = project.tasks.named("jar", Jar::class.java)
+            project.addToBuildOnServer(jarTask)
+            project.configureKeepRulesAnalysisForJar(jarTask, androidXExtension)
         } else {
             val multiplatformExtension = project.multiplatformExtension!!
             multiplatformExtension.targets.forEach {
                 if (it.platformType == KotlinPlatformType.jvm) {
                     val task = project.tasks.named(it.artifactsTaskName, Jar::class.java)
                     project.addToBuildOnServer(task)
+                    project.configureKeepRulesAnalysisForJar(task, androidXExtension)
                 }
             }
         }
@@ -1065,16 +1153,16 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         val componentsExtension =
             project.extensions.getByType(AndroidComponentsExtension::class.java)
         project.configureFtlRunner(componentsExtension)
+        project.configureDdpRunner(componentsExtension)
 
         // If a dependency is missing a debug variant, use release instead.
         buildTypes.getByName("debug").matchingFallbacks.add("release")
 
-        // AGP warns if we use project.buildDir (or subdirs) for CMake's generated
+        // AGP warns if we use the project's build directory (or subdirs) for CMake's generated
         // build files (ninja build files, CMakeCache.txt, etc.). Use a staging directory that
-        // lives alongside the project's buildDir.
-        @Suppress("DEPRECATION")
+        // lives alongside the project's build directory.
         externalNativeBuild.cmake.buildStagingDirectory =
-            File(project.buildDir, "../nativeBuildStaging")
+            File(project.layout.buildDirectory.get().asFile, "../nativeBuildStaging")
 
         // Align the ELF region of native shared libs 16kb boundary
         defaultConfig.externalNativeBuild.cmake.arguments.add(
@@ -1126,6 +1214,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             androidXExtension,
         )
         project.configureFtlRunner(componentsExtension)
+        project.configureDdpRunner(componentsExtension)
     }
 
     // TODO(b/425976012): Set targetSdkForTests to project.defaultAndroidConfig.targetSdk
@@ -1212,6 +1301,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             // Configure all KMP targets to allow expect/actual classes that are not stable.
             // (see https://youtrack.jetbrains.com/issue/KT-61573)
             freeCompilerArgs.add("-Xexpect-actual-classes")
+            freeCompilerArgs.addAll(androidXExtension.getKotlinVersionDependentArgProvider())
 
             apiVersion.set(androidXConfiguration.kotlinApiVersion)
             languageVersion.set(androidXConfiguration.kotlinApiVersion)
@@ -1233,19 +1323,20 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
         )
         project.addAppApkToTestConfigGeneration(androidXExtension)
         project.addAppApkToFtlRunner()
+        project.addAppApkToDdpRunner()
     }
 
-    private fun Project.configureDependencyVerification(
-        androidXExtension: AndroidXExtension,
-        taskConfigurator: (TaskProvider<VerifyDependencyVersionsTask>) -> Unit,
-    ) {
-        if (buildFeatures.isIsolatedProjectsEnabled()) return
+    private fun Project.configureDependencyVerification(androidXExtension: AndroidXExtension) =
         afterEvaluate {
-            if (androidXExtension.type.get().requiresDependencyVerification()) {
-                taskConfigurator(project.createVerifyDependencyVersionsTask())
+            if (
+                androidXExtension.shouldPublish.get() &&
+                    androidXExtension.type.get() != SoftwareType.SAMPLES
+            ) {
+                val versionService = LibraryVersionsService.registerOrGet(project)
+                project.createVerifyDependencyVersionsTask(versionService)
+                project.configureDependencyExemptionsReport(versionService)
             }
         }
-    }
 
     // If this project wants other project in the same group to have the same version,
     // this function configures those constraints.
@@ -1265,7 +1356,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             // version see ( isGroupVersionOverrideAllowed ), in which case it's
             // not participating in the versioning policy yet,
             // and we don't assign it any version constraints
-            if (androidXExtension.mavenVersion != null) {
+            if (androidXExtension.mavenVersion.isPresent) {
                 return@afterEvaluate
             }
 
@@ -1285,10 +1376,6 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
             val allProjectsExist = buildContainsAllStandardProjects()
             for (otherProject in otherProjectsInSameGroup) {
                 val otherGradlePath = otherProject.gradlePath
-                if (otherGradlePath == ":compose:ui:ui-android-stubs") {
-                    // exemption for library that doesn't truly get published: b/168127161
-                    continue
-                }
                 // We only enable constraints for builds that we intend to be able to publish from.
                 //   If a project isn't included in a build we intend to be able to publish from,
                 //   the project isn't going to be published.
@@ -1316,8 +1403,11 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 if (!parsed.shouldRelease()) {
                     continue
                 }
-                if (parsed.softwareType == SoftwareType.SAMPLES) {
-                    // a SAMPLES project knows how to publish, but we don't intend to actually
+                if (
+                    parsed.softwareType == SoftwareType.SAMPLES ||
+                        parsed.softwareType == SoftwareType.STUBS
+                ) {
+                    // SAMPLES/STUBS project knows how to publish, but we don't intend to actually
                     // publish it
                     continue
                 }
@@ -1328,8 +1418,10 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                 if (parsed.specifiesVersion) {
                     continue
                 }
-                val dependencyConstraint = project(otherGradlePath)
-                constraints.add(constraintConfiguration.name, dependencyConstraint) {
+                constraints.add(
+                    constraintConfiguration.name,
+                    dependencyFactory.createProjectDependency(otherGradlePath),
+                ) {
                     it.because("${project.name} is in atomic group ${projectGroup.group}")
                 }
             }
@@ -1389,6 +1481,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
      */
     private fun Project.buildContainsAllStandardProjects(): Boolean {
         if (getProjectSubset() != null) return false
+        if (providers.environmentVariable(BuildEnvironment.PROJECT_PREFIX).isPresent) return false
         if (ProjectLayoutType.isPlayground(this)) return false
         return true
     }
@@ -1396,6 +1489,7 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
     companion object {
         const val FINALIZE_TEST_CONFIGS_WITH_APKS_TASK = "finalizeTestConfigsWithApks"
         const val ZIP_TEST_CONFIGS_WITH_APKS_TASK = "zipTestConfigsWithApks"
+        const val UPLOAD_TEST_APKS_TO_GCS_TASK = "uploadTestApksToGcs"
 
         const val TASK_GROUP_API = "API"
 
@@ -1447,9 +1541,14 @@ private fun Configuration.isTest(): Boolean = name.lowercase().contains("test")
 internal fun Configuration.isPublished(): Boolean =
     !isTest() && !name.lowercase().contains("metadata") && !name.endsWith("CInterop")
 
-internal val Project.androidExtension: AndroidComponentsExtension<*, *, *>
+internal val Project.multiplatformAndroidExtension: AndroidComponentsExtension<*, *, *>
     get() =
         extensions.findByType<KotlinMultiplatformAndroidComponentsExtension>()
+            ?: throw IllegalArgumentException("Failed to find any registered Android extension")
+
+internal val Project.androidExtension: AndroidComponentsExtension<*, *, *>
+    get() =
+        extensions.findByType(AndroidComponentsExtension::class.java)
             ?: throw IllegalArgumentException("Failed to find any registered Android extension")
 
 val Project.multiplatformExtension
@@ -1466,22 +1565,11 @@ val Project.androidXExtension: AndroidXExtension
  * [TASK_TIMEOUT_MINUTES].
  */
 internal fun Project.configureTaskTimeouts() {
-    // A set of tasks that sometimes take >60 minutes. b/383874664
-    val slowTasks =
-        setOf(
-            ":docs-public:docs", // b/508392874
-            ":docs-tip-of-tree:docs", // b/508392874
-            ":compose:ui:ui:compileReleaseAndroidTestKotlinAndroid",
-            ":compose:foundation:foundation:compileReleaseAndroidTestKotlinAndroid",
-            ":compose:foundation:foundation:integration-tests:lazy-tests:compileReleaseAndroidTestKotlin",
-        )
     tasks.configureEach { t ->
         // skip adding a timeout for some tasks that both take a long time and
         // that we can count on the user to monitor
-        if (t !is StudioTask) {
-            t.timeout.set(
-                Duration.ofMinutes(if (t.path in slowTasks) 80L else TASK_TIMEOUT_MINUTES)
-            )
+        if (t !is ManagedIdeTask) {
+            t.timeout.set(Duration.ofMinutes(TASK_TIMEOUT_MINUTES))
         }
     }
 }
@@ -1504,6 +1592,14 @@ private class JavaCompileArgumentProvider(
         }
         return args
     }
+}
+
+/** Gives host tests the host allowlist agent that gradlew loads into the Gradle daemon. */
+private class HostAllowlistArgumentProvider : CommandLineArgumentProvider {
+    override fun asArguments(): List<String> =
+        ManagementFactory.getRuntimeMXBean().inputArguments.filter {
+            it.startsWith("-javaagent:") && File(it).name.startsWith("host-allowlist-")
+        }
 }
 
 private fun Project.configureJavaCompilationWarnings(
@@ -1545,6 +1641,11 @@ fun <T : Task> Project.addToCheckTask(task: TaskProvider<T>) {
     project.tasks.named("check").configure { it.dependsOn(task) }
 }
 
+/** Sets the specified [dependencyProvider] as a dependency of the top-level `check` task. */
+fun Project.addToCheckTask(dependencyProvider: Provider<*>) {
+    project.tasks.named("check").configure { it.dependsOn(dependencyProvider) }
+}
+
 fun Project.validateMultiplatformPluginHasNotBeenApplied() {
     if (plugins.hasPlugin(KotlinMultiplatformPluginWrapper::class.java)) {
         throw GradleException(
@@ -1560,6 +1661,11 @@ fun Project.validateProjectParser(androidXExtension: AndroidXExtension) {
     project.gradle.taskGraph.whenReady {
         val parsed = project.parse()
         val errorPrefix = "ProjectParser error parsing ${project.path}."
+        check(parsed.singleQuoteViolations.isEmpty()) {
+            "$errorPrefix Single quote (') found in ${project.buildFile}. " +
+                "AndroidX requires double quotes (\") instead:\n" +
+                parsed.singleQuoteViolations.joinToString("\n") { "  $it" }
+        }
         check(androidXExtension.type.get() == parsed.softwareType) {
             "$errorPrefix Incorrectly computed libraryType = ${parsed.softwareType} " +
                 "instead of ${androidXExtension.type.get()}"
@@ -1572,9 +1678,11 @@ fun Project.validateProjectParser(androidXExtension: AndroidXExtension) {
             "$errorPrefix Incorrectly computed shouldRelease() = ${parsed.shouldRelease()} " +
                 "instead of ${androidXExtension.shouldRelease.get()}"
         }
-        check(androidXExtension.projectDirectlySpecifiesMavenVersion == parsed.specifiesVersion) {
-            "$errorPrefix Incorrectly computed specifiesVersion = ${parsed.specifiesVersion} " +
-                " instead of ${androidXExtension.projectDirectlySpecifiesMavenVersion}"
+        val parsedMavenVersion =
+            parsed.mavenVersionGroup?.let { androidXExtension.LibraryVersions[it] }
+        check(androidXExtension.mavenVersion.orNull == parsedMavenVersion) {
+            "$errorPrefix Incorrectly computed mavenVersion = $parsedMavenVersion " +
+                "(from ${parsed.mavenVersionGroup}) instead of ${androidXExtension.mavenVersion.orNull}"
         }
     }
 }
@@ -1582,7 +1690,7 @@ fun Project.validateProjectParser(androidXExtension: AndroidXExtension) {
 /** Validates the Maven version against Jetpack guidelines. */
 fun AndroidXExtension.validateMavenVersion() {
     val mavenGroup = mavenGroup
-    val mavenVersion = mavenVersion
+    val mavenVersion = mavenVersion.orNull
     val forcedVersion = mavenGroup?.atomicGroupVersion
     if (forcedVersion != null && forcedVersion == mavenVersion) {
         throw GradleException(
@@ -1657,10 +1765,6 @@ internal fun Project.hasAndroidMultiplatformPlugin(): Boolean =
     extensions.findByType(AndroidXMultiplatformExtension::class.java)?.hasAndroidMultiplatform()
         ?: false
 
-@Suppress("DEPRECATION")
-internal fun KotlinMultiplatformExtension.hasJavaEnabled(): Boolean =
-    targets.withType(KotlinJvmTarget::class.java).singleOrNull()?.withJavaEnabled ?: false
-
 internal fun KotlinMultiplatformExtension.hasJvmTarget(): Boolean =
     targets.withType(KotlinJvmTarget::class.java).isEmpty().not()
 
@@ -1669,4 +1773,21 @@ internal fun KotlinMultiplatformExtension.hasAndroidTarget(): Boolean =
 
 internal fun String.camelCase() = replaceFirstChar {
     if (it.isLowerCase()) it.titlecase() else it.toString()
+}
+
+private fun AndroidXExtension.getKotlinVersionDependentArgProvider(): Provider<List<String>> {
+    return kotlinApiVersion.map { version ->
+        buildList {
+            if (version < KotlinVersion.KOTLIN_2_4) {
+                // Apply constructor property annotations to param + property.
+                // https://youtrack.jetbrains.com/issue/KT-73255
+                add("-Xannotation-default-target=param-property")
+            }
+            if (version < KotlinVersion.KOTLIN_2_5) {
+                // Check ignored return values on marked APIs (no ABI/metadata change).
+                // https://youtrack.jetbrains.com/issue/KT-12719
+                add("-Xreturn-value-checker=check")
+            }
+        }
+    }
 }

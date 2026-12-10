@@ -25,6 +25,7 @@ import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionCreateSuccess
 import androidx.xr.scenecore.testing.SceneCoreTestRule
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
@@ -45,7 +46,7 @@ class SpatialSoundPoolTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         activity = Robolectric.buildActivity(ComponentActivity::class.java).create().start().get()
         val testDispatcher = StandardTestDispatcher()
         val result =
@@ -61,7 +62,7 @@ class SpatialSoundPoolTest {
         val expectedStreamId = 1234
         val soundPool = SoundPool.Builder().build()
         val entity = Entity.create(session, "test", parent = session.scene.activitySpace)
-        val pointSourceAttributes = PointSourceParams()
+        val pointSourceParams = PointSourceParams.Builder().build()
 
         scenecoreTestRule.spatialSoundPoolTester.playAsPointSourceResult = expectedStreamId
 
@@ -70,7 +71,7 @@ class SpatialSoundPoolTest {
                 session,
                 soundPool,
                 TEST_SOUND_ID,
-                pointSourceAttributes,
+                pointSourceParams,
                 entity,
                 TEST_VOLUME,
                 TEST_PRIORITY,

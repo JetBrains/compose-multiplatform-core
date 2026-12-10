@@ -20,7 +20,7 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.internal.ReceiveContentConfiguration
-import androidx.compose.foundation.content.readPlainText
+import androidx.compose.foundation.content.readAllPlainText
 import androidx.compose.foundation.contextmenu.ContextMenuScope
 import androidx.compose.foundation.contextmenu.ContextMenuState
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -32,7 +32,6 @@ import androidx.compose.foundation.internal.checkPreconditionNotNull
 import androidx.compose.foundation.internal.isAutofillAvailable
 import androidx.compose.foundation.internal.isReadSupported
 import androidx.compose.foundation.internal.isWriteSupported
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.text.DefaultCursorThickness
 import androidx.compose.foundation.text.Handle
@@ -138,10 +137,10 @@ internal class TextFieldSelectionState(
     private var density: Density,
     enabled: Boolean,
     readOnly: Boolean,
-    private var isPassword: Boolean,
+    isPassword: Boolean,
     private val toolbarRequester: ToolbarRequester,
     private val coroutineScope: CoroutineScope,
-    internal val platformSelectionBehaviors: PlatformSelectionBehaviors?,
+    platformSelectionBehaviors: PlatformSelectionBehaviors?,
     private var clipboard: Clipboard,
 ) {
     // This field is updated from `TextFieldCoreModifier`.
@@ -153,14 +152,33 @@ internal class TextFieldSelectionState(
     var readOnly: Boolean = readOnly
         private set
 
+    var isPassword: Boolean = isPassword
+        private set
+
+    internal var platformSelectionBehaviors: PlatformSelectionBehaviors? =
+        platformSelectionBehaviors
+        private set
+
     /** [HapticFeedback] handle to perform haptic feedback. */
     var hapticFeedBack: HapticFeedback? = null
 
     /** A handler to trigger the [TextToolbar] to be shown or hidden */
     private var textToolbarHandler: TextToolbarHandler? = null
 
-    /** Whether user is interacting with the UI in touch mode. */
-    var isInTouchMode: Boolean by mutableStateOf(true)
+    /**
+     * A state that maintains whether the user's last interaction with this text field was via
+     * direct touch.
+     *
+     * This defaults to true, and corresponds to an interaction with the text field from a finger or
+     * a stylus.
+     *
+     * Mouse, trackpad, and focus interactions will cause this state to be false.
+     *
+     * This state is used to drive behavior that should differ based on the input method by which
+     * the user is interacting with the text field, such as whether to show the selection handles
+     * and toolbar are shown.
+     */
+    var isDirectTouchInteraction: Boolean by mutableStateOf(true)
 
     /** The action to invoke when autofill is requested in text toolbar. */
     var requestAutofillAction: (() -> Unit)? = null
@@ -277,6 +295,16 @@ internal class TextFieldSelectionState(
      */
     private var previousRawDragOffset: Int = -1
 
+    /**
+     * The last [TextLayoutResult] passed to [getCursorRectInLayout], together with the offset and
+     * the cursor rect it returned. [TextLayoutResult] is immutable, so the same instance and offset
+     * always produce the same cursor rect. One edit asks for the cursor rect several times (focus
+     * rect, cursor drawing, scrolling the cursor into view) with the same layout and offset.
+     */
+    private var cursorRectCacheLayout: TextLayoutResult? = null
+    private var cursorRectCacheOffset: Int = -1
+    private var cursorRectCacheValue: Rect = Rect.Zero
+
     var pressInteraction: PressInteraction.Press? = null
 
     /**
@@ -378,6 +406,23 @@ internal class TextFieldSelectionState(
     }
 
     /**
+     * Returns [TextLayoutResult.getCursorRect] for [offset] in [layoutResult]. The result of the
+     * last call is reused when it was made with the same [layoutResult] instance and [offset].
+     *
+     * This does not read any state.
+     */
+    fun getCursorRectInLayout(layoutResult: TextLayoutResult, offset: Int): Rect {
+        if (layoutResult === cursorRectCacheLayout && offset == cursorRectCacheOffset) {
+            return cursorRectCacheValue
+        }
+        val cursorRect = layoutResult.getCursorRect(offset)
+        cursorRectCacheLayout = layoutResult
+        cursorRectCacheOffset = offset
+        cursorRectCacheValue = cursorRect
+        return cursorRect
+    }
+
+    /**
      * Calculates the rectangle area that the cursor occupies. Normally [TextLayoutResult] functions
      * return a rectangle with zero(0) width for the cursor. This is slightly padded here to make
      * room for the stroke width while drawing the caret. Furthermore rectangle location is also
@@ -394,7 +439,8 @@ internal class TextFieldSelectionState(
     ): Rect {
         if (!visualText.selection.collapsed) return Rect.Zero
 
-        val cursorRect = layoutResult.getCursorRect(visualText.selection.start)
+        val offset = visualText.selection.start.coerceIn(0, layoutResult.layoutInput.text.length)
+        val cursorRect = getCursorRectInLayout(layoutResult, offset)
 
         val cursorWidth = with(density) { floor(DefaultCursorThickness.toPx()).coerceAtLeast(1f) }
         // left and right values in cursorRect should be the same but in any case use the
@@ -440,13 +486,15 @@ internal class TextFieldSelectionState(
     ): Rect {
         if (visualText.selection.collapsed) return Rect.Zero
 
-        val lineStart = layoutResult.getLineForOffset(visualText.selection.start)
-        val lineEnd = layoutResult.getLineForOffset(visualText.selection.end)
+        val textLength = layoutResult.layoutInput.text.length
+        val start = visualText.selection.start.coerceIn(0, textLength)
+        val end = visualText.selection.end.coerceIn(0, textLength)
+        val lineStart = layoutResult.getLineForOffset(start)
+        val lineEnd = layoutResult.getLineForOffset(end)
         return if (lineStart == lineEnd) {
             // selection is confined to a single line, we can get away with a cheap calculation
-            val startHorizontal =
-                layoutResult.getHorizontalPosition(visualText.selection.start, true)
-            val endHorizontal = layoutResult.getHorizontalPosition(visualText.selection.end, true)
+            val startHorizontal = layoutResult.getHorizontalPosition(start, true)
+            val endHorizontal = layoutResult.getHorizontalPosition(end, true)
             Rect(
                 left = minOf(startHorizontal, endHorizontal),
                 top = layoutResult.getLineTop(lineStart),
@@ -456,7 +504,10 @@ internal class TextFieldSelectionState(
         } else {
             // selection is multiline, we have to use a slightly expensive method
             val path =
-                layoutResult.getPathForRange(visualText.selection.min, visualText.selection.max)
+                layoutResult.getPathForRange(
+                    visualText.selection.min.coerceIn(0, textLength),
+                    visualText.selection.max.coerceIn(0, textLength),
+                )
             path.getBounds()
         }
     }
@@ -469,6 +520,7 @@ internal class TextFieldSelectionState(
         enabled: Boolean,
         readOnly: Boolean,
         isPassword: Boolean,
+        platformSelectionBehaviors: PlatformSelectionBehaviors? = this.platformSelectionBehaviors,
     ) {
         if (!enabled) {
             hideTextToolbar()
@@ -482,6 +534,7 @@ internal class TextFieldSelectionState(
         this.enabled = enabled
         this.readOnly = readOnly
         this.isPassword = isPassword
+        this.platformSelectionBehaviors = platformSelectionBehaviors
 
         if (previousClipboard !== clipboard) {
             clipboardPasteState = ClipboardPasteState(clipboard)
@@ -491,7 +544,7 @@ internal class TextFieldSelectionState(
     /** Implements the complete set of gestures supported by the cursor handle. */
     suspend fun PointerInputScope.cursorHandleGestures() {
         coroutineScope {
-            launch(start = CoroutineStart.UNDISPATCHED) { detectTouchMode() }
+            launch(start = CoroutineStart.UNDISPATCHED) { detectDirectTouchInteraction() }
             launch(start = CoroutineStart.UNDISPATCHED) { detectCursorHandleDragGestures() }
             launch(start = CoroutineStart.UNDISPATCHED) {
                 detectTapGestures(
@@ -504,7 +557,7 @@ internal class TextFieldSelectionState(
     /** Gesture detector for dragging the selection handles to change the selection in TextField. */
     suspend fun PointerInputScope.selectionHandleGestures(isStartHandle: Boolean) {
         coroutineScope {
-            launch(start = CoroutineStart.UNDISPATCHED) { detectTouchMode() }
+            launch(start = CoroutineStart.UNDISPATCHED) { detectDirectTouchInteraction() }
             launch(start = CoroutineStart.UNDISPATCHED) {
                     detectPressDownGesture(
                         onDown = {
@@ -557,15 +610,15 @@ internal class TextFieldSelectionState(
     }
 
     /**
-     * Detects the current pointer type in this [PointerInputScope] to update the touch mode state.
-     * This helper gesture detector should be added to all TextField pointer input receivers such as
-     * TextFieldDecorator, cursor handle, and selection handles.
+     * Detects the current pointer type in this [PointerInputScope] to update the direct touch
+     * interaction state. This helper gesture detector should be added to all TextField pointer
+     * input receivers such as TextFieldDecorator, cursor handle, and selection handles.
      */
-    suspend fun PointerInputScope.detectTouchMode() {
+    suspend fun PointerInputScope.detectDirectTouchInteraction() {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                isInTouchMode = !event.isMouseOrTouchPad()
+                isDirectTouchInteraction = !event.isMouseOrTouchPad()
             }
         }
     }
@@ -679,7 +732,7 @@ internal class TextFieldSelectionState(
                     // mark start drag point
                     cursorDragStart = getAdjustedCoordinates(getCursorRect().bottomCenter)
                     cursorDragDelta = Offset.Zero
-                    isInTouchMode = true
+                    isDirectTouchInteraction = true
                     markStartContentVisibleOffset()
                     updateHandleDragging(Handle.Cursor, cursorDragStart)
                 },
@@ -804,7 +857,7 @@ internal class TextFieldSelectionState(
                     coerceInVisibleBounds = false,
                 )
 
-            var newSelection =
+            val newSelection =
                 updateSelection(
                     textFieldCharSequence = textFieldState.visualText,
                     startOffset = startOffset,
@@ -822,15 +875,6 @@ internal class TextFieldSelectionState(
             // TextField starts scrolling.
             if (dragBeginOffsetInText == -1 && !newSelection.collapsed) {
                 dragBeginOffsetInText = newSelection.start
-            }
-
-            // Although we support reversed selection, reversing the selection after it's
-            // initiated via long press has a visual glitch that's hard to get rid of. When
-            // handles (start/end) switch places after the selection reverts, draw happens a
-            // bit late, making it obvious that selection handles switched places. We simply do
-            // not allow reversed selection during long press drag.
-            if (newSelection.reversed) {
-                newSelection = newSelection.reverse()
             }
 
             textFieldState.selectCharsIn(newSelection)
@@ -1009,22 +1053,13 @@ internal class TextFieldSelectionState(
                         selectionAdjustmentMode
                     }
             } else {
+                val textLength = textLayoutState.layoutResult?.layoutInput?.text?.length ?: 0
                 startOffset =
-                    if (ComposeFoundationFlags.isConcurrentTextFieldSelectionFixEnabled) {
-                        val textLength =
-                            textLayoutState.layoutResult?.layoutInput?.text?.length ?: 0
-                        dragBeginOffsetInText.takeIf { it in 0..textLength }
-                            ?: textLayoutState.getOffsetForPosition(
-                                position = dragBeginPosition,
-                                coerceInVisibleBounds = false,
-                            )
-                    } else {
-                        dragBeginOffsetInText.takeIf { it >= 0 }
-                            ?: textLayoutState.getOffsetForPosition(
-                                position = dragBeginPosition,
-                                coerceInVisibleBounds = false,
-                            )
-                    }
+                    dragBeginOffsetInText.takeIf { it in 0..textLength }
+                        ?: textLayoutState.getOffsetForPosition(
+                            position = dragBeginPosition,
+                            coerceInVisibleBounds = false,
+                        )
                 endOffset =
                     textLayoutState.getOffsetForPosition(
                         position = currentDragPosition,
@@ -1130,6 +1165,8 @@ internal class TextFieldSelectionState(
                 // suggestion was made.
                 if (
                     !isPassword &&
+                        this@TextFieldSelectionState.platformSelectionBehaviors ===
+                            platformSelectionBehaviors &&
                         suggestedSelection != null &&
                         textFieldState.visualText.text == text &&
                         textFieldState.visualText.selection == selection &&
@@ -1287,7 +1324,7 @@ internal class TextFieldSelectionState(
         val textToolbarVisible =
             textToolbarStateVisible &&
                 draggingHandle == null && // not dragging any selection handles
-                isInTouchMode // toolbar hidden when not in touch mode
+                isDirectTouchInteraction // toolbar hidden when not in direct touch interaction
 
         // final visibility decision is made by contentRect visibility. if contentRect is not in
         // visible bounds, just pass Rect.Zero to the observer so that it hides the toolbar.
@@ -1508,9 +1545,7 @@ internal class TextFieldSelectionState(
      *
      * Also, see [copyWithResult]
      */
-    @Suppress("NOTHING_TO_INLINE")
-    inline fun isCopyAllowed(): Boolean =
-        !textFieldState.visualText.selection.collapsed && !isPassword
+    fun isCopyAllowed(): Boolean = !textFieldState.visualText.selection.collapsed && !isPassword
 
     /**
      * The method for copying text.
@@ -1589,7 +1624,7 @@ internal class TextFieldSelectionState(
 
         // TODO(halilibo): this is not 1-to-1 compatible with ClipboardManager.getText() which
         //  returns an AnnotatedString and supports copy-pasting AnnotatedStrings inside the app.
-        remaining?.clipEntry?.readPlainText()?.let { clipboardText ->
+        remaining?.clipEntry?.readAllPlainText()?.let { clipboardText ->
             textFieldState.replaceSelectedText(
                 clipboardText,
                 undoBehavior = TextFieldEditUndoBehavior.NeverMerge,
@@ -1607,7 +1642,7 @@ internal class TextFieldSelectionState(
      * end of the newly added text.
      */
     private suspend fun pasteAsPlainText(isFromHardwareSource: Boolean) {
-        val clipboardText = clipboard.getClipEntry()?.readText() ?: return
+        val clipboardText = clipboard.getClipEntry()?.readPlainText() ?: return
 
         textFieldState.replaceSelectedText(
             clipboardText,
@@ -1966,6 +2001,7 @@ internal fun TextFieldSelectionState.contextMenuBuilder(
 internal expect fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier
 
 /**

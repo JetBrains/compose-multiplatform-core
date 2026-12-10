@@ -18,6 +18,7 @@ package androidx.wear.compose.material3
 
 import android.annotation.SuppressLint
 import androidx.annotation.FloatRange
+import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -55,7 +56,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -72,11 +73,11 @@ import androidx.compose.runtime.annotation.RememberInComposition
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,12 +91,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -105,12 +113,11 @@ import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.horizontalScrollAxisRange
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.wear.compose.foundation.GestureInclusion
 import androidx.wear.compose.material3.ButtonDefaults.buttonColors
 import androidx.wear.compose.material3.RevealDirection.Companion.Bidirectional
@@ -128,10 +135,13 @@ import androidx.wear.compose.material3.SwipeToRevealDefaults.gestureInclusion
 import androidx.wear.compose.material3.tokens.SwipeToRevealTokens
 import androidx.wear.compose.materialcore.CustomTouchSlopProvider
 import androidx.wear.compose.materialcore.screenWidthDp
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -174,14 +184,26 @@ import kotlinx.coroutines.launch
  *
  * @sample androidx.wear.compose.material3.samples.SwipeToRevealSample
  *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * Example of [SwipeToReveal] with a Card composable, it reveals a taller button:
  *
  * @sample androidx.wear.compose.material3.samples.SwipeToRevealSingleActionCardSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealSingleActionCardSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
  *
  * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.TransformingLazyColumn],
  * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
  *
  * @sample androidx.wear.compose.material3.samples.SwipeToRevealWithTransformingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealWithTransformingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
  *
  * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.ScalingLazyColumn],
  * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
@@ -194,14 +216,23 @@ import kotlinx.coroutines.launch
  * reset when scrolling):
  *
  * @sample androidx.wear.compose.material3.samples.SwipeToRevealNoPartialRevealWithScalingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealNoPartialRevealWithScalingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param primaryAction The primary action of this component.
  *   [SwipeToRevealScope.PrimaryActionButton] should be used to create a button for this slot. If
  *   [undoPrimaryAction] is provided, the undo button will be displayed after [SwipeToReveal] has
  *   animated to the revealed state and the primary action button has been hidden.
  * @param onSwipePrimaryAction A callback which will be triggered when a full swipe is performed. It
- *   is expected that the same callback is given to [SwipeToRevealScope.PrimaryActionButton]s
+ *   is expected that the same callback is given to [SwipeToRevealScope.PrimaryActionButton]'s
  *   onClick action. If [undoPrimaryAction] is provided, that will be displayed after the swipe
  *   gesture is completed.
+ * @param transformation The transformation for the SwipeToReveal when it's inside a dynamically
+ *   changing container such as [androidx.wear.compose.foundation.lazy.TransformingLazyColumn]. When
+ *   specified, container transformations (e.g. scaling and alpha modulation) are applied to the
+ *   entire component, ensuring revealed action buttons scale uniformly with the content.
  * @param modifier [Modifier] to be applied on the composable.
  * @param secondaryAction Optional secondary action of this component.
  *   [SwipeToRevealScope.SecondaryActionButton] should be used to create a button for this slot. If
@@ -233,16 +264,16 @@ import kotlinx.coroutines.launch
  *   anchors for both directions (see [bidirectionalGestureInclusion]). If it doesn't, then it
  *   allows gestures everywhere, except a zone on the left edge, which is used for swipe-to-dismiss
  *   (see [gestureInclusion]).
+ * @param actionContentSpacing The space between the main content and the actions.
  * @param content The content that will be initially displayed over the other actions provided.
  *   Custom accessibility actions should always be added to the content using [Modifier.semantics] -
  *   examples are shown in the code samples.
- * @see [androidx.wear.compose.foundation.SwipeToReveal]
  */
-@OptIn(ExperimentalWearComposeMaterial3Api::class)
 @Composable
 public fun SwipeToReveal(
     primaryAction: @Composable SwipeToRevealScope.() -> Unit,
     onSwipePrimaryAction: () -> Unit,
+    transformation: SurfaceTransformation?,
     modifier: Modifier = Modifier,
     secondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
     undoPrimaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
@@ -256,6 +287,7 @@ public fun SwipeToReveal(
         } else {
             gestureInclusion(revealState)
         },
+    actionContentSpacing: Dp = SwipeToRevealDefaults.ActionContentSpacing,
     content: @Composable () -> Unit,
 ) {
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
@@ -270,15 +302,15 @@ public fun SwipeToReveal(
 
     val hapticFeedback = LocalHapticFeedback.current
 
-    @SuppressLint("PrimitiveInCollection")
-    val anchors: Set<RevealValue> =
-        if (revealDirection == Bidirectional) {
-            BidirectionalAnchors
-        } else {
-            UnidirectionAnchors
-        }
-
     val coroutineScope = rememberCoroutineScope()
+    DisposableEffect(revealState, coroutineScope) {
+        revealState.coroutineScope = coroutineScope
+        onDispose {
+            if (revealState.coroutineScope === coroutineScope) {
+                revealState.coroutineScope = null
+            }
+        }
+    }
     val swipeToRevealScope =
         remember(
             revealState,
@@ -311,7 +343,14 @@ public fun SwipeToReveal(
             }
         }
 
-    var componentWidthPx by remember { mutableFloatStateOf(0f) }
+    // Check for NoOpSurfaceTransformation because TransformingLazyColumn returns it
+    // when LocalReduceMotion is enabled, avoiding unnecessary graphicsLayer overhead.
+    val transformationModifier =
+        if (transformation != null && transformation != NoOpSurfaceTransformation) {
+            Modifier.graphicsLayer { with(transformation) { applyContainerTransformation() } }
+        } else {
+            Modifier
+        }
 
     CustomTouchSlopProvider(
         newTouchSlop = LocalViewConfiguration.current.touchSlop * CustomTouchSlopMultiplier
@@ -319,6 +358,7 @@ public fun SwipeToReveal(
         Box(
             modifier =
                 modifier
+                    .then(transformationModifier)
                     .fillMaxWidth()
                     .onGloballyPositioned { layoutCoordinates ->
                         globalPosition = layoutCoordinates
@@ -345,55 +385,17 @@ public fun SwipeToReveal(
                                 revealState.currentValue != RightRevealed,
                         flingBehavior = SwipeToRevealDefaults.flingBehavior(revealState),
                     )
-                    .onSizeChanged { size ->
-                        // Update the total width which will be used to calculate the anchors
-                        val width = size.width.toFloat()
-                        val hasNoSecondaryAction = secondaryAction == null
-                        componentWidthPx = width
-
-                        val revealingAnchorPx =
-                            if (hasNoSecondaryAction && !hasPartiallyRevealedState) {
-                                null
-                            } else {
-                                (anchorWidthPx / screenWidthPx) * width
-                            }
-
-                        if (revealingAnchorPx != null) {
-                            revealState.revealThreshold =
-                                if (
-                                    WearComposeMaterial3Flags
-                                        .isSwipeToRevealDualFlingThresholdEnabled
-                                ) {
-                                    FULL_SWIPE_THRESHOLD_FRACTION * screenWidthPx -
-                                        (screenWidthPx - width) / 2f
-                                } else {
-                                    revealingAnchorPx
-                                }
-
-                            revealState.revealedRatio =
-                                calculateRevealedRatio(
-                                    hasNoSecondaryAction,
-                                    anchorWidthPx,
-                                    screenWidthPx,
-                                    componentWidthPx,
-                                    revealingAnchorPx,
-                                )
-                        }
-                        val draggableAnchors = DraggableAnchors {
-                            Covered at 0f
-                            RightRevealed at -screenWidthPx * direction
-                            if (revealingAnchorPx != null) {
-                                RightRevealing at -revealingAnchorPx * direction
-                            }
-                            if (revealDirection == Bidirectional) {
-                                LeftRevealed at screenWidthPx * direction
-                                if (revealingAnchorPx != null) {
-                                    LeftRevealing at revealingAnchorPx * direction
-                                }
-                            }
-                        }
-                        revealState.anchoredDraggableState.updateAnchors(draggableAnchors)
-                    }
+                    .then(
+                        SwipeToRevealAnchorsElement(
+                            revealState = revealState,
+                            hasNoSecondaryAction = secondaryAction == null,
+                            hasPartiallyRevealedState = hasPartiallyRevealedState,
+                            revealDirection = revealDirection,
+                            direction = direction,
+                            screenWidthPx = screenWidthPx,
+                            anchorWidthPx = anchorWidthPx,
+                        )
+                    )
                     .then(
                         Modifier.semantics {
                             // Set a fake scroll range axis so that the AndroidComposeView can
@@ -549,34 +551,43 @@ public fun SwipeToReveal(
                                         ),
                                     label = "RevealedContentAlpha",
                                 )
-                            var revealedContentHeight by remember { mutableIntStateOf(0) }
-
                             Row(
                                 modifier =
                                     Modifier.graphicsLayer { alpha = revealedContentAlpha.value }
-                                        .onSizeChanged { revealedContentHeight = it.height }
                                         .layout { measurable, constraints ->
+                                            val maxRevealWidth =
+                                                if (hideActions) {
+                                                        revealState.revealThreshold
+                                                    } else {
+                                                        // During lookahead, use the target anchor
+                                                        // position so lookahead measurement is not
+                                                        // invalidated on every animation frame.
+                                                        val rawOffset =
+                                                            if (isLookingAhead) {
+                                                                revealState.positionOf(
+                                                                    revealState.targetValue
+                                                                )
+                                                            } else {
+                                                                revealState.offset
+                                                            }
+                                                        if (rawOffset.isNaN()) 0f
+                                                        else abs(rawOffset)
+                                                    }
+                                                    .roundToInt()
+                                                    .coerceIn(
+                                                        constraints.minWidth,
+                                                        constraints.maxWidth,
+                                                    )
                                             val placeable =
                                                 measurable.measure(
-                                                    constraints.copy(
-                                                        maxWidth =
-                                                            if (hideActions) {
-                                                                    revealState.revealThreshold
-                                                                } else {
-                                                                    abs(revealState.offset)
-                                                                        .fastCoerceAtMost(
-                                                                            componentWidthPx
-                                                                        )
-                                                                }
-                                                                .roundToInt()
-                                                    )
-                                                )
-                                            val yOffset =
-                                                calculateVerticalOffsetBasedOnScreenPosition(
-                                                    revealedContentHeight,
-                                                    globalPosition,
+                                                    constraints.copy(maxWidth = maxRevealWidth)
                                                 )
                                             layout(placeable.width, placeable.height) {
+                                                val yOffset =
+                                                    calculateVerticalOffsetBasedOnScreenPosition(
+                                                        placeable.height,
+                                                        globalPosition,
+                                                    )
                                                 placeable.placeRelative(0, yOffset)
                                             }
                                         },
@@ -586,18 +597,18 @@ public fun SwipeToReveal(
                                 if (!swipingRight) {
                                     // weight cannot be 0 so remove the composable when weight
                                     // becomes 0
+                                    Spacer(Modifier.size(actionContentSpacing))
                                     if (
                                         secondaryAction != null && secondaryActionWeight.value > 0
                                     ) {
-                                        Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                         ActionSlot(
                                             weight = secondaryActionWeight.value,
                                             opacity = secondaryActionAlpha,
                                         ) {
                                             secondaryAction(swipeToRevealScope)
                                         }
+                                        Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                     }
-                                    Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                     ActionSlot(opacity = primaryActionAlpha) {
                                         primaryAction(swipeToRevealScope)
                                     }
@@ -605,20 +616,20 @@ public fun SwipeToReveal(
                                     ActionSlot(opacity = primaryActionAlpha) {
                                         primaryAction(swipeToRevealScope)
                                     }
-                                    Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                     // weight cannot be 0 so remove the composable when weight
                                     // becomes 0
                                     if (
                                         secondaryAction != null && secondaryActionWeight.value > 0
                                     ) {
+                                        Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                         ActionSlot(
                                             weight = secondaryActionWeight.value,
                                             opacity = secondaryActionAlpha,
                                         ) {
                                             secondaryAction(swipeToRevealScope)
                                         }
-                                        Spacer(Modifier.size(SwipeToRevealDefaults.Padding))
                                     }
+                                    Spacer(Modifier.size(actionContentSpacing))
                                 }
                             }
                         }
@@ -627,29 +638,31 @@ public fun SwipeToReveal(
             }
             Row(
                 modifier =
-                    Modifier.absoluteOffset {
-                        val xOffset = revealState.requireOffset().roundToInt() * direction
-                        IntOffset(
-                            x = if (canSwipeRight) xOffset else xOffset.coerceAtMost(0),
-                            y = 0,
-                        )
-                    }
+                    SwipeToRevealOffsetElement(
+                        revealState = revealState,
+                        direction = direction,
+                        canSwipeRight = canSwipeRight,
+                    )
             ) {
                 content()
             }
-            LaunchedEffect(revealState.currentValue, revealState.lastActionType) {
-                if (revealState.currentValue != Covered) {
-                    revealState.resetLastState(revealState)
-                }
-                if (
-                    (revealState.currentValue == LeftRevealed ||
-                        revealState.currentValue == RightRevealed) &&
-                        revealState.lastActionType == RevealActionType.None
-                ) {
-                    // Full swipe triggers the main action, but does not set the click type.
-                    // Explicitly set the click type as main action when full swipe occurs.
-                    revealState.lastActionType = RevealActionType.PrimaryAction
-                    onSwipePrimaryAction()
+            LaunchedEffect(revealState, revealState.currentValue, revealState.isAnimationRunning) {
+                if (!revealState.isAnimationRunning) {
+                    if (revealState.currentValue == Covered) {
+                        revealState.lastActionType = RevealActionType.None
+                    } else {
+                        if (
+                            (revealState.currentValue == LeftRevealed ||
+                                revealState.currentValue == RightRevealed) &&
+                                revealState.lastActionType == RevealActionType.None
+                        ) {
+                            // Full swipe triggers the main action, but does not set the click type.
+                            // Explicitly set the click type as main action when full swipe occurs.
+                            revealState.lastActionType = RevealActionType.PrimaryAction
+                            onSwipePrimaryAction()
+                        }
+                        revealState.resetLastState(revealState)
+                    }
                 }
             }
             LaunchedEffect(revealState.targetValue) {
@@ -660,8 +673,7 @@ public fun SwipeToReveal(
                 if (isFullReveal) {
                     performHapticFeedback(hapticFeedback, revealState)
                 } else if (
-                    WearComposeMaterial3Flags.isSwipeToRevealDualFlingThresholdEnabled &&
-                        isPartialReveal &&
+                    isPartialReveal &&
                         current == Covered &&
                         abs(revealState.offset) < revealState.revealThreshold
                 ) {
@@ -675,20 +687,307 @@ public fun SwipeToReveal(
     }
 }
 
+/**
+ * [SwipeToReveal] Material composable. This adds the option to configure up to two additional
+ * actions on a Composable: a mandatory [primaryAction] and an optional [secondaryAction]. These
+ * actions are initially hidden (unless [RevealState] is created with an initial value other than
+ * [RevealValue.Covered]) and revealed only when the [content] is swiped - the action buttons can
+ * then be clicked. A full swipe of the [content] triggers the [onSwipePrimaryAction] callback,
+ * which is expected to match the [primaryAction]'s onClick callback. Custom accessibility actions
+ * should always be added to the content using [Modifier.semantics] - examples are shown in the code
+ * samples.
+ *
+ * Adding undo actions allows users to undo a primary or secondary action that may have been
+ * performed inadvertently. The corresponding undo action is displayed when the primary or secondary
+ * action is triggered via click or swipe and after [SwipeToReveal] has animated to the revealed
+ * state. After the undo action is clicked, [SwipeToReveal] animates back to the
+ * [RevealValue.Covered] state and the user can then swipe to reveal if they wish to perform another
+ * action.
+ *
+ * For destructive actions like "Delete", consider making this the primary action, and providing the
+ * [undoPrimaryAction].
+ *
+ * When using SwipeToReveal with large content items like [Card]s, it is recommended to set the
+ * height of [SwipeToRevealScope.PrimaryActionButton] and [SwipeToRevealScope.SecondaryActionButton]
+ * to [SwipeToRevealDefaults.LargeActionButtonHeight] using [Modifier.height] - in other cases, the
+ * [Button] displayed by [SwipeToReveal] has height [ButtonDefaults.Height] by default. It is
+ * recommended to always use the default undo button height as created by
+ * [SwipeToRevealScope.UndoActionButton].
+ *
+ * If [hasPartiallyRevealedState] = true, [RevealState] should be reset to [RevealValue.Covered] by
+ * the caller when scrolling occurs. This is because the revealed actions are vertically centered on
+ * the visible part of the content when the actions are revealed and, if the [RevealState] is not
+ * reset to [RevealValue.Covered], actions for tall items would appear off-center when the list is
+ * scrolled. See the code samples for examples.
+ *
+ * If [revealDirection] is set to [RevealDirection.Bidirectional], the actions revealed on swipe are
+ * the same on both sides.
+ *
+ * Example of [SwipeToReveal] with primary and secondary actions and custom accessibility actions:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * Example of [SwipeToReveal] with a Card composable, it reveals a taller button:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealSingleActionCardSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealSingleActionCardSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.TransformingLazyColumn],
+ * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealWithTransformingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealWithTransformingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.ScalingLazyColumn],
+ * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealWithScalingLazyColumnSample
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.ScalingLazyColumn] that
+ * only executes the primary action when fully swiped (and does not settle after partially revealing
+ * the action) by setting [hasPartiallyRevealedState] = false (so [RevealState] does not need to be
+ * reset when scrolling):
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealNoPartialRevealWithScalingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealNoPartialRevealWithScalingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * @param primaryAction The primary action of this component.
+ *   [SwipeToRevealScope.PrimaryActionButton] should be used to create a button for this slot. If
+ *   [undoPrimaryAction] is provided, the undo button will be displayed after [SwipeToReveal] has
+ *   animated to the revealed state and the primary action button has been hidden.
+ * @param onSwipePrimaryAction A callback which will be triggered when a full swipe is performed. It
+ *   is expected that the same callback is given to [SwipeToRevealScope.PrimaryActionButton]'s
+ *   onClick action. If [undoPrimaryAction] is provided, that will be displayed after the swipe
+ *   gesture is completed.
+ * @param modifier [Modifier] to be applied on the composable.
+ * @param secondaryAction Optional secondary action of this component.
+ *   [SwipeToRevealScope.SecondaryActionButton] should be used to create a button for this slot. If
+ *   [undoSecondaryAction] is provided, the undo button will be displayed after [SwipeToReveal] has
+ *   animated to the revealed state and the secondary action button has been hidden.
+ * @param undoPrimaryAction Optional undo action for the primary action of this component.
+ *   [SwipeToRevealScope.UndoActionButton] should be used to create a button for this slot.
+ *   Displayed after [SwipeToReveal] has animated to the revealed state and the primary action
+ *   button has been hidden.
+ * @param undoSecondaryAction Optional undo action for the secondary action of this component,
+ *   displayed after [SwipeToReveal] has animated to the revealed state and the secondary action
+ *   button has been hidden. [undoSecondaryAction] is ignored if the secondary action has not been
+ *   specified. [SwipeToRevealScope.UndoActionButton] should be used to create a button for this
+ *   slot.
+ * @param revealState [RevealState] of the [SwipeToReveal].
+ * @param revealDirection The direction from which [SwipeToReveal] can reveal the actions. It is
+ *   strongly recommended to respect the default value of [RightToLeft] to avoid conflicting with
+ *   the system-side swipe-to-dismiss gesture.
+ * @param hasPartiallyRevealedState Determines whether the intermediate states [RightRevealing] and
+ *   [LeftRevealing] are used. These indicate a settled state, where the primary action is partially
+ *   revealed. By default, partially revealed state is allowed for single actions - set to false to
+ *   make actions complete when swiped instead. This flag has no effect if a secondary action is
+ *   provided (when there are two actions, the component always allows the partially revealed
+ *   states).
+ * @param gestureInclusion Provides fine-grained control so that touch gestures can be excluded when
+ *   they start in a certain region. An instance of [GestureInclusion] can be passed in here which
+ *   will determine via [GestureInclusion.ignoreGestureStart] whether the gesture should proceed or
+ *   not. By default, [gestureInclusion] allows gestures everywhere for when [revealState] contains
+ *   anchors for both directions (see [bidirectionalGestureInclusion]). If it doesn't, then it
+ *   allows gestures everywhere, except a zone on the left edge, which is used for swipe-to-dismiss
+ *   (see [gestureInclusion]).
+ * @param content The content that will be initially displayed over the other actions provided.
+ *   Custom accessibility actions should always be added to the content using [Modifier.semantics] -
+ *   examples are shown in the code samples.
+ */
+@Deprecated(
+    message =
+        "This overload is deprecated. Please use the new overload with the actionContentSpacing parameter.",
+    level = DeprecationLevel.HIDDEN,
+)
+@Composable
+public fun SwipeToReveal(
+    primaryAction: @Composable SwipeToRevealScope.() -> Unit,
+    onSwipePrimaryAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    secondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    undoPrimaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    undoSecondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    revealState: RevealState = rememberRevealState(),
+    revealDirection: RevealDirection = RightToLeft,
+    hasPartiallyRevealedState: Boolean = true,
+    gestureInclusion: GestureInclusion =
+        if (revealDirection == Bidirectional) {
+            bidirectionalGestureInclusion
+        } else {
+            gestureInclusion(revealState)
+        },
+    content: @Composable () -> Unit,
+) {
+    SwipeToReveal(
+        primaryAction = primaryAction,
+        onSwipePrimaryAction = onSwipePrimaryAction,
+        modifier = modifier,
+        actionContentSpacing = SwipeToRevealDefaults.ActionContentSpacing,
+        secondaryAction = secondaryAction,
+        undoPrimaryAction = undoSecondaryAction,
+        undoSecondaryAction = undoSecondaryAction,
+        revealState = revealState,
+        revealDirection = revealDirection,
+        hasPartiallyRevealedState = hasPartiallyRevealedState,
+        gestureInclusion = gestureInclusion,
+        content = content,
+    )
+}
+
+/**
+ * [SwipeToReveal] material composable component which allows to reveal hidden actions via swipe
+ * gesture.
+ *
+ * It is recommended to use [SwipeToRevealDefaults.ActionContentSpacing] as spacing between the
+ * actions and the content.
+ *
+ * For actions [SwipeToRevealScope.PrimaryActionButton], [SwipeToRevealScope.SecondaryActionButton]
+ * and [SwipeToRevealScope.UndoActionButton] can be used.
+ *
+ * Example of [SwipeToReveal] with a Card composable, it reveals a taller button:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealSingleActionCardSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealSingleActionCardSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.TransformingLazyColumn],
+ * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealWithTransformingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealWithTransformingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.ScalingLazyColumn],
+ * including resetting the [RevealState] to [RevealValue.Covered] when scrolling:
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealWithScalingLazyColumnSample
+ *
+ * Example of [SwipeToReveal] with a [androidx.wear.compose.foundation.lazy.ScalingLazyColumn] that
+ * only executes the primary action when fully swiped (and does not settle after partially revealing
+ * the action) by setting [hasPartiallyRevealedState] = false (so [RevealState] does not need to be
+ * reset when scrolling):
+ *
+ * @sample androidx.wear.compose.material3.samples.SwipeToRevealNoPartialRevealWithScalingLazyColumnSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_SwipeToRevealNoPartialRevealWithScalingLazyColumnSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
+ * @param primaryAction The primary action of this component.
+ *   [SwipeToRevealScope.PrimaryActionButton] should be used to create a button for this slot. If
+ *   [undoPrimaryAction] is provided, the undo button will be displayed after [SwipeToReveal] has
+ *   animated to the revealed state and the primary action button has been hidden.
+ * @param onSwipePrimaryAction A callback which will be triggered when a full swipe is performed. It
+ *   is expected that the same callback is given to [SwipeToRevealScope.PrimaryActionButton]'s
+ *   onClick action. If [undoPrimaryAction] is provided, that will be displayed after the swipe
+ *   gesture is completed.
+ * @param modifier [Modifier] to be applied on the composable.
+ * @param secondaryAction Optional secondary action of this component.
+ *   [SwipeToRevealScope.SecondaryActionButton] should be used to create a button for this slot. If
+ *   [undoSecondaryAction] is provided, the undo button will be displayed after [SwipeToReveal] has
+ *   animated to the revealed state and the secondary action button has been hidden.
+ * @param undoPrimaryAction Optional undo action for the primary action of this component.
+ *   [SwipeToRevealScope.UndoActionButton] should be used to create a button for this slot.
+ *   Displayed after [SwipeToReveal] has animated to the revealed state and the primary action
+ *   button has been hidden.
+ * @param undoSecondaryAction Optional undo action for the secondary action of this component,
+ *   displayed after [SwipeToReveal] has animated to the revealed state and the secondary action
+ *   button has been hidden. [undoSecondaryAction] is ignored if the secondary action has not been
+ *   specified. [SwipeToRevealScope.UndoActionButton] should be used to create a button for this
+ *   slot.
+ * @param revealState [RevealState] of the [SwipeToReveal].
+ * @param revealDirection The direction from which [SwipeToReveal] can reveal the actions. It is
+ *   strongly recommended to respect the default value of [RightToLeft] to avoid conflicting with
+ *   the system-side swipe-to-dismiss gesture.
+ * @param hasPartiallyRevealedState Determines whether the intermediate states [RightRevealing] and
+ *   [LeftRevealing] are used. These indicate a settled state, where the primary action is partially
+ *   revealed. By default, partially revealed state is allowed for single actions - set to false to
+ *   make actions complete when swiped instead. This flag has no effect if a secondary action is
+ *   provided (when there are two actions, the component always allows the partially revealed
+ *   states).
+ * @param gestureInclusion Provides fine-grained control so that touch gestures can be excluded when
+ *   they start in a certain region. An instance of [GestureInclusion] can be passed in here which
+ *   will determine via [GestureInclusion.ignoreGestureStart] whether the gesture should proceed or
+ *   not. By default, [gestureInclusion] allows gestures everywhere for when [revealState] contains
+ *   anchors for both directions (see [bidirectionalGestureInclusion]). If it doesn't, then it
+ *   allows gestures everywhere, except a zone on the left edge, which is used for swipe-to-dismiss
+ *   (see [gestureInclusion]).
+ * @param actionContentSpacing The space between the main content and the actions.
+ * @param content The content that will be initially displayed over the other actions provided.
+ *   Custom accessibility actions should always be added to the content using [Modifier.semantics] -
+ *   examples are shown in the code samples.
+ */
+@Composable
+public fun SwipeToReveal(
+    primaryAction: @Composable SwipeToRevealScope.() -> Unit,
+    onSwipePrimaryAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    secondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    undoPrimaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    undoSecondaryAction: (@Composable SwipeToRevealScope.() -> Unit)? = null,
+    revealState: RevealState = rememberRevealState(),
+    revealDirection: RevealDirection = RightToLeft,
+    hasPartiallyRevealedState: Boolean = true,
+    gestureInclusion: GestureInclusion =
+        if (revealDirection == Bidirectional) {
+            bidirectionalGestureInclusion
+        } else {
+            gestureInclusion(revealState)
+        },
+    actionContentSpacing: Dp = SwipeToRevealDefaults.ActionContentSpacing,
+    content: @Composable () -> Unit,
+) {
+    SwipeToReveal(
+        primaryAction = primaryAction,
+        onSwipePrimaryAction = onSwipePrimaryAction,
+        transformation = null,
+        modifier = modifier,
+        secondaryAction = secondaryAction,
+        undoPrimaryAction = undoPrimaryAction,
+        undoSecondaryAction = undoSecondaryAction,
+        revealState = revealState,
+        revealDirection = revealDirection,
+        hasPartiallyRevealedState = hasPartiallyRevealedState,
+        gestureInclusion = gestureInclusion,
+        actionContentSpacing = actionContentSpacing,
+        content = content,
+    )
+}
+
 private fun calculateRevealedRatio(
     hasNoSecondaryAction: Boolean,
     anchorWidthPx: Float,
     screenWidthPx: Float,
-    componentWidthPx: Float,
+    revealThreshold: Float,
     revealingAnchorPx: Float,
 ): Float =
-    if (hasNoSecondaryAction || anchorWidthPx / screenWidthPx == 1f) {
+    if (
+        hasNoSecondaryAction ||
+            screenWidthPx <= revealingAnchorPx ||
+            anchorWidthPx / screenWidthPx == 1f
+    ) {
         0.5f
     } else {
-        ((FULL_SWIPE_THRESHOLD_FRACTION * screenWidthPx -
-                (screenWidthPx - componentWidthPx) / 2f -
-                revealingAnchorPx) / (screenWidthPx - revealingAnchorPx))
-            .coerceAtLeast(0f)
+        ((revealThreshold - revealingAnchorPx) / (screenWidthPx - revealingAnchorPx)).coerceAtLeast(
+            0f
+        )
     }
 
 /**
@@ -754,8 +1053,8 @@ internal constructor(
      * @param onClick Callback to be executed when the action is performed via a button click.
      * @param icon Icon composable to be displayed for this action.
      * @param modifier [Modifier] to be applied on the composable.
-     * @param containerColor Container color for this action.This can be [Color.Unspecified], and in
-     *   case it is, a default color will be used.
+     * @param containerColor Container color for this action. This can be [Color.Unspecified], and
+     *   in case it is, a default color will be used.
      * @param contentColor Content color for this action. This can be [Color.Unspecified], and in
      *   case it is, a default color will be used.
      */
@@ -831,6 +1130,9 @@ public object SwipeToRevealDefaults {
      */
     public val LeftEdgeZoneFraction: Float = 0.15f
 
+    /** The default space between actions and content. */
+    public val ActionContentSpacing: Dp = 4.dp
+
     /**
      * The default behaviour for when [SwipeToReveal] should handle gestures. In this implementation
      * of [GestureInclusion], swipe events that originate in the left edge of the screen (as
@@ -866,7 +1168,6 @@ public object SwipeToRevealDefaults {
      * @param revealState The [RevealState] associated with the component.
      * @return A [TargetedFlingBehavior] configured for SwipeToReveal gestures.
      */
-    @OptIn(ExperimentalWearComposeMaterial3Api::class)
     @Composable
     public fun flingBehavior(revealState: RevealState): TargetedFlingBehavior {
         val density = LocalDensity.current
@@ -876,10 +1177,7 @@ public object SwipeToRevealDefaults {
                 state = revealState.anchoredDraggableState,
                 snapAnimationSpec = AnchoredDraggableDefaults.SnapAnimationSpec,
                 positionalThreshold = { distance, isCompleting ->
-                    if (
-                        isCompleting &&
-                            WearComposeMaterial3Flags.isSwipeToRevealDualFlingThresholdEnabled
-                    ) {
+                    if (isCompleting) {
                         distance * revealState.revealedRatio
                     } else {
                         AnchoredDraggableDefaults.PositionalThreshold(distance)
@@ -1103,7 +1401,7 @@ internal data class SwipeToRevealAction(
 
     /**
      * Icon composable to be displayed for this action. This accepts a scale parameter that should
-     * be used to increase icon icon when an action is fully revealed.
+     * be used to increase icon size when an action is fully revealed.
      */
     val icon: @Composable (() -> Unit)?,
 
@@ -1272,6 +1570,9 @@ public class RevealState @RememberInComposition constructor(initialValue: Reveal
             resetLastState(this)
         }
         anchoredDraggableState.snapTo(targetValue)
+        if (targetValue == Covered) {
+            lastActionType = RevealActionType.None
+        }
     }
 
     /**
@@ -1296,7 +1597,7 @@ public class RevealState @RememberInComposition constructor(initialValue: Reveal
         try {
             anchoredDraggableState.animateTo(targetValue)
         } finally {
-            if (targetValue == Covered) {
+            if (targetValue == Covered && currentValue == Covered) {
                 lastActionType = RevealActionType.None
             }
         }
@@ -1318,10 +1619,10 @@ public class RevealState @RememberInComposition constructor(initialValue: Reveal
      * Get the offset position for an associated [RevealValue]
      *
      * @param revealValue The value to look up
-     * @return The offset of the revealValue, or [Float.NaN] if the revealValue does not exist or
-     *   not supported by current SwipeToReveal and RevealState instance
+     * @return The offset position of the revealValue, or [Float.NaN] if the revealValue does not
+     *   exist or not supported by current SwipeToReveal and RevealState instance
      */
-    public fun offsetOf(revealValue: RevealValue): Float {
+    public fun positionOf(revealValue: RevealValue): Float {
         return anchoredDraggableState.anchors.positionOf(revealValue)
     }
 
@@ -1376,11 +1677,12 @@ public class RevealState @RememberInComposition constructor(initialValue: Reveal
 
     internal var lastActionType: RevealActionType by mutableStateOf(RevealActionType.None)
 
+    internal var coroutineScope: CoroutineScope? = null
+
     /**
-     * The threshold, in pixels, where the revealed actions are fully visible but the existing
-     * content would be left in place if the reveal action was stopped. This threshold is defined by
-     * the [RightRevealing] anchor. If there is no such anchor defined for [RightRevealing], it
-     * returns 0.0f.
+     * The threshold, in pixels, beyond which a full swipe is triggered. This is calculated as a
+     * fraction of the screen width, adjusted for the component's width if it is smaller than the
+     * full screen.
      */
     /* @FloatRange(from = 0.0) */
     internal var revealThreshold: Float by mutableFloatStateOf(0.0f)
@@ -1404,19 +1706,29 @@ public class RevealState @RememberInComposition constructor(initialValue: Reveal
      * [RightRevealed], the action has been performed and it will not be reset.
      */
     internal suspend fun resetLastState(currentState: RevealState) {
-        val oldState = SingleSwipeCoordinator.lastUpdatedState.getAndSet(currentState)
-        if (currentState != oldState) {
-            oldState?.let {
-                if (it.currentValue == RightRevealing || it.currentValue == LeftRevealing) {
-                    it.animateTo(Covered)
+        if (SingleSwipeCoordinator.lastUpdatedState.get()?.get() === currentState) return
+        val oldState =
+            SingleSwipeCoordinator.lastUpdatedState.getAndSet(WeakReference(currentState))?.get()
+        if (oldState != null && oldState !== currentState) {
+            if (oldState.currentValue == RightRevealing || oldState.currentValue == LeftRevealing) {
+                val scope = oldState.coroutineScope
+                if (scope != null && scope.isActive) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        oldState.animateTo(Covered)
+                    }
+                } else {
+                    oldState.snapTo(Covered)
                 }
             }
         }
     }
 
     /** A singleton instance to keep track of the [RevealState] which was modified the last time. */
+    @VisibleForTesting
     internal object SingleSwipeCoordinator {
-        var lastUpdatedState: AtomicReference<RevealState?> = AtomicReference(null)
+        // Weak, so that the last revealed item (and the composition it belongs to) can be
+        // garbage collected once it leaves the composition.
+        val lastUpdatedState: AtomicReference<WeakReference<RevealState>?> = AtomicReference(null)
     }
 }
 
@@ -1681,7 +1993,6 @@ private fun <T> anchoredDraggableLayoutInfoProvider(
     }
 
 /** Exact copy from [androidx.compose.foundation.gestures.computeTarget]. */
-@OptIn(ExperimentalWearComposeMaterial3Api::class)
 private fun <T> DraggableAnchors<T>.computeTarget(
     currentOffset: Float,
     velocity: Float,
@@ -1696,10 +2007,7 @@ private fun <T> DraggableAnchors<T>.computeTarget(
     // When we're not moving, pick the closest anchor and don't consider directionality
     return if (!isMoving) {
         currentAnchors.closestAnchor(currentOffset)!!
-    } else if (
-        WearComposeMaterial3Flags.isSwipeToRevealDualFlingThresholdEnabled &&
-            abs(velocity) >= abs(velocityThreshold(VelocityNearThreshold))
-    ) {
+    } else if (abs(velocity) >= abs(velocityThreshold(VelocityNearThreshold))) {
         if (abs(velocity) >= abs(velocityThreshold(VelocityRevealedThreshold))) {
             onFastFling()
             if (velocity < 0) currentAnchors.closestAnchor(currentAnchors.minPosition())!!
@@ -1707,11 +2015,6 @@ private fun <T> DraggableAnchors<T>.computeTarget(
         } else {
             currentAnchors.closestAnchor(currentOffset, searchUpwards = isMovingForward)!!
         }
-    } else if (
-        !WearComposeMaterial3Flags.isSwipeToRevealDualFlingThresholdEnabled &&
-            abs(velocity) >= abs(velocityThreshold(800.dp))
-    ) {
-        currentAnchors.closestAnchor(currentOffset, searchUpwards = isMovingForward)!!
     } else {
         val left = currentAnchors.closestAnchor(currentOffset, false)!!
         val leftAnchorPosition = currentAnchors.positionOf(left)
@@ -1735,13 +2038,9 @@ private fun <T> DraggableAnchors<T>.computeTarget(
     }
 }
 
-@OptIn(ExperimentalWearComposeMaterial3Api::class)
 private fun performHapticFeedback(hapticFeedback: HapticFeedback, revealState: RevealState) {
     val currentTime = System.currentTimeMillis()
-    val shouldPerformHaptics =
-        !WearComposeMaterial3Flags.isSwipeToRevealDualFlingThresholdEnabled ||
-            (currentTime > revealState.lastHapticFeedbackTime + HAPTIC_DEBOUNCING_TIME)
-    if (shouldPerformHaptics) {
+    if (currentTime > revealState.lastHapticFeedbackTime + HAPTIC_DEBOUNCING_TIME) {
         revealState.lastHapticFeedbackTime = currentTime
         // Use GestureThresholdActivate for both haptics, as it triggers
         // HapticConstant#23
@@ -1824,3 +2123,331 @@ private val BidirectionalAnchors: Set<RevealValue> =
     setOf(LeftRevealed, LeftRevealing, Covered, RightRevealing, RightRevealed)
 @SuppressLint("PrimitiveInCollection")
 private val UnidirectionAnchors: Set<RevealValue> = setOf(Covered, RightRevealing, RightRevealed)
+
+/**
+ * Configures [RevealState]'s [DraggableAnchors] during measurement so anchors are initialized
+ * before lookahead placement when subcomposed inside a [androidx.compose.ui.layout.LookaheadScope],
+ * and caches the last anchored width to avoid redundant anchor allocations on approach passes when
+ * the width and configuration are unchanged.
+ */
+private class SwipeToRevealAnchorsElement(
+    private val revealState: RevealState,
+    private val hasNoSecondaryAction: Boolean,
+    private val hasPartiallyRevealedState: Boolean,
+    private val revealDirection: RevealDirection,
+    private val direction: Int,
+    private val screenWidthPx: Float,
+    private val anchorWidthPx: Float,
+) : ModifierNodeElement<SwipeToRevealAnchorsNode>() {
+
+    override fun create() =
+        SwipeToRevealAnchorsNode(
+            revealState = revealState,
+            hasNoSecondaryAction = hasNoSecondaryAction,
+            hasPartiallyRevealedState = hasPartiallyRevealedState,
+            revealDirection = revealDirection,
+            direction = direction,
+            screenWidthPx = screenWidthPx,
+            anchorWidthPx = anchorWidthPx,
+        )
+
+    override fun update(node: SwipeToRevealAnchorsNode) {
+        node.update(
+            revealState = revealState,
+            hasNoSecondaryAction = hasNoSecondaryAction,
+            hasPartiallyRevealedState = hasPartiallyRevealedState,
+            revealDirection = revealDirection,
+            direction = direction,
+            screenWidthPx = screenWidthPx,
+            anchorWidthPx = anchorWidthPx,
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SwipeToRevealAnchorsElement) return false
+
+        if (revealState != other.revealState) return false
+        if (hasNoSecondaryAction != other.hasNoSecondaryAction) return false
+        if (hasPartiallyRevealedState != other.hasPartiallyRevealedState) return false
+        if (revealDirection != other.revealDirection) return false
+        if (direction != other.direction) return false
+        if (screenWidthPx != other.screenWidthPx) return false
+        if (anchorWidthPx != other.anchorWidthPx) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = revealState.hashCode()
+        result = 31 * result + hasNoSecondaryAction.hashCode()
+        result = 31 * result + hasPartiallyRevealedState.hashCode()
+        result = 31 * result + revealDirection.hashCode()
+        result = 31 * result + direction
+        result = 31 * result + screenWidthPx.hashCode()
+        result = 31 * result + anchorWidthPx.hashCode()
+        return result
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "swipeToRevealAnchors"
+        properties["revealState"] = revealState
+        properties["hasNoSecondaryAction"] = hasNoSecondaryAction
+        properties["hasPartiallyRevealedState"] = hasPartiallyRevealedState
+        properties["revealDirection"] = revealDirection
+        properties["direction"] = direction
+        properties["screenWidthPx"] = screenWidthPx
+        properties["anchorWidthPx"] = anchorWidthPx
+    }
+}
+
+private class SwipeToRevealAnchorsNode(
+    var revealState: RevealState,
+    var hasNoSecondaryAction: Boolean,
+    var hasPartiallyRevealedState: Boolean,
+    var revealDirection: RevealDirection,
+    var direction: Int,
+    var screenWidthPx: Float,
+    var anchorWidthPx: Float,
+) : Modifier.Node(), LayoutModifierNode {
+
+    override val shouldAutoInvalidate: Boolean = false
+
+    private var lastAnchoredWidth: Int = -1
+
+    override fun onReset() {
+        lastAnchoredWidth = -1
+    }
+
+    override fun onDetach() {
+        lastAnchoredWidth = -1
+    }
+
+    fun update(
+        revealState: RevealState,
+        hasNoSecondaryAction: Boolean,
+        hasPartiallyRevealedState: Boolean,
+        revealDirection: RevealDirection,
+        direction: Int,
+        screenWidthPx: Float,
+        anchorWidthPx: Float,
+    ) {
+        val changed =
+            this.revealState != revealState ||
+                this.hasNoSecondaryAction != hasNoSecondaryAction ||
+                this.hasPartiallyRevealedState != hasPartiallyRevealedState ||
+                this.revealDirection != revealDirection ||
+                this.direction != direction ||
+                this.screenWidthPx != screenWidthPx ||
+                this.anchorWidthPx != anchorWidthPx
+        this.revealState = revealState
+        this.hasNoSecondaryAction = hasNoSecondaryAction
+        this.hasPartiallyRevealedState = hasPartiallyRevealedState
+        this.revealDirection = revealDirection
+        this.direction = direction
+        this.screenWidthPx = screenWidthPx
+        this.anchorWidthPx = anchorWidthPx
+        if (changed) {
+            lastAnchoredWidth = -1
+            invalidateMeasurement()
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        // When width is fixed (e.g. from Modifier.fillMaxWidth()), initialize anchors and
+        // revealThreshold before measuring children so that revealed action slots see the
+        // updated threshold during the same measure pass.
+        if (constraints.hasFixedWidth) {
+            updateAnchorsIfNeeded(constraints.maxWidth)
+        }
+        val placeable = measurable.measure(constraints)
+        if (!constraints.hasFixedWidth) {
+            updateAnchorsIfNeeded(placeable.width)
+        }
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    private fun updateAnchorsIfNeeded(widthPx: Int) {
+        // Avoid recording snapshot reads of revealState.offset / targetValue / revealThreshold
+        // during measure, which would otherwise subscribe Lookahead and Approach measurement of
+        // the root Box to per-frame swipe offset changes.
+        Snapshot.withoutReadObservation {
+            // Only recompute anchors when the laid-out width has changed since the last anchor
+            // calculation or if the offset is still uninitialized.
+            if (widthPx == lastAnchoredWidth && !revealState.offset.isNaN()) return
+
+            lastAnchoredWidth = widthPx
+            val width = widthPx.toFloat()
+            val revealingAnchorPx =
+                if (hasNoSecondaryAction && !hasPartiallyRevealedState) {
+                    null
+                } else if (screenWidthPx > 0f) {
+                    (anchorWidthPx / screenWidthPx) * width
+                } else {
+                    0f
+                }
+
+            if (revealingAnchorPx != null) {
+                val revealThreshold =
+                    FULL_SWIPE_THRESHOLD_FRACTION * screenWidthPx - (screenWidthPx - width) / 2f
+                revealState.revealThreshold = revealThreshold
+
+                revealState.revealedRatio =
+                    calculateRevealedRatio(
+                        hasNoSecondaryAction,
+                        anchorWidthPx,
+                        screenWidthPx,
+                        revealThreshold,
+                        revealingAnchorPx,
+                    )
+            }
+            val draggableAnchors = DraggableAnchors {
+                Covered at 0f
+                RightRevealed at -screenWidthPx * direction
+                if (revealingAnchorPx != null) {
+                    RightRevealing at -revealingAnchorPx * direction
+                }
+                if (revealDirection == Bidirectional) {
+                    LeftRevealed at screenWidthPx * direction
+                    if (revealingAnchorPx != null) {
+                        LeftRevealing at revealingAnchorPx * direction
+                    }
+                }
+            }
+            // Resolve the semantic target value against the existing anchors before replacing
+            // them so large width or configuration changes preserve the current RevealValue.
+            val candidateTarget = revealState.targetValue
+            // Fall back to Covered if the target anchor is not present in the current configuration
+            // (e.g. RightRevealing when hasPartiallyRevealedState is false).
+            val validatedTarget =
+                if (draggableAnchors.hasPositionFor(candidateTarget)) {
+                    candidateTarget
+                } else {
+                    Covered
+                }
+            // AnchoredDraggableState.updateAnchors short-circuits if anchors == newAnchors; clear
+            // first if offset is still NaN so updateAnchors snaps to validatedTarget.
+            if (
+                revealState.anchoredDraggableState.anchors == draggableAnchors &&
+                    revealState.offset.isNaN()
+            ) {
+                revealState.anchoredDraggableState.updateAnchors(
+                    DraggableAnchors {},
+                    validatedTarget,
+                )
+            }
+            revealState.anchoredDraggableState.updateAnchors(draggableAnchors, validatedTarget)
+        }
+    }
+}
+
+/**
+ * Lookahead-aware horizontal offset modifier for the foreground content of [SwipeToReveal]. Uses
+ * [Modifier.Node.shouldAutoInvalidate] = false so parameter updates explicitly invalidate
+ * placement, and places with [androidx.compose.ui.layout.Placeable.PlacementScope.placeWithLayer]
+ * inside [androidx.compose.ui.layout.Placeable.PlacementScope.withMotionFrameOfReferencePlacement].
+ */
+private class SwipeToRevealOffsetElement(
+    private val revealState: RevealState,
+    private val direction: Int,
+    private val canSwipeRight: Boolean,
+) : ModifierNodeElement<SwipeToRevealOffsetNode>() {
+
+    override fun create() =
+        SwipeToRevealOffsetNode(
+            revealState = revealState,
+            direction = direction,
+            canSwipeRight = canSwipeRight,
+        )
+
+    override fun update(node: SwipeToRevealOffsetNode) {
+        node.update(
+            revealState = revealState,
+            direction = direction,
+            canSwipeRight = canSwipeRight,
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SwipeToRevealOffsetElement) return false
+
+        if (revealState != other.revealState) return false
+        if (direction != other.direction) return false
+        if (canSwipeRight != other.canSwipeRight) return false
+
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = revealState.hashCode()
+        result = 31 * result + direction
+        result = 31 * result + canSwipeRight.hashCode()
+        return result
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "swipeToRevealOffset"
+        properties["revealState"] = revealState
+        properties["direction"] = direction
+        properties["canSwipeRight"] = canSwipeRight
+    }
+}
+
+private class SwipeToRevealOffsetNode(
+    var revealState: RevealState,
+    var direction: Int,
+    var canSwipeRight: Boolean,
+) : Modifier.Node(), LayoutModifierNode {
+
+    override val shouldAutoInvalidate: Boolean = false
+
+    fun update(revealState: RevealState, direction: Int, canSwipeRight: Boolean) {
+        val changed =
+            this.revealState != revealState ||
+                this.direction != direction ||
+                this.canSwipeRight != canSwipeRight
+        this.revealState = revealState
+        this.direction = direction
+        this.canSwipeRight = canSwipeRight
+        if (changed) {
+            invalidatePlacement()
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            // During lookahead, place at the target anchor position where any ongoing
+            // swipe/animation will settle; during approach, use the live drag offset.
+            val offset =
+                if (isLookingAhead) {
+                    val targetOffset = revealState.positionOf(revealState.targetValue)
+                    if (!targetOffset.isNaN()) {
+                        targetOffset
+                    } else {
+                        revealState.requireOffset()
+                    }
+                } else {
+                    revealState.requireOffset()
+                }
+            val xOffset = offset.roundToInt() * direction
+            // Mark as motion frame of reference placement so LookaheadScope consumers treat
+            // swipe movement as direct motion rather than a structural layout change, and use
+            // placeWithLayer so frame-by-frame offset changes move the hardware layer without
+            // redrawing the content.
+            withMotionFrameOfReferencePlacement {
+                placeable.placeWithLayer(
+                    x = if (canSwipeRight) xOffset else xOffset.coerceAtMost(0),
+                    y = 0,
+                )
+            }
+        }
+    }
+}

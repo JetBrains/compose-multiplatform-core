@@ -19,9 +19,11 @@ package androidx.compose.ui.layout
 import androidx.collection.mutableIntSetOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +46,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -51,7 +55,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.requireOwner
 import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.scale
 import androidx.compose.ui.semantics.SemanticsActions.ScrollBy
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.spatial.NotFound
@@ -74,8 +77,9 @@ import junit.framework.TestCase.assertFalse
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.ComparisonFailure
 import org.junit.Rule
 import org.junit.Test
@@ -85,7 +89,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RectListIntegrationTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     @SmallTest
@@ -555,7 +559,7 @@ class RectListIntegrationTest {
 
         val scrollDistance = with(rule.density) { 100.dp.toPx() }
 
-        scrollBy(0f, scrollDistance)
+        val _ = scrollBy(0f, scrollDistance)
 
         rule.onNodeWithTag("foo0").assertRectDp(0.dp, -100.dp, 200.dp, 300.dp)
 
@@ -701,7 +705,7 @@ class RectListIntegrationTest {
             }
         }
 
-        rule.onNodeWithTag("outer").assertRectDp(0.dp, 0.dp, 40.dp, 40.dp)
+        rule.onNodeWithTag("outer").assertRectDp(0.dp, 0.dp, 30.dp, 30.dp)
         rule.onNodeWithTag("inner").assertRectDp(5.dp, 5.dp, 25.dp, 25.dp)
     }
 
@@ -734,7 +738,7 @@ class RectListIntegrationTest {
 
         val scrollDistance = with(rule.density) { 100.dp.toPx() }
 
-        scrollBy(0f, scrollDistance)
+        val _ = scrollBy(0f, scrollDistance)
 
         rule.onNodeWithTag("text2").assertRectDp(0.dp, 300.dp, 100.dp, 320.dp)
     }
@@ -761,7 +765,7 @@ class RectListIntegrationTest {
 
         val scrollDistance = with(rule.density) { 2000.dp.toPx() }
 
-        scrollBy(0f, scrollDistance)
+        val _ = scrollBy(0f, scrollDistance)
 
         rule.waitUntilDoesNotExist(hasTestTag("foo0"))
         rule.waitUntilExactlyOneExists(hasTestTag("foo20"))
@@ -939,6 +943,49 @@ class RectListIntegrationTest {
     }
 
     @Test
+    fun unplaced_andThenPlacedNode_hasCorrectPositionInWindow() {
+        var placed by mutableStateOf(true)
+        var shift by mutableIntStateOf(0)
+        var leaf: LayoutCoordinates? = null
+
+        rule.setContent {
+            Layout(
+                content = {
+                    Box(
+                        modifier =
+                            Modifier.layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val x = shift
+                                layout(placeable.width, placeable.height) { placeable.place(x, 0) }
+                            }
+                    ) {
+                        Box(modifier = Modifier.size(20.dp).onGloballyPositioned { leaf = it })
+                    }
+                }
+            ) { measurables, constraints ->
+                val child = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    if (placed) child.place(0, 0)
+                }
+            }
+        }
+
+        placed = false
+        rule.runOnIdle {
+            shift = 100
+            placed = true
+        }
+
+        rule.runOnIdle {
+            val node: LayoutCoordinates = leaf!!
+            assertEquals(
+                expected = node.findRootCoordinates().localPositionOf(node, Offset.Zero),
+                actual = node.positionInWindow(),
+            )
+        }
+    }
+
+    @Test
     @SmallTest
     fun testRectListDuringAlignment() {
         rule.setContent {
@@ -946,6 +993,80 @@ class RectListIntegrationTest {
                 Row(Modifier.alignByBaseline()) {
                     BasicText("text", Modifier.size(10.dp).alignByBaseline())
                 }
+            }
+        }
+    }
+
+    @Test
+    @SmallTest
+    fun testRectListDuringAlignment_withLayoutModifier() {
+        rule.setContent {
+            Row {
+                Row(Modifier.padding(10.dp).alignByBaseline()) {
+                    BasicText("text", Modifier.size(10.dp).alignByBaseline())
+                }
+            }
+        }
+    }
+
+    // Regression test for b/549552303#comment6: alignment lines queried during the measure pass
+    // of reused LazyColumn items.
+    @Test
+    @MediumTest
+    fun testLazyColumn_alignmentLinesQueriedDuringMeasure_withReuse() {
+        val itemPx = 20
+        val itemDp = with(rule.density) { itemPx.toDp() }
+        val lazyListState = LazyListState()
+        rule.setContent {
+            LazyColumn(state = lazyListState, modifier = Modifier.height(itemDp * 2)) {
+                items(10) { index ->
+                    BaselineQueryingLayout {
+                        Box(Modifier.fillMaxWidth()) {
+                            Spacer(
+                                Modifier.layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(10 + index, itemPx, mapOf(FirstBaseline to index)) {
+                                        placeable.place(0, 0)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Item 0 scrolls off-screen, but is still measured to advance the first visible index.
+        rule.runOnIdle { runBlocking { lazyListState.scrollBy(itemPx.toFloat()) } }
+        // Item 0 is no longer composed and its slot is moved to the reuse pool.
+        rule.runOnIdle { runBlocking { lazyListState.scrollBy(itemPx.toFloat()) } }
+        // Item 4 reuses the slot of item 0 and queries its baseline during measure.
+        rule.runOnIdle { runBlocking { lazyListState.scrollBy(itemPx.toFloat()) } }
+        rule.waitForIdle()
+    }
+
+    /**
+     * A layout which queries the baselines of its only child during the measure pass and re-exposes
+     * them as its own alignment lines, similar to the reproducer in b/549552303.
+     */
+    @Composable
+    private fun BaselineQueryingLayout(
+        modifier: Modifier = Modifier,
+        content: @Composable () -> Unit,
+    ) {
+        Layout(content = { Box(Modifier.layoutId("anchor")) { content() } }, modifier = modifier) {
+            measurables,
+            constraints ->
+            val placeable = measurables.first { it.layoutId == "anchor" }.measure(constraints)
+            val firstBaseline = placeable[FirstBaseline]
+            val lastBaseline = placeable[LastBaseline]
+            layout(
+                width = placeable.width,
+                height = placeable.height,
+                alignmentLines =
+                    mapOf(FirstBaseline to firstBaseline, LastBaseline to lastBaseline),
+            ) {
+                placeable.placeRelative(0, 0)
             }
         }
     }

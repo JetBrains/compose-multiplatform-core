@@ -85,11 +85,10 @@ class OnBackPressedHandlerTest {
     @Test
     fun testIsEnabledWithinCallback() {
         var count = 0
-        val callback =
-            dispatcher.addCallback {
-                count++
-                isEnabled = false
-            }
+        val callback = dispatcher.addCallback {
+            count++
+            isEnabled = false
+        }
         assertWithMessage("Callback should be enabled by default").that(callback.isEnabled).isTrue()
         assertWithMessage("Dispatcher should have an enabled callback")
             .that(dispatcher.hasEnabledCallbacks())
@@ -478,6 +477,9 @@ class OnBackPressedHandlerTest {
         assertWithMessage("Non-started callbacks shouldn't appear as an enabled dispatcher")
             .that(dispatcher.hasEnabledCallbacks())
             .isFalse()
+        assertWithMessage("Adding a callback should add an observer to the Lifecycle")
+            .that(lifecycleOwner.observerCount)
+            .isEqualTo(1)
 
         // Now destroy the Lifecycle
         lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -485,14 +487,11 @@ class OnBackPressedHandlerTest {
             .that(dispatcher.hasEnabledCallbacks())
             .isFalse()
 
-        // Now start the Lifecycle - this wouldn't happen in a real Lifecycle since DESTROYED
-        // is terminal but serves as a good test to make sure the Observer is cleaned up
-        lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        assertWithMessage(
-                "Previously destroyed callbacks shouldn't appear as an enabled " + "dispatcher"
-            )
-            .that(dispatcher.hasEnabledCallbacks())
-            .isFalse()
+        // DESTROYED is terminal, so instead of moving the Lifecycle back to STARTED, verify
+        // directly that the Observer was cleaned up
+        assertWithMessage("Destroying the Lifecycle should remove the observer")
+            .that(lifecycleOwner.observerCount)
+            .isEqualTo(0)
     }
 
     @UiThreadTest
@@ -511,14 +510,11 @@ class OnBackPressedHandlerTest {
             .that(dispatcher.hasEnabledCallbacks())
             .isFalse()
 
-        // Now start the Lifecycle - this wouldn't happen in a real Lifecycle since DESTROYED
-        // is terminal but serves as a good test to make sure no lingering Observer exists
-        lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        assertWithMessage(
-                "Previously destroyed callbacks shouldn't appear as an enabled " + "dispatcher"
-            )
-            .that(dispatcher.hasEnabledCallbacks())
-            .isFalse()
+        // DESTROYED is terminal, so instead of moving the Lifecycle back to STARTED, verify
+        // directly that no lingering Observer exists
+        assertWithMessage("No observer should be added to an already destroyed Lifecycle")
+            .that(lifecycleOwner.observerCount)
+            .isEqualTo(0)
     }
 
     /**
@@ -609,7 +605,7 @@ class OnBackPressedHandlerTest {
     @Test
     fun testBothCallbacksAdded() {
         val handler = TestNavigationEventHandler()
-        dispatcher.eventDispatcher.addHandler(handler)
+        dispatcher.asNavigationEventDispatcher().addHandler(handler)
 
         val callback = CountingOnBackPressedCallback()
         dispatcher.addCallback(callback)
@@ -670,7 +666,7 @@ class OnBackPressedHandlerTest {
         dispatcher.addCallback(callback)
 
         val input = DirectNavigationEventInput()
-        dispatcher.eventDispatcher.addInput(input)
+        dispatcher.asNavigationEventDispatcher().addInput(input)
         input.backCompleted()
 
         assertWithMessage("Count should be incremented after dispatchOnCompleted")
@@ -682,7 +678,7 @@ class OnBackPressedHandlerTest {
     @Test
     fun testOnBackPressedDispatchesToNavigationEventHandler() {
         val handler = TestNavigationEventHandler()
-        dispatcher.eventDispatcher.addHandler(handler)
+        dispatcher.asNavigationEventDispatcher().addHandler(handler)
 
         dispatcher.onBackPressed()
 

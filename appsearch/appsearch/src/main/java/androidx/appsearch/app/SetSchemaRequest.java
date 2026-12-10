@@ -17,6 +17,7 @@
 package androidx.appsearch.app;
 
 import android.annotation.SuppressLint;
+import android.os.Build;
 
 import androidx.annotation.IntDef;
 import androidx.annotation.IntRange;
@@ -26,6 +27,8 @@ import androidx.annotation.OptIn;
 import androidx.annotation.RequiresFeature;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.exceptions.AppSearchException;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
@@ -99,8 +102,8 @@ public final class SetSchemaRequest {
      * {@link SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility}
      *
      * @see android.Manifest.permission
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @IntDef(value = {
             READ_SMS,
             READ_CALENDAR,
@@ -113,7 +116,10 @@ public final class SetSchemaRequest {
             EXECUTE_APP_FUNCTIONS,
             PACKAGE_USAGE_STATS,
             PRIVATE_COMPUTE_CORE_UID_ACCESS,
-            DISCOVER_APP_FUNCTIONS
+            DISCOVER_APP_FUNCTIONS,
+            EXECUTE_APP_FUNCTIONS_SYSTEM,
+            MANAGED_PROFILE_CALENDAR_ACCESS,
+            MANAGED_PROFILE_SCREENSHOTS_ACCESS
     })
     @Retention(RetentionPolicy.SOURCE)
     @RequiresFeature(
@@ -130,6 +136,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_SMS = 1;
 
     /**
@@ -139,6 +146,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_CALENDAR = 2;
 
     /**
@@ -148,6 +156,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_CONTACTS = 3;
 
     /**
@@ -157,6 +166,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_EXTERNAL_STORAGE = 4;
 
     /**
@@ -166,6 +176,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_HOME_APP_SEARCH_DATA = 5;
 
     /**
@@ -175,6 +186,7 @@ public final class SetSchemaRequest {
     @RequiresFeature(
             enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
             name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int READ_ASSISTANT_APP_SEARCH_DATA = 6;
 
     /**
@@ -182,9 +194,8 @@ public final class SetSchemaRequest {
      * SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility} to be visible to an
      * {@link EnterpriseGlobalSearchSession}. A call from a regular {@link GlobalSearchSession} will
      * not count as having this permission.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int ENTERPRISE_ACCESS = 7;
 
@@ -194,9 +205,8 @@ public final class SetSchemaRequest {
      * to have managed profile contacts access from {@link android.app.admin.DevicePolicyManager} to
      * be visible. This permission indicates that the protected schema may expose managed profile
      * data for contacts search.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int MANAGED_PROFILE_CONTACTS_ACCESS = 8;
 
@@ -209,18 +219,16 @@ public final class SetSchemaRequest {
      * <p>This is internally used by AppFunctions API to store app functions runtime metadata so it
      * is visible to packages holding {@link android.Manifest.permission#EXECUTE_APP_FUNCTIONS}
      * permission (currently associated with system assistant apps).
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int EXECUTE_APP_FUNCTIONS = 9;
 
     /**
      * @deprecated The corresponding permission is deprecated. Some documents are already persisted
      *     with this constant, therefore keeping the constant here for compatibility reasons.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @Deprecated
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int EXECUTE_APP_FUNCTIONS_TRUSTED = 10;
@@ -228,9 +236,8 @@ public final class SetSchemaRequest {
     /**
      * The {@link android.Manifest.permission#PACKAGE_USAGE_STATS} AppSearch supported in {@link
      * SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility}
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int PACKAGE_USAGE_STATS = 11;
 
@@ -244,27 +251,46 @@ public final class SetSchemaRequest {
      * caller must both have a Private Compute Core UID and hold all other permissions in the set to
      * gain access.
      */
-    @FlaggedApi(Flags.FLAG_ENABLE_PRIVATE_COMPUTE_CORE_UID_ACCESS)
-    @ExperimentalAppSearchApi
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public static final int PRIVATE_COMPUTE_CORE_UID_ACCESS = 12;
 
     /**
-     * The {@link android.Manifest.permission#DISCOVER_APP_FUNCTIONS} AppSearch supported in
+     * The {@code android.Manifest.permission#DISCOVER_APP_FUNCTIONS} AppSearch supported in
      * {@link SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility}.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int DISCOVER_APP_FUNCTIONS = 13;
 
     /**
-     * The {@link android.Manifest.permission#EXECUTE_APP_FUNCTIONS_SYSTEM} AppSearch supported in
+     * The {@code android.Manifest.permission#EXECUTE_APP_FUNCTIONS_SYSTEM} AppSearch supported in
      * {@link SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility}.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final int EXECUTE_APP_FUNCTIONS_SYSTEM = 14;
+
+    /**
+     * A schema with this permission set through {@link
+     * SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility} requires the caller
+     * to have managed profile calendar access from {@link android.app.admin.DevicePolicyManager} to
+     * be visible. This permission indicates that the protected schema may expose managed profile
+     * data for calendar search.
+     */
+    @HideInPlatform
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static final int MANAGED_PROFILE_CALENDAR_ACCESS = 15;
+
+    /**
+     * A schema with this permission set through {@link
+     * SetSchemaRequest.Builder#addRequiredPermissionsForSchemaTypeVisibility} requires the managed
+     * profile to allow screenshots access from {@link android.app.admin.DevicePolicyManager} to be
+     * visible. This permission indicates that the protected schema may expose managed profile data
+     * for screenshots search.
+     */
+    @HideInPlatform
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public static final int MANAGED_PROFILE_SCREENSHOTS_ACCESS = 16;
 
     private final Set<AppSearchSchema> mSchemas;
     private final Set<String> mSchemasNotDisplayedBySystem;
@@ -359,6 +385,7 @@ public final class SetSchemaRequest {
     // Annotation is here to suppress lint error. Lint error is erroneous since the method does not
     // require the caller to hold any permission for the method to function.
     @SuppressLint("RequiresPermission")
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public @NonNull Map<String, Set<Set<Integer>>> getRequiredPermissionsForSchemaTypeVisibility() {
         return deepCopy(mSchemasVisibleToPermissions);
     }
@@ -368,6 +395,7 @@ public final class SetSchemaRequest {
      * the package the schemas are from.
      */
     @FlaggedApi(Flags.FLAG_ENABLE_SET_PUBLICLY_VISIBLE_SCHEMA)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public @NonNull Map<String, PackageIdentifier> getPubliclyVisibleSchemas() {
         return Collections.unmodifiableMap(mPubliclyVisibleSchemas);
     }
@@ -380,6 +408,7 @@ public final class SetSchemaRequest {
      * @see SetSchemaRequest.Builder#addSchemaTypeVisibleToConfig
      */
     @FlaggedApi(Flags.FLAG_ENABLE_SET_SCHEMA_VISIBLE_TO_CONFIGS)
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public @NonNull Map<String, Set<SchemaVisibilityConfig>> getSchemasVisibleToConfigs() {
         Map<String, Set<SchemaVisibilityConfig>> copy = new ArrayMap<>();
         for (Map.Entry<String, Set<SchemaVisibilityConfig>> entry :
@@ -401,6 +430,7 @@ public final class SetSchemaRequest {
      */
     @FlaggedApi(Flags.FLAG_ENABLE_SCHEMAS_WIPEOUT_ACCOUNT_PROPERTY_PATHS)
     @ExperimentalAppSearchApi
+    @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
     public @NonNull Map<String, Set<String>> getSchemasWipeoutAccountPropertyPaths() {
         Map<String, Set<String>> copy = new ArrayMap<>();
         for (Map.Entry<String, Set<String>> entry :
@@ -425,9 +455,8 @@ public final class SetSchemaRequest {
      * <p>A more efficient version of {@link #getSchemasVisibleToPackages}, but it returns a
      * modifiable map. This is not meant to be unhidden and should only be used by internal
      * classes.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public @NonNull Map<String, Set<PackageIdentifier>> getSchemasVisibleToPackagesInternal() {
         return mSchemasVisibleToPackages;
@@ -498,6 +527,7 @@ public final class SetSchemaRequest {
          */
         @ExperimentalAppSearchApi
         @FlaggedApi(Flags.FLAG_ENABLE_ADDITIONAL_BUILDER_COPY_CONSTRUCTORS)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public Builder(@NonNull SetSchemaRequest request) {
             for (AppSearchSchema schema : request.mSchemas) {
                 mSchemas.put(schema.getSchemaType(), schema);
@@ -626,6 +656,7 @@ public final class SetSchemaRequest {
         @ExperimentalAppSearchApi
         @FlaggedApi(Flags.FLAG_ENABLE_ADDITIONAL_BUILDER_COPY_CONSTRUCTORS)
         @CanIgnoreReturnValue
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder clearSchemas() {
             resetIfBuilt();
             mSchemas.clear();
@@ -712,6 +743,7 @@ public final class SetSchemaRequest {
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
         @OptIn(markerClass = ExperimentalAppSearchApi.class)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder addRequiredPermissionsForSchemaTypeVisibility(
                 @NonNull String schemaType,
                 @AppSearchSupportedPermission @NonNull Set<Integer> permissions) {
@@ -723,6 +755,11 @@ public final class SetSchemaRequest {
                         "The set of required permissions cannot be empty");
             }
             for (int permission : permissions) {
+                if (Flags.enableManagedProfileCalendarScreenshots()
+                        && (permission == MANAGED_PROFILE_CALENDAR_ACCESS
+                                || permission == MANAGED_PROFILE_SCREENSHOTS_ACCESS)) {
+                    continue;
+                }
                 if (androidx.appsearch.flags.appfunctions.Flags.enableAppFunctionPermissionV2()) {
                     Preconditions.checkArgumentInRange(
                             permission, READ_SMS, EXECUTE_APP_FUNCTIONS_SYSTEM, "permission");
@@ -746,6 +783,7 @@ public final class SetSchemaRequest {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.ADD_PERMISSIONS_AND_GET_VISIBILITY)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder clearRequiredPermissionsForSchemaTypeVisibility(
                 @NonNull String schemaType) {
             Preconditions.checkNotNull(schemaType);
@@ -842,6 +880,7 @@ public final class SetSchemaRequest {
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SET_SCHEMA_REQUEST_SET_PUBLICLY_VISIBLE)
         @FlaggedApi(Flags.FLAG_ENABLE_SET_PUBLICLY_VISIBLE_SCHEMA)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder setPubliclyVisibleSchema(@NonNull String schema,
                 @Nullable PackageIdentifier packageIdentifier) {
             Preconditions.checkNotNull(schema);
@@ -915,6 +954,12 @@ public final class SetSchemaRequest {
          * and the querier will have access if they match ANY of the
          * {@link SchemaVisibilityConfig}.
          *
+         * <p>A schema type cannot be visible to the same package both as a whole, through
+         * {@link #setSchemaTypeVisibilityForPackage} or
+         * {@link SchemaVisibilityConfig.Builder#addAllowedPackage}, and restricted by attribution
+         * tags, through {@link SchemaVisibilityConfig.Builder#setAllowedPackageWithTags}:
+         * {@link #build} throws if it is.
+         *
          * @param schemaType              The schema type to set visibility on.
          * @param schemaVisibilityConfig  The {@link SchemaVisibilityConfig} holds all requirements
          *                                that a call must to match to access the schema.
@@ -926,6 +971,7 @@ public final class SetSchemaRequest {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SET_SCHEMA_REQUEST_ADD_SCHEMA_TYPE_VISIBLE_TO_CONFIG)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder addSchemaTypeVisibleToConfig(@NonNull String schemaType,
                 @NonNull SchemaVisibilityConfig schemaVisibilityConfig) {
             Preconditions.checkNotNull(schemaType);
@@ -946,6 +992,7 @@ public final class SetSchemaRequest {
         @RequiresFeature(
                 enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
                 name = Features.SET_SCHEMA_REQUEST_ADD_SCHEMA_TYPE_VISIBLE_TO_CONFIG)
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder clearSchemaTypeVisibleToConfigs(@NonNull String schemaType) {
             Preconditions.checkNotNull(schemaType);
             resetIfBuilt();
@@ -998,6 +1045,7 @@ public final class SetSchemaRequest {
                 name = Features.SET_SCHEMA_REQUEST_SET_WIPEOUT_ACCOUNT)
         @FlaggedApi(Flags.FLAG_ENABLE_SCHEMAS_WIPEOUT_ACCOUNT_PROPERTY_PATHS)
         @ExperimentalAppSearchApi
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder setSchemaTypeWipeoutAccountPropertyPaths(
                 @NonNull String schemaType, @NonNull Set<PropertyPath> accountPropertyPaths,
                 boolean autoWipeout) {
@@ -1146,6 +1194,7 @@ public final class SetSchemaRequest {
         @ExperimentalAppSearchApi
         @FlaggedApi(Flags.FLAG_ENABLE_ADDITIONAL_BUILDER_COPY_CONSTRUCTORS)
         @CanIgnoreReturnValue
+        @SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
         public @NonNull Builder clearMigrators() {
             resetIfBuilt();
             mMigrators.clear();
@@ -1415,7 +1464,9 @@ public final class SetSchemaRequest {
          *
          * @throws IllegalArgumentException if schema types were referenced, but the
          *                                  corresponding {@link AppSearchSchema} type was never
-         *                                  added.
+         *                                  added, or if a schema type is visible to the same
+         *                                  package both as a whole and restricted by attribution
+         *                                  tags.
          */
         @OptIn(markerClass = ExperimentalAppSearchApi.class)
         public @NonNull SetSchemaRequest build() {
@@ -1442,6 +1493,7 @@ public final class SetSchemaRequest {
                 throw new IllegalArgumentException(
                         "Cannot set version to the request if schema is empty.");
             }
+            verifyNoConflictingPackageVisibilitySettings();
 
             SchemaUtil.verifyPropertyPathSchemaTypes(mSchemas, mSchemasWipeoutAccountPropertyPaths,
                     AppSearchAccount.SCHEMA_TYPE);
@@ -1457,6 +1509,25 @@ public final class SetSchemaRequest {
                     mMigrators,
                     mForceOverride,
                     mVersion);
+        }
+
+        /**
+         * Verifies that no schema type is visible to the same package both as a whole and
+         * restricted by attribution tag.
+         */
+        private void verifyNoConflictingPackageVisibilitySettings() {
+            for (int i = 0; i < mSchemaVisibleToConfigs.size(); i++) {
+                String schemaType = mSchemaVisibleToConfigs.keyAt(i);
+                String packageName =
+                        SchemaVisibilityConfig.findPackageWithConflictingVisibilitySettings(
+                                mSchemasVisibleToPackages.get(schemaType),
+                                mSchemaVisibleToConfigs.valueAt(i));
+                if (packageName != null) {
+                    throw new IllegalArgumentException(
+                            "Schema type " + schemaType + " is visible to package " + packageName
+                                    + " both as a whole and restricted by attribution tags.");
+                }
+            }
         }
 
         private void resetIfBuilt() {

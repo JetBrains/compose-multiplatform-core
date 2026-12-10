@@ -23,18 +23,19 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InkInProgressShape
 import androidx.ink.authoring.InkInProgressShapeRenderer
 import androidx.ink.brush.Brush
+import androidx.ink.brush.ExperimentalInkAnimationApi
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import androidx.ink.strokes.StrokePaintAnimationClock
 import java.util.concurrent.TimeUnit
 import org.mockito.kotlin.mock
 
 /** An [Activity] to support [CanvasInProgressStrokesRenderHelperV33]. */
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkAnimationApi::class, ExperimentalInkLatencyDataApi::class)
 @SuppressLint("UseSdkSuppress") // SdkSuppress is on the test class.
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
@@ -59,10 +60,18 @@ class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
 
         renderHelper =
             CanvasInProgressStrokesRenderHelperV33(
-                mainView,
-                InkInProgressShapeRenderer(mockRenderer),
-                fakeThreads.uiThreadExecutor,
-                { fakeThreads.renderThreadExecutor.apply { isShutdown = false } },
+                mainView = mainView,
+                renderer =
+                    InkInProgressShapeRenderer(
+                        strokePaintAnimationClock = StrokePaintAnimationClock.STOPPED_CLOCK,
+                        canvasStrokeRenderer = mockRenderer,
+                    ),
+                uiThreadExecutor = fakeThreads.uiThreadExecutor,
+                renderThreadExecutorFactory = {
+                    fakeThreads.renderThreadExecutorFactoryCallCount++
+                    fakeThreads.renderThreadExecutor.apply { isShutdown = false }
+                },
+                getSystemElapsedTimeNanos = { fakeThreads.clock.currentTimeMillis * 1_000_000L },
             )
         renderHelper.callback = mockCallback
     }
@@ -85,6 +94,8 @@ class CanvasInProgressStrokesRenderHelperV33TestActivity : Activity() {
         val uiThreadExecutor = FakeScheduledExecutor(ThreadId.UI)
 
         val renderThreadExecutor = FakeScheduledExecutor(ThreadId.RENDER)
+
+        var renderThreadExecutorFactoryCallCount = 0
 
         fun uiThreadReadyTaskCount() = uiThreadExecutor.tasks.size
 

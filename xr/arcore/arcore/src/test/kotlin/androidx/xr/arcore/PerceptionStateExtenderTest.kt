@@ -48,6 +48,7 @@ import kotlin.test.assertFailsWith
 import kotlin.time.ComparableTimeMark
 import kotlin.time.TestTimeSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -80,7 +81,7 @@ class PerceptionStateExtenderTest {
         get() = PerceptionStateExtender.perceptionStateMap
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -120,7 +121,7 @@ class PerceptionStateExtenderTest {
     }
 
     @Test
-    fun extend_notInitialized_throwsIllegalStateException(): Unit =
+    fun extend_notInitialized_throwsIllegalStateException() =
         runTest(testDispatcher) {
             val coreState = CoreState(timeSource.markNow())
 
@@ -479,7 +480,7 @@ class PerceptionStateExtenderTest {
     @Test
     fun extend_perceptionStateMapSizeExceedsMax_stateIsNull() =
         runTest(testDispatcher) {
-            var timeMark = timeSource.markNow()
+            val timeMark = timeSource.markNow()
             underTest.extend(CoreState(timeMark))
 
             repeat(PerceptionStateExtender.MAX_PERCEPTION_STATE_EXTENSION_SIZE) {

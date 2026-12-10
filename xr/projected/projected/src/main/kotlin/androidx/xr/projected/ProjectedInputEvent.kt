@@ -32,14 +32,26 @@ internal constructor(public val inputAction: ProjectedInputAction) {
 
     /** Supported Projected input actions. */
     public class ProjectedInputAction
-    private constructor(@get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public val code: Int) {
-        /**
-         * Sent to apps from the Projected device when the user requests to toggle the app camera.
-         * Apps should use the signal to start / stop the camera if relevant.
-         *
-         * Only Activities running in foreground and in the resumed state can receive this signal.
-         */
+    internal constructor(@get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public val code: Int) {
+        override fun toString(): String =
+            when (code) {
+                0 -> "TOGGLE_APP_CAMERA"
+                else -> "UNKNOWN($code)"
+            }
+
+        override fun equals(other: Any?): Boolean =
+            (other is ProjectedInputAction) && this.code == other.code
+
+        override fun hashCode(): Int = code.hashCode()
+
         public companion object {
+            /**
+             * Signals that the user requested to toggle the app camera from the Projected device.
+             * Apps should use this signal to start or stop the camera, if relevant.
+             *
+             * Only the app in the foreground on the Projected device receives this signal (see
+             * [ProjectedActivityCompat.addProjectedInputEventListener]).
+             */
             @JvmField public val TOGGLE_APP_CAMERA: ProjectedInputAction = ProjectedInputAction(0)
 
             private val valueMap =

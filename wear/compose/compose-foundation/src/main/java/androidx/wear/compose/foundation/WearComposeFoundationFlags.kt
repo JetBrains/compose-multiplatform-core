@@ -51,24 +51,33 @@ package androidx.wear.compose.foundation
 @ExperimentalWearFoundationApi
 public object WearComposeFoundationFlags {
     /**
-     * Whether to use the new clickability threshold in
-     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumn]. When true, the clickability
-     * threshold ignores clicks in the top or bottom 20dp of the layout, to avoid accidental clicks
-     * on small items that are partially shown due to fading/scaling in the TransformingLazyColumn.
-     * If false, all clicks will be recognized instead
+     * Whether to use Modifier.Node for Modifier.edgeSwipeToDismiss. If false, the legacy
+     * Modifier.composed implementation will be used instead.
      */
-    // TODO: b/485988796
+    // TODO: b/576970346
     @field:Suppress("MutableBareField")
     @JvmField
-    public var isTransformingLazyColumnClickableThresholdEnabled: Boolean = true
+    public var isNewEdgeSwipeToDismissNodeEnabled: Boolean = true
 
     /**
-     * Whether to use warped curved text, true by default. Warping provides higher quality rendering
-     * for curved text, specially for cursive fonts, but can have a slight performance impact for
-     * big curved text.
+     * Whether segment-based snapping is enabled for
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumn].
+     *
+     * When true,
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnDefaults.snapFlingBehavior] and
+     * [androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults.snapBehavior] split items
+     * taller than their snap segment threshold (see
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope.snapSegmentThreshold])
+     * into equal snap segments and track snap targets across item transformations.
+     *
+     * When false, snapping reverts to item-based snapping (one snap point per item at its center),
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope.snapSegmentThreshold]
+     * has no effect, and
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnVisibleItemInfo.snapSegmentThreshold]
+     * is `0`.
      */
-    // TODO: b/455602158
+    // TODO: b/588340334 - Remove this flag once segment snapping has soaked.
     @field:Suppress("MutableBareField")
     @JvmField
-    public var isWarpingCurvedTextEnabled: Boolean = true
+    public var isTransformingLazyColumnSnapSegmentsEnabled: Boolean = true
 }

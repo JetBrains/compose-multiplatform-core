@@ -48,13 +48,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.SdkSuppress
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert
 import org.junit.Rule
 import org.junit.Test
 
 class SelectableChipTest {
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun supports_testtag() {
@@ -677,7 +676,7 @@ class SelectableChipTest {
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
     @Test
     fun split_chip_background_color_correct() {
-        var actualBackgrondColor = Color.Transparent
+        var actualBackgroundColor = Color.Transparent
 
         rule.setContentWithTheme {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -692,13 +691,13 @@ class SelectableChipTest {
                     modifier = Modifier.testTag(TEST_TAG).fillMaxWidth(),
                 )
             }
-            actualBackgrondColor = MaterialTheme.colors.surface
+            actualBackgroundColor = MaterialTheme.colors.surface
         }
 
         rule
             .onNodeWithTag(TEST_TAG)
             .captureToImage()
-            .assertContainsColor(actualBackgrondColor, 50.0f)
+            .assertContainsColor(actualBackgroundColor, 50.0f)
     }
 
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)

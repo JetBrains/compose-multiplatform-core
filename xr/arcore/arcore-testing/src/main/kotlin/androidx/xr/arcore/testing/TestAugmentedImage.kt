@@ -23,9 +23,9 @@ import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 
 /**
- * Represents an image in the test environment.
+ * Image in the test environment.
  *
- * @property index the index of the augmented image in the database
+ * @param index the index of the augmented image in the database
  * @property centerPose [Pose] at the center of the augmented image
  * @property extents the [FloatSize2d] extents used to determine the size of the image
  */
@@ -47,6 +47,7 @@ public class TestAugmentedImage(index: Int) : TestTrackable() {
             FakePerceptionRuntime.allowOneMoreCallToUpdate()
         }
 
+    /** The index of the augmented image in the database. */
     public var index: Int = index
         set(value) {
             field = value

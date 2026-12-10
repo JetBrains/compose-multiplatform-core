@@ -18,15 +18,20 @@ package androidx.compose.foundation.lazy.layout
 
 import androidx.collection.mutableScatterMapOf
 import androidx.collection.mutableScatterSetOf
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastForEach
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +54,10 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
 
     // keeps the index of the first visible item index.
     private var firstVisibleIndex = 0
+
+    // Keeps track of the previous size of the main axis of the layout recorded
+    // at the point where placement animations were started.
+    private var previousMainAxisLayoutSize = 0
 
     // stored to not allocate it every pass.
     private val movingAwayKeys = mutableScatterSetOf<Any>()
@@ -79,9 +88,36 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
         layoutMaxOffset: Int,
         coroutineScope: CoroutineScope,
         graphicsContext: GraphicsContext,
+        shouldRunItemAnimation: Boolean,
+        layoutDirection: LayoutDirection,
+        reverseLayout: Boolean,
     ) {
         val previousKeyToIndexMap = this.keyIndexMap
         this.keyIndexMap = keyIndexMap
+
+        // Only setup animations when we have access to target value in the current pass, which
+        // means lookahead pass, or regular pass when not in a lookahead scope.
+        val shouldSetupAnimation = isLookingAhead || !hasLookaheadOccurred
+
+        val mainAxisLayoutSize = if (isVertical) layoutHeight else layoutWidth
+
+        // In reverse layouts offsets are relative to the end of the layout
+        // (visual = layoutSize - offset - itemSize), so resizing the layout shifts every offset
+        // by the size delta even though the items may not have moved visually.
+        // We need to remove this delta component when assessing if we need to
+        // re-setup placement animations.
+        val layoutSizeOffset =
+            if (shouldSetupAnimation && reverseLayout) {
+                    mainAxisLayoutSize - previousMainAxisLayoutSize
+                } else {
+                    0
+                }
+                .apply {
+                    if (shouldSetupAnimation) previousMainAxisLayoutSize = mainAxisLayoutSize
+                }
+                .let {
+                    if (isVertical) IntOffset(0, it) else IntOffset(it, 0)
+                }
 
         val hasAnimations = positionedItems.fastAny { it.hasAnimations }
         if (!hasAnimations && keyToItemInfoMap.isEmpty()) {
@@ -93,17 +129,6 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
         val previousFirstVisibleIndex = firstVisibleIndex
         firstVisibleIndex = positionedItems.firstOrNull()?.index ?: 0
 
-        // the consumed scroll is considered as a delta we don't need to animate
-        val scrollOffset =
-            if (isVertical) {
-                IntOffset(0, consumedScroll)
-            } else {
-                IntOffset(consumedScroll, 0)
-            }
-
-        // Only setup animations when we have access to target value in the current pass, which
-        // means lookahead pass, or regular pass when not in a lookahead scope.
-        val shouldSetupAnimation = isLookingAhead || !hasLookaheadOccurred
         // first add all items we had in the previous run
         keyToItemInfoMap.forEachKey { movingAwayKeys.add(it) }
         // iterate through the items which are visible (without animated offsets)
@@ -113,17 +138,20 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
             if (item.hasAnimations) {
                 val itemInfo = keyToItemInfoMap[item.key]
                 val previousIndex = previousKeyToIndexMap?.getIndex(item.key) ?: -1
-                val shouldAnimateAppearance = previousIndex == -1 && previousKeyToIndexMap != null
+                val shouldAnimateAppearance =
+                    previousIndex == -1 && previousKeyToIndexMap != null && shouldRunItemAnimation
                 // there is no state associated with this item yet
                 if (itemInfo == null) {
                     val newItemInfo = ItemInfo()
                     newItemInfo.updateAnimation(
-                        item,
-                        coroutineScope,
-                        graphicsContext,
-                        layoutMinOffset,
-                        layoutMaxOffset,
-                        isVertical,
+                        positionedItem = item,
+                        coroutineScope = coroutineScope,
+                        graphicsContext = graphicsContext,
+                        layoutMinOffset = layoutMinOffset,
+                        layoutMaxOffset = layoutMaxOffset,
+                        isVertical = isVertical,
+                        reverseLayout = reverseLayout,
+                        layoutDirection = layoutDirection,
                     )
                     keyToItemInfoMap[item.key] = newItemInfo
                     if (item.index != previousIndex && previousIndex != -1) {
@@ -141,39 +169,53 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                             isVertical,
                         )
                         if (shouldAnimateAppearance) {
-                            newItemInfo.animations.forEach { it?.animateAppearance() }
+                            val expands = item.hasAnimatedSize
+                            newItemInfo.animations.forEach {
+                                it?.animateEnterTransition(expands)
+                                if (expands && it is StateBasedLazyLayoutItemAnimation) {
+                                    it.observeAnimatedSize()
+                                }
+                            }
                         }
                     }
                 } else {
                     if (shouldSetupAnimation) {
                         itemInfo.updateAnimation(
-                            item,
-                            coroutineScope,
-                            graphicsContext,
-                            layoutMinOffset,
-                            layoutMaxOffset,
-                            isVertical,
+                            positionedItem = item,
+                            coroutineScope = coroutineScope,
+                            graphicsContext = graphicsContext,
+                            layoutMinOffset = layoutMinOffset,
+                            layoutMaxOffset = layoutMaxOffset,
+                            isVertical = isVertical,
+                            reverseLayout = reverseLayout,
+                            layoutDirection = layoutDirection,
                         )
                         itemInfo.animations.forEach { animation ->
                             if (
                                 animation != null &&
                                     animation.targetOffset != LazyLayoutItemAnimation.NotInitialized
                             ) {
-                                animation.applyScrollOffset(scrollOffset)
+                                animation.applyScrollOffset(consumedScroll)
                             }
                         }
                         if (shouldAnimateAppearance) {
                             itemInfo.animations.forEach {
                                 if (it != null) {
-                                    if (it.isDisappearanceAnimationInProgress) {
+                                    if (
+                                        it.isDisappearanceAnimationInProgress ||
+                                            it.isDisappearanceAnimationFinished
+                                    ) {
                                         disappearingItems.remove(it)
                                         displayingNode?.invalidateDraw()
                                     }
-                                    it.animateAppearance()
+                                    it.animateEnterTransition(item.hasAnimatedSize)
                                 }
                             }
                         }
-                        startPlacementAnimationsIfNeeded(item)
+                        startPlacementAnimationsIfNeeded(
+                            item,
+                            layoutSizeOffset = layoutSizeOffset,
+                        )
                     }
                 }
             } else {
@@ -183,7 +225,7 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
         }
 
         val accumulatedOffsetPerLane = IntArray(laneCount)
-        if (shouldSetupAnimation && previousKeyToIndexMap != null) {
+        if (shouldSetupAnimation && previousKeyToIndexMap != null && shouldRunItemAnimation) {
             if (movingInFromStartBound.isNotEmpty()) {
                 movingInFromStartBound.sortByDescending { previousKeyToIndexMap.getIndex(it.key) }
                 movingInFromStartBound.fastForEach { item ->
@@ -237,7 +279,7 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                             displayingNode?.invalidateDraw()
                         } else {
                             if (animation.layer != null) {
-                                animation.animateDisappearance()
+                                animation.animateExitTransition()
                             }
                             if (animation.isDisappearanceAnimationInProgress) {
                                 disappearingItems.add(animation)
@@ -270,15 +312,19 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                 } else {
                     // anytime we compose a new item, and we use it,
                     // we need to update our item info mapping
-                    info.updateAnimation(
-                        item,
-                        coroutineScope,
-                        graphicsContext,
-                        layoutMinOffset,
-                        layoutMaxOffset,
-                        isVertical,
-                        crossAxisOffset = info.crossAxisOffset,
-                    )
+                    if (shouldSetupAnimation) {
+                        info.updateAnimation(
+                            positionedItem = item,
+                            coroutineScope = coroutineScope,
+                            graphicsContext = graphicsContext,
+                            layoutMinOffset = layoutMinOffset,
+                            layoutMaxOffset = layoutMaxOffset,
+                            isVertical = isVertical,
+                            reverseLayout = reverseLayout,
+                            layoutDirection = layoutDirection,
+                            crossAxisOffset = info.crossAxisOffset,
+                        )
+                    }
                     if (newIndex < firstVisibleIndex) {
                         movingAwayToStartBound.add(item)
                     } else {
@@ -287,6 +333,8 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                 }
             }
         }
+
+        applyScrollToDisappearingItems(consumedScroll)
 
         if (movingAwayToStartBound.isNotEmpty()) {
             movingAwayToStartBound.sortByDescending { keyIndexMap.getIndex(it.key) }
@@ -308,7 +356,11 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                     layoutHeight = layoutHeight,
                 )
                 if (shouldSetupAnimation) {
-                    startPlacementAnimationsIfNeeded(item, isMovingAway = true)
+                    startPlacementAnimationsIfNeeded(
+                        item,
+                        isMovingAway = true,
+                        layoutSizeOffset = layoutSizeOffset,
+                    )
                 }
             }
             accumulatedOffsetPerLane.fill(0)
@@ -332,7 +384,11 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                 )
 
                 if (shouldSetupAnimation) {
-                    startPlacementAnimationsIfNeeded(item, isMovingAway = true)
+                    startPlacementAnimationsIfNeeded(
+                        item,
+                        isMovingAway = true,
+                        layoutSizeOffset = layoutSizeOffset,
+                    )
                 }
             }
         }
@@ -347,6 +403,42 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
         movingAwayToStartBound.clear()
         movingAwayToEndBound.clear()
         movingAwayKeys.clear()
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    fun animatedBoundsSize(
+        key: Any,
+        placeableIndex: Int,
+        placeable: Placeable,
+        constraints: Constraints,
+        canExpandWhenAppearing: Boolean,
+    ): IntSize {
+        if (!ComposeFoundationFlags.isLazyLayoutItemAnimationEnterExitTransitionsEnabled) {
+            return UnspecifiedSize
+        }
+        val itemInfo = keyToItemInfoMap[key]
+        val animatedSize =
+            if (itemInfo != null) {
+                val animation =
+                    itemInfo.animations.getOrNull(placeableIndex)
+                        as? StateBasedLazyLayoutItemAnimation
+                animation?.animatedSize ?: UnspecifiedSize
+            } else if (canExpandWhenAppearing && keyIndexMap?.getIndex(key) == -1) {
+                val measuredSize = IntSize(placeable.width, placeable.height)
+                placeable.parentData.specs
+                    ?.enterTransition
+                    ?.config
+                    ?.changeSize
+                    ?.size
+                    ?.invoke(measuredSize) ?: UnspecifiedSize
+            } else {
+                UnspecifiedSize
+            }
+        return if (animatedSize == UnspecifiedSize) {
+            UnspecifiedSize
+        } else {
+            constraints.constrain(animatedSize)
+        }
     }
 
     private fun removeInfoForKey(key: Any) {
@@ -370,6 +462,8 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
             }
             keyToItemInfoMap.clear()
         }
+        disappearingItems.fastForEach { it.release() }
+        disappearingItems.clear()
     }
 
     private fun initializeAnimation(
@@ -397,7 +491,17 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
         }
     }
 
-    private fun startPlacementAnimationsIfNeeded(item: T, isMovingAway: Boolean = false) {
+    /**
+     * Starts placement animations for the placeables of [item] whose offset changed since the
+     * previous pass. [layoutSizeOffset] is the part of the offset change caused purely by the
+     * layout being resized (non-zero only in reverse layouts); it is not a visual movement and is
+     * therefore excluded from the animated delta.
+     */
+    private fun startPlacementAnimationsIfNeeded(
+        item: T,
+        isMovingAway: Boolean = false,
+        layoutSizeOffset: IntOffset = IntOffset.Zero,
+    ) {
         val itemInfo = keyToItemInfoMap[item.key]!!
         itemInfo.animations.forEachIndexed { placeableIndex, animation ->
             if (animation != null) {
@@ -407,7 +511,10 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                     currentTarget != LazyLayoutItemAnimation.NotInitialized &&
                         currentTarget != newTarget
                 ) {
-                    animation.animatePlacementDelta(newTarget - currentTarget, isMovingAway)
+                    val delta = newTarget - currentTarget - layoutSizeOffset
+                    if (delta != IntOffset.Zero) {
+                        animation.animatePlacementDelta(delta, isMovingAway)
+                    }
                 }
                 animation.targetOffset = newTarget
             }
@@ -415,7 +522,7 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
     }
 
     fun getAnimation(key: Any, placeableIndex: Int): LazyLayoutItemAnimation? =
-        keyToItemInfoMap[key]?.animations?.get(placeableIndex)
+        keyToItemInfoMap[key]?.animations?.getOrNull(placeableIndex)
 
     private fun IntArray.updateAndReturnOffsetFor(item: T, isVertical: Boolean): Int {
         val lane = item.lane
@@ -490,6 +597,8 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
             layoutMinOffset: Int,
             layoutMaxOffset: Int,
             isVertical: Boolean,
+            reverseLayout: Boolean,
+            layoutDirection: LayoutDirection,
             crossAxisOffset: Int = positionedItem.crossAxisOffset(isVertical),
         ) {
             if (!isRunningPlacement) {
@@ -523,17 +632,38 @@ internal class LazyLayoutItemAnimator<T : LazyLayoutMeasuredItem> {
                                     onLayerPropertyChanged = { displayingNode?.invalidateDraw() },
                                 )
                                 .also { animations[index] = it }
-                    animation.fadeInSpec = specs.fadeInSpec
+                    animation.enterTransition = specs.enterTransition
+                    animation.exitTransition = specs.exitTransition
                     animation.placementSpec = specs.placementSpec
-                    animation.fadeOutSpec = specs.fadeOutSpec
+                    when (animation) {
+                        is BooleanBasedLazyLayoutItemAnimation -> Unit
+                        is StateBasedLazyLayoutItemAnimation -> {
+                            val placeable = positionedItem.placeables[index]
+                            animation.itemSize = IntSize(placeable.width, placeable.height)
+                            animation.crossAxisHorizontalAlignment =
+                                positionedItem.crossAxisHorizontalAlignment
+                            animation.crossAxisVerticalAlignment =
+                                positionedItem.crossAxisVerticalAlignment
+                        }
+                    }
+                    animation.layoutDirection = layoutDirection
+                    animation.reverseLayout = reverseLayout
+                    animation.isVertical = isVertical
                 }
             }
         }
     }
 
+    fun applyScrollToDisappearingItems(delta: Int) {
+        if (delta == 0 || disappearingItems.isEmpty()) return
+        disappearingItems.fastForEach { it.applyScrollOffset(delta) }
+        displayingNode?.invalidateDraw()
+    }
+
     fun DrawScope.onDrawDisappearingItems() {
         disappearingItems.fastForEach {
             val layer = it.layer ?: return@fastForEach
+            if (it.isDisappearanceAnimationFinished) return@fastForEach
             val x = it.placementOffset.x.toFloat()
             val y = it.placementOffset.y.toFloat()
             translate(x - layer.topLeft.x.toFloat(), y - layer.topLeft.y.toFloat()) {

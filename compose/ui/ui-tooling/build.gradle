@@ -31,7 +31,7 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk { version = release(37) }
+        compileSdk { version = release(37) { minorApiLevel = 2 } }
         namespace = "androidx.compose.ui.tooling"
         androidResources.enable = true
     }
@@ -50,6 +50,8 @@ androidXMultiplatform {
         androidMain.dependencies {
             api("androidx.annotation:annotation:1.8.1")
             implementation("androidx.compose.animation:animation:1.10.0")
+            implementation("androidx.navigationevent:navigationevent:1.1.1")
+            implementation("androidx.navigationevent:navigationevent-compose:1.1.1")
             implementation("androidx.savedstate:savedstate-ktx:1.2.1")
             implementation("androidx.compose.material3:material3:1.3.1")
             implementation("androidx.activity:activity-compose:1.7.0")
@@ -58,6 +60,13 @@ androidXMultiplatform {
             // kotlin-reflect and tooling-animation-internal are provided by Studio at runtime
             compileOnly(project(":compose:animation:animation-tooling-internal"))
             compileOnly(libs.kotlinReflect)
+        }
+
+        androidHostTest.dependencies {
+            implementation(libs.junit)
+            implementation(libs.truth)
+            implementation(libs.kotlinReflect)
+            implementation(project(":compose:animation:animation-tooling-internal"))
         }
 
         androidDeviceTest.dependencies {
@@ -74,7 +83,11 @@ androidXMultiplatform {
             implementation(libs.kotlinReflect)
             implementation(project(":compose:animation:animation-tooling-internal"))
             implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.6.1")
-            implementation(project(":compose:runtime:runtime-livedata"))
+            implementation("androidx.compose.runtime:runtime-livedata:1.13.0")
+            // Required to test expanded previews of Wear OS lists
+            implementation("androidx.wear.compose:compose-foundation:1.7.2")
+            implementation("androidx.wear.compose:compose-material-core:1.7.2")
+            implementation("androidx.wear.compose:compose-material3:1.7.2")
         }
     }
 }
@@ -84,7 +97,6 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2019"
     description = "Compose tooling library. This library exposes information to our tools for better IDE support."
-    legacyDisableKotlinStrictApiMode = true
     samples(project(":compose:animation:animation:animation-samples"))
     // samples(project(":compose:animation:animation-core:animation-core-samples")) TODO(b/318840087)
 }

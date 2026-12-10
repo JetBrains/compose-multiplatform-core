@@ -16,10 +16,8 @@
 
 package androidx.car.app.sample.showcase.common.screens.templatelayouts.sectioneditemtemplates
 
-import androidx.annotation.OptIn
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
-import androidx.car.app.annotations.ExperimentalCarApi
 import androidx.car.app.annotations.RequiresCarApi
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
@@ -32,18 +30,18 @@ import androidx.car.app.sample.showcase.common.R
 import androidx.core.graphics.drawable.IconCompat
 
 @RequiresCarApi(9)
-@OptIn(ExperimentalCarApi::class)
 /** A screen demonstrating SpotlightSection within the SectionedItemTemplate. */
 class SpotlightSectionDemoScreen(carContext: CarContext) : Screen(carContext) {
     private val testImage: CarIcon by lazy {
-        CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.test_image_square))
-            .build()
+        CarIcon.createOriginalIcon(
+            IconCompat.createWithResource(carContext, R.drawable.test_android_media)
+        )
     }
 
     override fun onGetTemplate(): Template {
 
         val builder = SectionedItemTemplate.Builder()
-        for (i in 1..7) {
+        for (i in 3..7) {
             val sectionBuilder = SpotlightSection.Builder(testImage)
             sectionBuilder.setTitle("Image with $i items")
             for (j in 1..i) {

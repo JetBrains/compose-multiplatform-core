@@ -17,6 +17,7 @@
 package androidx.compose.foundation.lazy.layout
 
 import androidx.collection.mutableIntObjectMapOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -69,6 +70,15 @@ internal interface LazyLayoutMeasuredItem {
 
     /** The number of lanes this item's spans. */
     val span: Int
+
+    val hasAnimatedSize: Boolean
+        get() = false
+
+    val crossAxisHorizontalAlignment: Alignment.Horizontal
+        get() = Alignment.Start
+
+    val crossAxisVerticalAlignment: Alignment.Vertical
+        get() = Alignment.Top
 
     /**
      * The offset applied to the placeable in [placeableIndex].

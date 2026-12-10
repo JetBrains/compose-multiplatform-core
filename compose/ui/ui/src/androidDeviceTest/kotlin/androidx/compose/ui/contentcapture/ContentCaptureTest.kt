@@ -39,10 +39,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AndroidComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.createAndroidComposeView
 import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.coreshims.ViewStructureCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearTextSubstitution
 import androidx.compose.ui.semantics.isShowingTextSubstitution
@@ -64,11 +66,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.function.Consumer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,9 +82,13 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeast
 import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doReturnConsecutively
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoMoreInteractions
@@ -90,13 +99,12 @@ import org.mockito.kotlin.whenever
 @SdkSuppress(minSdkVersion = 31)
 @RunWith(AndroidJUnit4::class)
 class ContentCaptureTest {
-    @get:Rule val rule = createAndroidComposeRule<TestActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<TestActivity>()
 
     private val tag = "tag"
     private lateinit var androidComposeView: AndroidComposeView
     private lateinit var contentCaptureSessionWrapper: ContentCaptureSessionWrapper
-    private lateinit var viewStructureCompat: ViewStructureCompat
-    private val contentCaptureEventLoopIntervalMs = 100L
+    private lateinit var viewStructure: ViewStructure
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
@@ -111,11 +119,10 @@ class ContentCaptureTest {
             verify(contentCaptureSessionWrapper).newVirtualViewStructure(any(), any())
             verify(contentCaptureSessionWrapper).notifyViewAppeared(any())
             verify(contentCaptureSessionWrapper).flush()
-            verify(viewStructureCompat).setDimens(any(), any(), any(), any(), any(), any())
-            verify(viewStructureCompat, times(1)).extras
-            verify(viewStructureCompat).toViewStructure()
+            verify(viewStructure).setDimens(any(), any(), any(), any(), any(), any())
+            verify(viewStructure, times(1)).extras
             verifyNoMoreInteractions(contentCaptureSessionWrapper)
-            verifyNoMoreInteractions(viewStructureCompat)
+            verifyNoMoreInteractions(viewStructure)
         }
     }
 
@@ -134,7 +141,7 @@ class ContentCaptureTest {
                 verify(contentCaptureSessionWrapper).notifyViewDisappeared(any())
                 verify(contentCaptureSessionWrapper).flush()
                 verifyNoMoreInteractions(contentCaptureSessionWrapper)
-                verifyNoMoreInteractions(viewStructureCompat)
+                verifyNoMoreInteractions(viewStructure)
             }
         }
     }
@@ -162,31 +169,25 @@ class ContentCaptureTest {
 
         val bundle1 = Bundle()
         val bundle2 = Bundle()
-        whenever(viewStructureCompat.extras).doReturnConsecutively(listOf(bundle1, bundle2))
+        whenever(viewStructure.extras).doReturnConsecutively(listOf(bundle1, bundle2))
 
         // Act.
         rule.runOnIdle { appeared = true }
-        // TODO(b/272068594): After refactoring this code, ensure that we don't need to wait for two
-        //  invocations of boundsUpdatesEventLoop.
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
             with(argumentCaptor<CharSequence>()) {
-                verify(viewStructureCompat, times(2)).setText(capture())
+                verify(viewStructure, times(2)).setText(capture())
                 assertThat(firstValue).isEqualTo("foo")
                 assertThat(secondValue).isEqualTo("bar")
             }
-            verify(viewStructureCompat, times(2)).extras
+            verify(viewStructure, times(2)).extras
             assertAdditionalIndices(bundle1, 0)
             assertAdditionalIndices(bundle2, 1)
             with(argumentCaptor<String>()) {
-                verify(viewStructureCompat, times(1)).setId(anyInt(), isNull(), isNull(), capture())
+                verify(viewStructure, times(1)).setId(anyInt(), isNull(), isNull(), capture())
                 assertThat(firstValue).isEqualTo("testTagFoo")
             }
             verify(contentCaptureSessionWrapper, times(0)).notifyViewsDisappeared(any())
@@ -212,15 +213,8 @@ class ContentCaptureTest {
 
         // Act.
         rule.runOnIdle { disappeared = true }
-
-        // TODO(b/272068594): After refactoring this code, ensure that we don't need to wait for two
-        //  invocations of boundsUpdatesEventLoop.
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
@@ -254,19 +248,12 @@ class ContentCaptureTest {
         //  The mocks also limit us to write this test since we can't mock AutofillIDs since
         //  AutofillId is a final class, and these tests just use the autofill id of the parent
         //  view.
-        rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-        // We're using postDelayed(), so we must wait for the real clock
-        SystemClock.sleep(contentCaptureEventLoopIntervalMs)
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
         rule.runOnIdle { appeared = false }
 
-        // TODO(b/272068594): After refactoring this code, ensure that we don't need to wait for
-        //  two invocations of boundsUpdatesEventLoop.
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
@@ -291,15 +278,8 @@ class ContentCaptureTest {
         }
 
         rule.runOnIdle { appeared = true }
-
-        // TODO(b/272068594): After refactoring this code, ensure that we don't need to wait for two
-        //  invocations of boundsUpdatesEventLoop.
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         rule.runOnIdle {
             verify(contentCaptureSessionWrapper, times(1)).newAutofillId(any())
@@ -312,15 +292,8 @@ class ContentCaptureTest {
 
         // Act.
         rule.runOnIdle { appeared = false }
-
-        // TODO(b/272068594): After refactoring this code, ensure that we don't need to wait for two
-        //  invocations of boundsUpdatesEventLoop.
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
@@ -339,20 +312,15 @@ class ContentCaptureTest {
         }
 
         // Act.
+        rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-        repeat(2) {
-            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-            // We're using postDelayed(), so we must wait for the real clock
-            SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-            rule.waitForIdle()
-        }
 
         // Assert
         rule.runOnIdle {
             // At least 5 times(List itself + 4 children)
             verify(contentCaptureSessionWrapper, atLeast(5)).notifyViewAppeared(any())
             with(argumentCaptor<String>()) {
-                verify(viewStructureCompat, times(5)).setClassName(capture())
+                verify(viewStructure, times(5)).setClassName(capture())
                 assertThat(firstValue).isEqualTo("android.widget.ViewGroup")
                 assertThat(secondValue).isEqualTo("android.widget.TextView")
                 assertThat(thirdValue).isEqualTo("android.widget.TextView")
@@ -374,19 +342,15 @@ class ContentCaptureTest {
             }
 
             val bundle1 = Bundle()
-            whenever(viewStructureCompat.extras).thenReturn(bundle1)
+            whenever(viewStructure.extras).thenReturn(bundle1)
 
             // Act.
             rule.runOnIdle {
                 // Perform scroll down action: text_4 appeared, text_0 disappeared
                 scope?.launch { listState?.scrollToItem(index = 1) }
             }
-            repeat(2) {
-                rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-                // We're using postDelayed(), so we must wait for the real clock
-                SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-                rule.waitForIdle()
-            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
 
             // Assert.
             rule.runOnIdle {
@@ -416,18 +380,13 @@ class ContentCaptureTest {
 
             val bundle1 = Bundle()
             val bundle2 = Bundle()
-            whenever(viewStructureCompat.extras).doReturnConsecutively(listOf(bundle1, bundle2))
+            whenever(viewStructure.extras).doReturnConsecutively(listOf(bundle1, bundle2))
             rule.runOnIdle {
                 // text_[4,5] appeared, text_[0,1] disappeared
                 scope?.launch { listState?.scrollToItem(index = 2) }
             }
-
-            repeat(2) {
-                rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-                // We're using postDelayed(), so we must wait for the real clock
-                SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-                rule.waitForIdle()
-            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
 
             // Assert
             rule.runOnIdle {
@@ -457,19 +416,15 @@ class ContentCaptureTest {
             }
 
             val bundle1 = Bundle()
-            whenever(viewStructureCompat.extras).thenReturn(bundle1)
+            whenever(viewStructure.extras).thenReturn(bundle1)
 
             // Act.
             rule.runOnIdle {
                 // Perform scroll down action: text_2 appeared, text_6 disappeared
                 scope?.launch { listState?.scrollToItem(index = 2) }
             }
-            repeat(2) {
-                rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-                // We're using postDelayed(), so we must wait for the real clock
-                SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-                rule.waitForIdle()
-            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
 
             // Assert.
             rule.runOnIdle {
@@ -499,18 +454,13 @@ class ContentCaptureTest {
 
             val bundle1 = Bundle()
             val bundle2 = Bundle()
-            whenever(viewStructureCompat.extras).doReturnConsecutively(listOf(bundle1, bundle2))
+            whenever(viewStructure.extras).doReturnConsecutively(listOf(bundle1, bundle2))
             rule.runOnIdle {
                 // text_[1,2] appeared, text_[5,6] disappeared
                 scope?.launch { listState?.scrollToItem(index = 1) }
             }
-
-            repeat(2) {
-                rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-                // We're using postDelayed(), so we must wait for the real clock
-                SystemClock.sleep(contentCaptureEventLoopIntervalMs)
-                rule.waitForIdle()
-            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
 
             // Assert
             rule.runOnIdle {
@@ -554,9 +504,8 @@ class ContentCaptureTest {
 
         // Act.
         rule.runOnIdle { appeared = true }
-        rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-        // We're using postDelayed(), so we must wait for the real clock
-        SystemClock.sleep(contentCaptureEventLoopIntervalMs)
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle { assertThat(result).isFalse() }
@@ -590,9 +539,8 @@ class ContentCaptureTest {
 
         // Act.
         rule.runOnIdle { appeared = true }
-        rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
-        // We're using postDelayed(), so we must wait for the real clock
-        SystemClock.sleep(contentCaptureEventLoopIntervalMs)
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle { assertThat(result).isTrue() }
@@ -810,18 +758,20 @@ class ContentCaptureTest {
         content: @Composable () -> Unit,
     ) {
         contentCaptureSessionWrapper = mock()
-        viewStructureCompat = mock()
-        val viewStructure: ViewStructure = mock()
+        viewStructure = mock()
 
         whenever(contentCaptureSessionWrapper.newVirtualViewStructure(any(), any()))
-            .thenReturn(viewStructureCompat)
-        whenever(viewStructureCompat.toViewStructure()).thenReturn(viewStructure)
+            .thenReturn(viewStructure)
 
         // TODO(mnuzen): provideContentCaptureManager as a compositionLocal so that instead of
         //  casting view and getting ContentCaptureManager, retrieve it via
         //  `LocalContentCaptureManager.current`
         setContent {
             androidComposeView = LocalView.current as AndroidComposeView
+            androidComposeView.contentCaptureManager
+                .SendRecurringContentCaptureEventsIntervalMillis = 0L
+            // The initial composition runs before the manager starts observing the lifecycle, so
+            // the session is injected before onStart reads it.
             androidComposeView.contentCaptureManager.onContentCaptureSession = {
                 contentCaptureSessionWrapper
             }
@@ -835,13 +785,12 @@ class ContentCaptureTest {
 
         // Advance the clock past the first accessibility event loop, and clear the initial
         // as we are want the assertions to check the events that were generated later.
-        runOnIdle { mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs) }
-        // We're using postDelayed(), so we must wait for the real clock
-        SystemClock.sleep(contentCaptureEventLoopIntervalMs)
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
 
         runOnIdle {
             if (!retainInteractionsDuringInitialization) {
-                clearInvocations(contentCaptureSessionWrapper, viewStructureCompat)
+                clearInvocations(contentCaptureSessionWrapper, viewStructure)
             }
         }
     }
@@ -867,5 +816,334 @@ class ContentCaptureTest {
                 )
             )
             .isEqualTo(expected)
+    }
+
+    @Test
+    fun onViewDetachedFromWindow_nullHandler_doesNotCrash() {
+        // A newly instantiated View is not attached to a window, so view.handler is null.
+        rule.runOnUiThread {
+            val view = rule.createAndroidComposeView(coroutineContext = Dispatchers.Main)
+            val manager =
+                AndroidContentCaptureManager(host = view, onContentCaptureSession = { null })
+            manager.onViewDetachedFromWindow(view)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun onViewDetachedFromWindow_runnableExitsEarly_whenDetached() {
+        rule.runOnUiThread {
+            val rawView = rule.createAndroidComposeView(coroutineContext = Dispatchers.Main)
+            val view = spy(rawView)
+
+            // Stub isAttachedToWindow to return true initially
+            doReturn(true).whenever(view).isAttachedToWindow
+
+            val mockSession = mock<ContentCaptureSessionWrapper>()
+            val manager =
+                AndroidContentCaptureManager(host = view, onContentCaptureSession = { mockSession })
+
+            // Trigger onStart to initialize the session so isEnabled is true
+            manager.onStart(mock())
+
+            // Trigger attach
+            manager.onViewAttachedToWindow(view)
+
+            // Trigger semantics change which posts the checker
+            manager.onSemanticsChange()
+
+            // Simulate detachment by stubbing isAttachedToWindow to false
+            doReturn(false).whenever(view).isAttachedToWindow
+
+            // Reset spy view invocations
+            clearInvocations(view)
+
+            // Run the manager runnable (simulating looper execution)
+            manager.run()
+
+            // Verify that view.measureAndLayout() was never called (exited early)
+            verify(view, never()).measureAndLayout()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun AndroidContentCaptureManager.hasPendingChangeChecker(): Boolean =
+        checkNotNull(handler).hasCallbacks(this)
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun pendingChangeChecker_whenStoppedBeforeExecution_resetsFlagSoOnStartRecovers() {
+        var textValue by mutableStateOf("initial")
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
+        }
+
+        val manager = androidComposeView.contentCaptureManager
+        rule.runOnUiThread {
+            manager.onSemanticsChange()
+            assertThat(manager.hasPendingChangeChecker()).isTrue()
+            manager.onStop(mock())
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            manager.onStart(mock())
+            clearInvocations(contentCaptureSessionWrapper)
+            textValue = "updated"
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("updated"))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun onViewDetachedFromWindow_whileChangeCheckerPending_resetsFlagSoReattachRecovers() {
+        var textValue by mutableStateOf("initial")
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
+        }
+
+        val manager = androidComposeView.contentCaptureManager
+        rule.runOnUiThread {
+            manager.onSemanticsChange()
+            assertThat(manager.hasPendingChangeChecker()).isTrue()
+            manager.onViewDetachedFromWindow(androidComposeView)
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            manager.onViewAttachedToWindow(androidComposeView)
+            manager.onStart(mock())
+            clearInvocations(contentCaptureSessionWrapper)
+            textValue = "updated"
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("updated"))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun onSemanticsChange_batchesRapidChangesWithinRecurringInterval() {
+        var textValue by mutableStateOf("t0")
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
+        }
+
+        val dispatchedTexts = CopyOnWriteArrayList<String>()
+        whenever(contentCaptureSessionWrapper.notifyViewTextChanged(any(), any())).thenAnswer {
+            dispatchedTexts.add(it.getArgument<CharSequence>(1).toString())
+            Unit
+        }
+
+        rule.runOnUiThread { textValue = "t1" }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            androidComposeView.contentCaptureManager
+                .SendRecurringContentCaptureEventsIntervalMillis = 500L
+        }
+
+        for (i in 2..4) {
+            rule.runOnUiThread { textValue = "t$i" }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        rule.waitUntil(timeoutMillis = 2_000) { "t4" in dispatchedTexts }
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t1"))
+            verify(contentCaptureSessionWrapper, never()).notifyViewTextChanged(any(), eq("t2"))
+            verify(contentCaptureSessionWrapper, never()).notifyViewTextChanged(any(), eq("t3"))
+            verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t4"))
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun onSemanticsChange_whenBatchingFlagDisabled_dispatchesEveryChangeImmediately() {
+        val saved = AndroidComposeUiFlags.isContentCaptureSemanticsBatchingEnabled
+        AndroidComposeUiFlags.isContentCaptureSemanticsBatchingEnabled = false
+        try {
+            var textValue by mutableStateOf("t0")
+            rule.mainClock.autoAdvance = false
+            rule.setContentWithContentCaptureEnabled {
+                Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
+            }
+            rule.runOnIdle {
+                androidComposeView.contentCaptureManager
+                    .SendRecurringContentCaptureEventsIntervalMillis = 500L
+                clearInvocations(contentCaptureSessionWrapper, viewStructure)
+            }
+
+            for (i in 1..4) {
+                rule.runOnUiThread { textValue = "t$i" }
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+            }
+
+            rule.runOnIdle {
+                verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t1"))
+                verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t2"))
+                verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t3"))
+                verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t4"))
+            }
+        } finally {
+            AndroidComposeUiFlags.isContentCaptureSemanticsBatchingEnabled = saved
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun lazyColumnScroll_batchesSemanticsChangeWithinRecurringInterval() = runBlocking {
+        var listState: LazyListState? = null
+        var scope: CoroutineScope? = null
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            listState = rememberLazyListState()
+            scope = rememberCoroutineScope()
+            ContentCaptureTestLazyList(listState!!)
+        }
+        whenever(viewStructure.extras).thenAnswer { Bundle() }
+
+        rule.runOnIdle { scope?.launch { listState?.scrollToItem(index = 1) } }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            androidComposeView.contentCaptureManager
+                .SendRecurringContentCaptureEventsIntervalMillis = 300L
+            clearInvocations(contentCaptureSessionWrapper, viewStructure)
+        }
+
+        val appearedCount = AtomicInteger(0)
+        val disappearedCount = AtomicInteger(0)
+        whenever(contentCaptureSessionWrapper.notifyViewAppeared(any())).thenAnswer {
+            appearedCount.incrementAndGet()
+            Unit
+        }
+        whenever(contentCaptureSessionWrapper.notifyViewDisappeared(any())).thenAnswer {
+            disappearedCount.incrementAndGet()
+            Unit
+        }
+
+        rule.runOnIdle { scope?.launch { listState?.scrollToItem(index = 2) } }
+        rule.mainClock.advanceTimeBy(32)
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper, never()).newVirtualViewStructure(any(), any())
+        }
+
+        rule.waitUntil(timeoutMillis = 3_000) {
+            appearedCount.get() >= 1 && disappearedCount.get() >= 1
+        }
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper, times(1)).notifyViewAppeared(any())
+            verify(contentCaptureSessionWrapper, times(1)).notifyViewDisappeared(any())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun boundsUpdatesEventLoop_whenStoppedWhilePending_doesNotPostCallback() {
+        var textValue by mutableStateOf("initial")
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
+        }
+
+        val manager = androidComposeView.contentCaptureManager
+        rule.runOnIdle { manager.onLayoutChange() }
+
+        rule.runOnUiThread {
+            manager.onLayoutChange()
+            manager.onStop(mock())
+            manager.onLayoutChange()
+            assertThat(manager.hasPendingChangeChecker()).isFalse()
+        }
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            manager.onStart(mock())
+            clearInvocations(contentCaptureSessionWrapper)
+            textValue = "afterRestart"
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        rule.runOnIdle {
+            verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("afterRestart"))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun testSendContentCaptureEvents_respectsBatchIntervalDelay() {
+        // Arrange.
+        var appeared by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithContentCaptureEnabled {
+            Box(Modifier.size(10.dp).semantics {}) {
+                if (appeared) {
+                    Box(Modifier.size(10.dp).semantics { text = AnnotatedString("foo") })
+                }
+            }
+        }
+
+        val batchIntervalMs = 200L
+        rule.runOnIdle {
+            androidComposeView.contentCaptureManager
+                .SendRecurringContentCaptureEventsIntervalMillis = batchIntervalMs
+        }
+
+        val appearedCount = AtomicInteger(0)
+        val disappearedCount = AtomicInteger(0)
+        val appearedTime = AtomicLong(0L)
+        val disappearedTime = AtomicLong(0L)
+        whenever(contentCaptureSessionWrapper.notifyViewAppeared(any())).thenAnswer {
+            appearedCount.incrementAndGet()
+            appearedTime.set(SystemClock.uptimeMillis())
+            Unit
+        }
+        whenever(contentCaptureSessionWrapper.notifyViewDisappeared(any())).thenAnswer {
+            disappearedCount.incrementAndGet()
+            disappearedTime.set(SystemClock.uptimeMillis())
+            Unit
+        }
+
+        // Act - trigger appearance and wait for it to be dispatched.
+        rule.runOnIdle { appeared = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitUntil(timeoutMillis = 2_000) { appearedCount.get() > 0 }
+
+        // Trigger disappearance immediately after appearance is dispatched.
+        rule.runOnIdle { appeared = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert - follow-up ContentCapture pass was deferred by postDelayed, not dispatched
+        // immediately.
+        assertThat(disappearedCount.get()).isEqualTo(0)
+
+        // Wait for the delayed pass to dispatch the disappearance.
+        rule.waitUntil(timeoutMillis = 2_000) { disappearedCount.get() > 0 }
+        assertThat(disappearedCount.get()).isEqualTo(1)
+        assertThat(disappearedTime.get() - appearedTime.get()).isAtLeast(100L)
     }
 }

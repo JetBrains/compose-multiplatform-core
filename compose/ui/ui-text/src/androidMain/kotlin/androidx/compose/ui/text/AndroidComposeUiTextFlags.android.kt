@@ -16,6 +16,8 @@
 
 package androidx.compose.ui.text
 
+import kotlin.jvm.JvmField
+
 /**
  * This is a collection of flags which are used to guard against regressions in some of the
  * "riskier" refactors or new feature support that is added to this module. These flags are always
@@ -34,7 +36,7 @@ package androidx.compose.ui.text
  *
  *      class MyApplication : Application() {
  *          override fun onCreate() {
- *              ComposeUiTextFlags.SomeFeatureEnabled = false
+ *              AndroidComposeUiTextFlags.SomeFeatureEnabled = false
  *              super.onCreate()
  *          }
  *      }
@@ -44,21 +46,22 @@ package androidx.compose.ui.text
  * paths being completely removed from the artifact, which can often have nontrivial positive
  * performance impact.
  *
- *      -assumevalues class androidx.compose.ui.text.ComposeUiTextFlags {
+ *      -assumevalues class androidx.compose.ui.text.AndroidComposeUiTextFlags {
  *          public static boolean SomeFeatureEnabled return false
  *      }
  */
 @ExperimentalTextApi
-object AndroidComposeUiTextFlags {
+public object AndroidComposeUiTextFlags {
 
     /**
-     * When `true`, a text with non-default [TextStyle.lineHeight] will be optimized so that a
-     * LineHeightStyleSpan is not applied, and the line height is calculated manually inside
-     * Compose. This prevents the text from being measured by StaticLayout only due to a line
-     * height. This will only be applied for single line text (softwrap == false)
+     * When `true`, `Typeface(android.graphics.Typeface)` and
+     * `FontFamily(android.graphics.Typeface)` resolve requested font weights and italic styles from
+     * the underlying platform family rather than returning the base `Typeface` unchanged. Because
+     * `FontFamilyResolver` caches resolved `Typeface` instances, toggling this flag after text has
+     * already been resolved will not affect cached entries.
      */
-    // TODO(b/512676269) remove the flag
+    // TODO(b/586659410): Remove isFontFamilyTypefaceResolutionEnabled after soak
     @field:Suppress("MutableBareField")
     @JvmField
-    var isSingleLineLineHeightOptimizationEnabled: Boolean = true
+    public var isFontFamilyTypefaceResolutionEnabled: Boolean = true
 }

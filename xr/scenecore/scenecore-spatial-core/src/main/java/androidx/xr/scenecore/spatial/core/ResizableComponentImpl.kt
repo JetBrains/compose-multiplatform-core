@@ -20,12 +20,19 @@ package androidx.xr.scenecore.spatial.core
 
 import android.os.Handler
 import android.os.Looper
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.Entity
+import androidx.xr.scenecore.runtime.GeometryAffordanceState
+import androidx.xr.scenecore.runtime.GltfEntity
+import androidx.xr.scenecore.runtime.InputEventListener
+import androidx.xr.scenecore.runtime.MeshEntity
 import androidx.xr.scenecore.runtime.PanelEntity
+import androidx.xr.scenecore.runtime.ReformAffordanceFlag
 import androidx.xr.scenecore.runtime.ResizableComponent
 import androidx.xr.scenecore.runtime.ResizeEvent
 import androidx.xr.scenecore.runtime.ResizeEventListener
+import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.runtime.SurfaceEntity
 import com.android.extensions.xr.XrExtensions
 import com.android.extensions.xr.function.Consumer
@@ -40,6 +47,13 @@ import java.util.function.BiConsumer
 import kotlin.math.max
 import kotlin.math.min
 
+/** Whether [ResizableComponent.geometryGestureType] is a known, enabled gesture type. */
+internal val ResizableComponent.isGeometryGestureEnabled: Boolean
+    get() =
+        geometryGestureType == ResizableComponent.GeometryGestureType.ONE_HANDED ||
+            geometryGestureType == ResizableComponent.GeometryGestureType.TWO_HANDED ||
+            geometryGestureType == ResizableComponent.GeometryGestureType.ALL
+
 /** Implementation of ResizableComponent. */
 internal class ResizableComponentImpl(
     private val executor: ExecutorService,
@@ -53,6 +67,85 @@ internal class ResizableComponentImpl(
     // Visible for testing.
     var reformEventConsumer: Consumer<ReformEvent>? = null
     private var entity: Entity? = null
+    internal val isAttached: Boolean
+        get() = entity != null
+
+    private val Entity?.usesSystemReformOptions: Boolean
+        get() = this != null && this !is GltfEntity && this !is MeshEntity
+
+    private var isGeometryInputListenerRegistered = false
+
+    /**
+     * The geometry affordance state observed on the previous input event. Only accessed on
+     * [executor]: by [inputEventListener], and by [resetAffordanceStateAfterQueuedEvents] when the
+     * geometry gesture type is disabled or the component is detached.
+     */
+    private var previousAffordanceState = GeometryAffordanceState.NONE
+
+    // Scales at the start of the current geometry scale gesture, and the last reported size.
+    private var startScale = Vector3.One
+    private var startRecommendedScale = 1f
+    private var lastSize = Vector3.One
+
+    /**
+     * Translates the geometry affordance state of the attached [GltfEntity] or [MeshEntity] into
+     * [ResizeEvent]s.
+     *
+     * The resize state is derived exactly once per input event, before fanning out to the listener
+     * executors, so that every registered listener observes the same START/ONGOING/END transition
+     * and the transition is tracked even while no listener is registered.
+     */
+    private val inputEventListener = InputEventListener {
+        val currentEntity = entity
+        val (currentState, scale) =
+            when (currentEntity) {
+                is GltfEntity ->
+                    currentEntity.affordanceState to currentEntity.recommendedAffordanceScale
+                is MeshEntity ->
+                    currentEntity.affordanceState to currentEntity.recommendedAffordanceScale
+                // The component was detached while this event was queued, or the entity does not
+                // support geometry affordances; there is nothing to report.
+                else -> return@InputEventListener
+            }
+        val isResizing = isAllowedResizeState(currentState)
+        val wasResizing = isAllowedResizeState(previousAffordanceState)
+        // The recommended scale isn't in the entity's parent space, so only apply its change since
+        // the gesture (or one-/two-handed segment) started to the entity's scale.
+        if (isResizing && currentState != previousAffordanceState) {
+            startScale = if (wasResizing) lastSize else currentEntity.getScale(Space.PARENT)
+            startRecommendedScale = scale.x
+        }
+        previousAffordanceState = currentState
+
+        val resizeState =
+            when {
+                isResizing && wasResizing -> ResizeEvent.ResizeState.RESIZE_STATE_ONGOING
+                isResizing -> ResizeEvent.ResizeState.RESIZE_STATE_START
+                wasResizing -> ResizeEvent.ResizeState.RESIZE_STATE_END
+                else -> return@InputEventListener
+            }
+        lastSize = startScale * (scale.x / max(startRecommendedScale, 1e-6f))
+        val resizeEvent = ResizeEvent(resizeState, Dimensions(lastSize.x, lastSize.y, lastSize.z))
+        resizeEventListenerMap.forEach { (listener: ResizeEventListener, listenerExecutor: Executor)
+            ->
+            listenerExecutor.execute { listener.onResizeEvent(resizeEvent) }
+        }
+    }
+
+    /**
+     * Returns whether [state] is a scaling gesture that is permitted by the current
+     * [geometryGestureType].
+     */
+    private fun isAllowedResizeState(state: GeometryAffordanceState): Boolean =
+        when (state) {
+            GeometryAffordanceState.ONE_HANDED_SCALE ->
+                interactionMode == ResizableComponent.GeometryGestureType.ONE_HANDED ||
+                    interactionMode == ResizableComponent.GeometryGestureType.ALL
+            GeometryAffordanceState.TWO_HANDED_SCALE ->
+                interactionMode == ResizableComponent.GeometryGestureType.TWO_HANDED ||
+                    interactionMode == ResizableComponent.GeometryGestureType.ALL
+            else -> false
+        }
 
     private var currentMinSize = dimsClampPositive(minSize, DIMS_ZERO)
     override var minimumSize: Dimensions
@@ -71,17 +164,17 @@ internal class ResizableComponentImpl(
                 updateMax = true
             }
 
-            if (entity == null) {
+            if (!entity.usesSystemReformOptions) {
                 return
             }
 
             if (updateMin) {
-                val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-                reformOptions.minimumSize = dimsToVec3(currentMinSize)
-                if (updateMax) {
-                    reformOptions.maximumSize = dimsToVec3(currentMaxSize)
+                (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+                    reformOptions.minimumSize = dimsToVec3(currentMinSize)
+                    if (updateMax) {
+                        reformOptions.maximumSize = dimsToVec3(currentMaxSize)
+                    }
                 }
-                (entity as AndroidXrEntity).updateReformOptions()
             }
         }
 
@@ -102,19 +195,53 @@ internal class ResizableComponentImpl(
                 updateMin = true
             }
 
-            if (entity == null) {
+            if (!entity.usesSystemReformOptions) {
                 return
             }
 
             if (updateMax) {
-                val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-                reformOptions.maximumSize = dimsToVec3(currentMaxSize)
-                if (updateMin) {
-                    reformOptions.minimumSize = dimsToVec3(currentMinSize)
+                (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+                    reformOptions.maximumSize = dimsToVec3(currentMaxSize)
+                    if (updateMin) {
+                        reformOptions.minimumSize = dimsToVec3(currentMinSize)
+                    }
                 }
-                (entity as AndroidXrEntity).updateReformOptions()
             }
         }
+
+    var interactionMode: Int = ResizableComponent.GeometryGestureType.ALL
+    override var geometryGestureType: Int
+        get() = interactionMode
+        set(value) {
+            interactionMode = value
+            val currentEntity = entity
+            if (currentEntity is GltfEntity || currentEntity is MeshEntity) {
+                if (isGeometryGestureEnabled) {
+                    enableGeometryCollider(currentEntity)
+                    setGeometryReformAffordanceEnabled(currentEntity, enabled = true)
+                    if (!isGeometryInputListenerRegistered) {
+                        currentEntity.addInputEventListener(executor, inputEventListener)
+                        isGeometryInputListenerRegistered = true
+                    }
+                } else {
+                    setGeometryReformAffordanceEnabled(currentEntity, enabled = false)
+                    if (isGeometryInputListenerRegistered) {
+                        currentEntity.removeInputEventListener(inputEventListener)
+                        isGeometryInputListenerRegistered = false
+                    }
+                    resetAffordanceStateAfterQueuedEvents()
+                    disableGeometryColliderIfUnused(currentEntity, excludingComponent = this)
+                }
+            }
+        }
+
+    /**
+     * Resets [previousAffordanceState] on [executor], after any input event already queued for the
+     * removed [inputEventListener], so that such an event can't overwrite the reset.
+     */
+    private fun resetAffordanceStateAfterQueuedEvents() {
+        executor.execute { previousAffordanceState = GeometryAffordanceState.NONE }
+    }
 
     /**
      * The initializer sanitizes the provided minimum and maximum sizes to ensure they are valid.
@@ -139,16 +266,16 @@ internal class ResizableComponentImpl(
         set(value) {
             // TODO: b/350821054 - Implement synchronization policy around Entity/Component updates.
             val outOfDate = updateAndSanitizeCurrentSize(value)
-            if (!outOfDate || entity == null) {
+            if (!outOfDate || !entity.usesSystemReformOptions) {
                 return
             }
 
-            val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-            reformOptions.currentSize = dimsToVec3(size)
-            if (fixedAspectRatio != 0f) {
-                reformOptions.fixedAspectRatio = fixedAspectRatio
+            (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+                reformOptions.currentSize = dimsToVec3(size)
+                if (fixedAspectRatio != 0f) {
+                    reformOptions.fixedAspectRatio = fixedAspectRatio
+                }
             }
-            (entity as AndroidXrEntity).updateReformOptions()
         }
 
     private var fixedAspectRatio = 0.0f
@@ -162,12 +289,12 @@ internal class ResizableComponentImpl(
             if (fixedAspectRatio == initialFixedAspectRatio) {
                 return
             }
-            if (entity == null) {
+            if (!entity.usesSystemReformOptions) {
                 return
             }
-            val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-            reformOptions.fixedAspectRatio = fixedAspectRatio
-            (entity as AndroidXrEntity).updateReformOptions()
+            (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+                reformOptions.fixedAspectRatio = fixedAspectRatio
+            }
         }
 
     override var autoHideContent = true
@@ -177,9 +304,11 @@ internal class ResizableComponentImpl(
             if (entity == null || field == value) {
                 return
             }
-            val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-            reformOptions.forceShowResizeOverlay = value
-            (entity as AndroidXrEntity).updateReformOptions()
+            if (entity.usesSystemReformOptions) {
+                (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+                    reformOptions.forceShowResizeOverlay = value
+                }
+            }
             field = value
         }
 
@@ -227,6 +356,20 @@ internal class ResizableComponentImpl(
             return false
         }
 
+        // Gltf and Mesh entities are resized through the geometry affordance drawn by the rendering
+        // layer rather than through the system reform overlay, so their reform options are left
+        // untouched.
+        if (entity is GltfEntity || entity is MeshEntity) {
+            this.entity = entity
+            if (isGeometryGestureEnabled) {
+                enableGeometryCollider(entity)
+                setGeometryReformAffordanceEnabled(entity, enabled = true)
+                entity.addInputEventListener(executor, inputEventListener)
+                isGeometryInputListenerRegistered = true
+            }
+            return true
+        }
+
         var entitySize: Dimensions? = null
         if (entity is PanelEntity) {
             entitySize = entity.size
@@ -237,24 +380,34 @@ internal class ResizableComponentImpl(
             }
         }
 
-        if (entity is MainPanelEntityImpl) {
+        if (entity is BasePanelEntity) {
             entity.addOnSetSizeCompleteListener(executor, onSetSizeCompleteListener)
         }
 
-        val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-        reformOptions.enabledReform = reformOptions.enabledReform or ReformOptions.ALLOW_RESIZE
-
         if (entitySize != null) {
             updateAndSanitizeCurrentSize(entitySize)
-            reformOptions.currentSize = dimsToVec3(size)
         }
 
-        reformOptions
-            .setMinimumSize(dimsToVec3(minimumSize))
-            .setMaximumSize(dimsToVec3(maximumSize))
-            .setFixedAspectRatio(fixedAspectRatio)
-            .forceShowResizeOverlay = forceShowResizeOverlay
-        entity.updateReformOptions()
+        (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+            reformOptions.enabledReform = reformOptions.enabledReform or ReformOptions.ALLOW_RESIZE
+            // The compositor rejects reform on a descendant of a head-following node unless the
+            // reform reports parent-relative poses, since task-space poses there would reveal the
+            // user's head pose. Resize start events carry a pose too, so always request
+            // parent-relative poses, as MovableComponentImpl does. The flag is not cleared on
+            // detach: nothing this component reads depends on it, and a co-attached
+            // MovableComponent relies on it being set.
+            reformOptions.flags = reformOptions.flags or ReformOptions.FLAG_POSE_RELATIVE_TO_PARENT
+
+            if (entitySize != null) {
+                reformOptions.currentSize = dimsToVec3(size)
+            }
+
+            reformOptions
+                .setMinimumSize(dimsToVec3(minimumSize))
+                .setMaximumSize(dimsToVec3(maximumSize))
+                .setFixedAspectRatio(fixedAspectRatio)
+                .forceShowResizeOverlay = forceShowResizeOverlay
+        }
         reformEventConsumer?.let { entity.addReformEventConsumer(it, executor) }
 
         this.entity = entity
@@ -262,28 +415,49 @@ internal class ResizableComponentImpl(
     }
 
     override fun onDetach(entity: Entity) {
+        if (entity is GltfEntity || entity is MeshEntity) {
+            this.entity = null
+            setGeometryReformAffordanceEnabled(entity, enabled = false)
+            if (isGeometryInputListenerRegistered) {
+                entity.removeInputEventListener(inputEventListener)
+                isGeometryInputListenerRegistered = false
+            }
+            resetAffordanceStateAfterQueuedEvents()
+            disableGeometryColliderIfUnused(entity, excludingComponent = this)
+            return
+        }
+
         // Restore the entity's alpha synchronously here rather than calling restoreEntityContent().
         // Since restoreEntityContent() posts to the main thread, the asynchronous task might
         // execute after 'this.entity' has already been set to null below, resulting in a failure to
         // restore the UI.
         if (isContentHidden.compareAndSet(true, false)) {
+            val androidXrEntity = entity as AndroidXrEntity
             xrExtensions.createNodeTransaction().use { transaction ->
-                transaction
-                    .setAlpha((entity as AndroidXrEntity).getNode(), entity.getAlpha())
-                    .apply()
+                transaction.setAlpha(androidXrEntity.getNode(), androidXrEntity.getAlpha()).apply()
             }
         }
 
-        val reformOptions = (entity as AndroidXrEntity).getReformOptions()
-        reformOptions.enabledReform =
-            reformOptions.enabledReform and ReformOptions.ALLOW_RESIZE.inv()
-        entity.updateReformOptions()
-        if (entity is MainPanelEntityImpl) {
+        (entity as AndroidXrEntity).updateReformOptions { reformOptions ->
+            reformOptions.enabledReform =
+                reformOptions.enabledReform and ReformOptions.ALLOW_RESIZE.inv()
+        }
+        if (entity is BasePanelEntity) {
             entity.removeOnSetSizeCompleteListener(onSetSizeCompleteListener)
         }
         reformEventConsumer?.let { entity.removeReformEventConsumer(it) }
         this.entity = null
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    /** Toggles the resizable geometry affordance of a [GltfEntity] or [MeshEntity]. */
+    private fun setGeometryReformAffordanceEnabled(entity: Entity, enabled: Boolean) {
+        when (entity) {
+            is GltfEntity ->
+                entity.setReformAffordanceEnabled(enabled, ReformAffordanceFlag.RESIZABLE)
+            is MeshEntity ->
+                entity.setReformAffordanceEnabled(enabled, ReformAffordanceFlag.RESIZABLE)
+        }
     }
 
     private fun hideEntityContent() {
@@ -332,7 +506,6 @@ internal class ResizableComponentImpl(
         }
 
         val reformState = reformEvent.state
-        val currentEntity = entity
 
         if (autoHideContent && reformState != ReformEvent.REFORM_STATE_END) {
             // Set the alpha to 0 when the resize is active before any
@@ -364,23 +537,23 @@ internal class ResizableComponentImpl(
     /**
      * Handles the content restoration logic at the end of a resize operation.
      *
-     * This checks the state of the resize event and, if applicable (e.g. for MainPanelEntity),
+     * This checks the state of the resize event and, if applicable (e.g. for BasePanelEntity),
      * defers the restoration if an asynchronous size update is currently in-flight.
      */
     private fun restoreContentIfNotWaitingForSize(reformState: Int, currentEntity: Entity?) {
         if (reformState != ReformEvent.REFORM_STATE_END) return
-        // For MainPanelEntityImpl, setting the size is an asynchronous operation.
+        // For some entities, setting the size is an asynchronous operation.
         // We must wait for it to complete before restoring the content's visibility
         // to prevent visual artifacts. If an IPC call is in-flight (regardless of
         // what triggered it), return early and defer restoration to the completion listener.
         //
         // TODO(b/502252493): Fix potential race condition with async size updates.
-        // This mechanism assumes that the `size` property of MainPanelEntity is set
+        // This mechanism assumes that the `size` property is set
         // synchronously within the onResizeEvent callback above, which allows
-        // `isWaitingForSetSize()` to return true immediately.
+        // `isWaitingForSetSize` to return true immediately.
         // If an app developer defers setting the property (e.g., using `post`),
         // this check will fail, and content may be restored prematurely.
-        if (currentEntity is MainPanelEntityImpl && currentEntity.isWaitingForSetSize()) {
+        if (currentEntity is BasePanelEntity && currentEntity.isWaitingForSetSize) {
             return
         }
         if (autoHideContent) {
@@ -397,7 +570,7 @@ internal class ResizableComponentImpl(
             return
         }
         reformEventConsumer = localReformEventConsumer
-        if (entity == null) {
+        if (!entity.usesSystemReformOptions) {
             return
         }
         (entity as AndroidXrEntity).addReformEventConsumer(reformEventConsumer!!, this.executor)
@@ -409,7 +582,9 @@ internal class ResizableComponentImpl(
             // When the last listener is removed, unregister the consumer from the entity
             // and reset the consumer variable to null to clean up the state.
             reformEventConsumer?.let {
-                (entity as AndroidXrEntity).removeReformEventConsumer(it)
+                if (entity.usesSystemReformOptions) {
+                    (entity as AndroidXrEntity).removeReformEventConsumer(it)
+                }
                 reformEventConsumer = null
             }
         }

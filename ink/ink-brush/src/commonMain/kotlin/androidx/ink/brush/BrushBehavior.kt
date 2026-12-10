@@ -21,6 +21,7 @@ import androidx.ink.brush.ImmutableCollections.unmodifiableList
 import androidx.ink.brush.behavior.Node
 import androidx.ink.brush.behavior.TerminalNode
 import androidx.ink.brush.behavior.ValueNode
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.NativePointer
 import kotlin.jvm.JvmOverloads
 
@@ -57,7 +58,10 @@ import kotlin.jvm.JvmOverloads
  * Note that the accumulated tip shape property modifiers may be adjusted by the implementation
  * before being applied: The rates of change of shape properties may be constrained to keep them
  * from changing too rapidly with respect to distance traveled from one input to the next.
+ *
+ * @sample androidx.ink.brush.samples.createPressureToSizeBehavior
  */
+@OptIn(InkInternalOnlyApi::class)
 public class BrushBehavior
 private constructor(
     nativeAlloc: () -> Long,
@@ -66,7 +70,8 @@ private constructor(
     developerComment: String? = null,
 ) {
     /** A handle to the underlying native [BrushBehavior] object. */
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+    @InkInternalOnlyApi
     public val nativePointer: Long by NativePointer(nativeAlloc, BrushBehaviorNative::free)
 
     /** An immutable list of the targets that this [BrushBehavior] affects. */
@@ -104,14 +109,21 @@ private constructor(
      * within the brush, with the intended audience being designers/developers who are editing the
      * brush definition. This string is not generally intended to be displayed to end users.
      */
-    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
     public val developerComment: String =
         // If we just constructed this in Kotlin, use the developer comment provided.
         developerComment
             // Otherwise, read it from the native object.
             ?: BrushBehaviorNative.getDeveloperComment(nativePointer)
 
-    /** Constructs a [BrushBehavior] with a list of [TerminalNode]s. */
+    /**
+     * Constructs a [BrushBehavior] with a list of [TerminalNode]s.
+     *
+     * @param terminalNodes An immutable list of the targets that this [BrushBehavior] affects.
+     * @param developerComment A multi-line, human-readable string with a description of this brush
+     *   behavior and its purpose within the brush, with the intended audience being
+     *   designers/developers who are editing the brush definition. This string is not generally
+     *   intended to be displayed to end users.
+     */
     @JvmOverloads
     public constructor(
         // The [terminalNodes] val above is a defensive copy of this parameter.
@@ -123,7 +135,14 @@ private constructor(
         developerComment,
     )
 
-    /** Constructs a [BrushBehavior] with a single [TerminalNode]. */
+    /**
+     * Constructs a [BrushBehavior] with a single [TerminalNode].
+     *
+     * @param developerComment A multi-line, human-readable string with a description of this brush
+     *   behavior and its purpose within the brush, with the intended audience being
+     *   designers/developers who are editing the brush definition. This string is not generally
+     *   intended to be displayed to end users.
+     */
     @JvmOverloads
     public constructor(
         terminalNode: TerminalNode,
@@ -144,6 +163,16 @@ private constructor(
 
     override fun toString(): String =
         "BrushBehavior($terminalNodes, developerComment=$developerComment)"
+
+    /**
+     * Returns the minimum required [Version] for this [BrushBehavior].
+     *
+     * By default, decoding a [BrushFamily] containing a [BrushBehavior] with a minimum required
+     * version higher than [Version.MAX_SUPPORTED] will fail.
+     */
+    @ExperimentalInkCustomBrushApi
+    public fun calculateMinimumRequiredVersion(): Version =
+        Version.fromInt(BrushBehaviorNative.calculateMinimumRequiredVersion(nativePointer))
 
     public companion object {
         private fun newBrushBehaviorFromTerminalNodes(
@@ -167,7 +196,9 @@ private constructor(
         /**
          * Construct a [BrushBehavior], taking a callback that heap-allocates a C++ `BrushBehavior`.
          */
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+        @InkInternalOnlyApi
+        @Suppress("MissingJvmstatic") // Internal-only API
         public fun wrapNative(nativeAlloc: () -> Long): BrushBehavior {
             return BrushBehavior(nativeAlloc)
         }
@@ -187,4 +218,6 @@ expect internal object BrushBehaviorNative {
     fun getDeveloperComment(nativePointer: Long): String
 
     fun newCopyOfNode(nativePointer: Long, index: Int): Long
+
+    fun calculateMinimumRequiredVersion(nativePointer: Long): Int
 }

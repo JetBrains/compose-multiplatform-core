@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package androidx.compose.material3.samples
 
 import androidx.annotation.Sampled
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CheckableDropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -73,6 +76,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
@@ -85,7 +89,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -157,7 +165,7 @@ fun MenuSample() {
 @Composable
 fun GroupedMenuSample() {
     val groupInteractionSource = remember { MutableInteractionSource() }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val groupLabels = listOf("Modification", "Navigation")
     val groupItemLabels = listOf(listOf("Edit", "Settings"), listOf("Home", "More Options"))
     val groupItemLeadingIcons =
@@ -176,9 +184,16 @@ fun GroupedMenuSample() {
         listOf(listOf(null, null), listOf(Icons.Filled.Home, Icons.Filled.MoreVert))
     val groupItemSupportingText: List<List<String?>> =
         listOf(listOf("Edit mode", null), listOf(null, "Opens menu"))
-    val checked = remember {
-        listOf(mutableStateListOf(false, false), mutableStateListOf(false, false))
-    }
+    val checked: List<SnapshotStateList<Boolean>> =
+        rememberSaveable(
+            saver =
+                listSaver(
+                    save = { groups -> groups.map { ArrayList(it) } },
+                    restore = { groups -> groups.map { it.toMutableStateList() } },
+                )
+        ) {
+            listOf(mutableStateListOf(false, false), mutableStateListOf(false, false))
+        }
 
     Box(modifier = Modifier.fillMaxSize().wrapContentSize(Alignment.TopStart)) {
         // Icon button should have a tooltip associated with it for a11y.
@@ -210,13 +225,13 @@ fun GroupedMenuSample() {
                     shapes = MenuDefaults.groupShape(groupIndex, groupCount),
                     interactionSource = groupInteractionSource,
                 ) {
-                    MenuDefaults.Label { Text(label) }
+                    MenuDefaults.DropdownMenuGroupLabel { Text(label) }
                     HorizontalDivider(
                         modifier = Modifier.padding(MenuDefaults.HorizontalDividerPadding)
                     )
                     val groupItemCount = groupItemLabels[groupIndex].size
                     groupItemLabels[groupIndex].fastForEachIndexed { itemIndex, itemLabel ->
-                        DropdownMenuItem(
+                        CheckableDropdownMenuItem(
                             text = { Text(itemLabel) },
                             supportingText =
                                 groupItemSupportingText[groupIndex][itemIndex]?.let { supportingText
@@ -241,7 +256,7 @@ fun GroupedMenuSample() {
                                     contentDescription = null,
                                 )
                             },
-                            trailingIcon =
+                            trailingContent =
                                 if (checked[groupIndex][itemIndex]) {
                                     groupItemCheckedTrailingIcons[groupIndex][itemIndex]?.let {
                                         iconData ->
@@ -353,7 +368,7 @@ fun MenuWithCascadingMenusSample() {
                                     contentDescription = null,
                                 )
                             },
-                            trailingIcon = {
+                            trailingContent = {
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowRight,
                                     modifier = Modifier.size(MenuDefaults.TrailingIconSize),
@@ -443,12 +458,12 @@ private fun TextSubmenu(interactionSource: MutableInteractionSource) {
         shapes = MenuDefaults.groupShape(0, 1),
         interactionSource = interactionSource,
     ) {
-        DropdownMenuItem(
+        CheckableDropdownMenuItem(
             checked = boldChecked,
             onCheckedChange = { boldChecked = it },
             text = { Text("Bold") },
             shapes = MenuDefaults.itemShape(0, 3),
-            trailingIcon = {
+            trailingContent = {
                 if (boldChecked) {
                     Icon(
                         Icons.Filled.FormatBold,
@@ -464,12 +479,12 @@ private fun TextSubmenu(interactionSource: MutableInteractionSource) {
                 }
             },
         )
-        DropdownMenuItem(
+        CheckableDropdownMenuItem(
             checked = italicChecked,
             onCheckedChange = { italicChecked = it },
             text = { Text("Italic") },
             shapes = MenuDefaults.itemShape(1, 3),
-            trailingIcon = {
+            trailingContent = {
                 if (italicChecked) {
                     Icon(
                         Icons.Filled.FormatItalic,
@@ -485,12 +500,12 @@ private fun TextSubmenu(interactionSource: MutableInteractionSource) {
                 }
             },
         )
-        DropdownMenuItem(
+        CheckableDropdownMenuItem(
             checked = underlineChecked,
             onCheckedChange = { underlineChecked = it },
             text = { Text("Underline") },
             shapes = MenuDefaults.itemShape(2, 3),
-            trailingIcon = {
+            trailingContent = {
                 if (underlineChecked) {
                     Icon(
                         Icons.Filled.FormatUnderlined,
@@ -517,7 +532,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
         shapes = MenuDefaults.groupShape(0, 1),
         interactionSource = interactionSource,
     ) {
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedAlignment == 0,
             onClick = { selectedAlignment = 0 },
             text = { Text("Left") },
@@ -529,7 +544,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                     contentDescription = null,
                 )
             },
-            trailingIcon = {
+            trailingContent = {
                 Icon(
                     Icons.AutoMirrored.Filled.FormatAlignLeft,
                     modifier = Modifier.size(MenuDefaults.TrailingIconSize),
@@ -537,7 +552,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedAlignment == 1,
             onClick = { selectedAlignment = 1 },
             text = { Text("Center") },
@@ -549,7 +564,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                     contentDescription = null,
                 )
             },
-            trailingIcon = {
+            trailingContent = {
                 Icon(
                     Icons.Filled.FormatAlignCenter,
                     modifier = Modifier.size(MenuDefaults.TrailingIconSize),
@@ -557,7 +572,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedAlignment == 2,
             onClick = { selectedAlignment = 2 },
             text = { Text("Right") },
@@ -569,7 +584,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                     contentDescription = null,
                 )
             },
-            trailingIcon = {
+            trailingContent = {
                 Icon(
                     Icons.AutoMirrored.Filled.FormatAlignRight,
                     modifier = Modifier.size(MenuDefaults.TrailingIconSize),
@@ -577,7 +592,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedAlignment == 3,
             onClick = { selectedAlignment = 3 },
             text = { Text("Justify") },
@@ -589,7 +604,7 @@ private fun AlignSubmenu(interactionSource: MutableInteractionSource) {
                     contentDescription = null,
                 )
             },
-            trailingIcon = {
+            trailingContent = {
                 Icon(
                     Icons.Filled.FormatAlignJustify,
                     modifier = Modifier.size(MenuDefaults.TrailingIconSize),
@@ -608,7 +623,7 @@ private fun LineSpacingSubmenu(interactionSource: MutableInteractionSource) {
         shapes = MenuDefaults.groupShape(0, 1),
         interactionSource = interactionSource,
     ) {
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedSpacing == 0,
             onClick = { selectedSpacing = 0 },
             text = { Text("Single") },
@@ -621,7 +636,7 @@ private fun LineSpacingSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedSpacing == 1,
             onClick = { selectedSpacing = 1 },
             text = { Text("1.15") },
@@ -634,7 +649,7 @@ private fun LineSpacingSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedSpacing == 2,
             onClick = { selectedSpacing = 2 },
             text = { Text("1.5") },
@@ -647,7 +662,7 @@ private fun LineSpacingSubmenu(interactionSource: MutableInteractionSource) {
                 )
             },
         )
-        DropdownMenuItem(
+        SelectableDropdownMenuItem(
             selected = selectedSpacing == 3,
             onClick = { selectedSpacing = 3 },
             text = { Text("Double") },
@@ -663,7 +678,6 @@ private fun LineSpacingSubmenu(interactionSource: MutableInteractionSource) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DropdownMenuButtonGroup() {
     ButtonGroup(

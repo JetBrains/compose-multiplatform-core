@@ -53,8 +53,8 @@ public final class SpeculativeLoadingParameters {
     public SpeculativeLoadingParameters(@NonNull PrefetchParameters prefetchParameters) {
         this(
                 prefetchParameters.getAdditionalHeaders(),
-                prefetchParameters.getExpectedNoVarySearchData(),
-                prefetchParameters.isJavaScriptEnabled(),
+                prefetchParameters.getExpectedNoVarySearchHeader(),
+                prefetchParameters.getShouldSendClientHints(),
                 prefetchParameters.getVariationsId()
         );
     }
@@ -63,40 +63,36 @@ public final class SpeculativeLoadingParameters {
     public SpeculativeLoadingParameters(@NonNull PrerenderParameters prerenderParameters) {
         this(
                 prerenderParameters.getAdditionalHeaders(),
-                prerenderParameters.getExpectedNoVarySearchData(),
+                prerenderParameters.getExpectedNoVarySearchHeader(),
                 false,
                 prerenderParameters.getVariationsId()
         );
     }
 
     /**
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#PROFILE_URL_PREFETCH}.
      *
-     * @return The map of the additional headers built using {@link Builder}.
+     * Returns the map of the additional headers built using {@link Builder}.
      */
     public @NonNull Map<String, String> getAdditionalHeaders() {
         return mAdditionalHeaders;
     }
 
     /**
-     * @return The noVarySearch model built using {@link Builder}.
+     * Returns the noVarySearch model built using {@link Builder}.
      */
     public @Nullable NoVarySearchHeader getExpectedNoVarySearchData() {
         return mExpectedNoVarySearchHeader;
     }
 
     /**
-     * @return The javascript enabled setting built using {@link Builder}.
+     * Returns the javascript enabled setting built using {@link Builder}.
      */
     public boolean isJavaScriptEnabled() {
         return mIsJavaScriptEnabled;
     }
 
     /**
-     * @return The variations id built using {@link Builder}.
+     * Returns the variations id built using {@link Builder}.
      */
     @SuppressWarnings("AutoBoxing") // Integer is intentional here.
     public @Nullable Integer getVariationsId() {
@@ -119,15 +115,10 @@ public final class SpeculativeLoadingParameters {
         /**
          * Use to finish building the PrefetchParams
          *
-         * <p>
-         * This method should only be called if
-         * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-         * {@link WebViewFeature#PROFILE_URL_PREFETCH}.
-         *
          * @return built PrefetchParams object.
          * @throws UnsupportedOperationException if the
-         *                                       {@link WebViewFeature#PROFILE_URL_PREFETCH}
-         *                                       feature is not supported.
+         *     {@link WebViewFeature#PROFILE_URL_PREFETCH} feature is not supported.
+         *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
          */
         @RequiresFeature(name = WebViewFeature.PROFILE_URL_PREFETCH,
                 enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")

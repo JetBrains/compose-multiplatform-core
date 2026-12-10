@@ -117,6 +117,7 @@ class IconButtonBenchmark(
         benchmarkRule.toggleStateBenchmarkRecompose(
             iconButtonTestCaseFactory,
             assertOneRecomposition = false,
+            requireRecomposition = rippleConfig != RippleConfigType.InsetFocusRing,
         )
     }
 
@@ -124,6 +125,7 @@ class IconButtonBenchmark(
     fun iconButton_focus_layout() {
         benchmarkRule.toggleStateBenchmarkLayout(
             iconButtonTestCaseFactory,
+            toggleCausesRecompose = rippleConfig != RippleConfigType.InsetFocusRing,
             assertOneRecomposition = false,
         )
     }
@@ -132,6 +134,7 @@ class IconButtonBenchmark(
     fun iconButton_focus_draw() {
         benchmarkRule.toggleStateBenchmarkDraw(
             iconButtonTestCaseFactory,
+            toggleCausesRecompose = rippleConfig != RippleConfigType.InsetFocusRing,
             assertOneRecomposition = false,
         )
     }
@@ -192,9 +195,8 @@ internal class IconButtonTestCase(
         isFocused = interactionSource.collectIsFocusedAsState()
         val themeConfig =
             when (rippleConfig) {
-                RippleConfigType.Opacity -> RippleDefaults.OpacityFocusRippleThemeConfiguration
-                RippleConfigType.InsetFocusRing ->
-                    RippleDefaults.InsetFocusRingRippleThemeConfiguration
+                RippleConfigType.Opacity -> RippleDefaults.OpacityFocusThemeConfiguration
+                RippleConfigType.InsetFocusRing -> RippleDefaults.InsetFocusRingThemeConfiguration
             }
         MaterialTheme {
             CompositionLocalProvider(LocalRippleThemeConfiguration provides themeConfig) {

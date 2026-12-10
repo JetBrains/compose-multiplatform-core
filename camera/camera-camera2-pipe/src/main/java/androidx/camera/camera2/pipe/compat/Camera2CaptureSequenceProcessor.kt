@@ -24,10 +24,10 @@ import android.os.Build
 import android.util.ArrayMap
 import android.view.Surface
 import androidx.annotation.GuardedBy
+import androidx.camera.camera2.pipe.CameraControls3A.Companion.REQUEST_3A_KEYS
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CaptureSequence
 import androidx.camera.camera2.pipe.CaptureSequenceProcessor
-import androidx.camera.camera2.pipe.Metadata
 import androidx.camera.camera2.pipe.OutputId
 import androidx.camera.camera2.pipe.OutputStream
 import androidx.camera.camera2.pipe.Request
@@ -45,8 +45,8 @@ import androidx.camera.camera2.pipe.graph.StreamGraphImpl
 import androidx.camera.camera2.pipe.media.AndroidImageWriter
 import androidx.camera.camera2.pipe.media.ImageWriterWrapper
 import androidx.camera.camera2.pipe.writeParameters
+import androidx.camera.common.Metadata
 import androidx.camera.common.unwrapAs
-import java.lang.Class
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
@@ -74,6 +74,7 @@ constructor(
         streamToSurfaceMap: Map<StreamId, Surface>,
         outputToSurfaceMap: Map<OutputId, Surface>,
     ): CaptureSequenceProcessor<*, CaptureSequence<Any>> {
+        val imageWriter = createImageWriter(session)
         return Camera2CaptureSequenceProcessor(
             session,
             threads,
@@ -83,8 +84,44 @@ constructor(
             streamGraph,
             strictMode,
             quirks.shouldWaitForRepeatingRequestStartOnDisconnect(graphConfig),
+            imageWriter,
         )
             as CaptureSequenceProcessor<Any, CaptureSequence<Any>>
+    }
+
+    /**
+     * Creates an [ImageWriterWrapper] once per capture session when the capture session is created,
+     * assuming it's a reprocessing session.
+     */
+    private fun createImageWriter(session: CameraCaptureSessionWrapper): ImageWriterWrapper? {
+        if (streamGraph.inputs.isEmpty()) {
+            return null
+        }
+        val inputStream = streamGraph.inputs.first()
+        val sessionInputSurface = session.inputSurface
+        checkNotNull(sessionInputSurface) {
+            "inputSurface is required to create instance of imageWriter."
+        }
+        val androidImageWriter =
+            try {
+                AndroidImageWriter.create(
+                    sessionInputSurface,
+                    inputStream.id,
+                    inputStream.maxImages,
+                    inputStream.format,
+                    threads.camera2Handler,
+                )
+            } catch (e: RuntimeException) {
+                Log.error(e) {
+                    "Failed to create ImageWriter for session $session! " +
+                        "Reprocessing will not be supported!"
+                }
+                null
+            }
+        if (androidImageWriter != null) {
+            Log.debug { "Created ImageWriter $androidImageWriter for session $session" }
+        }
+        return androidImageWriter
     }
 }
 
@@ -93,8 +130,6 @@ internal val captureSequenceDebugIds = atomic(0L)
 internal val requestTags = atomic(0L)
 
 internal fun nextRequestNumber(): RequestNumber = RequestNumber(requestTags.incrementAndGet())
-
-private const val REQUIRE_SURFACE_FOR_ALL_STREAMS = false
 
 /**
  * This class is designed to synchronously handle interactions with a [CameraCaptureSessionWrapper].
@@ -108,11 +143,14 @@ internal class Camera2CaptureSequenceProcessor(
     private val streamGraph: StreamGraph,
     private val strictMode: StrictMode,
     private val awaitRepeatingRequestOnDisconnect: Boolean = false,
+    imageWriter: ImageWriterWrapper? = null,
 ) : CaptureSequenceProcessor<CaptureRequest, Camera2CaptureSequence> {
     private val debugId = captureSequenceProcessorDebugIds.incrementAndGet()
     private val lock = Any()
 
     @GuardedBy("lock") private var disconnected = false
+
+    @GuardedBy("lock") private val imageWriter: ImageWriterWrapper? = imageWriter
 
     @GuardedBy("lock")
     private var lastSingleRepeatingRequestSequence: Camera2CaptureSequence? = null
@@ -170,26 +208,38 @@ internal class Camera2CaptureSequenceProcessor(
             check(hasSurface)
 
             if (request.inputRequest != null) {
-                if (imageWriter == null) {
-                    Log.error {
-                        "Failed to queue request to ImageWriter - No ImageWriter available!"
-                    }
-                    return null
-                }
-                val image = request.inputRequest.image
                 synchronized(lock) {
-                    if (disconnected) {
-                        Log.warn { "$this disconnected. $image can't be queued to $imageWriter" }
+                    if (imageWriter == null) {
+                        Log.error {
+                            "Failed to queue request to ImageWriter - No ImageWriter available!"
+                        }
                         return null
                     }
-                }
-                Log.debug { "Queuing image $image for reprocessing to ImageWriter $imageWriter" }
-                // TODO(b/321603591): Queue image closer to when capture request is submitted
-                if (!imageWriter.queueInputImage(image)) {
-                    Log.debug {
-                        "Failed to queue image $image for reprocessing to ImageWriter $imageWriter"
+                    if (disconnected) {
+                        Log.warn {
+                            "$this disconnected. ${request.inputRequest.image} can't be queued to " +
+                                "$imageWriter"
+                        }
+                        return null
                     }
-                    return null
+                    val image = request.inputRequest.removeImage()
+                    if (image == null) {
+                        Log.warn {
+                            "Failed to queue image ${request.inputRequest.image} for reprocessing: " +
+                                "image has already been removed."
+                        }
+                        return null
+                    }
+                    Log.debug {
+                        "Queuing image $image for reprocessing to ImageWriter $imageWriter"
+                    }
+                    // TODO(b/321603591): Queue image closer to when capture request is submitted
+                    if (!imageWriter.queueInputImage(image)) {
+                        Log.debug {
+                            "Failed to queue image $image for reprocessing to ImageWriter $imageWriter"
+                        }
+                        return null
+                    }
                 }
 
                 // Apply request parameters to the builder.
@@ -204,8 +254,10 @@ internal class Camera2CaptureSequenceProcessor(
                 // Apply request parameters to the builder.
                 requestBuilder.writeParameters(request.parameters)
 
-                // Finally, write required parameters to the request builder. This will override any
-                // value that has ben previously set.
+                // Finally, write required parameters to the request builder. If the parameter is
+                // 3A and is already set, skip the parameter. Ideally, client should only apply 3A
+                // via the 3A methods, but as there are some existing use cases that client did not
+                // follow that guideline, we are not overwriting 3A parameters that's been set here.
                 //
                 // TODO(sushilnath@): Implement one of the two options
                 //  (1) Apply the 3A parameters from internal 3A state machine at last and provide
@@ -214,7 +266,18 @@ internal class Camera2CaptureSequenceProcessor(
                 //  (2) Let clients override the 3A parameters freely and when that happens
                 //      intercept those parameters from the request and keep the internal 3A state
                 //      machine in sync.
-                requestBuilder.writeParameters(requiredParameters)
+                val filteredRequiredParameters = requiredParameters.filterKeys { key ->
+                    val is3AKey = key is CaptureRequest.Key<*> && REQUEST_3A_KEYS.contains(key)
+                    if (!is3AKey) {
+                        return@filterKeys true
+                    }
+                    val isAlreadySetKey =
+                        defaultParameters.containsKey(key) ||
+                            graphParameters.containsKey(key) ||
+                            request.parameters.containsKey(key)
+                    !isAlreadySetKey
+                }
+                requestBuilder.writeParameters(filteredRequiredParameters)
             }
             val requestNumber = nextRequestNumber()
 
@@ -402,41 +465,6 @@ internal class Camera2CaptureSequenceProcessor(
             }
     }
 
-    /**
-     * The [ImageWriterWrapper] is created once per capture session when the capture session is
-     * created, assuming it's a reprocessing session.
-     */
-    private val imageWriter =
-        if (streamGraph.inputs.isNotEmpty()) {
-            val inputStream = streamGraph.inputs.first()
-            val sessionInputSurface = session.inputSurface
-            checkNotNull(sessionInputSurface) {
-                "inputSurface is required to create instance of imageWriter."
-            }
-            val androidImageWriter =
-                try {
-                    AndroidImageWriter.create(
-                        sessionInputSurface,
-                        inputStream.id,
-                        inputStream.maxImages,
-                        inputStream.format,
-                        threads.camera2Handler,
-                    )
-                } catch (e: RuntimeException) {
-                    Log.error(e) {
-                        "Failed to create ImageWriter for session $session! " +
-                            "Reprocessing will not be supported!"
-                    }
-                    null
-                }
-            if (androidImageWriter != null) {
-                Log.debug { "Created ImageWriter $androidImageWriter for session $session" }
-            }
-            androidImageWriter
-        } else {
-            null
-        }
-
     private fun validateRequestList(
         requests: List<Request>,
         session: CameraCaptureSessionWrapper,
@@ -528,49 +556,23 @@ internal class Camera2CaptureSequenceProcessor(
         }
 
         for (request in requests) {
-
-            // Check to see if there is at least one valid surface for each stream.
-            var hasSurface = false
             for (stream in request.streams) {
                 if (streamToSurfaceMap.contains(stream)) {
-                    hasSurface = true
                     continue
                 }
 
-                val surface = this@Camera2CaptureSequenceProcessor.streamToSurfaceMap[stream]
-                if (surface != null) {
-                    // TODO(codelogic) There should be a more efficient way to do these lookups than
-                    // having two maps.
-                    surfaceToStreamMap[surface] = stream
-                    streamToSurfaceMap[stream] = surface
-                    val cameraStream = checkNotNull(streamGraph[stream])
-                    for (outputStream in cameraStream.outputs) {
-                        val surface = checkNotNull(outputToSurfaceMap[outputStream.id])
-                        surfaceToOutputMap[surface] = outputStream.id
-                    }
-                    hasSurface = true
-                } else if (REQUIRE_SURFACE_FOR_ALL_STREAMS) {
-                    Log.info { "  Failed to bind surface for $stream" }
-
-                    // If requireStreams is set we are required to map every stream to a valid
-                    // Surface object for this request. If this condition is violated, then we
-                    // return false because we cannot submit these request(s) until there is a valid
-                    // StreamId -> Surface mapping for all streams.
-                    return false
+                val surface =
+                    this@Camera2CaptureSequenceProcessor.streamToSurfaceMap[stream] ?: return false
+                // TODO(codelogic) There should be a more efficient way to do these lookups than
+                // having two maps.
+                surfaceToStreamMap[surface] = stream
+                streamToSurfaceMap[stream] = surface
+                val cameraStream = checkNotNull(streamGraph[stream])
+                for (outputStream in cameraStream.outputs) {
+                    val outputStreamSurface = outputToSurfaceMap[outputStream.id] ?: return false
+                    surfaceToOutputMap[outputStreamSurface] = outputStream.id
                 }
             }
-
-            // If there are no surfaces on a particular request, camera2 will not allow us to
-            // submit it.
-            if (!hasSurface) {
-                Log.info { "  Failed to bind any surfaces for $request!" }
-                return false
-            }
-
-            // Soundness check to make sure we add at least one surface. This should be guaranteed
-            // because we are supposed to exit early and return false if we cannot map at least one
-            // surface per request.
-            check(hasSurface)
         }
         return true
     }
@@ -630,12 +632,29 @@ internal class Camera2RequestMetadata(
     override val request: Request,
     override val requestNumber: RequestNumber,
 ) : RequestMetadata {
-    override fun <T> get(key: CaptureRequest.Key<T>): T? = captureRequest[key]
+    override val keys: List<CaptureRequest.Key<*>>
+        get() =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Api28Compat.getKeys(captureRequest)
+            } else {
+                emptyList()
+            }
 
-    override fun <T> getOrDefault(key: CaptureRequest.Key<T>, default: T): T = get(key) ?: default
+    override val metadataKeys: Set<Metadata.Key<*>>
+        get() = buildSet {
+            requiredParameters.keys.forEach { if (it is Metadata.Key<*>) add(it) }
+            addAll(request.extras.keys)
+            graphParameters.keys.forEach { if (it is Metadata.Key<*>) add(it) }
+            defaultParameters.keys.forEach { if (it is Metadata.Key<*>) add(it) }
+        }
+
+    override fun <T : Any> get(key: CaptureRequest.Key<T>): T? = captureRequest[key]
+
+    override fun <T : Any> getOrDefault(key: CaptureRequest.Key<T>, default: T): T =
+        get(key) ?: default
 
     @Suppress("UNCHECKED_CAST")
-    override fun <T> get(key: Metadata.Key<T>): T? =
+    override fun <T : Any> get(key: Metadata.Key<T>): T? =
         when {
             requiredParameters.containsKey(key) -> {
                 requiredParameters[key] as T?
@@ -651,7 +670,7 @@ internal class Camera2RequestMetadata(
             }
         }
 
-    override fun <T> getOrDefault(key: Metadata.Key<T>, default: T): T = get(key) ?: default
+    override fun <T : Any> getOrDefault(key: Metadata.Key<T>, default: T): T = get(key) ?: default
 
     @Suppress("UNCHECKED_CAST", "NewApi")
     override fun <T : Any> unwrapAs(type: Class<T>): T? =

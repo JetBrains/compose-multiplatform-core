@@ -18,7 +18,6 @@ package androidx.ink.authoring.internal
 import android.graphics.Canvas
 import android.graphics.Matrix
 import androidx.ink.authoring.CompletedShapeRenderer
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
 import androidx.ink.authoring.InProgressShape
 import androidx.ink.authoring.InProgressShapeRenderer
 import androidx.ink.authoring.ShapeWorkflow
@@ -30,9 +29,9 @@ import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.StrokeInputBatch
 
 /** A test-only implementation that implements the [ShapeWorkflow] interface in a trivial way. */
-@ExperimentalCustomShapeWorkflowApi
 internal class FakeShapeWorkflow :
     ShapeWorkflow<FakeShapeSpec, FakeInProgressShape, ImmutableStrokeInputBatch> {
+
     override fun getShapeType(shapeSpec: FakeShapeSpec): Int {
         // Pretend there is some recycling benefit to treating these different parameter categories
         // as
@@ -60,26 +59,35 @@ internal class FakeShapeWorkflow :
                 canvas: Canvas,
                 shape: ImmutableStrokeInputBatch,
                 strokeToScreenTransform: Matrix,
-                systemElapsedTimeMillis: Long,
+                animatorClockStateMillis: Long,
             ) {}
         }
 }
 
-internal data class FakeShapeSpec(
+internal class FakeShapeSpec(
     val completionAfterFinishDurationMillis: Long = 0,
     val updatesAfterCompletion: Boolean = false,
 )
 
 /** A test-only implementation that implements the [InProgressShape] interface in a trivial way. */
-@ExperimentalCustomShapeWorkflowApi
 internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStrokeInputBatch> {
     private var shapeSpec: FakeShapeSpec? = null
-    private var startSystemElapsedTimeMillis = Long.MIN_VALUE
+    internal var startSystemElapsedTimeMillis: Long = Long.MIN_VALUE
+        private set
 
     private val updatedRealInputs = MutableStrokeInputBatch()
     private val pendingRealInputs = MutableStrokeInputBatch()
+    internal var lastEnqueuedPredictedInputs: ImmutableStrokeInputBatch =
+        ImmutableStrokeInputBatch.EMPTY
+        private set
+
     internal var lastUpdateSystemElapsedTimeMillis: Long? = null
+    internal var lastUpdateShapeDurationMillis: Long? = null
+    internal var updateCount: Int = 0
+        private set
+
     private var forcedCompletion = false
+    private var inputsFinished = false
     private var finishedTimeMillis: Long? = null
     private var updateSinceLastReset = false
     private var canceled = false
@@ -92,8 +100,12 @@ internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStr
 
         updatedRealInputs.clear()
         pendingRealInputs.clear()
+        lastEnqueuedPredictedInputs = ImmutableStrokeInputBatch.EMPTY
         lastUpdateSystemElapsedTimeMillis = null
+        lastUpdateShapeDurationMillis = null
+        updateCount = 0
         forcedCompletion = false
+        inputsFinished = false
         finishedTimeMillis = null
         updateSinceLastReset = false
         canceled = false
@@ -101,6 +113,7 @@ internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStr
 
     override fun enqueueInputs(realInputs: StrokeInputBatch, predictedInputs: StrokeInputBatch) {
         pendingRealInputs.add(realInputs)
+        lastEnqueuedPredictedInputs = predictedInputs.toImmutable()
     }
 
     override fun changesWithTime(): Boolean =
@@ -109,9 +122,24 @@ internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStr
         }
 
     override fun update(shapeDurationMillis: Long) {
+        require(!canceled) { "update must not be called after cancel" }
+        require(shapeDurationMillis >= 0L) {
+            "shapeDurationMillis must be non-negative, got $shapeDurationMillis"
+        }
+        lastUpdateShapeDurationMillis?.let { prevShapeDurationMillis ->
+            require(shapeDurationMillis >= prevShapeDurationMillis) {
+                "shapeDurationMillis must be monotonically non-decreasing, got $shapeDurationMillis " +
+                    "after $prevShapeDurationMillis"
+            }
+        }
         updatedRealInputs.add(pendingRealInputs)
         pendingRealInputs.clear()
+        lastUpdateShapeDurationMillis = shapeDurationMillis
         lastUpdateSystemElapsedTimeMillis = startSystemElapsedTimeMillis + shapeDurationMillis
+        if (inputsFinished && finishedTimeMillis == null) {
+            finishedTimeMillis = lastUpdateSystemElapsedTimeMillis
+        }
+        updateCount++
         updateSinceLastReset = true
     }
 
@@ -121,6 +149,7 @@ internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStr
 
     override fun cancel() {
         canceled = true
+        updateSinceLastReset = true
     }
 
     override fun getUpdatedRegion(): Box? = if (updateSinceLastReset) FAKE_UPDATE_BOX else null
@@ -130,7 +159,7 @@ internal class FakeInProgressShape : InProgressShape<FakeShapeSpec, ImmutableStr
     }
 
     override fun finishInput() {
-        finishedTimeMillis = lastUpdateSystemElapsedTimeMillis ?: 0
+        inputsFinished = true
     }
 
     override fun getCompletedShape(): ImmutableStrokeInputBatch? {

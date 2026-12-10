@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_103
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,9 +22,23 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 
 internal object TypefaceTokens {
-    val Brand = FontFamily.SansSerif
-    val Plain = FontFamily.SansSerif
-    val WeightBold = FontWeight.Bold
-    val WeightMedium = FontWeight.Medium
-    val WeightRegular = FontWeight.Normal
+    inline val Brand: FontFamily
+        get() = FontFamily.SansSerif
+
+    inline val Plain: FontFamily
+        get() = FontFamily.SansSerif
+
+    const val VariableBrand = "Roboto Flex"
+    const val VariablePlain = "Roboto Flex"
+    inline val WeightBold: FontWeight
+        get() = FontWeight.Bold
+
+    inline val WeightMedium: FontWeight
+        get() = FontWeight.Medium
+
+    inline val WeightRegular: FontWeight
+        get() = FontWeight.Normal
+
+    inline val WeightSemibold: FontWeight
+        get() = FontWeight(600)
 }

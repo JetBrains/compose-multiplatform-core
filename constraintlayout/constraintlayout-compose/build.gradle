@@ -29,9 +29,9 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk { version = release(37) }
         namespace = "androidx.constraintlayout.compose"
         androidResources.enable = true
+        compileSdk { version = release(35) }
     }
 
     sourceSets {
@@ -48,6 +48,8 @@ androidXMultiplatform {
         androidMain.dependencies {
             api("androidx.annotation:annotation:1.8.1")
             implementation("androidx.core:core-ktx:1.5.0")
+            // Older versions of lifecycle-runtime lint checks use a deleted lint API
+            implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
         }
 
         androidDeviceTest.dependencies {
@@ -58,7 +60,7 @@ androidXMultiplatform {
             implementation(libs.junit)
             implementation(libs.truth)
             implementation(project(":compose:foundation:foundation"))
-            implementation(project(":compose:material:material"))
+            implementation("androidx.compose.material:material:1.13.1")
             implementation("androidx.compose.material:material-icons-core:1.6.7")
             implementation(project(":compose:ui:ui-test-junit4"))
             implementation(project(":compose:test-utils"))
@@ -83,6 +85,5 @@ androidx {
     mavenVersion = LibraryVersions.CONSTRAINTLAYOUT_COMPOSE
     inceptionYear = "2022"
     description = "This library offers a flexible and adaptable way to position and animate widgets in Compose"
-    legacyDisableKotlinStrictApiMode = true
     samples(project(":constraintlayout:constraintlayout-compose:constraintlayout-compose-samples"))
 }

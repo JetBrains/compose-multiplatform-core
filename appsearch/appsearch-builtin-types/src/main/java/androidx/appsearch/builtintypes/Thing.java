@@ -72,35 +72,58 @@ public class Thing {
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
     private final List<PotentialAction> mPotentialActions;
 
+    /**
+     * Constructor for {@link Thing}.
+     *
+     * @param builder The builder to construct the {@link Thing} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    Thing(@NonNull String namespace, @NonNull String id, int documentScore,
-            long creationTimestampMillis, long documentTtlMillis, @Nullable String name,
-            @Nullable List<String> alternateNames, @Nullable String description,
-            @Nullable String image, @Nullable String url,
-            @Nullable List<PotentialAction> potentialActions) {
-        mNamespace = Preconditions.checkNotNull(namespace);
-        mId = Preconditions.checkNotNull(id);
-        mDocumentScore = documentScore;
-        mCreationTimestampMillis = creationTimestampMillis;
-        mDocumentTtlMillis = documentTtlMillis;
-        mName = name;
+    Thing(@NonNull Builder builder) {
+        mNamespace = Preconditions.checkNotNull(builder.mNamespace);
+        mId = Preconditions.checkNotNull(builder.mId);
+        mDocumentScore = builder.mDocumentScore;
+        mCreationTimestampMillis = builder.mCreationTimestampMillis;
+        mDocumentTtlMillis = builder.mDocumentTtlMillis;
+        mName = builder.mName;
         // If an old schema does not define the alternateNames field, AppSearch may attempt to
         // pass in null when converting its GenericDocument to the java class.
-        if (alternateNames == null) {
+        if (builder.mAlternateNames == null) {
             mAlternateNames = Collections.emptyList();
         } else {
-            mAlternateNames = Collections.unmodifiableList(alternateNames);
+            mAlternateNames = Collections.unmodifiableList(builder.mAlternateNames);
         }
-        mDescription = description;
-        mImage = image;
-        mUrl = url;
+        mDescription = builder.mDescription;
+        mImage = builder.mImage;
+        mUrl = builder.mUrl;
         // AppSearch may pass null if old schema lacks the potentialActions field during
         // GenericDocument to Java class conversion.
-        if (potentialActions == null) {
+        if (builder.mPotentialActions == null) {
             mPotentialActions = Collections.emptyList();
         } else {
-            mPotentialActions = Collections.unmodifiableList(potentialActions);
+            mPotentialActions = Collections.unmodifiableList(builder.mPotentialActions);
         }
+        builder.mBuilt = true;
+    }
+
+    /**
+     * Copy constructor for {@link Thing}.
+     *
+     * @param thing The existing {@link Thing} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public Thing(@NonNull Thing thing) {
+        Preconditions.checkNotNull(thing);
+        mNamespace = thing.mNamespace;
+        mId = thing.mId;
+        mDocumentScore = thing.mDocumentScore;
+        mCreationTimestampMillis = thing.mCreationTimestampMillis;
+        mDocumentTtlMillis = thing.mDocumentTtlMillis;
+        mName = thing.mName;
+        mAlternateNames = thing.mAlternateNames;
+        mDescription = thing.mDescription;
+        mImage = thing.mImage;
+        mUrl = thing.mUrl;
+        mPotentialActions = thing.mPotentialActions;
     }
 
     /** Returns the namespace (or logical grouping) for this item. */
@@ -174,37 +197,29 @@ public class Thing {
 
     /** Builder for {@link Thing}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
-        /** Constructs {@link Thing.Builder} with given {@code namespace} and {@code id} */
-        public Builder(@NonNull String namespace, @NonNull String id) {
-            super(namespace, id);
-        }
-
-        /** Constructs {@link Thing.Builder} from existing values in given {@link Thing}. */
-        public Builder(@NonNull Thing thing) {
-            super(thing);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    // TODO: currently this can only be extends by classes in this package. Make this publicly
-    //  extensible.
-    static class BuilderImpl<T extends BuilderImpl<T>> {
-        protected final String mNamespace;
-        protected final String mId;
-        protected int mDocumentScore;
-        protected long mCreationTimestampMillis;
-        protected long mDocumentTtlMillis;
-        protected String mName;
-        protected List<String> mAlternateNames = new ArrayList<>();
-        protected String mDescription;
-        protected String mImage;
-        protected String mUrl;
+    public static final class Builder {
+        private final String mNamespace;
+        private final String mId;
+        private int mDocumentScore;
+        private long mCreationTimestampMillis;
+        private long mDocumentTtlMillis;
+        private String mName;
+        private List<String> mAlternateNames = new ArrayList<>();
+        private String mDescription;
+        private String mImage;
+        private String mUrl;
         @OptIn(markerClass = ExperimentalAppSearchApi.class)
-        protected List<PotentialAction> mPotentialActions = new ArrayList<>();
+        private List<PotentialAction> mPotentialActions = new ArrayList<>();
         private boolean mBuilt = false;
 
-        BuilderImpl(@NonNull String namespace, @NonNull String id) {
+        /**
+         * Constructs {@link Thing.Builder} with given {@code namespace} and {@code id}
+         *
+         * @param namespace Namespace for the Document. See
+         *                  {@link Document.Namespace}.
+         * @param id        Unique identifier for the Document. See {@link Document.Id}.
+         */
+        public Builder(@NonNull String namespace, @NonNull String id) {
             mNamespace = Preconditions.checkNotNull(namespace);
             mId = Preconditions.checkNotNull(id);
 
@@ -213,8 +228,13 @@ public class Thing {
             mCreationTimestampMillis = -1;
         }
 
+        /**
+         * Constructs {@link Thing.Builder} from existing values in given {@link Thing}.
+         *
+         * @param thing The existing {@link Thing} to copy values from.
+         */
         @OptIn(markerClass = ExperimentalAppSearchApi.class)
-        BuilderImpl(@NonNull Thing thing) {
+        public Builder(@NonNull Thing thing) {
             this(thing.getNamespace(), thing.getId());
             mDocumentScore = thing.getDocumentScore();
             mCreationTimestampMillis = thing.getCreationTimestampMillis();
@@ -235,11 +255,10 @@ public class Thing {
          * <p>See {@link androidx.appsearch.annotation.Document.Score} for more information on
          * score.
          */
-        @SuppressWarnings("unchecked")
-        public @NonNull T setDocumentScore(int documentScore) {
+        public @NonNull Builder setDocumentScore(int documentScore) {
             resetIfBuilt();
             mDocumentScore = documentScore;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -254,11 +273,10 @@ public class Thing {
          * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
          * information on creation timestamp.
          */
-        @SuppressWarnings("unchecked")
-        public @NonNull T setCreationTimestampMillis(long creationTimestampMillis) {
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
             resetIfBuilt();
             mCreationTimestampMillis = creationTimestampMillis;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -272,58 +290,57 @@ public class Thing {
          * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
          * TTL.
          */
-        @SuppressWarnings("unchecked")
-        public @NonNull T setDocumentTtlMillis(long documentTtlMillis) {
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
             resetIfBuilt();
             mDocumentTtlMillis = documentTtlMillis;
-            return (T) this;
+            return this;
         }
 
         /** Sets the name of the item. */
-        public @NonNull T setName(@Nullable String name) {
+        public @NonNull Builder setName(@Nullable String name) {
             resetIfBuilt();
             mName = name;
-            return (T) this;
+            return this;
         }
 
         /** Adds an alias for the item. */
-        public @NonNull T addAlternateName(@NonNull String alternateName) {
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
             resetIfBuilt();
             Preconditions.checkNotNull(alternateName);
             mAlternateNames.add(alternateName);
-            return (T) this;
+            return this;
         }
 
         /** Sets a list of aliases for the item. */
-        public @NonNull T setAlternateNames(@Nullable List<String> alternateNames) {
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
             resetIfBuilt();
             clearAlternateNames();
             if (alternateNames != null) {
                 mAlternateNames.addAll(alternateNames);
             }
-            return (T) this;
+            return this;
         }
 
         /** Clears the aliases, if any, for the item. */
-        public @NonNull T clearAlternateNames() {
+        public @NonNull Builder clearAlternateNames() {
             resetIfBuilt();
             mAlternateNames.clear();
-            return (T) this;
+            return this;
         }
 
         /** Sets the description for the item. */
-        public @NonNull T setDescription(@Nullable String description) {
+        public @NonNull Builder setDescription(@Nullable String description) {
             resetIfBuilt();
             mDescription = description;
-            return (T) this;
+            return this;
         }
 
         /** Sets the URL for an image of the item. */
         @ExperimentalAppSearchApi
-        public @NonNull T setImage(@Nullable String image) {
+        public @NonNull Builder setImage(@Nullable String image) {
             resetIfBuilt();
             mImage = image;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -340,41 +357,43 @@ public class Thing {
          * Activity</a> for more details on how to make activities in your app open for use by other
          * apps by defining intent filters.
          */
-        public @NonNull T setUrl(@Nullable String url) {
+        public @NonNull Builder setUrl(@Nullable String url) {
             resetIfBuilt();
             mUrl = url;
-            return (T) this;
+            return this;
         }
+
         /**
          * Add a new action to the list of potential actions for this document.
          */
         @ExperimentalAppSearchApi
-        public @NonNull T addPotentialAction(@NonNull PotentialAction newPotentialAction) {
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction newPotentialAction) {
             resetIfBuilt();
             Preconditions.checkNotNull(newPotentialAction);
             mPotentialActions.add(newPotentialAction);
-            return (T) this;
+            return this;
         }
 
         /** Sets a list of potential actions for this document. */
         @ExperimentalAppSearchApi
-        public @NonNull T setPotentialActions(@Nullable List<PotentialAction> newPotentialActions) {
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> newPotentialActions) {
             resetIfBuilt();
             clearPotentialActions();
             if (newPotentialActions != null) {
                 mPotentialActions.addAll(newPotentialActions);
             }
-            return (T) this;
+            return this;
         }
 
         /**
          * Clear all the potential actions for this document.
          */
         @ExperimentalAppSearchApi
-        public @NonNull T clearPotentialActions() {
+        public @NonNull Builder clearPotentialActions() {
             resetIfBuilt();
             mPotentialActions.clear();
-            return (T) this;
+            return this;
         }
 
         /**
@@ -390,10 +409,7 @@ public class Thing {
 
         /** Builds a {@link Thing} object. */
         public @NonNull Thing build() {
-            mBuilt = true;
-            return new Thing(mNamespace, mId, mDocumentScore, mCreationTimestampMillis,
-                    mDocumentTtlMillis, mName, mAlternateNames, mDescription, mImage, mUrl,
-                    mPotentialActions);
+            return new Thing(this);
         }
     }
 }

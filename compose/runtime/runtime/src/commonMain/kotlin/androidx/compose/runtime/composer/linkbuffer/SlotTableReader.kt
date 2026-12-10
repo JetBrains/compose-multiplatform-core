@@ -48,12 +48,7 @@ internal class SlotTableReader(val table: SlotTable) {
         }
 
     private var parent = NULL_ADDRESS
-    private var _current = table.root
-    private var current: GroupAddress
-        get() = _current
-        set(value) {
-            _current = value
-        }
+    private var current: GroupAddress = table.root
 
     var slotCurrent = 0
     var slotEnd = 0
@@ -72,12 +67,7 @@ internal class SlotTableReader(val table: SlotTable) {
     val isEmpty
         get() = table.isEmpty
 
-    private var _previousSibling = NULL_ADDRESS
-    var previousSibling: GroupAddress
-        get() = _previousSibling
-        private set(value) {
-            _previousSibling = value
-        }
+    var previousSibling: GroupAddress = NULL_ADDRESS
 
     val remainingSlots
         get() = slotEnd - slotCurrent
@@ -348,9 +338,16 @@ internal class SlotTableReader(val table: SlotTable) {
 
     fun reposition(handle: GroupHandle) {
         runtimeCheck(!inEmpty) { "Cannot reposition while in an empty region" }
-        current = handle.group
-        previousSibling = handle.context
-        parent = groups.groupParent(current)
+        val group = handle.group
+        val context = handle.context
+        current = group
+        if (group == NULL_ADDRESS) {
+            previousSibling = NULL_ADDRESS
+            parent = context
+        } else {
+            previousSibling = context
+            parent = groups.groupParent(group)
+        }
     }
 
     /**

@@ -89,7 +89,11 @@ internal class TextFieldCharSequence(
 
     override fun toString(): String = text.toString()
 
-    fun contentEquals(other: CharSequence): Boolean = text.contentEquals(other)
+    fun contentEquals(other: CharSequence): Boolean =
+        // Compare against the backing text of another TextFieldCharSequence. When both are Strings
+        // this uses String equality (identity check, then a bulk compare) instead of a per-char
+        // loop through TextFieldCharSequence.get, which is O(length) virtual calls.
+        text.contentEquals(if (other is TextFieldCharSequence) other.text else other)
 
     /**
      * Copies the contents of this sequence from [[sourceStartIndex], [sourceEndIndex]) into
@@ -150,13 +154,15 @@ internal value class TextHighlightType private constructor(private val value: In
          * A highlight which previews the text range which would be selected by an ongoing stylus
          * handwriting select gesture.
          */
-        val HandwritingSelectPreview = TextHighlightType(0)
+        inline val HandwritingSelectPreview
+            get() = TextHighlightType(0)
 
         /**
          * A highlight which previews the text range which would be deleted by an ongoing stylus
          * handwriting delete gesture.
          */
-        val HandwritingDeletePreview = TextHighlightType(1)
+        inline val HandwritingDeletePreview
+            get() = TextHighlightType(1)
     }
 }
 

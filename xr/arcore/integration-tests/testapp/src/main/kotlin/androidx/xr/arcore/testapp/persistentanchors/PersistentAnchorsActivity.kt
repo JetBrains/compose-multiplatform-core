@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +67,7 @@ import androidx.xr.arcore.RenderViewpoint
 import androidx.xr.arcore.TrackingState
 import androidx.xr.arcore.testapp.common.BackToMainActivityButton
 import androidx.xr.arcore.testapp.common.SessionLifecycleHelper
+import androidx.xr.arcore.testapp.common.asString
 import androidx.xr.arcore.testapp.ui.theme.GoogleYellow
 import androidx.xr.runtime.AnchorPersistenceMode
 import androidx.xr.runtime.Config
@@ -78,7 +80,7 @@ import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector3
-import androidx.xr.scenecore.AnchorEntity
+import androidx.xr.scenecore.AnchorSpace
 import androidx.xr.scenecore.Entity
 import androidx.xr.scenecore.PanelEntity
 import androidx.xr.scenecore.scene
@@ -173,30 +175,29 @@ class PersistentAnchorsActivity : ComponentActivity() {
                 session.scene.perceptionSpace,
             )
         val panelSizeInMeters = mainPanelEntity.size
-        val newStatus =
-            cameraStates.mapIndexed { index, cameraState ->
-                val isInView =
-                    isPanelInView(
-                        cameraPoseInPerceptionSpace = cameraState.pose,
-                        cameraFov =
-                            FieldOfView(
-                                cameraState.fieldOfView.angleLeft,
-                                cameraState.fieldOfView.angleRight,
-                                cameraState.fieldOfView.angleUp,
-                                cameraState.fieldOfView.angleDown,
-                            ),
-                        panelPoseInPerceptionSpace = panelPoseInPerceptionSpace,
-                        panelSizeInMeters = panelSizeInMeters,
-                    )
-                val cameraName =
-                    when {
-                        renderViewpoints.size == 1 -> "CameraView"
-                        index == 0 -> "Left Eye CameraView"
-                        index == 1 -> "Right Eye CameraView"
-                        else -> "CameraView ${index + 1}"
-                    }
-                cameraName to isInView
-            }
+        val newStatus = cameraStates.mapIndexed { index, cameraState ->
+            val isInView =
+                isPanelInView(
+                    cameraPoseInPerceptionSpace = cameraState.pose,
+                    cameraFov =
+                        FieldOfView(
+                            cameraState.fieldOfView.angleLeft,
+                            cameraState.fieldOfView.angleRight,
+                            cameraState.fieldOfView.angleUp,
+                            cameraState.fieldOfView.angleDown,
+                        ),
+                    panelPoseInPerceptionSpace = panelPoseInPerceptionSpace,
+                    panelSizeInMeters = panelSizeInMeters,
+                )
+            val cameraName =
+                when {
+                    renderViewpoints.size == 1 -> "CameraView"
+                    index == 0 -> "Left Eye CameraView"
+                    index == 1 -> "Right Eye CameraView"
+                    else -> "CameraView ${index + 1}"
+                }
+            cameraName to isInView
+        }
         panelInViewStatus.value = newStatus
     }
 
@@ -244,14 +245,14 @@ class PersistentAnchorsActivity : ComponentActivity() {
      * Checks if a rectangular panel is fully visible within the camera's field of view. Assumes the
      * camera looks down -Z axis.
      *
-     * @param cameraPoseInPerceptionSpace The position and orientation of the camera in perception
-     *   space.
-     * @param cameraFov The camera's field of view, defined by four angles.
-     * @param panelPoseInPerceptionSpace The position and orientation of the panel in perception
-     *   space.
-     * @param panelSizeInMeters The width and height of the panel.
-     * @return Returns true if all four corners of the panel are within the camera's field of view,
-     *   and false otherwise.
+     * @param cameraPoseInPerceptionSpace the position and orientation of the camera in perception
+     *   space
+     * @param cameraFov the camera's field of view, defined by four angles
+     * @param panelPoseInPerceptionSpace the position and orientation of the panel in perception
+     *   space
+     * @param panelSizeInMeters the width and height of the panel
+     * @return returns true if all four corners of the panel are within the camera's field of view,
+     *   and false otherwise
      */
     private fun isPanelInView(
         cameraPoseInPerceptionSpace: Pose,
@@ -341,6 +342,7 @@ class PersistentAnchorsActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .padding(innerPadding)
                         .verticalScroll(rememberScrollState())
+                        .zIndex(0f)
             ) {
                 for (uuid in uuidsState.value) {
                     Row(
@@ -376,7 +378,8 @@ class PersistentAnchorsActivity : ComponentActivity() {
                 Modifier.background(color = Color.LightGray)
                     .fillMaxHeight()
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .zIndex(2f),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -429,7 +432,7 @@ class PersistentAnchorsActivity : ComponentActivity() {
 
     private fun createAnchorPanel(anchor: Anchor) {
         val composeView = ComposeView(this)
-        val anchorEntity = AnchorEntity.create(session, anchor)
+        val anchorSpace = AnchorSpace.create(session, anchor)
         val activity = this
 
         lifecycleScope.launch {
@@ -440,9 +443,9 @@ class PersistentAnchorsActivity : ComponentActivity() {
                             session,
                             composeView,
                             IntSize2d(640, 640),
-                            "anchorEntity ${anchor.hashCode()}",
+                            "anchorSpace ${anchor.hashCode()}",
                             Pose(),
-                            parent = anchorEntity,
+                            parent = anchorSpace,
                         )
                     composeView.setContent { AnchorPanel(anchor, panelEntity) }
                     configureComposeView(composeView, activity)
@@ -460,12 +463,13 @@ class PersistentAnchorsActivity : ComponentActivity() {
                 Modifier.background(color = Color.White)
                     .fillMaxHeight()
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .zIndex(1f),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 modifier = Modifier.padding(top = 10.dp),
-                text = "Tracking State: ${anchorState.value.trackingState}",
+                text = "Tracking State: ${anchorState.value.trackingState.asString()}",
                 fontSize = 32.sp,
             )
             Button(modifier = Modifier.padding(top = 10.dp), onClick = { persistAnchor(anchor) }) {

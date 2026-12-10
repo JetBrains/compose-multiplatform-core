@@ -16,20 +16,25 @@
 
 package androidx.ink.strokes
 
+import androidx.ink.brush.ExperimentalInkBarrelTwistApi
 import androidx.ink.brush.InputToolType
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_appendBatch
 import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_appendSingle
 import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_clear
 import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_newCopy
+import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_setBasePaintAnimationPhase
 import androidx.ink.nativeloader.cinterop.MutableStrokeInputBatchNative_setNoiseSeed
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_create
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_free
+import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getBasePaintAnimationPhase
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getDurationMillis
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getNoiseSeed
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getSize
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getStrokeInput
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getStrokeUnitLengthCm
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_getToolType
+import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_hasBarrelTwist
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_hasOrientation
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_hasPressure
 import androidx.ink.nativeloader.cinterop.StrokeInputBatchNative_hasStrokeUnitLength
@@ -38,7 +43,11 @@ import androidx.ink.nativeloader.throwForNonOkStatusCallback
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(
+    ExperimentalForeignApi::class,
+    InkInternalOnlyApi::class,
+    ExperimentalInkBarrelTwistApi::class,
+)
 actual internal object StrokeInputBatchNative {
     actual fun create(): Long = StrokeInputBatchNative_create()
 
@@ -68,8 +77,14 @@ actual internal object StrokeInputBatchNative {
     actual fun hasOrientation(nativePointer: Long): Boolean =
         StrokeInputBatchNative_hasOrientation(nativePointer)
 
+    actual fun hasBarrelTwist(nativePointer: Long): Boolean =
+        StrokeInputBatchNative_hasBarrelTwist(nativePointer)
+
     actual fun getNoiseSeed(nativePointer: Long): Int =
         StrokeInputBatchNative_getNoiseSeed(nativePointer)
+
+    actual fun getBasePaintAnimationPhase(nativePointer: Long): Float =
+        StrokeInputBatchNative_getBasePaintAnimationPhase(nativePointer)
 
     actual fun populate(nativePointer: Long, index: Int, input: StrokeInput) {
         StrokeInputBatchNative_getStrokeInput(nativePointer, index).useContents {
@@ -77,17 +92,18 @@ actual internal object StrokeInputBatchNative {
                 x = x,
                 y = y,
                 elapsedTimeMillis = elapsed_time_millis,
-                toolType = InputToolType.fromInt(tool_type),
+                toolType = InputToolType.fromInt(tool_type_int),
                 strokeUnitLengthCm = stroke_unit_length_cm,
                 pressure = pressure,
                 tiltRadians = tilt_radians,
                 orientationRadians = orientation_radians,
+                barrelTwistRadians = barrel_twist_radians,
             )
         }
     }
 }
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, InkInternalOnlyApi::class)
 actual internal object MutableStrokeInputBatchNative {
     actual fun clear(nativePointer: Long) {
         MutableStrokeInputBatchNative_clear(nativePointer)
@@ -103,6 +119,7 @@ actual internal object MutableStrokeInputBatchNative {
         pressure: Float,
         tilt: Float,
         orientation: Float,
+        barrelTwist: Float,
     ): Boolean =
         MutableStrokeInputBatchNative_appendSingle(
             jni_env_pass_through = null,
@@ -115,6 +132,7 @@ actual internal object MutableStrokeInputBatchNative {
             pressure,
             tilt,
             orientation,
+            barrelTwist,
             throwForNonOkStatusCallback,
         )
 
@@ -131,5 +149,9 @@ actual internal object MutableStrokeInputBatchNative {
 
     actual fun setNoiseSeed(nativePointer: Long, seed: Int) {
         MutableStrokeInputBatchNative_setNoiseSeed(nativePointer, seed)
+    }
+
+    actual fun setBasePaintAnimationPhase(nativePointer: Long, phase: Float) {
+        MutableStrokeInputBatchNative_setBasePaintAnimationPhase(nativePointer, phase)
     }
 }

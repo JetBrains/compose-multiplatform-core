@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_14_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -21,11 +21,26 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object ExtendedFabMediumTokens {
-    val ContainerHeight = 80.0.dp
-    // TODO: uncomment when ShapeKeyTokens.CornerLargeIncreased is available
-    // val ContainerShape = ShapeKeyTokens.CornerLargeIncreased
-    val IconLabelSpace = 16.0.dp
-    val IconSize = 28.0.dp
-    val LeadingSpace = 26.0.dp
-    val TrailingSpace = 26.0.dp
+    // References
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerLargeIncreased
+
+    inline val LabelText: TypographyToken
+        get() = TypographyKeyTokens.TitleLarge
+
+    // Values
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 80.0.dp
+
+    inline val IconLabelSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space150
+
+    inline val IconSize: androidx.compose.ui.unit.Dp
+        get() = 28.0.dp
+
+    inline val LeadingSpace: androidx.compose.ui.unit.Dp
+        get() = 26.0.dp
+
+    inline val TrailingSpace: androidx.compose.ui.unit.Dp
+        get() = 26.0.dp
 }

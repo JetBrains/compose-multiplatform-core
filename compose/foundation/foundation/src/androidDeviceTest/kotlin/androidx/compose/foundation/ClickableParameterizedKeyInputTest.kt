@@ -16,7 +16,6 @@
 
 package androidx.compose.foundation
 
-import android.os.Build.VERSION.SDK_INT
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +38,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -46,12 +46,9 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.MediumTest
-import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,13 +63,6 @@ import org.junit.runners.Parameterized
 class ClickableParameterizedKeyInputTest(keyCode: Long) {
     private val key: Key = Key(keyCode)
 
-    // TODO(b/267253920): Add a compose test API to set/reset InputMode.
-    @After
-    fun resetTouchMode() =
-        with(InstrumentationRegistry.getInstrumentation()) {
-            if (SDK_INT < 33) setInTouchMode(true) else resetInTouchMode()
-        }
-
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "keyCode={0}")
@@ -86,15 +76,13 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
             )
     }
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule(ComposeUiTestConfig(inputMode = Keyboard))
 
     @Test
     fun clickWithKey() {
         var counter = 0
         val focusRequester = FocusRequester()
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
-            inputModeManager = LocalInputModeManager.current
             BasicText(
                 "ClickableText",
                 modifier =
@@ -103,10 +91,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                     },
             )
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
 
         rule.onNodeWithTag("myClickable").performKeyInput { keyDown(key) }
 
@@ -122,9 +107,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         var counter = 0
         val outerFocusRequester = FocusRequester()
         val clickableFocusRequester = FocusRequester()
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp).focusRequester(outerFocusRequester).focusTarget()) {
                 BasicText(
                     "ClickableText",
@@ -135,10 +118,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            clickableFocusRequester.requestFocus()
-        }
+        rule.runOnIdle { clickableFocusRequester.requestFocus() }
 
         rule.onNodeWithTag("myClickable").performKeyInput { keyDown(key) }
 
@@ -160,9 +140,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         var counter = 0
         val outerFocusRequester = FocusRequester()
         val clickableFocusRequester = FocusRequester()
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
-            inputModeManager = LocalInputModeManager.current
             Box(
                 Modifier.testTag("outerBox")
                     .padding(10.dp)
@@ -178,10 +156,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            outerFocusRequester.requestFocus()
-        }
+        rule.runOnIdle { outerFocusRequester.requestFocus() }
 
         // Press down on the outer box
         rule.onNodeWithTag("outerBox").performKeyInput { keyDown(key) }
@@ -205,10 +180,8 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
         lateinit var scope: CoroutineScope
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
             scope = rememberCoroutineScope()
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp)) {
                 BasicText(
                     "ClickableText",
@@ -220,10 +193,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
         val interactions = mutableListOf<Interaction>()
         scope.launch { interactionSource.interactions.collect { interactions.add(it) } }
 
@@ -249,10 +219,8 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         val outerFocusRequester = FocusRequester()
         val clickableFocusRequester = FocusRequester()
         lateinit var scope: CoroutineScope
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
             scope = rememberCoroutineScope()
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp).focusRequester(outerFocusRequester).focusTarget()) {
                 BasicText(
                     "ClickableText",
@@ -263,10 +231,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            clickableFocusRequester.requestFocus()
-        }
+        rule.runOnIdle { clickableFocusRequester.requestFocus() }
 
         val interactions = mutableListOf<Interaction>()
         scope.launch { interactionSource.interactions.collect { interactions.add(it) } }
@@ -295,10 +260,8 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
         lateinit var scope: CoroutineScope
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
             scope = rememberCoroutineScope()
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp)) {
                 BasicText(
                     "ClickableText",
@@ -310,10 +273,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
 
         val interactions = mutableListOf<Interaction>()
         scope.launch { interactionSource.interactions.collect { interactions.add(it) } }
@@ -353,11 +313,9 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
         lateinit var scope: CoroutineScope
-        lateinit var inputModeManager: InputModeManager
         var repeatCounter = 0
         rule.setContent {
             scope = rememberCoroutineScope()
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp)) {
                 BasicText(
                     "ClickableText",
@@ -372,10 +330,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
 
         val interactions = mutableListOf<Interaction>()
         scope.launch { interactionSource.interactions.collect { interactions.add(it) } }
@@ -409,10 +364,8 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
         val focusRequester = FocusRequester()
         val enabled = mutableStateOf(true)
         lateinit var scope: CoroutineScope
-        lateinit var inputModeManager: InputModeManager
         rule.setContent {
             scope = rememberCoroutineScope()
-            inputModeManager = LocalInputModeManager.current
             Box(Modifier.padding(10.dp)) {
                 BasicText(
                     "ClickableText",
@@ -425,10 +378,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
 
         val interactions = mutableListOf<Interaction>()
         scope.launch { interactionSource.interactions.collect { interactions.add(it) } }
@@ -484,10 +434,7 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
                 )
             }
         }
-        rule.runOnIdle {
-            inputModeManager.requestInputMode(Keyboard)
-            focusRequester.requestFocus()
-        }
+        rule.runOnIdle { focusRequester.requestFocus() }
 
         rule.onNodeWithTag("myClickable").performKeyInput {
             assertThat(inputModeManager.inputMode).isEqualTo(Keyboard)

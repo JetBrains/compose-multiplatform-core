@@ -16,23 +16,24 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.CoreDocument
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter.HTag
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcColorValue
+import androidx.compose.remote.creation.dsl.RcDensityBehavior
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcHorizontalPositioning
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcStrokeCap
 import androidx.compose.remote.creation.dsl.RcTextAlign
 import androidx.compose.remote.creation.dsl.RcVerticalPositioning
 import androidx.compose.remote.creation.dsl.background
+import androidx.compose.remote.creation.dsl.cos
 import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
+import androidx.compose.remote.creation.dsl.min
 import androidx.compose.remote.creation.dsl.onClick
 import androidx.compose.remote.creation.dsl.padding
 import androidx.compose.remote.creation.dsl.rsp
-import androidx.compose.remote.creation.dsl.setStrokeCap
+import androidx.compose.remote.creation.dsl.sin
 import androidx.compose.remote.creation.dsl.size
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.core.RemoteDocument
@@ -52,8 +53,8 @@ fun RcDslDemoPreview() {
 @Suppress("RestrictedApiAndroidX")
 fun dslDemo(): ByteArray {
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        HTag(Header.DOC_DENSITY_BEHAVIOR, CoreDocument.DENSITY_BEHAVIOR_DP),
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.densityBehavior(RcDensityBehavior.Dp),
     ) {
         val count = remoteNamedFloat("count", 0f)
         val textVar = remoteNamedText("message", "Click me!")
@@ -91,7 +92,7 @@ fun dslDemo(): ByteArray {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = width
                 val h = height
-                paint.setColor(0xFFFF0000.toInt()).commit()
+                paint { color(0xFFFF0000.toInt()) }
                 drawLine(0.rf, 0.rf, w, h)
                 drawLine(0.rf, h, w, 0.rf)
                 drawCircle(w / 2f, h / 2f, (w / 4f))
@@ -116,7 +117,7 @@ fun RcDslTheme2Preview() {
 
 @Suppress("RestrictedApiAndroidX")
 fun dslTheme1(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         val color1 =
             remoteThemedColor(
                 light = "color.system_neutral1_10",
@@ -144,7 +145,7 @@ fun dslTheme1(): ByteArray {
 
 @Suppress("RestrictedApiAndroidX")
 fun dslTheme2(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         val color1 =
             remoteThemedColor(
                 light = "color.system_neutral1_10",
@@ -195,12 +196,12 @@ fun dslSimpleDemo(): ByteArray {
                 val cy = h / 2f
                 val rad = min(cx, cy)
 
-                applyPaint { setColor(RcColorValue(0xFF000000.toInt())) }
+                paint { color(RcColorValue(0xFF000000)) }
                 drawRoundRect(0.rf, 0.rf, w, h, rad, rad)
 
-                applyPaint {
-                    setColor(RcColorValue(0xFFFFFFFF.toInt()))
-                    setStrokeWidth(8f.rf + 3f)
+                paint {
+                    color(RcColorValue(0xFFFFFFFF))
+                    strokeWidth(11f)
                 }
 
                 val angle = seconds() * (2 * PI.toFloat() / 60f)
@@ -222,15 +223,15 @@ fun dslSimpleClock(): ByteArray {
                 val cy = h / 2f
                 val rad = min(cx, cy)
 
-                applyPaint {
-                    setColor(RcColorValue(0xFF0000FF.toInt())) // Blue
+                paint {
+                    color(RcColorValue(0xFF0000FF)) // Blue
                 }
                 drawRoundRect(0.rf, 0.rf, w, h, rad / 4f, rad / 4f)
 
-                applyPaint {
-                    setColor(RcColorValue(0xFF888888.toInt())) // Gray
-                    setStrokeWidth(32f)
-                    setStrokeCap(RcStrokeCap.Round)
+                paint {
+                    color(RcColorValue(0xFF888888)) // Gray
+                    strokeWidth(32f)
+                    strokeCap(RcStrokeCap.Round)
                 }
 
                 save {
@@ -242,9 +243,9 @@ fun dslSimpleClock(): ByteArray {
                     drawLine(cx, cy, cx, cy - rad / 2f)
                 }
 
-                applyPaint {
-                    setColor(RcColorValue(0xFFFFFFFF.toInt())) // White
-                    setStrokeWidth(4f)
+                paint {
+                    color(RcColorValue(0xFFFFFFFF)) // White
+                    strokeWidth(4f)
                 }
                 drawLine(
                     cx,

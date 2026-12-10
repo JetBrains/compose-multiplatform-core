@@ -16,12 +16,12 @@
 
 package androidx.camera.camera2.pipe.compat
 
-import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+import android.os.Build
 import android.os.Looper.getMainLooper
-import android.view.Surface
 import androidx.camera.camera2.pipe.CameraError
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraInterop
 import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.RequestTemplate
@@ -32,13 +32,17 @@ import androidx.camera.camera2.pipe.core.Timestamps
 import androidx.camera.camera2.pipe.core.Token
 import androidx.camera.camera2.pipe.graph.GraphListener
 import androidx.camera.camera2.pipe.internal.CameraErrorListener
+import androidx.camera.camera2.pipe.testing.EmulatorDeviceTemplate
 import androidx.camera.camera2.pipe.testing.FakeAudioRestrictionController
 import androidx.camera.camera2.pipe.testing.FakeCamera2DeviceCloser
 import androidx.camera.camera2.pipe.testing.FakeCamera2MetadataProvider
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.FakeSurfaces
 import androidx.camera.camera2.pipe.testing.FakeThreads
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.pipe.testing.RobolectricCameras
+import androidx.camera.common.CameraId
 import androidx.camera.common.unwrapAs
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.TimeUnit
@@ -49,6 +53,7 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -72,11 +77,13 @@ internal class VirtualCameraStateTest {
     private val testCamera = RobolectricCameras.open(cameraId)
     private val graphListener: GraphListener = mock()
     private val cameraErrorListener: CameraErrorListener = mock()
+    private val fakeSurfaces = FakeSurfaces()
 
     @After
     fun teardown() {
         mainLooper.idle()
         RobolectricCameras.clear()
+        fakeSurfaces.close()
     }
 
     @Test
@@ -276,14 +283,11 @@ internal class VirtualCameraStateTest {
         val virtualAndroidCameraState = deviceWrapper as VirtualAndroidCameraDevice
         virtualCamera.disconnect()
 
-        val surfaceTexture = SurfaceTexture(0).also { it.setDefaultBufferSize(640, 480) }
-        val surface = Surface(surfaceTexture)
+        val surface = fakeSurfaces.createFakeSurface()
         val callback: CameraCaptureSessionWrapper.StateCallback = mock()
         val result = virtualAndroidCameraState.createCaptureSession(listOf(surface), callback)
         assertThat(result).isFalse()
         verify(callback, times(1)).onSessionFinalized()
-        surface.release()
-        surfaceTexture.release()
     }
 }
 
@@ -291,12 +295,15 @@ internal class VirtualCameraStateTest {
 @Config(sdk = [Config.ALL_SDKS])
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class AndroidCameraDeviceTest {
+    private val testDispatcher = StandardTestDispatcher()
+    private val testScope = TestScope(testDispatcher)
     private val mainLooper = shadowOf(getMainLooper())
     private val cameraId = RobolectricCameras.create()
     private val testCamera = RobolectricCameras.open(cameraId)
     private val timeSource: TimeSource = SystemTimeSource()
     private val cameraDeviceCloser = FakeCamera2DeviceCloser()
-    private val fakeCameraMetadata = FakeCameraMetadata(cameraId = cameraId)
+    private val fakeCameraMetadata =
+        FakeCameraMetadata.fromTemplate(template = HighEndDeviceTemplate, cameraId = cameraId)
     private val fakeCamera2Quirks =
         Camera2Quirks(
             FakeCamera2MetadataProvider(mapOf(cameraId to fakeCameraMetadata)),
@@ -322,7 +329,7 @@ internal class AndroidCameraDeviceTest {
     val camera2SystemState =
         Camera2SystemState(
             CameraPipe.CameraInteropConfig(cameraSystemCallbacks = systemCallbacks),
-            FakeThreads.fromTestScope(TestScope()),
+            FakeThreads.fromTestScope(testScope),
         )
 
     @After
@@ -559,5 +566,140 @@ internal class AndroidCameraDeviceTest {
         whenever(fakeCameraDevice.id).thenReturn(testCamera.cameraId.value)
         listener.onClosed(fakeCameraDevice)
         verify(fakeCameraDevice, never()).close()
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
+    @Test
+    fun closeBeforeOpened_disablesAllClosureQuirksOnLegacyCamera() = testScope.runTest {
+        camera2SystemState.onCameraOpening(testCamera.cameraId)
+        val legacyQuirks = createLegacyCamera2Quirks()
+        val listener =
+            AndroidCameraState(
+                testCamera.cameraId,
+                testCamera.metadata,
+                attemptNumber = 1,
+                attemptTimestampNanos = now,
+                timeSource,
+                cameraErrorListener,
+                cameraDeviceCloser,
+                legacyQuirks,
+                camera2SystemState,
+                FakeThreads.fromTestScope(testScope),
+                audioRestrictionController,
+            )
+
+        listener.close()
+        listener.onOpened(testCamera.cameraDevice)
+
+        assertThat(cameraDeviceCloser.closeCameraCalls).hasSize(1)
+        val closeCall = cameraDeviceCloser.closeCameraCalls.single()
+        assertThat(closeCall.cameraDeviceWrapper).isNull()
+        assertThat(closeCall.cameraDevice).isSameInstanceAs(testCamera.cameraDevice)
+        assertThat(closeCall.shouldReopenCamera).isFalse()
+        assertThat(closeCall.shouldCreateEmptyCaptureSession).isFalse()
+        assertThat(closeCall.shouldWaitForCameraDeviceOnClosed).isFalse()
+
+        val closedState = listener.state.value as CameraStateClosed
+        assertThat(closedState.cameraClosedReason).isEqualTo(ClosedReason.APP_CLOSED)
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
+    @Test
+    fun closeDuringOnOpened_disablesAllClosureQuirksOnLegacyCamera() = testScope.runTest {
+        camera2SystemState.onCameraOpening(testCamera.cameraId)
+        val legacyQuirks = createLegacyCamera2Quirks()
+        lateinit var listener: AndroidCameraState
+        val interopStateCallback =
+            object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    listener.close()
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {}
+
+                override fun onError(camera: CameraDevice, error: Int) {}
+            }
+        listener =
+            AndroidCameraState(
+                testCamera.cameraId,
+                testCamera.metadata,
+                attemptNumber = 1,
+                attemptTimestampNanos = now,
+                timeSource,
+                cameraErrorListener,
+                cameraDeviceCloser,
+                legacyQuirks,
+                camera2SystemState,
+                FakeThreads.fromTestScope(testScope),
+                audioRestrictionController,
+                interopCameraDeviceStateCallback = interopStateCallback,
+            )
+
+        listener.onOpened(testCamera.cameraDevice)
+
+        assertThat(cameraDeviceCloser.closeCameraCalls).hasSize(1)
+        val closeCall = cameraDeviceCloser.closeCameraCalls.single()
+        assertThat(closeCall.cameraDeviceWrapper).isNotNull()
+        assertThat(closeCall.cameraDevice).isSameInstanceAs(testCamera.cameraDevice)
+        assertThat(closeCall.shouldReopenCamera).isFalse()
+        assertThat(closeCall.shouldCreateEmptyCaptureSession).isFalse()
+        assertThat(closeCall.shouldWaitForCameraDeviceOnClosed).isFalse()
+
+        val closedState = listener.state.value as CameraStateClosed
+        assertThat(closedState.cameraClosedReason).isEqualTo(ClosedReason.APP_CLOSED)
+    }
+
+    @Config(sdk = [Build.VERSION_CODES.N, Build.VERSION_CODES.P])
+    @Test
+    fun closeAfterOnOpened_enablesAllClosureQuirksOnLegacyCamera() = testScope.runTest {
+        camera2SystemState.onCameraOpening(testCamera.cameraId)
+        val legacyQuirks = createLegacyCamera2Quirks()
+        val listener =
+            AndroidCameraState(
+                testCamera.cameraId,
+                testCamera.metadata,
+                attemptNumber = 1,
+                attemptTimestampNanos = now,
+                timeSource,
+                cameraErrorListener,
+                cameraDeviceCloser,
+                legacyQuirks,
+                camera2SystemState,
+                FakeThreads.fromTestScope(testScope),
+                audioRestrictionController,
+            )
+
+        listener.onOpened(testCamera.cameraDevice)
+        assertThat(listener.state.value).isInstanceOf(CameraStateOpen::class.java)
+
+        listener.close()
+
+        assertThat(cameraDeviceCloser.closeCameraCalls).hasSize(1)
+        val closeCall = cameraDeviceCloser.closeCameraCalls.single()
+        assertThat(closeCall.cameraDeviceWrapper).isNotNull()
+        assertThat(closeCall.cameraDevice).isSameInstanceAs(testCamera.cameraDevice)
+        assertThat(closeCall.shouldReopenCamera).isTrue()
+        assertThat(closeCall.shouldCreateEmptyCaptureSession).isTrue()
+        assertThat(closeCall.shouldWaitForCameraDeviceOnClosed).isTrue()
+
+        val closedState = listener.state.value as CameraStateClosed
+        assertThat(closedState.cameraClosedReason).isEqualTo(ClosedReason.APP_CLOSED)
+    }
+
+    private fun createLegacyCamera2Quirks(): Camera2Quirks {
+        val legacyMetadata =
+            FakeCameraMetadata.fromTemplate(
+                template = EmulatorDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides =
+                    mapOf(
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
+                            INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+                    ),
+            )
+        return Camera2Quirks(
+            FakeCamera2MetadataProvider(mapOf(cameraId to legacyMetadata)),
+            StrictMode(false),
+        )
     }
 }

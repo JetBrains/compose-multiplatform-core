@@ -18,8 +18,9 @@ package androidx.compose.remote.integration.demos.modifier
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.core.RcProfiles
-import androidx.compose.remote.creation.compose.action.ValueChange
+import androidx.compose.remote.creation.compose.action.valueChangeAction
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
@@ -31,26 +32,29 @@ import androidx.compose.remote.creation.compose.modifier.combinedClickable
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.MutableRemoteInt
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteDp
 import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
-import androidx.compose.remote.creation.compose.state.rememberMutableRemoteInt
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.integration.demos.common.RemoteDemo
 import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private const val CLICK_ACTION = "clickAction"
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, combinedClickable, remote-core
 @Composable
-fun CombinedClickableDemo() {
+fun CombinedClickableDemo(onDocument: (CoreDocument) -> Unit = {}) {
     val experimentalProfile =
         Profile(
             RcPlatformProfiles.ANDROIDX.apiLevel,
@@ -59,23 +63,26 @@ fun CombinedClickableDemo() {
             RcPlatformProfiles.ANDROIDX.profileFactory,
         )
 
-    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp), profile = experimentalProfile) {
+    RemoteDemo(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        profile = experimentalProfile,
+        onDocument = onDocument,
+    ) {
         CombinedClickableDemoContent()
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to remote-core, remote-creation-core
 @RemoteComponentPreview
 @Composable
 @RemoteComposable
 private fun CombinedClickableDemoContent() {
-    val clickCounter = rememberMutableRemoteInt(0)
-    val doubleClickCounter = rememberMutableRemoteInt(0)
-    val longClickCounter = rememberMutableRemoteInt(0)
-
-    val onClickAction = ValueChange(clickCounter, clickCounter + 1)
-    val onLongClickAction = ValueChange(longClickCounter, longClickCounter + 1)
-    val onDoubleClickAction = ValueChange(doubleClickCounter, doubleClickCounter + 1)
+    val clickCounter = remember { MutableRemoteInt(0) }
+    val doubleClickCounter = remember { MutableRemoteInt(0) }
+    val longClickCounter = remember { MutableRemoteInt(0) }
+    val onClickAction = valueChangeAction(clickCounter, clickCounter + 1)
+    val onLongClickAction = valueChangeAction(longClickCounter, longClickCounter + 1)
+    val onDoubleClickAction = valueChangeAction(doubleClickCounter, doubleClickCounter + 1)
 
     RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
         RemoteText("Single: ".rs + clickCounter.toRemoteString(), color = Color.Black.rc)
@@ -93,7 +100,7 @@ private fun CombinedClickableDemoContent() {
                     .padding(RemoteDp(16.dp)),
             contentAlignment = RemoteAlignment.Center,
         ) {
-            RemoteText("Tap me!")
+            RemoteText("Tap me!".rs)
         }
     }
 }

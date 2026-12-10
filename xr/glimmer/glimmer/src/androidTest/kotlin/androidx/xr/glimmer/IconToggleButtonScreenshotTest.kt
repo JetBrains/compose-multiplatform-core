@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +42,7 @@ import org.junit.runners.Parameterized
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates) {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_DIRECTORY)
 
@@ -72,8 +71,43 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
             }
         }
         rule.mainClock.advanceTimeBy(10_000)
+        rule.assertRootAgainstGolden(goldenName("icon_toggle_button"), screenshotRule)
+    }
+
+    @Test
+    fun iconToggleButton_customColors() {
+        val customCheckedColor = Color(0xFF34E0A1)
+        val customFocusedColor = Color(0xFFE3FF6F)
+        rule.setGlimmerThemeContent {
+            DepthWrapper {
+                IconToggleButton(
+                    checked = parameters.checked,
+                    enabled = parameters.enabled,
+                    onCheckedChange = {},
+                    colors =
+                        IconToggleButtonDefaults.colors(
+                            focusedBackgroundColor =
+                                IconToggleButtonDefaults.calculateFocusedBackgroundColor(
+                                    customFocusedColor
+                                ),
+                            checkedBackgroundColor =
+                                IconToggleButtonDefaults.calculateCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                            focusedCheckedBackgroundColor =
+                                IconToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                        ),
+                    interactionSource = parameters.interactionSource(),
+                ) {
+                    Icon(FavoriteIcon, null)
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(10_000)
         rule.assertRootAgainstGolden(
-            "icon_toggle_button_${parameters.goldenNameSuffix()}",
+            goldenName("icon_toggle_button_custom_colors"),
             screenshotRule,
         )
     }
@@ -86,6 +120,10 @@ class IconToggleButtonScreenshotTest(private val parameters: ToggleButtonStates)
             contentAlignment = Alignment.Center,
             content = { content() },
         )
+    }
+
+    private fun goldenName(prefix: String): String {
+        return "${prefix}_${parameters.goldenNameSuffix()}"
     }
 
     class ToggleButtonStates(

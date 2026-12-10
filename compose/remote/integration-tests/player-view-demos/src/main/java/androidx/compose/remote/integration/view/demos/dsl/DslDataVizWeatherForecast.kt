@@ -16,14 +16,13 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
@@ -48,11 +47,10 @@ public fun dslDemoWeatherForecast(): ByteArray {
     val hours = arrayOf("6a", "7a", "8a", "9a", "10a", "11a", "12p", "1p", "2p", "3p", "4p", "5p")
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 500),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 400),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Weather Forecast Bars"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(500),
+        RcHeaderTag.docHeight(400),
+        RcHeaderTag.contentDescription("Weather Forecast Bars"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF0A1628.toInt())) {
             val w = componentWidth()
@@ -81,9 +79,9 @@ public fun dslDemoWeatherForecast(): ByteArray {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 16f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
-            drawTextAnchored(remoteText("Hourly Forecast"), w / 2f, density * 18f, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(remoteText("Hourly Forecast"), w / 2f, density * 18f, 0f.rf, 0f.rf)
 
             // Temperature bars via player-side loop.
             loop(0f.rf, 1f.rf, barCount.rf) { i ->
@@ -107,7 +105,7 @@ public fun dslDemoWeatherForecast(): ByteArray {
                 paint {
                     color(0xFFFFFFFF.toInt())
                     textSize((density * 10f).toFloat())
-                    typeface(RcFontType.Default, RcWeight.SemiBold, italic = false)
+                    typeface(RcFontType.Default, RcFontWeight.SemiBold, italic = false)
                 }
                 val tempLabel =
                     createTextFromFloat(
@@ -116,14 +114,13 @@ public fun dslDemoWeatherForecast(): ByteArray {
                         0,
                         RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                     )
-                val tempStr = textMerge(tempLabel, remoteText("°"))
+                val tempStr = tempLabel + "°"
                 drawTextAnchored(
                     tempStr,
                     barX + barWidth / 2f,
                     barY - density * 6f,
                     0f.rf,
                     0f.rf,
-                    0,
                 )
 
                 // Precipitation indicator (blue dot, size = probability).
@@ -137,7 +134,7 @@ public fun dslDemoWeatherForecast(): ByteArray {
             paint {
                 color(0x99FFFFFF.toInt())
                 textSize((density * 9f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
             }
             for (i in hours.indices) {
                 val x = marginL + i.rf * barSpacing + barSpacing / 2f
@@ -147,7 +144,6 @@ public fun dslDemoWeatherForecast(): ByteArray {
                     graphBottom + density * 22f,
                     0f.rf,
                     0f.rf,
-                    0,
                 )
             }
 
@@ -159,7 +155,7 @@ public fun dslDemoWeatherForecast(): ByteArray {
             for (t in intArrayOf(15, 20, 25, 30)) {
                 // Rearranged so `graphH` (RcFloat) is on the left of the `*` (G15).
                 val y = graphBottom - graphH * ((t.toFloat() - minTemp) / tempRange)
-                drawTextAnchored(remoteText("$t°"), marginL - density * 6f, y, 1f.rf, 0f.rf, 0)
+                drawTextAnchored(remoteText("$t°"), marginL - density * 6f, y, 1f.rf, 0f.rf)
                 paint {
                     color(0x22FFFFFF.rcColor())
                     strokeWidth(1f)

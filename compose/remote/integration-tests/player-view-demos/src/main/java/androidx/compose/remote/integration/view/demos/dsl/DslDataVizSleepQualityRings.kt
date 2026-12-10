@@ -16,15 +16,14 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcStrokeCap
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.arraySum
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
@@ -56,11 +55,10 @@ public fun dslDemoSleepQualityRings(): ByteArray {
     val stageLabels = arrayOf("Deep", "Light", "REM", "Awake")
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 400),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 400),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Sleep Quality Rings"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(400),
+        RcHeaderTag.docHeight(400),
+        RcHeaderTag.contentDescription("Sleep Quality Rings"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF0D1B2A.toInt())) {
             val w = componentWidth()
@@ -118,7 +116,7 @@ public fun dslDemoSleepQualityRings(): ByteArray {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 32f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val hrsText =
                 createTextFromFloat(
@@ -134,19 +132,15 @@ public fun dslDemoSleepQualityRings(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            val timeLabel =
-                textMerge(
-                    textMerge(textMerge(hrsText, remoteText("h ")), minsText),
-                    remoteText("m"),
-                )
-            drawTextAnchored(timeLabel, cx, cy, 0f.rf, 0f.rf, 0)
+            val timeLabel = hrsText + "h " + minsText + "m"
+            drawTextAnchored(timeLabel, cx, cy, 0f.rf, 0f.rf)
 
             paint {
                 color(0xAAFFFFFF.toInt())
                 textSize((density * 13f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
             }
-            drawTextAnchored(remoteText("Total Sleep"), cx, cy, 0f.rf, 3.5f.rf, 0)
+            drawTextAnchored(remoteText("Total Sleep"), cx, cy, 0f.rf, 3.5f.rf)
 
             // Legend.
             for (i in stageData.indices) {
@@ -168,7 +162,6 @@ public fun dslDemoSleepQualityRings(): ByteArray {
                     ly + density * 12f,
                     0f.rf,
                     0f.rf,
-                    0,
                 )
             }
         }

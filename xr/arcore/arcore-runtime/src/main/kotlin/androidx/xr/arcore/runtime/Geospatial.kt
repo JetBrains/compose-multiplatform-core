@@ -75,8 +75,8 @@ public interface Geospatial {
              * [request additional quota](https://cloud.google.com/docs/quota#requesting_higher_quota)
              * for the ARCore API for their project from the Google Cloud Console.
              *
-             * Sessions are limited per-minute [link TBD] and enabling may succeed if retried. The
-             * application can disable and re-enable Geospatial to try again.
+             * Sessions are limited per-minute and enabling may succeed if retried. The application
+             * can disable and re-enable Geospatial to try again.
              */
             @JvmField public val ERROR_RESOURCE_EXHAUSTED: State = State(-3)
 
@@ -103,7 +103,7 @@ public interface Geospatial {
      * @property geospatialPose the [GeospatialPose] that was created
      * @property horizontalAccuracy the estimated horizontal accuracy in meters
      * @property verticalAccuracy the estimated altitude accuracy in meters
-     * @property orientationYawAccuracy the estimated orientation yaw angle accuracy
+     * @property orientationYawAccuracy the estimated orientation yaw angle accuracy in degrees
      */
     public class GeospatialPoseResult(
         public val geospatialPose: GeospatialPose,
@@ -131,6 +131,18 @@ public interface Geospatial {
     }
 
     public val state: State
+
+    /** The current [GeospatialPose] of the device/camera. */
+    public val geospatialPose: GeospatialPose
+
+    /** The estimated horizontal accuracy in meters. */
+    public val horizontalAccuracy: Double
+
+    /** The estimated altitude accuracy in meters. */
+    public val verticalAccuracy: Double
+
+    /** The estimated orientation yaw angle accuracy in degrees. */
+    public val orientationYawAccuracy: Double
 
     /**
      * Converts the input [GeospatialPose] to a [Pose] in the same position.
@@ -166,8 +178,7 @@ public interface Geospatial {
     ): Anchor
 
     /**
-     * Creates an anchor at a specified geospatial location and altitude relative to the horizontal
-     * position's surface (Terrain or Rooftop).
+     * Creates an [Anchor] at a specified geospatial location.
      *
      * @param latitude the latitude of the anchor
      * @param longitude the longitude of the anchor
