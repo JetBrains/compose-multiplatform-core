@@ -16,32 +16,129 @@
 package androidx.compose.remote.core.operations.layout.managers;
 
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.CoreDocument;
 import androidx.compose.remote.core.Operation;
 import androidx.compose.remote.core.PaintContext;
 import androidx.compose.remote.core.RemoteContext;
 import androidx.compose.remote.core.VariableSupport;
 import androidx.compose.remote.core.operations.layout.Component;
 import androidx.compose.remote.core.operations.layout.LayoutComponent;
+import androidx.compose.remote.core.operations.layout.managers.policies.BaseModernMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.CompositionalMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.EnforceConstraintsMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.InlineExpressionMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.InsetWrapMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.LegacyMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.managers.policies.MeasurePolicy;
 import androidx.compose.remote.core.operations.layout.measure.ComponentMeasure;
 import androidx.compose.remote.core.operations.layout.measure.Measurable;
 import androidx.compose.remote.core.operations.layout.measure.MeasurePass;
 import androidx.compose.remote.core.operations.layout.measure.Size;
-import androidx.compose.remote.core.operations.layout.modifiers.DimensionInModifierOperation;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
 
 /** Base class for layout managers -- resizable components. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public abstract class LayoutManager extends LayoutComponent implements Measurable {
 
-    @NonNull Size mCachedWrapSize = new Size(0f, 0f);
+    private final @NonNull Size mCachedWrapSize = new Size(0f, 0f);
+    private @Nullable ArrayList<Component> mPriorityOrderedChildren = null;
+    private boolean mPriorityOrderComputed = false;
+    private boolean mPriorityOrderFloatCompare = false;
+    private int mPriorityOrderOrientation = -1;
+    private int mPriorityOrderChildCount = -1;
 
+    /**
+     * Precomputes and caches the priority-ordered children list for a collapsible container. Since
+     * the child list and {@code CollapsiblePriorityModifierOperation} values are fixed at
+     * inflation, subsequent measure passes reuse the cached order in O(1) without sorting or
+     * allocating.
+     */
+    protected void cachePriorityOrderedChildren(int orientation) {
+        mPriorityOrderComputed = false;
+        getPriorityOrderedChildren(orientation, true);
+    }
+
+    /**
+     * Returns children ordered by collapsible priority for {@code orientation}, caching the result
+     * so repeated measure passes neither re-sort nor allocate. Returns {@code mChildrenComponents}
+     * directly when no child has a priority modifier for {@code orientation}.
+     */
+    public @NonNull ArrayList<Component> getPriorityOrderedChildren(
+            int orientation, boolean useFloatCompare) {
+        int childCount = mChildrenComponents.size();
+        if (mPriorityOrderComputed
+                && mPriorityOrderOrientation == orientation
+                && mPriorityOrderChildCount == childCount
+                && (mPriorityOrderedChildren == null
+                        || mPriorityOrderFloatCompare == useFloatCompare)) {
+            return mPriorityOrderedChildren != null
+                    ? mPriorityOrderedChildren
+                    : mChildrenComponents;
+        }
+
+        boolean hasPriorities = false;
+        for (int i = 0; i < childCount; i++) {
+            Component child = mChildrenComponents.get(i);
+            if (child instanceof LayoutComponent
+                    && ((LayoutComponent) child)
+                                    .getComponentModifiers()
+                                    .getCollapsiblePriorityModifier(orientation)
+                            != null) {
+                hasPriorities = true;
+                break;
+            }
+        }
+
+        mPriorityOrderComputed = true;
+        mPriorityOrderOrientation = orientation;
+        mPriorityOrderChildCount = childCount;
+        mPriorityOrderFloatCompare = useFloatCompare;
+
+        if (!hasPriorities) {
+            mPriorityOrderedChildren = null;
+            return mChildrenComponents;
+        }
+        if (mPriorityOrderedChildren == null) {
+            mPriorityOrderedChildren = new ArrayList<>(childCount);
+        }
+        CollapsiblePriority.sortInto(
+                mChildrenComponents, mPriorityOrderedChildren, orientation, useFloatCompare);
+        return mPriorityOrderedChildren;
+    }
+
+    @SuppressWarnings("UnusedVariable")
     private static final int INSET_WRAP_MEASURE = 2;
-    private static final int INLINE_EXPRESSION_MEASURE = 3;
-    private static final int ENFORCE_CONSTRAINTS = 4;
 
-    public static final int DEFAULT_MEASURE_TYPE = ENFORCE_CONSTRAINTS;
+    @SuppressWarnings("UnusedVariable")
+    private static final int INLINE_EXPRESSION_MEASURE = 3;
+    public static final int ENFORCE_CONSTRAINTS = 4;
+    public static final int COMPOSITIONAL_MEASURE = 5;
+
+    public static final int DEFAULT_MEASURE_TYPE = COMPOSITIONAL_MEASURE;
+
+    /** Returns true if the given measure version uses the compositional layout engine. */
+    public static boolean isCompositionalMeasure(int measureVersion) {
+        return measureVersion >= COMPOSITIONAL_MEASURE;
+    }
+
+    /** Returns true if {@code document} uses the compositional layout engine. */
+    public static boolean isCompositionalMeasure(@Nullable CoreDocument document) {
+        return document != null && document.getMeasureVersion() >= COMPOSITIONAL_MEASURE;
+    }
+
+    /** Returns true if {@code context}'s document uses the compositional layout engine. */
+    public static boolean isCompositionalMeasure(@Nullable RemoteContext context) {
+        return context != null && isCompositionalMeasure(context.getDocument());
+    }
+
+    /** Returns true if {@code context} uses the compositional layout engine. */
+    public static boolean isCompositionalMeasure(@Nullable PaintContext context) {
+        return context != null && context.getMeasureVersion() >= COMPOSITIONAL_MEASURE;
+    }
 
     public static final int FIX_TOUCH_EVENT = 1;
     public static final int DEFAULT_TOUCH_VERSION = FIX_TOUCH_EVENT;
@@ -88,9 +185,39 @@ public abstract class LayoutManager extends LayoutComponent implements Measurabl
         // nothing here
     }
 
+    /** Computes wrap size for this layout manager and returns the measured size. */
+    public @NonNull Size runComputeWrapSize(
+            @NonNull PaintContext context,
+            float minWidth,
+            float maxWidth,
+            float minHeight,
+            float maxHeight,
+            boolean horizontalWrap,
+            boolean verticalWrap,
+            @NonNull MeasurePass measure) {
+        mCachedWrapSize.setWidth(0f);
+        mCachedWrapSize.setHeight(0f);
+        computeWrapSize(
+                context,
+                minWidth,
+                maxWidth,
+                minHeight,
+                maxHeight,
+                horizontalWrap,
+                verticalWrap,
+                measure,
+                mCachedWrapSize);
+        return mCachedWrapSize;
+    }
+
     @Override
     public float minIntrinsicHeight(@NonNull RemoteContext context) {
         float height = computeModifierDefinedHeight(context, true);
+        if (LayoutManager.isCompositionalMeasure(context)
+                && mHeightModifier != null
+                && mHeightModifier.isExact()) {
+            return height;
+        }
         for (Component c : mChildrenComponents) {
             height = Math.max(c.minIntrinsicHeight(context), height);
         }
@@ -100,6 +227,11 @@ public abstract class LayoutManager extends LayoutComponent implements Measurabl
     @Override
     public float minIntrinsicWidth(@NonNull RemoteContext context) {
         float width = computeModifierDefinedWidth(context, true);
+        if (LayoutManager.isCompositionalMeasure(context)
+                && mWidthModifier != null
+                && mWidthModifier.isExact()) {
+            return width;
+        }
         for (Component c : mChildrenComponents) {
             width = Math.max(c.minIntrinsicWidth(context), width);
         }
@@ -157,498 +289,135 @@ public abstract class LayoutManager extends LayoutComponent implements Measurabl
         return mHeightModifier.isFillParentMaxHeight();
     }
 
-    private void measure_v0_4_0(
-            @NonNull PaintContext context,
-            float minWidth,
-            float maxWidth,
-            float minHeight,
-            float maxHeight,
-            @NonNull MeasurePass measure) {
-        boolean hasWrap = true;
-
-        float measuredWidth = Math.min(maxWidth, computeModifierDefinedWidth(context.getContext()));
-        float measuredHeight =
-                Math.min(maxHeight, computeModifierDefinedHeight(context.getContext()));
-
-        if (mWidthModifier.isIntrinsicMin()) {
-            maxWidth = minIntrinsicWidth(context.getContext()) + mPaddingLeft + mPaddingRight;
-        }
-        if (mHeightModifier.isIntrinsicMin()) {
-            maxHeight = minIntrinsicHeight(context.getContext()) + mPaddingTop + mPaddingBottom;
-        }
-
-        float insetMaxWidth = maxWidth - mPaddingLeft - mPaddingRight;
-        float insetMaxHeight = maxHeight - mPaddingTop - mPaddingBottom;
-
-        boolean hasHorizontalWrap = mWidthModifier.isWrap();
-        boolean hasVerticalWrap = mHeightModifier.isWrap();
-        if (hasHorizontalWrap || hasVerticalWrap) { // TODO: potential npe -- bbade@
-            mCachedWrapSize.setWidth(0f);
-            mCachedWrapSize.setHeight(0f);
-            computeWrapSize(
-                    context,
-                    minWidth,
-                    insetMaxWidth,
-                    minHeight,
-                    insetMaxHeight,
-                    mWidthModifier.isWrap(),
-                    mHeightModifier.isWrap(),
-                    measure,
-                    mCachedWrapSize);
-            int selfVisibilityAfterMeasure = measure.get(this).getVisibility();
-            if (Visibility.hasOverride(selfVisibilityAfterMeasure)
-                    && mScheduledVisibility != selfVisibilityAfterMeasure) {
-                mScheduledVisibility = selfVisibilityAfterMeasure;
-            }
-            measuredWidth = mCachedWrapSize.getWidth();
-            if (hasHorizontalWrap) {
-                measuredWidth += mPaddingLeft + mPaddingRight;
-            }
-            measuredHeight = mCachedWrapSize.getHeight();
-            if (hasVerticalWrap) {
-                measuredHeight += mPaddingTop + mPaddingBottom;
-            }
-        } else {
-            hasWrap = false;
-        }
-
-        if (isInHorizontalFill()) {
-            measuredWidth = maxWidth;
-        } else if (mWidthModifier.hasWeight()) {
-            measuredWidth =
-                    Math.max(measuredWidth, computeModifierDefinedWidth(context.getContext()));
-        } else {
-            measuredWidth = Math.max(measuredWidth, minWidth);
-            measuredWidth = Math.min(measuredWidth, maxWidth);
-        }
-        if (isInVerticalFill()) { // todo: potential npe -- bbade@
-            measuredHeight = maxHeight;
-        } else if (mHeightModifier.hasWeight()) {
-            measuredHeight =
-                    Math.max(measuredHeight, computeModifierDefinedHeight(context.getContext()));
-        } else {
-            measuredHeight = Math.max(measuredHeight, minHeight);
-            measuredHeight = Math.min(measuredHeight, maxHeight);
-        }
-        if (minWidth == maxWidth) {
-            measuredWidth = maxWidth;
-        }
-        if (minHeight == maxHeight) {
-            measuredHeight = maxHeight;
-        }
-
-        if (!hasWrap) {
-            if (hasHorizontalIntrinsicDimension()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                computeWrapSize(
-                        context,
-                        minWidth,
-                        Float.MAX_VALUE,
-                        minHeight,
-                        maxHeight,
-                        false,
-                        false,
-                        measure,
-                        mCachedWrapSize);
-                float w = mCachedWrapSize.getWidth();
-                if (hasHorizontalScroll()) {
-                    computeSize(context, 0f, w, 0, measuredHeight, measure);
-                    mComponentModifiers.setHorizontalScrollDimension(measuredWidth, w);
-                } else {
-                    computeSize(
-                            context,
-                            0f,
-                            Math.min(measuredWidth, insetMaxWidth),
-                            0,
-                            Math.min(measuredHeight, insetMaxHeight),
-                            measure);
-                }
-            } else if (hasVerticalIntrinsicDimension()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                computeWrapSize(
-                        context,
-                        minWidth,
-                        maxWidth,
-                        minHeight,
-                        Float.MAX_VALUE,
-                        false,
-                        false,
-                        measure,
-                        mCachedWrapSize);
-                float h = mCachedWrapSize.getHeight();
-                if (hasVerticalScroll()) {
-                    computeSize(context, 0f, measuredWidth, 0, h, measure);
-                    mComponentModifiers.setVerticalScrollDimension(measuredHeight, h);
-                } else {
-                    computeSize(
-                            context,
-                            0f,
-                            Math.min(measuredWidth, insetMaxWidth),
-                            0,
-                            Math.min(measuredHeight, insetMaxHeight),
-                            measure);
-                }
-            } else {
-                float maxChildWidth = measuredWidth - mPaddingLeft - mPaddingRight;
-                float maxChildHeight = measuredHeight - mPaddingTop - mPaddingBottom;
-                computeSize(context, 0f, maxChildWidth, 0f, maxChildHeight, measure);
+    /** Updates component variables and applies operations based on measured dimensions. */
+    public void updateComponentValues(
+            @NonNull PaintContext context, float measuredWidth, float measuredHeight) {
+        RemoteContext remoteContext = context.getContext();
+        Component prev = remoteContext.mLastComponent;
+        remoteContext.mLastComponent = this;
+        updateComponentValues(remoteContext, measuredWidth, measuredHeight);
+        for (int i = 0; i < mList.size(); i++) {
+            Operation operation = mList.get(i);
+            if (operation.isDirty() && operation instanceof VariableSupport) {
+                ((VariableSupport) operation).updateVariables(remoteContext);
+                operation.apply(remoteContext);
             }
         }
-
-        if (mContent != null) {
-            ComponentMeasure cm = measure.get(mContent);
-            cm.setX(0f);
-            cm.setY(0f);
-            cm.setW(measuredWidth);
-            cm.setH(measuredHeight);
-        }
-
-        ComponentMeasure m = measure.get(this);
-        m.setW(measuredWidth);
-        m.setH(measuredHeight);
-        m.setVisibility(mScheduledVisibility);
-
-        internalLayoutMeasure(context, measure);
+        remoteContext.mLastComponent = prev;
     }
 
-    private void measure_v1_1_0(
+    /**
+     * Measures the inner content/children of this layout manager under exact post-modifier
+     * constraints for {@link #COMPOSITIONAL_MEASURE}.
+     */
+    public void measureInnerCompositional(
             @NonNull PaintContext context,
             float minWidth,
             float maxWidth,
             float minHeight,
             float maxHeight,
-            @NonNull MeasurePass measure) {
-
-        int measureVersion = context.getMeasureVersion();
-
-        float measuredWidth = Math.min(maxWidth, computeModifierDefinedWidth(context.getContext()));
-        float measuredHeight =
-                Math.min(maxHeight, computeModifierDefinedHeight(context.getContext()));
-
-        if (mWidthModifier.isIntrinsicMin()) {
-            maxWidth = minIntrinsicWidth(context.getContext()) + mPaddingLeft + mPaddingRight;
-        }
-        if (mHeightModifier.isIntrinsicMin()) {
-            maxHeight = minIntrinsicHeight(context.getContext()) + mPaddingTop + mPaddingBottom;
-        }
-        DimensionInModifierOperation widthIn = mWidthModifier.getWidthIn();
-        if (widthIn != null) {
-            minWidth = Math.max(minWidth, widthIn.getMin());
-            maxWidth = Math.min(maxWidth, widthIn.getMax());
-        }
-        DimensionInModifierOperation heightIn = mHeightModifier.getHeightIn();
-        if (heightIn != null) {
-            minHeight = Math.max(minHeight, heightIn.getMin());
-            maxHeight = Math.min(maxHeight, heightIn.getMax());
-        }
-
-        float insetMaxWidth = maxWidth - mPaddingLeft - mPaddingRight;
-        float insetMaxHeight = maxHeight - mPaddingTop - mPaddingBottom;
-
-        float oldViewportWidth = context.getContext().mViewportWidth;
-        float oldViewportHeight = context.getContext().mViewportHeight;
-
-        boolean hasHorizontalWrap = false;
-        boolean hasVerticalWrap = false;
-
-        if (isInHorizontalFill()) {
-            float fraction = mWidthModifier.getValue();
-            if (Float.isNaN(fraction) || mWidthModifier.isExact()) {
-                measuredWidth = maxWidth;
-                minWidth = insetMaxWidth;
-            } else {
-                measuredWidth = maxWidth * fraction;
-                minWidth = measuredWidth - mPaddingLeft - mPaddingRight;
-            }
-        } else if (isInFillParentMaxWidth()) {
-            measuredWidth = maxWidth;
-            float fraction = mWidthModifier.getValue();
-            if (Float.isNaN(fraction)) {
-                fraction = 1f;
-            }
-            measuredWidth = context.getContext().mViewportWidth * fraction;
-            minWidth = measuredWidth - mPaddingLeft - mPaddingRight;
-        } else if (mWidthModifier.hasWeight()) {
-            measuredWidth =
-                    Math.max(measuredWidth, computeModifierDefinedWidth(context.getContext()));
+            @NonNull MeasurePass measure,
+            @NonNull Size outSize) {
+        boolean fixedW =
+                (minWidth == maxWidth) && !CompositionalMeasurePolicy.isUnbounded(maxWidth);
+        boolean fixedH =
+                (minHeight == maxHeight) && !CompositionalMeasurePolicy.isUnbounded(maxHeight);
+        if (fixedW && fixedH) {
+            computeSize(context, 0f, maxWidth, 0f, maxHeight, measure);
+            outSize.setWidth(maxWidth);
+            outSize.setHeight(maxHeight);
         } else {
-            measuredWidth = Math.max(measuredWidth, minWidth);
-            measuredWidth = Math.min(measuredWidth, maxWidth);
-            hasHorizontalWrap = mWidthModifier.isWrap() || mWidthModifier.isIntrinsicMin();
-            if (measureVersion >= INSET_WRAP_MEASURE) {
-                if (!hasHorizontalWrap) {
-                    insetMaxWidth = measuredWidth - mPaddingLeft - mPaddingRight;
-                }
-            }
-        }
-
-        if (isInVerticalFill()) {
-            float fraction = mHeightModifier.getValue();
-            if (Float.isNaN(fraction) || mHeightModifier.isExact()) {
-                measuredHeight = maxHeight;
-                minHeight = insetMaxHeight;
-            } else {
-                measuredHeight = maxHeight * fraction;
-                minHeight = measuredHeight - mPaddingTop - mPaddingBottom;
-            }
-        } else if (isInFillParentMaxHeight()) {
-            measuredHeight = maxHeight;
-            float fraction = mHeightModifier.getValue();
-            if (Float.isNaN(fraction)) {
-                fraction = 1f;
-            }
-            measuredHeight = context.getContext().mViewportHeight * fraction;
-            minHeight = measuredHeight - mPaddingTop - mPaddingBottom;
-        } else if (mHeightModifier.hasWeight()) {
-            measuredHeight =
-                    Math.max(measuredHeight, computeModifierDefinedHeight(context.getContext()));
-        } else {
-            measuredHeight = Math.max(measuredHeight, minHeight);
-            measuredHeight = Math.min(measuredHeight, maxHeight);
-            hasVerticalWrap = mHeightModifier.isWrap() || mHeightModifier.isIntrinsicMin();
-            if (measureVersion >= INSET_WRAP_MEASURE) {
-                if (!hasVerticalWrap) {
-                    insetMaxHeight = measuredHeight - mPaddingTop - mPaddingBottom;
-                }
-            }
-        }
-
-        if (hasHorizontalScroll()) {
-            context.getContext().mViewportWidth = Math.min(measuredWidth, insetMaxWidth);
-        }
-        if (hasVerticalScroll()) {
-            context.getContext().mViewportHeight = Math.min(measuredHeight, insetMaxHeight);
-        }
-
-        if (minWidth == maxWidth) {
-            measuredWidth = maxWidth;
-        }
-        if (minHeight == maxHeight) {
-            measuredHeight = maxHeight;
-        }
-
-        if (measureVersion >= INLINE_EXPRESSION_MEASURE) {
-            // Update component values with current computed sizes
-            updateComponentValues(context, measuredWidth, measuredHeight);
-        }
-
-        if (hasHorizontalWrap || hasVerticalWrap) {
-            mCachedWrapSize.setWidth(0f);
-            mCachedWrapSize.setHeight(0f);
-            computeWrapSize(
-                    context,
-                    minWidth,
-                    insetMaxWidth,
-                    minHeight,
-                    insetMaxHeight,
-                    mWidthModifier.isWrap(),
-                    mHeightModifier.isWrap(),
-                    measure,
-                    mCachedWrapSize);
-            int selfVisibilityAfterMeasure = measure.get(this).getVisibility();
-            if (Visibility.hasOverride(selfVisibilityAfterMeasure)
-                    && mScheduledVisibility != selfVisibilityAfterMeasure) {
-                mScheduledVisibility = selfVisibilityAfterMeasure;
-            }
-            if (hasHorizontalWrap) {
-                measuredWidth = mCachedWrapSize.getWidth();
-                measuredWidth += mPaddingLeft + mPaddingRight;
-                measuredWidth = Math.max(measuredWidth, minWidth);
-            }
-            if (hasVerticalWrap) {
-                measuredHeight = mCachedWrapSize.getHeight();
-                measuredHeight += mPaddingTop + mPaddingBottom;
-                measuredHeight = Math.max(measuredHeight, minHeight);
-            }
-            if (hasHorizontalScroll()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                computeWrapSize(
-                        context,
-                        minWidth,
-                        Float.MAX_VALUE,
-                        minHeight,
-                        maxHeight,
-                        false,
-                        false,
-                        measure,
-                        mCachedWrapSize);
-                float w = mCachedWrapSize.getWidth();
-                float internalHeight = Math.min(measuredHeight, insetMaxHeight);
-                float hostWidth = Math.min(measuredWidth, insetMaxWidth);
-                computeSize(context, 0f, w, 0, internalHeight, measure);
-                mComponentModifiers.setHorizontalScrollDimension(hostWidth, w);
-            }
-            if (hasVerticalScroll()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                if (measureVersion >= INSET_WRAP_MEASURE) {
-                    computeWrapSize(
-                            context,
-                            insetMaxWidth,
-                            insetMaxWidth,
-                            insetMaxHeight,
-                            Float.MAX_VALUE,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                } else {
-                    computeWrapSize(
+            Size wrap =
+                    runComputeWrapSize(
                             context,
                             minWidth,
                             maxWidth,
-                            minHeight,
-                            Float.MAX_VALUE,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                }
-                float h = mCachedWrapSize.getHeight();
-                float internalWidth = Math.min(measuredWidth, insetMaxWidth);
-                float hostHeight = Math.min(measuredHeight, insetMaxHeight);
-                computeSize(context, 0f, internalWidth, 0, h, measure);
-                mComponentModifiers.setVerticalScrollDimension(hostHeight, h);
-            }
-        } else {
-            if (hasHorizontalIntrinsicDimension()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                if (measureVersion >= INSET_WRAP_MEASURE) {
-                    computeWrapSize(
-                            context,
-                            minWidth,
-                            Float.MAX_VALUE,
-                            minHeight,
-                            insetMaxHeight,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                } else {
-                    computeWrapSize(
-                            context,
-                            minWidth,
-                            Float.MAX_VALUE,
                             minHeight,
                             maxHeight,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                }
-                float w = mCachedWrapSize.getWidth();
-                if (hasHorizontalScroll()) {
-                    float internalHeight = Math.min(measuredHeight, insetMaxHeight);
-                    float hostWidth = Math.min(measuredWidth, insetMaxWidth);
-                    computeSize(context, 0f, w, 0, internalHeight, measure);
-                    mComponentModifiers.setHorizontalScrollDimension(hostWidth, w);
-                } else {
-                    computeSize(
-                            context,
-                            0f,
-                            Math.min(measuredWidth, insetMaxWidth),
-                            0f,
-                            Math.min(measuredHeight, insetMaxHeight),
+                            !fixedW,
+                            !fixedH,
                             measure);
-                }
-            } else if (hasVerticalIntrinsicDimension()) {
-                mCachedWrapSize.setWidth(0f);
-                mCachedWrapSize.setHeight(0f);
-                if (measureVersion >= INSET_WRAP_MEASURE) {
-                    computeWrapSize(
-                            context,
-                            minWidth,
-                            insetMaxWidth,
-                            minHeight,
-                            Float.MAX_VALUE,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                } else {
-                    computeWrapSize(
-                            context,
-                            minWidth,
-                            maxWidth,
-                            minHeight,
-                            Float.MAX_VALUE,
-                            false,
-                            false,
-                            measure,
-                            mCachedWrapSize);
-                }
-                float h = mCachedWrapSize.getHeight();
-                if (hasVerticalScroll()) {
-                    float internalWidth = Math.min(measuredWidth, insetMaxWidth);
-                    float hostHeight = Math.min(measuredHeight, insetMaxHeight);
-                    computeSize(context, 0f, internalWidth, 0, h, measure);
-                    mComponentModifiers.setVerticalScrollDimension(hostHeight, h);
-                } else {
-                    computeSize(
-                            context,
-                            0f,
-                            Math.min(measuredWidth, insetMaxWidth),
-                            0f,
-                            Math.min(measuredHeight, insetMaxHeight),
-                            measure);
-                }
-            } else {
-                float maxChildWidth = measuredWidth - mPaddingLeft - mPaddingRight;
-                float maxChildHeight = measuredHeight - mPaddingTop - mPaddingBottom;
-                computeSize(context, 0, maxChildWidth, 0, maxChildHeight, measure);
-                int selfVisibilityAfterMeasure = measure.get(this).getVisibility();
-                if (Visibility.hasOverride(selfVisibilityAfterMeasure)
-                        && mScheduledVisibility != selfVisibilityAfterMeasure) {
-                    mScheduledVisibility = selfVisibilityAfterMeasure;
-                }
-            }
+            outSize.setWidth(
+                    CompositionalMeasurePolicy.clampAxis(minWidth, maxWidth, wrap.getWidth()));
+            outSize.setHeight(
+                    CompositionalMeasurePolicy.clampAxis(minHeight, maxHeight, wrap.getHeight()));
         }
-
-        context.getContext().mViewportWidth = oldViewportWidth;
-        context.getContext().mViewportHeight = oldViewportHeight;
-
-        if (mContent != null) {
-            ComponentMeasure cm = measure.get(mContent);
-            cm.setX(0f);
-            cm.setY(0f);
-            cm.setW(measuredWidth);
-            cm.setH(measuredHeight);
+        int selfVisAfter = measure.get(this).getVisibility();
+        if (Visibility.isGone(selfVisAfter) && Visibility.hasOverride(selfVisAfter)) {
+            measure.get(this).setSelfHidden(true);
         }
+    }
 
-        measuredWidth = Math.max(measuredWidth, minWidth);
-        measuredHeight = Math.max(measuredHeight, minHeight);
-
-        if (measureVersion >= ENFORCE_CONSTRAINTS) {
-            measuredWidth = Math.min(measuredWidth, maxWidth);
-            measuredHeight = Math.min(measuredHeight, maxHeight);
-
-            measuredWidth = applyWidthConstraints(measuredWidth);
-            measuredHeight = applyHeightConstraints(measuredHeight);
+    /**
+     * Computes the inner intrinsic size of this layout manager along {@code horizontal ? width :
+     * height} given available cross-axis space {@code crossAvailable} for {@link
+     * #COMPOSITIONAL_MEASURE} {@code IntrinsicSize.Min}/{@code IntrinsicSize.Max}.
+     */
+    public float computeInnerIntrinsicCompositional(
+            @NonNull PaintContext context,
+            boolean horizontal,
+            boolean isMax,
+            float crossAvailable) {
+        float max = 0f;
+        for (int i = 0; i < mChildrenComponents.size(); i++) {
+            max =
+                    Math.max(
+                            max,
+                            CompositionalMeasurePolicy.computeIntrinsic(
+                                    mChildrenComponents.get(i),
+                                    context,
+                                    horizontal,
+                                    isMax,
+                                    crossAvailable));
         }
-        ComponentMeasure m = measure.get(this);
-        m.setW(measuredWidth);
-        m.setH(measuredHeight);
-        m.setVisibility(mScheduledVisibility);
+        return max;
+    }
 
+    /**
+     * Places already-measured children under {@link #COMPOSITIONAL_MEASURE} within the resolved
+     * inner content box {@code (innerWidth, innerHeight)}. Defaults to {@link
+     * #internalLayoutMeasure} for containers whose placement is unchanged across versions.
+     */
+    public void placeChildrenCompositional(
+            @NonNull PaintContext context,
+            @NonNull MeasurePass measure,
+            float innerWidth,
+            float innerHeight) {
         internalLayoutMeasure(context, measure);
     }
 
-    private void updateComponentValues(
-            @NonNull PaintContext context, float measuredWidth, float measuredHeight) {
-        Component prev = context.getContext().mLastComponent;
-        context.getContext().mLastComponent = this;
-        updateComponentValues(context.getContext(), measuredWidth, measuredHeight);
-        for (Operation operation : mList) {
-            if (operation.isDirty() && operation instanceof VariableSupport) {
-                ((VariableSupport) operation).updateVariables(context.getContext());
-                operation.apply(context.getContext());
-            }
-        }
-        context.getContext().mLastComponent = prev;
+    private static final MeasurePolicy[] POLICIES = new MeasurePolicy[] {
+        LegacyMeasurePolicy.INSTANCE,               // Version 0 (v0_4_0)
+        BaseModernMeasurePolicy.INSTANCE,           // Version 1 (Base Modern)
+        InsetWrapMeasurePolicy.INSTANCE,            // Version 2 (Inset Wrapping)
+        InlineExpressionMeasurePolicy.INSTANCE,     // Version 3 (Inline Expressions)
+        EnforceConstraintsMeasurePolicy.INSTANCE,   // Version 4 (Constraints Enforcement)
+        CompositionalMeasurePolicy.INSTANCE         // Version 5 (Compositional / Compose-Aligned)
+    };
+
+    /** Returns the {@link MeasurePolicy} for the given measure version. */
+    public static @NonNull MeasurePolicy getMeasurePolicy(int measureVersion) {
+        int clamped = Math.max(0, Math.min(measureVersion, POLICIES.length - 1));
+        return POLICIES[clamped];
+    }
+
+    /** Returns the {@link MeasurePolicy} active for {@code document}. */
+    public static @NonNull MeasurePolicy getMeasurePolicy(@Nullable CoreDocument document) {
+        return document != null
+                ? getMeasurePolicy(document.getMeasureVersion())
+                : EnforceConstraintsMeasurePolicy.INSTANCE;
+    }
+
+    /** Returns the {@link MeasurePolicy} active for {@code context}'s document. */
+    public static @NonNull MeasurePolicy getMeasurePolicy(@Nullable RemoteContext context) {
+        return getMeasurePolicy(context != null ? context.getDocument() : null);
+    }
+
+    /** Returns the {@link MeasurePolicy} active for {@code context}. */
+    public static @NonNull MeasurePolicy getMeasurePolicy(@Nullable PaintContext context) {
+        return context != null
+                ? getMeasurePolicy(context.getMeasureVersion())
+                : EnforceConstraintsMeasurePolicy.INSTANCE;
     }
 
     /** Base implementation of the measure resolution */
@@ -660,39 +429,105 @@ public abstract class LayoutManager extends LayoutComponent implements Measurabl
             float minHeight,
             float maxHeight,
             @NonNull MeasurePass measure) {
-        int measureVersion = context.getMeasureVersion();
-        if (measureVersion == 0) {
-            measure_v0_4_0(context, minWidth, maxWidth, minHeight, maxHeight, measure);
-        } else { // versions 1 and 2
-            measure_v1_1_0(context, minWidth, maxWidth, minHeight, maxHeight, measure);
+        ComponentMeasure m = measure.get(this);
+        RemoteContext remoteContext = context.getContext();
+        CoreDocument doc = remoteContext != null ? remoteContext.getDocument() : null;
+        MeasurePolicy policy = getMeasurePolicy(context.getMeasureVersion());
+        boolean useConstraintsCache = doc != null && doc.isConstraintsCacheEnabled();
+        boolean useMeasureCache = doc != null && doc.isMeasureCacheEnabled();
+        if (useConstraintsCache
+                && useMeasureCache
+                && !this.mNeedsMeasure
+                && !hasDynamicComputes()
+                && !hasChildWithComputedLayout()
+                && (policy.allowLooseConstraintCache()
+                        || !mComponentModifiers.hasFillParentMaxModifier())
+                && (policy.allowCacheWithComputedLayout() || !hasComputedLayout())
+                && m.hasCachedConstraints(
+                        minWidth,
+                        maxWidth,
+                        minHeight,
+                        maxHeight,
+                        policy.allowLooseConstraintCache())) {
+            if (m.isSelfHidden() && isCompositionalMeasure(context)) {
+                m.addVisibilityOverride(Visibility.OVERRIDE_GONE);
+            }
+            return;
         }
+
+        float incomingViewportWidth = remoteContext != null ? remoteContext.mViewportWidth : 0f;
+        float incomingViewportHeight = remoteContext != null ? remoteContext.mViewportHeight : 0f;
+
+        policy.measure(this, context, minWidth, maxWidth, minHeight, maxHeight, measure);
+
+        m.setCachedConstraints(minWidth, maxWidth, minHeight, maxHeight);
+        recordLastMeasureConstraints(minWidth, maxWidth, minHeight, maxHeight);
+        recordLastViewport(incomingViewportWidth, incomingViewportHeight);
     }
 
-    private boolean hasHorizontalScroll() {
+    /** Returns whether the component has horizontal scrolling enabled. */
+    @Override
+    public boolean hasHorizontalScroll() {
         return mComponentModifiers.hasHorizontalScroll();
     }
 
-    protected boolean hasHorizontalIntrinsicDimension() {
+    /** Returns whether the component has intrinsic horizontal dimensions. */
+    public boolean hasHorizontalIntrinsicDimension() {
         return hasHorizontalScroll();
     }
 
-    protected boolean hasVerticalIntrinsicDimension() {
+    /** Returns whether the component has intrinsic vertical dimensions. */
+    public boolean hasVerticalIntrinsicDimension() {
         return hasVerticalScroll();
     }
 
-    private boolean hasVerticalScroll() {
+    /** Returns whether the component has vertical scrolling enabled. */
+    @Override
+    public boolean hasVerticalScroll() {
         return mComponentModifiers.hasVerticalScroll();
+    }
+
+    public @Nullable Component getContent() {
+        return mContent;
+    }
+
+    public int getScheduledVisibility() {
+        return mScheduledVisibility;
+    }
+
+    public void setScheduledVisibility(int visibility) {
+        mScheduledVisibility = visibility;
     }
 
     /** basic layout of internal components */
     @Override
     public void layout(@NonNull RemoteContext context, @NonNull MeasurePass measure) {
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
+        boolean wasLayoutGone =
+                compositional && !mFirstLayout && Visibility.isGone(mLayoutVisibility);
         super.layout(context, measure);
         ComponentMeasure self = measure.get(this);
 
-        mComponentModifiers.layout(context, this, self.getW(), self.getH());
-        for (Component c : mChildrenComponents) {
-            c.layout(context, measure);
+        if (compositional && self.isGone()) {
+            // Do not lay out unmeasured descendants of a GONE/OVERRIDE_GONE container:
+            // measure.get(child) would fabricate unscaled/zero entries and corrupt mFirstLayout /
+            // mLayout*, causing hidden FitBox/Collapsible branches to animate out of (0, 0).
+            mComponentModifiers.layout(context, this, getWidth(), getHeight());
+            flushDirtyComponentDataSubtree(context);
+            this.mNeedsMeasure = false;
+            return;
+        }
+
+        if (compositional) {
+            mComponentModifiers.layout(context, this, getWidth(), getHeight());
+            if (wasLayoutGone) {
+                prepareChildrenForAncestorEnterFromGone();
+            }
+        } else {
+            mComponentModifiers.layout(context, this, self.getW(), self.getH());
+        }
+        for (int i = 0; i < mChildrenComponents.size(); i++) {
+            mChildrenComponents.get(i).layout(context, measure);
         }
         this.mNeedsMeasure = false;
     }

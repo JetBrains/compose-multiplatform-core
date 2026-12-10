@@ -17,14 +17,14 @@
 package androidx.appfunctions.compiler.core
 
 import androidx.appfunctions.compiler.core.AnnotatedAppFunctionSerializableProxy.ResolvedAnnotatedSerializableProxies
-import androidx.appfunctions.compiler.core.AppFunctionTypeReference.AppFunctionSupportedTypeCategory.SERIALIZABLE_LIST
-import androidx.appfunctions.compiler.core.AppFunctionTypeReference.AppFunctionSupportedTypeCategory.SERIALIZABLE_SINGULAR
 import androidx.appfunctions.compiler.core.AppFunctionTypeReference.Companion.SUPPORTED_TYPES_STRING
 import androidx.appfunctions.compiler.core.AppFunctionTypeReference.Companion.isAllowToBeOptional
 import androidx.appfunctions.compiler.core.AppFunctionTypeReference.Companion.isSupportedType
+import androidx.appfunctions.compiler.core.IntrospectionHelper.AppFunctionAccessLevelAnnotation
 import androidx.appfunctions.compiler.core.IntrospectionHelper.AppFunctionAnnotation
-import androidx.appfunctions.compiler.core.IntrospectionHelper.AppFunctionContextClass
+import androidx.appfunctions.compiler.core.IntrospectionHelper.AppFunctionBehaviorHintsAnnotation
 import androidx.appfunctions.compiler.core.IntrospectionHelper.AppFunctionSchemaDefinitionAnnotation
+import androidx.appfunctions.compiler.core.IntrospectionHelper.ExecuteAppFunctionRequestClass
 import androidx.appfunctions.compiler.core.metadata.AppFunctionComponentsMetadata
 import androidx.appfunctions.compiler.core.metadata.AppFunctionDataTypeMetadata
 import androidx.appfunctions.compiler.core.metadata.AppFunctionDeprecationMetadata
@@ -34,6 +34,7 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
+import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.validate
 
 /** Represents an individual function that is annotated as an app function. */
@@ -50,36 +51,40 @@ data class AnnotatedAppFunction(
             .isDescribedByKDoc ?: false
     }
 
-    // TODO(b/463909015): Remove this once service module is deleted
-    /** Returns true if the function is annotated with the base @AppFunction annotation. */
-    val isBaseAnnotation: Boolean by lazy {
-        appFunctionDeclaration.annotations.findAnnotation(AppFunctionAnnotation.CLASS_NAME_BASE) !=
-            null
-    }
-
     /** Returns true if the function is deprecated. */
     val isDeprecated: Boolean by lazy { appFunctionDeclaration.getDeprecationMetadata() != null }
+
+    /**
+     * Returns true if the first parameter of the function is `ExecuteAppFunctionRequest`.
+     *
+     * Such a parameter is injected by the generated service from `onExecuteFunction` rather than
+     * exposed in the function's metadata parameters.
+     */
+    val hasExecuteAppFunctionRequestParameter: Boolean by lazy {
+        appFunctionDeclaration.parameters
+            .firstOrNull()
+            ?.type
+            ?.isOfType(ExecuteAppFunctionRequestClass.CLASS_NAME) == true
+    }
+
+    /**
+     * The function parameters that are exposed as AppFunction input parameters (excluding a leading
+     * `ExecuteAppFunctionRequest` parameter if present).
+     */
+    val appFunctionParameters: List<KSValueParameter> by lazy {
+        if (hasExecuteAppFunctionRequestParameter) {
+            appFunctionDeclaration.parameters.drop(1)
+        } else {
+            appFunctionDeclaration.parameters
+        }
+    }
 
     /**
      * Validates if the AppFunction implementation is valid.
      *
      * @throws SymbolNotReadyException if any related nodes are not ready for processing yet.
      */
-    fun validate(skipFirstParameterValidation: Boolean = false): AnnotatedAppFunction {
-        val hasServiceAnnotation =
-            appFunctionDeclaration.annotations.findAnnotation(AppFunctionAnnotation.CLASS_NAME) !=
-                null
-        val hasBaseAnnotation =
-            appFunctionDeclaration.annotations.findAnnotation(
-                AppFunctionAnnotation.CLASS_NAME_BASE
-            ) != null
-        if (hasServiceAnnotation && hasBaseAnnotation) {
-            throw ProcessingException(
-                "An app function cannot be annotated with both @androidx.appfunctions.AppFunction and @androidx.appfunctions.service.AppFunction",
-                appFunctionDeclaration,
-            )
-        }
-
+    fun validate(): AnnotatedAppFunction {
         for (parameter in appFunctionDeclaration.parameters) {
             if (!parameter.validate()) {
                 throw SymbolNotReadyException(
@@ -94,9 +99,6 @@ data class AnnotatedAppFunction(
                 "AppFunction return type not ready for processing yet",
                 appFunctionDeclaration,
             )
-        }
-        if (!skipFirstParameterValidation) {
-            validateFirstParameter()
         }
         validateParameterTypes()
         return this
@@ -128,14 +130,15 @@ data class AnnotatedAppFunction(
 
         val appFunctionAnnotationProperties =
             metadataCreatorHelper.computeAppFunctionAnnotationProperties(appFunctionDeclaration)
-        val functionDescription = getFunctionDescription(appFunctionAnnotationProperties)
+        val rawKDoc = getRawKDoc(appFunctionAnnotationProperties)
+
         val parameterTypeMetadataList =
             metadataCreatorHelper.buildParameterTypeMetadataList(
-                parameters = appFunctionDeclaration.parameters,
+                parameters = appFunctionParameters,
                 resolvedAnnotatedSerializableProxies = resolvedAnnotatedSerializableProxies,
                 sharedDataTypeMap = sharedDataTypeMap,
                 seenDataTypeQualifiers = seenDataTypeQualifiers,
-                parameterDescriptionMap = getParamDescriptionsFromKDoc(functionDescription),
+                parameterDescriptionMap = getParamDescriptionsFromKDoc(rawKDoc),
             )
         val responseTypeMetadata =
             metadataCreatorHelper.buildResponseTypeMetadata(
@@ -145,7 +148,6 @@ data class AnnotatedAppFunction(
                 seenDataTypeQualifiers = seenDataTypeQualifiers,
                 functionAnnotations = appFunctionDeclaration.annotations,
             )
-        val deprecationMetadata = appFunctionDeclaration.getDeprecationMetadata()
 
         return CompileTimeAppFunctionMetadata(
             id = getAppFunctionIdentifier(enclosingClass),
@@ -155,11 +157,14 @@ data class AnnotatedAppFunction(
             response =
                 AppFunctionResponseMetadata(
                     valueType = responseTypeMetadata,
-                    description = getResponseDescriptionFromKDoc(functionDescription),
+                    description = appFunctionDeclaration.getResponseDescription(rawKDoc),
                 ),
             components = AppFunctionComponentsMetadata(dataTypes = sharedDataTypeMap),
-            description = sanitizeKDoc(functionDescription),
-            deprecation = deprecationMetadata,
+            description = appFunctionDeclaration.getFunctionDescription(rawKDoc),
+            deprecation = appFunctionDeclaration.getDeprecationMetadata(),
+            accessLevel = appFunctionAnnotationProperties.accessLevel,
+            isCompatEnforcementEnabled = appFunctionAnnotationProperties.isCompatEnforcementEnabled,
+            behaviorHints = appFunctionAnnotationProperties.behaviorHints,
         )
     }
 
@@ -182,14 +187,12 @@ data class AnnotatedAppFunction(
             findRootAppFunctionSchemaInterface(appFunctionDeclaration)
         rootAppFunctionSchemaInterface?.containingFile?.let { sourceFileSet.add(it) }
 
-        for (ksValueParameter in appFunctionDeclaration.parameters) {
-            if (ksValueParameter.type.isOfType(AppFunctionContextClass.CLASS_NAME)) {
-                continue
-            }
+        for (ksValueParameter in appFunctionParameters) {
             val parameterTypeReference = AppFunctionTypeReference(ksValueParameter.type)
             if (parameterTypeReference.typeOrItemTypeIsAppFunctionSerializable()) {
                 sourceFileSet.addAll(
-                    getAnnotatedAppFunctionSerializable(parameterTypeReference)
+                    parameterTypeReference
+                        .getAnnotatedAppFunctionSerializable()
                         .getTransitiveSerializableSourceFiles()
                 )
             }
@@ -199,7 +202,8 @@ data class AnnotatedAppFunction(
             AppFunctionTypeReference(checkNotNull(appFunctionDeclaration.returnType))
         if (returnTypeReference.typeOrItemTypeIsAppFunctionSerializable()) {
             sourceFileSet.addAll(
-                getAnnotatedAppFunctionSerializable(returnTypeReference)
+                returnTypeReference
+                    .getAnnotatedAppFunctionSerializable()
                     .getTransitiveSerializableSourceFiles()
             )
         }
@@ -207,31 +211,29 @@ data class AnnotatedAppFunction(
         return sourceFileSet
     }
 
-    private fun validateFirstParameter() {
-        val firstParam = appFunctionDeclaration.parameters.firstOrNull()
-        if (firstParam == null) {
-            throw ProcessingException(
-                "The first parameter of an app function must be " +
-                    "${AppFunctionContextClass.CLASS_NAME}",
-                appFunctionDeclaration,
-            )
-        }
-        if (!firstParam.type.isOfType(AppFunctionContextClass.CLASS_NAME)) {
-            throw ProcessingException(
-                "The first parameter of an app function must be " +
-                    "${AppFunctionContextClass.CLASS_NAME}",
-                firstParam,
-            )
-        }
-    }
-
     private fun validateParameterTypes() {
-        for ((paramIndex, ksValueParameter) in appFunctionDeclaration.parameters.withIndex()) {
-            if (paramIndex == 0) {
-                // Skip the first parameter which is always the `AppFunctionContext`.
-                continue
+        if (hasExecuteAppFunctionRequestParameter) {
+            val firstParameter = appFunctionDeclaration.parameters.first()
+            if (firstParameter.type.resolve().isMarkedNullable) {
+                throw ProcessingException(
+                    "ExecuteAppFunctionRequest parameter cannot be nullable",
+                    firstParameter,
+                )
             }
-
+            if (firstParameter.hasDefault) {
+                throw ProcessingException(
+                    "ExecuteAppFunctionRequest parameter cannot have a default value",
+                    firstParameter,
+                )
+            }
+        }
+        for (ksValueParameter in appFunctionParameters) {
+            if (ksValueParameter.type.isOfType(ExecuteAppFunctionRequestClass.CLASS_NAME)) {
+                throw ProcessingException(
+                    "ExecuteAppFunctionRequest can only be the first parameter of an AppFunction",
+                    ksValueParameter,
+                )
+            }
             if (!isSupportedType(ksValueParameter.type)) {
                 throw ProcessingException(
                     "App function parameters must be a supported type, or a type " +
@@ -255,6 +257,20 @@ data class AnnotatedAppFunction(
                     ksValueParameter,
                 )
             }
+
+            val uriConstraint =
+                ksValueParameter.annotations.findAnnotation(
+                    IntrospectionHelper.AppFunctionUriValueConstraintAnnotation.CLASS_NAME
+                )
+            if (
+                uriConstraint != null &&
+                    !ksValueParameter.type.isOfType(IntrospectionHelper.UriClass.URI_CLASS_NAME)
+            ) {
+                throw ProcessingException(
+                    "@${IntrospectionHelper.AppFunctionUriValueConstraintAnnotation.CLASS_NAME.simpleName} can only be applied to ${IntrospectionHelper.UriClass.URI_CLASS_NAME.canonicalName}",
+                    ksValueParameter,
+                )
+            }
         }
     }
 
@@ -263,11 +279,8 @@ data class AnnotatedAppFunction(
     ): AppFunctionMetadataCreatorHelper.AppFunctionAnnotationProperties {
         val appFunctionAnnotation =
             functionDeclaration.annotations.findAnnotation(AppFunctionAnnotation.CLASS_NAME)
-                ?: functionDeclaration.annotations.findAnnotation(
-                    AppFunctionAnnotation.CLASS_NAME_BASE
-                )
                 ?: throw ProcessingException(
-                    "Function not annotated with @AppFunction.",
+                    "Function not annotated with @AppFunctionDeclaration.",
                     functionDeclaration,
                 )
         val rootInterfaceWithAppFunctionSchemaDefinition =
@@ -276,9 +289,19 @@ data class AnnotatedAppFunction(
             rootInterfaceWithAppFunctionSchemaDefinition
                 ?.annotations
                 ?.findAnnotation(AppFunctionSchemaDefinitionAnnotation.CLASS_NAME)
+        val accessLevelAnnotation =
+            functionDeclaration.annotations.findAnnotation(
+                AppFunctionAccessLevelAnnotation.CLASS_NAME
+            )
+        val behaviorHintsAnnotation =
+            functionDeclaration.annotations.findAnnotation(
+                AppFunctionBehaviorHintsAnnotation.CLASS_NAME
+            )
         return computeAppFunctionAnnotationProperties(
             appFunctionAnnotation = appFunctionAnnotation,
             schemaDefinitionAnnotation = schemaDefinitionAnnotation,
+            accessLevelAnnotation = accessLevelAnnotation,
+            behaviorHintsAnnotation = behaviorHintsAnnotation,
         )
     }
 
@@ -300,7 +323,7 @@ data class AnnotatedAppFunction(
         return findRootAppFunctionSchemaInterface(superClassFunction)
     }
 
-    private fun getFunctionDescription(
+    private fun getRawKDoc(
         appFunctionAnnotationProperties:
             AppFunctionMetadataCreatorHelper.AppFunctionAnnotationProperties
     ): String {
@@ -321,26 +344,5 @@ data class AnnotatedAppFunction(
                 String::class,
             )
         return AppFunctionDeprecationMetadata(message)
-    }
-
-    private fun getAnnotatedAppFunctionSerializable(
-        appFunctionTypeReference: AppFunctionTypeReference
-    ): AppFunctionSerializableType {
-        val appFunctionSerializableKSType =
-            appFunctionTypeReference.selfOrItemTypeReference.resolve()
-        return AppFunctionSerializableType.create(
-            classDeclaration =
-                appFunctionSerializableKSType.declaration as? KSClassDeclaration
-                    ?: throw ProcessingException(
-                        "Only classes/interfaces should be annotated with @AppFunctionSerializable",
-                        appFunctionSerializableKSType.declaration,
-                    ),
-            typeArguments = appFunctionSerializableKSType.arguments,
-        )
-    }
-
-    private fun AppFunctionTypeReference.typeOrItemTypeIsAppFunctionSerializable(): Boolean {
-        return this.isOfTypeCategory(SERIALIZABLE_SINGULAR) ||
-            this.isOfTypeCategory(SERIALIZABLE_LIST)
     }
 }

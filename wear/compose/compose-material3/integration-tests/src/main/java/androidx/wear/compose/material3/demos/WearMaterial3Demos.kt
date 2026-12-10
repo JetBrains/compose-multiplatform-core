@@ -20,7 +20,6 @@ import android.content.Context
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.wear.compose.integration.demos.common.ActivityDemo
 import androidx.wear.compose.integration.demos.common.Centralize
 import androidx.wear.compose.integration.demos.common.ComposableDemo
 import androidx.wear.compose.integration.demos.common.Material3DemoCategory
@@ -32,35 +31,38 @@ import androidx.wear.compose.material3.samples.ButtonGroupSample
 import androidx.wear.compose.material3.samples.ButtonGroupThreeButtonsSample
 import androidx.wear.compose.material3.samples.ButtonWithImageSample
 import androidx.wear.compose.material3.samples.CustomCompositingStrategyTransformationSpecSample
+import androidx.wear.compose.material3.samples.DrawCurvedToEdgeSample
+import androidx.wear.compose.material3.samples.DynamicColorSchemeSample
 import androidx.wear.compose.material3.samples.EdgeButtonSample
 import androidx.wear.compose.material3.samples.EdgeSwipeForSwipeToDismiss
 import androidx.wear.compose.material3.samples.FadingExpandingLabelButtonSample
+import androidx.wear.compose.material3.samples.IconsDrawCurvedToEdgeSample
 import androidx.wear.compose.material3.samples.ImageCardSample
+import androidx.wear.compose.material3.samples.InsetDrawCurvedToEdgeSample
 import androidx.wear.compose.material3.samples.LevelIndicatorSample
 import androidx.wear.compose.material3.samples.ListHeaderSample
+import androidx.wear.compose.material3.samples.MixedContentDrawCurvedToEdgeSample
 import androidx.wear.compose.material3.samples.NonClickableImageCardSample
 import androidx.wear.compose.material3.samples.NonClickableTitleCardWithImageWithTimeAndTitleSample
-import androidx.wear.compose.material3.samples.OneHandedGestureButtonSample
-import androidx.wear.compose.material3.samples.OneHandedGestureHorizontalPagerSample
-import androidx.wear.compose.material3.samples.OneHandedGestureScalingLazyColumnSample
-import androidx.wear.compose.material3.samples.OneHandedGestureScalingLazyColumnScrollToNextItemSample
-import androidx.wear.compose.material3.samples.OneHandedGestureTransformingLazyColumnSample
-import androidx.wear.compose.material3.samples.OneHandedGestureTransformingLazyColumnScrollToNextItemSample
-import androidx.wear.compose.material3.samples.OneHandedGestureVerticalPagerSample
+import androidx.wear.compose.material3.samples.PullToRefreshCustomIndicatorSample
+import androidx.wear.compose.material3.samples.PullToRefreshSample
 import androidx.wear.compose.material3.samples.SimpleSwipeToDismissBox
 import androidx.wear.compose.material3.samples.StatefulSwipeToDismissBox
+import androidx.wear.compose.material3.samples.SurfaceTransformationOnCustomComponent
 import androidx.wear.compose.material3.samples.SwipeToRevealNoPartialRevealWithScalingLazyColumnSample
 import androidx.wear.compose.material3.samples.SwipeToRevealSample
 import androidx.wear.compose.material3.samples.SwipeToRevealSingleActionCardSample
 import androidx.wear.compose.material3.samples.SwipeToRevealWithScalingLazyColumnSample
 import androidx.wear.compose.material3.samples.SwipeToRevealWithTransformingLazyColumnSample
 import androidx.wear.compose.material3.samples.TitleCardWithImageWithTimeAndTitleSample
+import androidx.wear.compose.material3.samples.TransformationSpecButtonRowSample
+import androidx.wear.compose.material3.samples.TransformingLazyColumnFirstLayoutItemProviderSample
 import androidx.wear.compose.material3.samples.TransformingLazyColumnMinimumVerticalContentPaddingSample
 
 val WearMaterial3Demos =
     Material3DemoCategory(
         "Material 3",
-        listOf(
+        listOfNotNull(
                 ComposableDemo("LevelIndicator") { Centralize { LevelIndicatorSample() } },
                 ComposableDemo("Haptics") { Centralize { HapticsDemos() } },
                 ComposableDemo("Performance") { Centralize { PerformanceDemos() } },
@@ -91,10 +93,48 @@ val WearMaterial3Demos =
                     ),
                 ),
                 ComposableDemo("Color Scheme") { ColorSchemeDemos() },
-                ComposableDemo("Dynamic Color Scheme") { DynamicColorSchemeDemos() },
+                Material3DemoCategory(
+                    "Dynamic Color Scheme",
+                    listOf(
+                        ComposableDemo("Sample") { DynamicColorSchemeSample() },
+                        ComposableDemo("Exhaustive") { DynamicColorSchemeDemos() },
+                    ),
+                ),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                    Material3DemoCategory(
+                        "DrawCurvedToEdge",
+                        listOf(
+                            ComposableDemo("Curved Text") { DrawCurvedToEdgeSample() },
+                            ComposableDemo("Inset Curved Text") { InsetDrawCurvedToEdgeSample() },
+                            ComposableDemo("Curved Icons") { IconsDrawCurvedToEdgeSample() },
+                            ComposableDemo("Mixed Content") {
+                                MixedContentDrawCurvedToEdgeSample()
+                            },
+                            ComposableDemo("Small Arc") { SmallArcDrawCurvedToEdgeDemo() },
+                            ComposableDemo("Large Arc") { LargeArcDrawCurvedToEdgeDemo() },
+                            ComposableDemo("Counter Clockwise") {
+                                CounterClockwiseDrawCurvedToEdgeTextDemo()
+                            },
+                            ComposableDemo("Cursive") { CursiveDrawCurvedToEdgeTextDemo() },
+                            ComposableDemo("Cursive RTL") { CursiveRTLDrawCurvedToEdgeTextDemo() },
+                            ComposableDemo("DrawCurvedToEdge Text with anchor") {
+                                DrawCurvedToEdgeTextAnchorDemo()
+                            },
+                            ComposableDemo("DrawCurvedToEdge Text with sweep angle") {
+                                DrawCurvedToEdgeTextSweepAngleDemo()
+                            },
+                            ComposableDemo("DrawCurvedToEdge Image") {
+                                DrawCurvedToEdgeImageDemo()
+                            },
+                            ComposableDemo("DrawCurvedToEdge Row") { DrawCurvedToEdgeRowDemo() },
+                            ComposableDemo("Four Circles") { FourCirclesDemo() },
+                            ComposableDemo("Dual Curves") { DualCurvesDemo() },
+                        ),
+                    )
+                else null,
                 Material3DemoCategory("Curved Text", CurvedTextDemos),
                 Material3DemoCategory("Alert Dialog", AlertDialogDemos),
-                Material3DemoCategory("Confirmation Dialog", ComfirmationDialogDemos),
+                Material3DemoCategory("Confirmation Dialog", ConfirmationDialogDemos),
                 Material3DemoCategory("Open on phone Dialog", OpenOnPhoneDialogDemos),
                 Material3DemoCategory("Scaffold", ScaffoldDemos),
                 Material3DemoCategory("ScrollAway", ScrollAwayDemos),
@@ -132,6 +172,9 @@ val WearMaterial3Demos =
                     listOf(
                         ComposableDemo("Two buttons") { Centralize { ButtonGroupSample() } },
                         ComposableDemo("ABC") { Centralize { ButtonGroupThreeButtonsSample() } },
+                        ComposableDemo("Two buttons (RTL/LTR)") {
+                            ButtonGroupTwoButtonsWithRtlDemo()
+                        },
                         ComposableDemo("Text And Icon") { ButtonGroupDemo() },
                         ComposableDemo("ToggleButtons") { ButtonGroupToggleButtonsDemo() },
                     ),
@@ -180,6 +223,7 @@ val WearMaterial3Demos =
                     arrayOf(
                         Material3DemoCategory("TimePicker", TimePickerDemos),
                         Material3DemoCategory("DatePicker", DatePickerDemos),
+                        Material3DemoCategory("DurationPicker", DurationPickerDemos),
                     )
                 else emptyArray<Material3DemoCategory>()),
                 Material3DemoCategory("Progress Indicator", ProgressIndicatorDemos),
@@ -190,7 +234,9 @@ val WearMaterial3Demos =
                     listOf(
                         ComposableDemo("Simple") { SimpleSwipeToDismissBox(it.navigateBack) },
                         ComposableDemo("Stateful") { StatefulSwipeToDismissBox() },
-                        ComposableDemo("Edge swipe") { EdgeSwipeForSwipeToDismiss(it.navigateBack) },
+                        ComposableDemo("Edge swipe") {
+                            EdgeSwipeForSwipeToDismiss(it.navigateBack)
+                        },
                     ),
                 ),
                 Material3DemoCategory(title = "Page Indicator", PageIndicatorDemos),
@@ -246,6 +292,9 @@ val WearMaterial3Demos =
                             SwipeToRevealWithEdgeSwipeToDismiss(params.swipeToDismissBoxState)
                         },
                         ComposableDemo("Custom drag with fling") { SwipeToRevealCustomDragDemo() },
+                        ComposableDemo("Custom Action Content Spacing") {
+                            SwipeToRevealWithCustomActionContentSpacing()
+                        },
                     ),
                 ),
                 Material3DemoCategory(
@@ -286,9 +335,6 @@ val WearMaterial3Demos =
                             TransformingLazyColumnExpandableCardSample()
                         },
                         ComposableDemo("TLC Buttons and Cards") { SurfaceTransformationDemo() },
-                        ComposableDemo("Request Anchor Demo") {
-                            TransformingLazyColumnRequestAnchorItemDemo()
-                        },
                         ComposableDemo("Animation Demo") {
                             TransformingLazyColumnAnimationSample()
                         },
@@ -304,45 +350,34 @@ val WearMaterial3Demos =
                         ComposableDemo("Custom container CompositingStrategy") {
                             CustomCompositingStrategyTransformationSpecSample()
                         },
-                        ComposableDemo("Snapping behavior") { TransformingLazyColumnSnappingDemo() },
+                        ComposableDemo("Snapping behavior") {
+                            TransformingLazyColumnSnappingDemo()
+                        },
+                        ComposableDemo("Custom snap fling behavior") {
+                            TransformingLazyColumnCustomSnapFlingBehaviorDemo()
+                        },
+                        ComposableDemo("First Layout Item") {
+                            TransformingLazyColumnFirstLayoutItemProviderSample()
+                        },
+                        ComposableDemo("Button Group") { TransformationSpecButtonRowSample() },
+                        ComposableDemo("SurfaceTransformation on custom component") {
+                            SurfaceTransformationOnCustomComponent()
+                        },
+                        ComposableDemo("Animate Scroll To Item") {
+                            TransformingLazyColumnAnimateScrollToItemDemo()
+                        },
                     ),
                 ),
+                Material3DemoCategory("One Handed Gestures", OneHandedGestureDemos),
                 Material3DemoCategory(
-                    title = "One Handed Gestures",
+                    "Pull To Refresh",
                     listOf(
-                        ComposableDemo("Button") { OneHandedGestureButtonSample() },
-                        ComposableDemo("TLC scrollDown with EdgeButton") {
-                            OneHandedGestureTransformingLazyColumnSample()
-                        },
-                        ComposableDemo("SLC scrollDown with EdgeButton") {
-                            OneHandedGestureScalingLazyColumnSample()
-                        },
-                        ComposableDemo("TLC scrollToNextItem with EdgeButton") {
-                            OneHandedGestureTransformingLazyColumnScrollToNextItemSample()
-                        },
-                        ComposableDemo("SLC scrollToNextItem with EdgeButton") {
-                            OneHandedGestureScalingLazyColumnScrollToNextItemSample()
-                        },
-                        ComposableDemo("TransformingLazyColumn with Button") {
-                            OneHandedGestureTransformingLazyColumnWithButtonDemo()
-                        },
-                        ComposableDemo("Horizontal Pager") {
-                            OneHandedGestureHorizontalPagerSample()
-                        },
-                        ComposableDemo("Vertical Pager") { OneHandedGestureVerticalPagerSample() },
-                        ComposableDemo("Two Buttons with the same priority") {
-                            OneHandedGestureTwoButtonsSamePriorityDemo()
-                        },
-                        ComposableDemo("Primary/Dismiss Buttons") {
-                            OneHandedGesturePrimaryDismissButtons()
-                        },
-                        ActivityDemo(
-                            "SwipeDismissableNavHost",
-                            OneHandedGestureSwipeDismissableNavHostDemoActivity::class,
-                        ),
+                        ComposableDemo("Simple PullToRefresh") { PullToRefreshSample() },
+                        ComposableDemo("Custom Indicator") { PullToRefreshCustomIndicatorSample() },
                     ),
                 ),
                 ComposableDemo("Text Block") { TextBlockDemo() },
+                ComposableDemo("Text Marquee") { TextMarqueeDemo() },
                 ComposableDemo("Text Weights") { TextWeightDemo() },
             )
             .sortedBy { it.title },

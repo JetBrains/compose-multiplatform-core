@@ -17,12 +17,16 @@
 package androidx.build.docs
 
 import androidx.build.KonanPrebuiltsSetup
-import androidx.build.clang.KonanBuildService
+import androidx.build.clang.ClangBuildService
+import androidx.build.configureNode
 import androidx.build.configureTaskTimeouts
 import androidx.build.dackka.DackkaTask
+import androidx.build.dackka.DokkaAnalysisPlatform
+import androidx.build.dackka.DokkaUtils
 import androidx.build.dackka.GenerateMetadataTask
 import androidx.build.defaultAndroidConfig
 import androidx.build.getAndroidJar
+import androidx.build.getBuildId
 import androidx.build.getDistributionDirectory
 import androidx.build.getLibraryClasspath
 import androidx.build.getSupportRootFolder
@@ -30,7 +34,8 @@ import androidx.build.isIsolatedProjectsEnabled
 import androidx.build.metalava.versionMetadataUsage
 import androidx.build.multiplatformExtension
 import androidx.build.sources.PROJECT_STRUCTURE_METADATA_FILENAME
-import androidx.build.sources.multiplatformUsage
+import androidx.build.sources.SourceJarAttributeConfiguration.multiplatformUsage
+import androidx.build.uptodatedness.cacheEvenIfNoOutputs
 import androidx.build.versionCatalog
 import androidx.build.workaroundAndroidXDependencyResolutions
 import com.android.build.api.attributes.BuildTypeAttr
@@ -89,7 +94,6 @@ import org.gradle.kotlin.dsl.mapProperty
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
 import org.gradle.work.DisableCachingByDefault
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
@@ -98,6 +102,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinUsages
 import org.jetbrains.kotlin.gradle.targets.js.KotlinWasmTargetAttribute
 import org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinWasmTargetDsl
 import org.jetbrains.kotlin.gradle.targets.js.toAttribute
+import org.jetbrains.kotlin.konan.target.Family
 
 /**
  * Plugin that allows to build documentation for a given set of prebuilt and tip of tree projects.
@@ -111,6 +116,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         // Configure this as a KMP project.
         KonanPrebuiltsSetup.configureKonanDirectory(project)
         configureTargets(project, docsType)
+        project.configureNode()
 
         disableUnneededTasks(project)
         val configurations = Configurations(project)
@@ -202,6 +208,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     }
             )
             task.rewriteSamplesTags()
+            task.filterColGroup()
             // Files with the same path in different source jars of the same library will lead to
             // some classes/methods not appearing in the docs.
             task.duplicatesStrategy = DuplicatesStrategy.WARN
@@ -381,6 +388,9 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         private val kotlinVersionConstraint =
             project.versionCatalog.findVersion(kotlinDefaultCatalogVersion).get()
 
+        private val guavaAndroidVersionConstraint =
+            project.versionCatalog.findLibrary("guavaAndroid").get().map { it.version }
+
         private val kmpExtension = project.extensions.getByType<KotlinMultiplatformExtension>()
 
         // Use the android target to resolve the non-KMP classpath, so that for any KMP dependencies
@@ -400,7 +410,38 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         // Create mapping from target name to classpath for that target.
         val kmpDependencyClasspathMap = createKmpClasspaths()
 
-        private val stdLibKlibDir = KonanBuildService.obtain(project).map { it.stdlibKlibDir() }
+        private val clang = ClangBuildService.obtain(project)
+        private val stdLibKlibDir = clang.map { it.stdlibKlibDir() }
+        private val platformKlibDir = clang.flatMap { it.platformKlibDir() }
+
+        /** Returns the target-specific klibs required for docs. */
+        private fun klibsForTarget(target: KotlinNativeTarget): Provider<List<Directory>> {
+            return platformKlibDir.map {
+                val klibDir = it.dir(target.konanTarget.name)
+                when (target.konanTarget.family) {
+                    Family.IOS ->
+                        listOf(
+                            // These paths correspond to the exact klib a symbol comes from, not the
+                            // package name it is imported as. For example,
+                            // platform.CoreGraphics.CGAffineTransform comes from the header
+                            // CoreFoundation/CFCGTypes.h. But the klib is neither CoreGraphics nor
+                            // CoreFoundation. Instead, you have to look at the specific name of the
+                            // klib which imports that header, which is CFCGTypes defined here:
+                            // https://github.com/JetBrains/kotlin/blob/master/kotlin-native/platformLibs/src/platform/ios/CFCGTypes.def
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.CoreFoundation"),
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.CoreGraphics"),
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.CoreImage"),
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.Metal"),
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.UIKit"),
+                            klibDir.dir("org.jetbrains.kotlin.native.platform.CFCGTypes"),
+                        )
+                    Family.LINUX,
+                    Family.MINGW ->
+                        listOf(klibDir.dir("org.jetbrains.kotlin.native.platform.posix"))
+                    else -> emptyList()
+                }
+            }
+        }
 
         private fun createKmpClasspaths(): MapProperty<String, FileCollection> {
             val map = project.objects.mapProperty<String, FileCollection>()
@@ -459,7 +500,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
             return targetApiClasspath.zip(targetRuntimeClasspath) { api, runtime ->
                 val additionalFiles =
                     if (target is KotlinNativeTarget) {
-                        project.files(stdLibKlibDir)
+                        project.files(stdLibKlibDir) + project.files(klibsForTarget(target))
                     } else {
                         project.files()
                     }
@@ -538,6 +579,17 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                         it.eachDependency { details ->
                             if (details.requested.group == "org.jetbrains.kotlin") {
                                 details.useVersion(kotlinVersionConstraint.requiredVersion)
+                            }
+                        }
+                        // Force a new enough version of android guava in all source sets. The older
+                        // version interferes with resolving new APIs in the non-KMP source set.
+                        it.eachDependency { details ->
+                            if (
+                                details.requested.group == "com.google.guava" &&
+                                    details.requested.name == "guava" &&
+                                    details.requested.version?.endsWith("-android") == true
+                            ) {
+                                details.useVersion(guavaAndroidVersionConstraint.get())
                             }
                         }
                     }
@@ -688,6 +740,10 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     hidingAnnotations.set(annotationsToHideApis)
                     nullabilityAnnotations.set(validNullabilityAnnotations)
                     versionMetadataFiles.from(versionMetadataConfiguration.incoming.files)
+                    loggingFile.set(project.getDistributionDirectory().file(project.name + ".log"))
+                    buildDirectoryPath.set(
+                        project.layout.buildDirectory.map { it.asFile.absolutePath }
+                    )
                     task.doFirst { taskStartTime = LocalDateTime.now() }
                     task.doLast {
                         val cpus =
@@ -721,6 +777,29 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                 }
             }
 
+        // Check that there are no new warnings logged
+        val validateWarningsTask =
+            project.tasks.register("validateWarnings", ValidateDocsWarningsTask::class.java) { task
+                ->
+                task.buildLogSimplifierScript.set(
+                    File(
+                        project.getSupportRootFolder(),
+                        "development/build_log_simplifier/build_log_simplifier.py",
+                    )
+                )
+                task.loggingFile.set(dackkaTask.flatMap { it.loggingFile })
+                task.baselineFile.set(project.layout.projectDirectory.file("warnings.ignore"))
+                // Use the `docs-tip-of-tree` baseline as an additional baseline for `docs-public`
+                // so that warnings don't need to be added to a second baseline at release time.
+                if (project.name == "docs-public") {
+                    task.additionalBaselineFile.set(
+                        File(project.getSupportRootFolder(), "docs-tip-of-tree/warnings.ignore")
+                    )
+                }
+                task.buildId.set(project.providers.getBuildId())
+                task.cacheEvenIfNoOutputs()
+            }
+
         val zipTask =
             project.tasks.register("zipDocs", Zip::class.java) { task ->
                 task.apply {
@@ -732,7 +811,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     group = JavaBasePlugin.DOCUMENTATION_GROUP
                 }
             }
-        buildOnServer.configure { it.dependsOn(zipTask) }
+        buildOnServer.configure { it.dependsOn(zipTask, validateWarningsTask) }
     }
 
     /**
@@ -766,7 +845,6 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
     }
 
     /** Configures all possible targets, so that all necessary classpaths will be generated. */
-    @OptIn(ExperimentalWasmDsl::class)
     private fun configureTargets(project: Project, docsType: String) {
         val multiplatformExtension = project.multiplatformExtension!!
 
@@ -779,18 +857,12 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
 
         multiplatformExtension.jvm()
 
-        multiplatformExtension.androidNativeX64()
-        multiplatformExtension.androidNativeX86()
-        multiplatformExtension.androidNativeArm32()
-        multiplatformExtension.androidNativeArm64()
-
         multiplatformExtension.mingwX64()
         multiplatformExtension.macosArm64()
 
         multiplatformExtension.iosArm64()
         multiplatformExtension.iosSimulatorArm64()
 
-        multiplatformExtension.watchosArm32()
         multiplatformExtension.watchosArm64()
         multiplatformExtension.watchosDeviceArm64()
         multiplatformExtension.watchosSimulatorArm64()
@@ -881,6 +953,7 @@ private val hiddenPackagesJava =
         "androidx\\.tv\\..*",
         "androidx\\.xr\\.glimmer.*",
         "androidx\\..*navigation3.*",
+        "androidx\\.appstate.*",
     )
 
 // List of annotations which should not be displayed in the docs
@@ -937,6 +1010,11 @@ private val annotationsToHideApis: List<String> =
         "androidx.annotation.RestrictTo",
         // Appears in androidx.test sources
         "dagger.internal.DaggerGenerated",
+        // Use for Ink internal APIs, which can be exposed via KMP so
+        // RestrictTo is not sufficient. Instead, those use a
+        // RequiresOptIn annotation that itself is restricted via
+        // RestrictTo.
+        "androidx.ink.nativeloader.InkInternalOnlyApi",
     )
 
 /** Data class that matches JSON structure of kotlin source set metadata */
@@ -964,7 +1042,7 @@ data class ProjectStructureMetadata(var sourceSets: List<SourceSetMetadata>) {
 
 data class SourceSetMetadata(
     val name: String,
-    val analysisPlatform: String,
+    var analysisPlatform: DokkaAnalysisPlatform,
     var dependencies: List<String>,
 )
 
@@ -985,7 +1063,7 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
 
     @TaskAction
     fun execute() {
-        listOf(sourceOutput, samplesOutput).map { it.get().asFile.deleteRecursively() }
+        listOf(sourceOutput, samplesOutput).forEach { it.get().asFile.deleteRecursively() }
         val (sources, samples) =
             inputJars
                 .get()
@@ -995,25 +1073,55 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
                 // jars. We want to handle sample jars separately, so filter by the name.
                 .partition { name -> "samples" !in name }
 
-        fileSystemOperations.sync {
+        // Sync all multiplatform metadata files.
+        sources.forEach { (name, fileTree) ->
+            fileSystemOperations.sync {
+                it.from(fileTree)
+                it.into(metadataOutput.get().file(name))
+                it.include("META-INF/*")
+            }
+        }
+
+        val gson = DokkaUtils.createGson()
+        // For each project, check whether the `commonMain` source set is actually jvm-only.
+        val (sourceWithOnlyJvm, sourcesWithNonJvm) =
+            sources.partition { name ->
+                val metadataFile =
+                    metadataOutput
+                        .get()
+                        .file("$name/META-INF/$PROJECT_STRUCTURE_METADATA_FILENAME")
+                        .asFile
+                val metadata =
+                    gson.fromJson(metadataFile.readText(), ProjectStructureMetadata::class.java)
+                metadata.sourceSets.singleOrNull { it.name == "commonMain" }?.analysisPlatform ==
+                    DokkaAnalysisPlatform.JVM
+            }
+
+        fileSystemOperations.copy {
             it.duplicatesStrategy = DuplicatesStrategy.FAIL
-            it.from(sources.values)
+            it.from(sourcesWithNonJvm.values)
             it.into(sourceOutput)
             it.exclude("META-INF/*")
-            // TODO(b/418945918): Remove when the files below are deduped:
-            // benchmark/benchmark-traceprocessor/src/androidMain/kotlin/perfetto/protos/package-info.java
-            // tracing/tracing-wire/src/androidMain/kotlin/perfetto/protos/package-info.java
-            var seenPath = false
-            it.eachFile { file ->
-                val relPath = file.relativePath.pathString
-                if (relPath == "androidMain/perfetto/protos/package-info.java") {
-                    if (seenPath) {
-                        file.exclude()
-                    }
-                    seenPath = true
+            it.rewriteSamplesTags()
+            it.filterColGroup()
+        }
+
+        // For projects which are jvm-only, move the "commonMain" files to "jvmAndAndroidMain".
+        // This is to enable those files to use jvm dependencies in the merged source sets sent to
+        // dackka. Otherwise, any references to jvm dependencies from these files would be
+        // unresolved because "commonMain" has the common analysis platform.
+        fileSystemOperations.copy {
+            it.duplicatesStrategy = DuplicatesStrategy.FAIL
+            it.from(sourceWithOnlyJvm.values).eachFile { fileCopyDetails ->
+                if (fileCopyDetails.path.startsWith("commonMain/")) {
+                    fileCopyDetails.path =
+                        fileCopyDetails.path.replaceFirst("commonMain/", "jvmAndAndroidMain/")
                 }
             }
+            it.into(sourceOutput)
+            it.exclude("META-INF/*")
             it.rewriteSamplesTags()
+            it.filterColGroup()
         }
 
         fileSystemOperations.sync {
@@ -1024,13 +1132,6 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
             it.from(samples.values)
             it.into(samplesOutput)
             it.exclude("META-INF/*")
-        }
-        sources.forEach { (name, fileTree) ->
-            fileSystemOperations.sync {
-                it.from(fileTree)
-                it.into(metadataOutput.file(name))
-                it.include("META-INF/*")
-            }
         }
     }
 }
@@ -1043,6 +1144,14 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
  */
 internal fun CopySpec.rewriteSamplesTags() {
     filter { line -> line.replace(" * @sample ", " * @author #@sample ") }
+}
+
+/**
+ * The AAPT2-generated R.java file contains colgroup tags, but the dokka parser doesn't handle them
+ * well (b/522904047).
+ */
+internal fun CopySpec.filterColGroup() {
+    filter { line -> line.takeUnless { line.contains("* <colgroup align=\"left\" />") } }
 }
 
 private fun <K, V> Map<K, V>.partition(condition: (K) -> Boolean): Pair<Map<K, V>, Map<K, V>> =
@@ -1066,7 +1175,7 @@ abstract class MergeMultiplatformMetadataTask : DefaultTask() {
             .walkTopDown()
             .filter { file -> file.name == PROJECT_STRUCTURE_METADATA_FILENAME }
             .forEach { metaFile ->
-                val gson = GsonBuilder().create()
+                val gson = DokkaUtils.createGson()
                 val metadata =
                     gson.fromJson(metaFile.readText(), ProjectStructureMetadata::class.java)
                 mergedMetadata.merge(metadata)
@@ -1089,6 +1198,8 @@ abstract class MergeMultiplatformMetadataTask : DefaultTask() {
         metadata.sourceSets.forEach { newSourceSet ->
             val existingSourceSet = originalSourceSets.find { it.name == newSourceSet.name }
             if (existingSourceSet != null) {
+                existingSourceSet.analysisPlatform =
+                    existingSourceSet.analysisPlatform.merge(newSourceSet.analysisPlatform)
                 existingSourceSet.dependencies =
                     (newSourceSet.dependencies + existingSourceSet.dependencies).toSet().toList()
             } else {

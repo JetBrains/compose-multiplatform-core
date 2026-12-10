@@ -53,8 +53,11 @@ import dagger.Binds
 import dagger.Module
 import dagger.multibindings.IntoSet
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -73,7 +76,7 @@ constructor(
     private val threads: UseCaseThreads,
     private val zoomCompat: ZoomCompat,
 ) : UseCaseCameraControl, UseCaseManager.RunningUseCasesChangeListener {
-    private var _requestControl: UseCaseCameraRequestControl? = null
+    @Volatile private var _requestControl: UseCaseCameraRequestControl? = null
 
     override var requestControl: UseCaseCameraRequestControl?
         get() = _requestControl
@@ -96,7 +99,10 @@ constructor(
 
     override fun reset() {
         previewAspectRatio = null
-        cancelFocusAndMeteringAsync()
+        // UseCaseManager clears requestControl before reset() on close()/full unbind.
+        pendingCancelSignal.getAndSet(null)?.setCancelException("Camera is not active.")
+        runningFocusAction.getAndSet(null)?.cancel("Camera is not active.")
+        resetFocusMetering3A()
     }
 
     private var previewAspectRatio: Rational? = null
@@ -121,11 +127,8 @@ constructor(
             AfMode.fromIntOrNull(it)
         }
 
-    private var updateSignal: CompletableDeferred<FocusMeteringResult>? = null
-    private var cancelSignal: CompletableDeferred<Result3A?>? = null
-
-    private var focusTimeoutJob: Job? = null
-    private var autoCancelJob: Job? = null
+    private val runningFocusAction = AtomicReference<RunningFocusAction?>(null)
+    private val pendingCancelSignal = AtomicReference<CompletableDeferred<Result3A?>?>(null)
 
     public fun startFocusAndMetering(
         action: FocusMeteringAction,
@@ -134,13 +137,6 @@ constructor(
         val signal = CompletableDeferred<FocusMeteringResult>()
 
         requestControl?.let { requestControl ->
-            focusTimeoutJob?.cancel()
-            autoCancelJob?.cancel()
-            cancelSignal?.setCancelException("Cancelled by another startFocusAndMetering()")
-            updateSignal?.setCancelException("Cancelled by another startFocusAndMetering()")
-
-            updateSignal = signal
-
             val aeRectangles =
                 meteringRegionsFromMeteringPoints(
                     action.meteringPointsAe,
@@ -177,6 +173,13 @@ constructor(
                 )
                 return signal.asListenableFuture()
             }
+
+            pendingCancelSignal
+                .getAndSet(null)
+                ?.setCancelException("Cancelled by another startFocusAndMetering()")
+            runningFocusAction
+                .getAndSet(null)
+                ?.cancel("Cancelled by another startFocusAndMetering()")
 
             val aeLockBehavior =
                 if (
@@ -338,10 +341,29 @@ constructor(
             // camera-pipe core layer invokes timeout when there is a new frame result from
             // camera, this is not precise enough for CameraX since it may allow auto-cancel to
             // be triggered first for same or very close timeout values
-            triggerFocusTimeout(autoFocusTimeoutMs, signal)
-
-            if (action.isAutoCancelEnabled) {
-                triggerAutoCancel(action.autoCancelDurationInMillis, signal, requestControl)
+            val runningAction =
+                RunningFocusAction(
+                    signal = signal,
+                    result3A = deferredResult3A,
+                    focusTimeoutJob = triggerFocusTimeout(autoFocusTimeoutMs, signal),
+                    autoCancelJob =
+                        if (action.isAutoCancelEnabled) {
+                            triggerAutoCancel(action.autoCancelDurationInMillis, signal)
+                        } else {
+                            null
+                        },
+                )
+            runningFocusAction
+                .getAndSet(runningAction)
+                ?.cancel("Cancelled by another startFocusAndMetering()")
+            if (
+                this.requestControl == null && runningFocusAction.compareAndSet(runningAction, null)
+            ) {
+                runningAction.cancel("Camera is not active.")
+                resetFocusMetering3A()
+            } else {
+                // Start timers only after publishing so their ownership check cannot miss.
+                runningAction.startTimers()
             }
         }
             ?: run {
@@ -381,40 +403,56 @@ constructor(
     private fun triggerAutoCancel(
         delayMillis: Long,
         resultToCancel: CompletableDeferred<FocusMeteringResult>,
-        requestControl: UseCaseCameraRequestControl,
-    ) {
-        autoCancelJob?.cancel()
-
-        autoCancelJob =
-            threads.sequentialScope.launch {
-                delay(delayMillis)
-                Camera2Logger.debug { "triggerAutoCancel: auto-canceling after $delayMillis ms" }
-                cancelFocusAndMeteringNowAsync(requestControl, resultToCancel)
+    ): Job =
+        threads.sequentialScope.launch(start = CoroutineStart.LAZY) {
+            delay(delayMillis)
+            val currentAction = runningFocusAction.get()
+            if (
+                currentAction?.signal !== resultToCancel ||
+                    !runningFocusAction.compareAndSet(currentAction, null)
+            ) {
+                return@launch
             }
-    }
+            Camera2Logger.debug { "triggerAutoCancel: auto-canceling after $delayMillis ms" }
+            currentAction.cancel("Cancelled by cancelFocusAndMetering()")
+            resetFocusMetering3A()
+        }
 
     private fun triggerFocusTimeout(
         delayMillis: Long,
         resultToComplete: CompletableDeferred<FocusMeteringResult>,
-    ) {
-        focusTimeoutJob?.cancel()
-
-        focusTimeoutJob =
-            threads.sequentialScope.launch {
-                delay(delayMillis)
-                Camera2Logger.debug {
-                    "triggerFocusTimeout:" +
-                        " completing with focus result unsuccessful after $delayMillis ms"
-                }
-                resultToComplete.complete(FocusMeteringResult.create(false))
+    ): Job =
+        threads.sequentialScope.launch(start = CoroutineStart.LAZY) {
+            delay(delayMillis)
+            if (runningFocusAction.get()?.signal !== resultToComplete) {
+                return@launch
             }
+            Camera2Logger.debug {
+                "triggerFocusTimeout:" +
+                    " completing with focus result unsuccessful after $delayMillis ms"
+            }
+            resultToComplete.complete(FocusMeteringResult.create(false))
+        }
+
+    /** Unlocks 3A on the live session, or clears sticky AF mode when detached. */
+    private fun resetFocusMetering3A() {
+        // Read requestControl at call time so @CameraScope never retains a closed session.
+        requestControl?.let { cancel3ALocksAndResetMode(it) }
+            ?: state3AControl.setPreferredFocusModeAsync(null)
     }
 
     private fun cancel3ALocksAndResetMode(
         requestControl: UseCaseCameraRequestControl
     ): Deferred<Result3A> {
         state3AControl.setPreferredFocusModeAsync(null)
-        return requestControl.cancelFocusAndMeteringAsync()
+        val aeRegions = if (maxAeRegionCount > 0) METERING_REGIONS_DEFAULT.toList() else null
+        val afRegions = if (maxAfRegionCount > 0) METERING_REGIONS_DEFAULT.toList() else null
+        val awbRegions = if (maxAwbRegionCount > 0) METERING_REGIONS_DEFAULT.toList() else null
+        return requestControl.cancelFocusAndMeteringAsync(
+            aeRegions = aeRegions,
+            afRegions = afRegions,
+            awbRegions = awbRegions,
+        )
     }
 
     private fun Deferred<Result3A>.propagateToFocusMeteringResultDeferred(
@@ -423,10 +461,22 @@ constructor(
     ) {
         invokeOnCompletion { throwable ->
             if (throwable != null) {
-                Camera2Logger.warn(throwable) {
-                    "propagateToFocusMeteringResultDeferred: completed exceptionally!"
+                if (throwable is CancellationException) {
+                    Camera2Logger.debug(throwable) {
+                        "propagateToFocusMeteringResultDeferred: completed exceptionally!"
+                    }
+                } else {
+                    Camera2Logger.warn(throwable) {
+                        "propagateToFocusMeteringResultDeferred: completed exceptionally!"
+                    }
                 }
-                resultDeferred.completeExceptionally(throwable)
+                val exception =
+                    if (throwable is CancellationException) {
+                        OperationCanceledException("Focus/metering operation cancelled.", throwable)
+                    } else {
+                        throwable
+                    }
+                resultDeferred.completeExceptionally(exception)
             } else {
                 val result3A = getCompleted()
                 Camera2Logger.debug {
@@ -496,11 +546,12 @@ constructor(
     public fun cancelFocusAndMeteringAsync(): Deferred<Result3A?> {
         val signal = CompletableDeferred<Result3A?>()
         requestControl?.let { requestControl ->
-            focusTimeoutJob?.cancel()
-            autoCancelJob?.cancel()
-            cancelSignal?.setCancelException("Cancelled by another cancelFocusAndMetering()")
-            cancelSignal = signal
-            cancelFocusAndMeteringNowAsync(requestControl, updateSignal).invokeOnCompletion {
+            pendingCancelSignal
+                .getAndSet(signal)
+                ?.setCancelException("Cancelled by another cancelFocusAndMetering()")
+            runningFocusAction.getAndSet(null)?.cancel("Cancelled by cancelFocusAndMetering()")
+            cancel3ALocksAndResetMode(requestControl).invokeOnCompletion {
+                pendingCancelSignal.compareAndSet(signal, null)
                 signal.complete(null)
             }
         }
@@ -511,14 +562,23 @@ constructor(
         return signal
     }
 
-    private fun cancelFocusAndMeteringNowAsync(
-        requestControl: UseCaseCameraRequestControl,
-        signalToCancel: CompletableDeferred<FocusMeteringResult>?,
-    ): Deferred<Result3A> {
-        focusTimeoutJob?.cancel()
-        autoCancelJob?.cancel()
-        signalToCancel?.setCancelException("Cancelled by cancelFocusAndMetering()")
-        return cancel3ALocksAndResetMode(requestControl)
+    private class RunningFocusAction(
+        val signal: CompletableDeferred<FocusMeteringResult>,
+        val result3A: Deferred<Result3A>,
+        val focusTimeoutJob: Job,
+        val autoCancelJob: Job?,
+    ) {
+        fun startTimers() {
+            focusTimeoutJob.start()
+            autoCancelJob?.start()
+        }
+
+        fun cancel(message: String) {
+            focusTimeoutJob.cancel()
+            autoCancelJob?.cancel()
+            signal.completeExceptionally(OperationCanceledException(message))
+            result3A.cancel()
+        }
     }
 
     private fun <T> CompletableDeferred<T>.setCancelException(message: String) {

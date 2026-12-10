@@ -26,6 +26,7 @@ import java.io.File
 import net.saff.checkmark.Checkmark.Companion.check
 import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.api.internal.artifacts.dependencies.DefaultExternalModuleDependency
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.Before
 import org.junit.Rule
@@ -34,6 +35,7 @@ import org.junit.rules.TemporaryFolder
 
 class CreateLibraryBuildInfoFileTaskTest {
     @get:Rule val distDir = TemporaryFolder()
+    @get:Rule val supportRoot = TemporaryFolder()
 
     @get:Rule val projectSetup = ProjectSetupRule()
     private lateinit var gradleRunner: GradleRunner
@@ -52,7 +54,7 @@ class CreateLibraryBuildInfoFileTaskTest {
         val deps: List<ModuleDependency> =
             listOf(DefaultExternalModuleDependency("androidx.group", "artifact", "version"))
         deps
-            .asBuildInfoDependencies()
+            .asBuildInfoDependencies(ProjectBuilder.builder().build())
             .single()
             .check { it.groupId == "androidx.group" }
             .check { it.artifactId == "artifact" }
@@ -61,13 +63,48 @@ class CreateLibraryBuildInfoFileTaskTest {
     }
 
     @Test
+    fun buildInfoDependencies_projectDependencyVersionComesFromBuildFile() {
+        val rootDir = supportRoot.root
+        rootDir.resolve("settings.gradle").writeText("""includeProject(":child:child")""")
+        rootDir
+            .resolve("libraryversions.toml")
+            .writeText(
+                """
+                [versions]
+                CHILD = "1.2.0-alpha01"
+                [groups]
+                CHILD = { group = "androidx.child" }
+                """
+                    .trimIndent()
+            )
+        rootDir.resolve("child/child").mkdirs()
+        rootDir
+            .resolve("child/child/build.gradle")
+            .writeText("androidx {\n    mavenVersion = LibraryVersions.CHILD\n}\n")
+        val root = ProjectBuilder.builder().withProjectDir(rootDir).build()
+        root.extensions.extraProperties["supportRootFolder"] = rootDir
+        // Not configured, so it still has Gradle's default group and version.
+        val parent = ProjectBuilder.builder().withName("child").withParent(root).build()
+        ProjectBuilder.builder().withName("child").withParent(parent).build()
+
+        listOf(root.dependencies.project(mapOf("path" to ":child:child")))
+            .asBuildInfoDependencies(root)
+            .single()
+            .check { it.groupId == "androidx.child" }
+            .check { it.artifactId == "child" }
+            .check { it.version == "1.2.0-alpha01" }
+            .check { it.isTipOfTree }
+    }
+
+    @Test
     fun buildInfoDependencies_includesAndroidXTestUiAutomator_andExcludesOtherAndroidXTestGroupsAndNonAndroidXGroups() {
+        val project = ProjectBuilder.builder().build()
         var deps: List<ModuleDependency> =
             listOf(
                 DefaultExternalModuleDependency("androidx.test.uiautomator", "artifact", "version")
             )
         deps
-            .asBuildInfoDependencies()
+            .asBuildInfoDependencies(project)
             .single()
             .check { it.groupId == "androidx.test.uiautomator" }
             .check { it.artifactId == "artifact" }
@@ -75,7 +112,7 @@ class CreateLibraryBuildInfoFileTaskTest {
             .check { !it.isTipOfTree }
 
         deps = listOf(DefaultExternalModuleDependency("androidx.test.ext", "artifact", "version"))
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
 
         deps =
             listOf(
@@ -85,23 +122,23 @@ class CreateLibraryBuildInfoFileTaskTest {
                     "version",
                 )
             )
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
 
         deps =
             listOf(
                 DefaultExternalModuleDependency("androidx.test.screenshot", "artifact", "version")
             )
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
 
         deps =
             listOf(DefaultExternalModuleDependency("androidx.databinding", "artifact", "version"))
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
 
         deps = listOf(DefaultExternalModuleDependency("androidx.media3", "artifact", "version"))
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
 
         deps = listOf(DefaultExternalModuleDependency("google.guava", "artifact", "version"))
-        assertThat(deps.asBuildInfoDependencies()).isEmpty()
+        assertThat(deps.asBuildInfoDependencies(project)).isEmpty()
     }
 
     @Test
@@ -278,6 +315,26 @@ class CreateLibraryBuildInfoFileTaskTest {
         assertThat(hasApplePlatform(platforms)).isFalse()
     }
 
+    @Test
+    fun computeBuildTarget_applePlatformThatCannotCrossCompile_returnsMacTarget() {
+        assertThat(computeBuildTarget(hasApplePlatform = true, crossCompilationEnabled = false))
+            .isEqualTo("androidx_multiplatform_mac")
+    }
+
+    @Test
+    fun computeBuildTarget_applePlatformThatCanCrossCompile_returnsAndroidxTarget() {
+        assertThat(computeBuildTarget(hasApplePlatform = true, crossCompilationEnabled = true))
+            .isEqualTo("androidx")
+    }
+
+    @Test
+    fun computeBuildTarget_noApplePlatform_returnsAndroidxTarget() {
+        assertThat(computeBuildTarget(hasApplePlatform = false, crossCompilationEnabled = false))
+            .isEqualTo("androidx")
+        assertThat(computeBuildTarget(hasApplePlatform = false, crossCompilationEnabled = true))
+            .isEqualTo("androidx")
+    }
+
     private fun setupBuildInfoProjectWithNativeTarget() {
         File(projectSetup.rootDir, "settings.gradle").writeText("rootProject.name = \"test\"")
         projectSetup.buildFile.writeText(
@@ -305,23 +362,19 @@ class CreateLibraryBuildInfoFileTaskTest {
                 }
                 afterEvaluate {
                     publishing {
-                        publications.withType(MavenPublication) {
-                            // This test is set up such that putting `it.artifactId` in a provider
-                            // directly means that the `MavenPublication` object no longer exists when
-                            // the provider is evaluated.
-                            def artifactId = it.artifactId
+                        publications.withType(MavenPublication) { mavenPub ->
                             CreateLibraryBuildInfoFileTaskKt.createBuildInfoTask(
                                 project,
-                                it,
-                                null,
-                                project.provider { artifactId },
+                                mavenPub,
+                                project.provider { false },
+                                project.provider { mavenPub.artifactId },
                                 project.provider { "fakeSha" },
                                 project.provider { false }, // shouldPublishDocs
                                 true, // isKmp
-                                "androidx",
-                                ["linuxx64"].toSet(),
+                                project.provider { "androidx" },
+                                project.provider { ["linuxx64"].toSet() },
                                 project.provider { [] },
-                                it.name,
+                                mavenPub.name,
                             )
                         }
                     }
@@ -382,13 +435,13 @@ class CreateLibraryBuildInfoFileTaskTest {
                             CreateLibraryBuildInfoFileTaskKt.createBuildInfoTask(
                                 project,
                                 it,
-                                null,
+                                project.provider { false },
                                 project.provider { artifactId },
                                 project.provider { "fakeSha" },
                                 project.provider { false },
                                 false,
-                                "androidx",
-                                ["android", "jvm", "jvmStubs", "linuxx64Stubs", "wasmJs"].toSet(),
+                                project.provider { "androidx" },
+                                project.provider { ["android", "jvm", "jvmStubs", "linuxx64Stubs", "wasmJs"].toSet() },
                                 project.provider { ["test.xml"] },
                                 it.name,
                             )
@@ -447,13 +500,13 @@ class CreateLibraryBuildInfoFileTaskTest {
                             CreateLibraryBuildInfoFileTaskKt.createBuildInfoTask(
                                 project,
                                 it,
-                                null,
+                                project.provider { false },
                                 project.provider { artifactId },
                                 project.provider { "fakeSha" },
                                 project.provider { false },
                                 false,
-                                "androidx",
-                                ["android", "jvm", "jvmStubs", "linuxx64Stubs", "wasmJs"].toSet(),
+                                project.provider { "androidx" },
+                                project.provider { ["android", "jvm", "jvmStubs", "linuxx64Stubs", "wasmJs"].toSet() },
                                 project.provider { ["test.xml"] },
                                 it.name
                             )
@@ -508,13 +561,13 @@ class CreateLibraryBuildInfoFileTaskTest {
                             CreateLibraryBuildInfoFileTaskKt.createBuildInfoTask(
                                 project,
                                 it,
-                                null,
+                                project.provider { false },
                                 project.provider { artifactId },
                                 project.provider { "fakeSha" },
                                 project.provider { false },
                                 false,
-                                "androidx",
-                                [].toSet(),
+                                project.provider { "androidx" },
+                                project.provider { [].toSet() },
                                 project.provider { [] },
                                 it.name
                             )
@@ -575,13 +628,13 @@ class CreateLibraryBuildInfoFileTaskTest {
                             CreateLibraryBuildInfoFileTaskKt.createBuildInfoTask(
                                 project,
                                 it,
-                                null,
+                                project.provider { false },
                                 project.provider { artifactId },
                                 project.provider { "fakeSha" },
                                 project.provider { false }, // shouldPublishDocs
                                 true, // isKmp
-                                "androidx",
-                                ["android", "jvm"].toSet(),
+                                project.provider { "androidx" },
+                                project.provider { ["android", "jvm"].toSet() },
                                 project.provider { ["test.xml"] },
                                 it.name,
                             )

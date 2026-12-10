@@ -25,6 +25,7 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnMeasuredItem
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.startOffset
 import androidx.wear.compose.foundation.pager.HorizontalPager
@@ -32,7 +33,7 @@ import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.VerticalPager
 
 /**
- * An interface for providing scroll information for different scrollable containers, such lists.
+ * An interface for providing scroll information for different scrollable containers, such as lists.
  * Used for scrolling away, showing, hiding or scaling screen elements based on scrollable state.
  *
  * [ScrollInfoProvider] can be used to create a ScrollAway modifier, typically applied to an object
@@ -114,7 +115,7 @@ public fun ScrollInfoProvider(state: ScrollState): ScrollInfoProvider =
  * Function for creating a [ScrollInfoProvider] from a [PagerState], for use with [HorizontalPager]
  * and [VerticalPager]
  * - used to coordinate when to fade out the PageIndicator and
- *   [androidx.wear.compose.material.TimeText]. The PageIndicator fades out when when scrolling is
+ *   [androidx.wear.compose.material.TimeText]. The PageIndicator fades out when scrolling is
  *   finished and the screen is in an idle state.
  *
  * @param state the [PagerState] to use as the base for creating the [ScrollInfoProvider]
@@ -145,9 +146,14 @@ private class ScalingLazyListStateScrollInfoProvider(val state: ScalingLazyListS
             return layoutInfo.visibleItemsInfo
                 .fastFirstOrNull { it.index == 1 }
                 ?.let {
-                    val startOffset = it.startOffset(ScalingLazyListAnchorType.ItemStart)
-                    if (initialStartOffset == null || startOffset > initialStartOffset!!) {
-                        initialStartOffset = startOffset
+                    val newStartOffset = it.startOffset(ScalingLazyListAnchorType.ItemStart)
+                    if (initialStartOffset == null || newStartOffset > initialStartOffset!!) {
+                        initialStartOffset = newStartOffset
+                    } else if (!state.canScrollBackward && !state.isScrollInProgress) {
+                        // Reset the initialStartOffset if at the top boundary and idle to account
+                        // for layout mutations (like items shrinking or content padding changes)
+                        // that would otherwise cause a scroll desync.
+                        initialStartOffset = newStartOffset
                     }
                     -it.offset + initialStartOffset!!
                 } ?: Float.NaN
@@ -299,11 +305,16 @@ private class TransformingLazyColumnStateScrollInfoProvider(
                 if (item.index != 0) {
                     return@let Float.NaN
                 }
-                val newOffset = item.offset.toFloat()
-                if (initialStartOffset.isNaN() || newOffset > initialStartOffset) {
-                    initialStartOffset = newOffset
+                val newStartOffset = item.offset.toFloat()
+                if (initialStartOffset.isNaN() || newStartOffset > initialStartOffset) {
+                    initialStartOffset = newStartOffset
+                } else if (!state.canScrollBackward && !state.isScrollInProgress) {
+                    // Reset the initialStartOffset if at the top boundary and idle to account
+                    // for layout mutations (like items shrinking or content padding changes)
+                    // that would otherwise cause a scroll desync.
+                    initialStartOffset = newStartOffset
                 }
-                initialStartOffset - newOffset
+                initialStartOffset - newStartOffset
             } ?: Float.NaN
 
     private var previousLastItemKey: Any? = null
@@ -335,26 +346,42 @@ private class TransformingLazyColumnStateScrollInfoProvider(
                     null
                 }
 
-            // The logical offset is always top-down.
+            val animatedProgress =
+                animation
+                    ?.takeIf {
+                        it.isPlacementAnimationInProgress && previousLastItemKey == lastItem.key
+                    }
+                    ?.animatedScrollProgress
+                    ?.takeIf { it.isSpecified }
+
+            // The logical offset is always top-down. Compute offset and transformedHeight directly
+            // from the animation's reactive state (rawOffset + placementDelta) instead of plain
+            // vars written in place(), avoiding 1-frame lag and measure-before-place mismatches.
             val logicalOffset =
-                if (
-                    animation?.isPlacementAnimationInProgress == true &&
-                        previousLastItemKey == lastItem.key &&
-                        animation.animatedScrollProgress.isSpecified
-                ) {
-                    animation.logicalOffset.y
+                if (animation != null && animatedProgress != null) {
+                    animation.rawOffset.y + animation.placementDelta.y
                 } else {
                     lastItem.offset
                 }
 
             if (animation?.isPlacementAnimationInProgress != true) {
                 previousLastItemKey = lastItem.key
+            } else if (previousLastItemKey != lastItem.key) {
+                previousLastItemKey = null
             }
 
             return if (reverseLayout) {
                     logicalOffset
                 } else {
-                    screenHeightPx - logicalOffset - lastItem.transformedHeight
+                    val transformedHeight =
+                        if (animation != null && animatedProgress != null) {
+                            (lastItem as? TransformingLazyColumnMeasuredItem)?.transformedHeight(
+                                animatedProgress
+                            ) ?: animation.transformedHeight
+                        } else {
+                            lastItem.transformedHeight
+                        }
+                    screenHeightPx - logicalOffset - transformedHeight
                 }
                 .toFloat()
                 .coerceAtLeast(0f)

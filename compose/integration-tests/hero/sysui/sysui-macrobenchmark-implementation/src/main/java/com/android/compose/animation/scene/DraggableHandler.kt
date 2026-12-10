@@ -156,7 +156,13 @@ internal class DraggableHandler(
             upOrLeft =
                 resolveSwipe(orientation, isUpOrLeft = true, fromSource, pointersDown, pointerType),
             downOrRight =
-                resolveSwipe(orientation, isUpOrLeft = false, fromSource, pointersDown, pointerType),
+                resolveSwipe(
+                    orientation,
+                    isUpOrLeft = false,
+                    fromSource,
+                    pointersDown,
+                    pointerType,
+                ),
         )
     }
 
@@ -218,7 +224,7 @@ internal class DraggableHandler(
             if (delegate != null && delegate.node.node.isAttached) {
                 delegate.applyToFling(velocity, performFling)
             } else {
-                performFling(velocity)
+                val _ = performFling(velocity)
             }
         }
 

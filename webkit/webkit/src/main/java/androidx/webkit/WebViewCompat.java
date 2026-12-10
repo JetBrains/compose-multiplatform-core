@@ -39,6 +39,7 @@ import android.webkit.WebViewClient;
 import androidx.annotation.AnyThread;
 import androidx.annotation.IntDef;
 import androidx.annotation.IntRange;
+import androidx.annotation.ReplaceWith;
 import androidx.annotation.RequiresFeature;
 import androidx.annotation.RequiresOptIn;
 import androidx.annotation.RestrictTo;
@@ -75,6 +76,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /**
  * Compatibility version of {@link WebView}
@@ -96,10 +98,6 @@ public class WebViewCompat {
     public interface VisualStateCallback {
         /**
          * Invoked when the visual state is ready to be drawn in the next {@link WebView#onDraw}.
-         * <p>
-         * This method should only be called if
-         * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-         * {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE}.
          *
          * @param requestId The identifier passed to {@link #postVisualStateCallback} when this
          *                  callback was posted.
@@ -138,6 +136,30 @@ public class WebViewCompat {
     @Target({ElementType.METHOD, ElementType.TYPE, ElementType.FIELD})
     @RequiresOptIn(level = RequiresOptIn.Level.ERROR)
     public @interface ExperimentalNavigate {}
+
+    /**
+     * Denotes that the {@link WebViewCompat#setGoogleAccountsCallback} API surface is experimental.
+     * It may change or be removed without warning.
+     */
+    @Retention(RetentionPolicy.CLASS)
+    @Target({ElementType.METHOD, ElementType.TYPE, ElementType.FIELD})
+    @RequiresOptIn(level = RequiresOptIn.Level.ERROR)
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public @interface ExperimentalGoogleAccountsCallback {}
+
+    /**
+     * Denotes that the WebView-managed download API surface is experimental. This covers
+     * {@link #setDownloadHandler(WebView, DownloadHandler)},
+     * {@link #setDownloadHandler(WebView, Executor, DownloadHandler)},
+     * {@link #clearDownloadHandler(WebView)}, {@link DownloadHandler}, {@link WebDownload} and
+     * {@link DownloadException}.
+     * It may change or be removed without warning.
+     */
+    @Retention(RetentionPolicy.CLASS)
+    @Target({ElementType.METHOD, ElementType.TYPE, ElementType.FIELD})
+    @RequiresOptIn(level = RequiresOptIn.Level.ERROR)
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public @interface ExperimentalDownloadHandler {}
 
     /**
      * This listener receives messages sent on the JavaScript object which was injected by {@link
@@ -212,18 +234,13 @@ public class WebViewCompat {
      * {@link WebSettings#setOffscreenPreRaster} for more details and do consider its
      * caveats.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#VISUAL_STATE_CALLBACK}.
-     *
      * @param webview   The WebView to post to.
      * @param requestId An id that will be returned in the callback to allow callers to match
      *                  requests with callbacks.
      * @param callback  The callback to be invoked.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#VISUAL_STATE_CALLBACK}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#VISUAL_STATE_CALLBACK} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.VISUAL_STATE_CALLBACK,
@@ -252,17 +269,12 @@ public class WebViewCompat {
      * This should be called with the Application Context (and will always use the Application
      * context to do its work regardless).
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#START_SAFE_BROWSING}.
-     *
      * @param context  Application Context.
      * @param callback will be called on the UI thread with {@code true} if initialization is
      *                 successful, {@code false} otherwise.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#START_SAFE_BROWSING}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#START_SAFE_BROWSING} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @deprecated In WebView version 122.0.6174.0 and later, this initialization is done
      * automatically, so there is no need to call this API. If called, this API will invoke
      * the {@code callback} immediately with {@code true}, given that Safe Browsing
@@ -302,19 +314,14 @@ public class WebViewCompat {
      * The correct syntax for hosts is defined by <a
      * href="https://tools.ietf.org/html/rfc3986#section-3.2.2">RFC 3986</a>.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#SAFE_BROWSING_ALLOWLIST}.
-     *
      * @param hosts    the set of hosts for which to skip Safe Browsing checks
      * @param callback will be called with {@code true} if hosts are successfully added to the
      *                 allowlist, {@code false} if any hosts are malformed. The callback will be
      *                 run on the UI
      *                 thread
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#SAFE_BROWSING_ALLOWLIST}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#SAFE_BROWSING_ALLOWLIST} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @AnyThread
     @RequiresFeature(name = WebViewFeature.SAFE_BROWSING_ALLOWLIST,
@@ -357,23 +364,20 @@ public class WebViewCompat {
      * The correct syntax for hosts is defined by <a
      * href="https://tools.ietf.org/html/rfc3986#section-3.2.2">RFC 3986</a>.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#SAFE_BROWSING_WHITELIST}.
-     *
      * @param hosts    the list of hosts
      * @param callback will be called with {@code true} if hosts are successfully added to the
      *                 allowlist. It will be called with {@code false} if any hosts are malformed
      *                 . The callback
      *                 will be run on the UI thread
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#SAFE_BROWSING_WHITELIST}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#SAFE_BROWSING_WHITELIST} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @deprecated Please use {@link #setSafeBrowsingAllowlist(Set, ValueCallback)} instead.
      */
     @AnyThread
     @Deprecated
+    @ReplaceWith(expression = "setSafeBrowsingAllowlist(new HashSet<>(hosts), callback)",
+            imports = {"java.util.HashSet"})
     @RequiresFeature(name = WebViewFeature.SAFE_BROWSING_WHITELIST,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
     public static void setSafeBrowsingWhitelist(@NonNull List<String> hosts,
@@ -384,15 +388,10 @@ public class WebViewCompat {
     /**
      * Returns a URL pointing to the privacy policy for Safe Browsing reporting.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#SAFE_BROWSING_PRIVACY_POLICY_URL}.
-     *
      * @return the url pointing to a privacy policy document which can be displayed to users.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#SAFE_BROWSING_PRIVACY_POLICY_URL}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#SAFE_BROWSING_PRIVACY_POLICY_URL} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @AnyThread
     @RequiresFeature(name = WebViewFeature.SAFE_BROWSING_PRIVACY_POLICY_URL,
@@ -515,15 +514,10 @@ public class WebViewCompat {
      *
      * <p>The returned message channels are entangled and already in started state.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#CREATE_WEB_MESSAGE_CHANNEL}.
-     *
      * @return an array of size two, containing the two message ports that form the message channel.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#CREATE_WEB_MESSAGE_CHANNEL}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#CREATE_WEB_MESSAGE_CHANNEL} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL,
@@ -542,10 +536,6 @@ public class WebViewCompat {
      * A target origin can be set as a wildcard ("*"). However this is not recommended.
      * See the page above for security issues.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#POST_WEB_MESSAGE}.
      *
      * <p>
      * When posting a {@link WebMessageCompat} with type {@link WebMessageCompat#TYPE_ARRAY_BUFFER},
@@ -564,8 +554,8 @@ public class WebViewCompat {
      * @param message the WebMessage
      * @param targetOrigin the target origin.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#POST_WEB_MESSAGE}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#POST_WEB_MESSAGE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.POST_WEB_MESSAGE,
@@ -788,10 +778,6 @@ public class WebViewCompat {
      * };
      * </pre>
      *
-     * <p>
-     * This method should only be called if {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#WEB_MESSAGE_LISTENER}.
-     *
      * @param webView            The {@link WebView} instance that we are interacting with.
      * @param jsObjectName       The name for the injected JavaScript object for this {@link
      *                           WebMessageListener}.
@@ -800,8 +786,8 @@ public class WebViewCompat {
      *                           postMessage() calls on the JavaScript object.
      * @throws IllegalArgumentException      If one of the {@code allowedOriginRules} is invalid.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#WEB_MESSAGE_LISTENER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#WEB_MESSAGE_LISTENER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see JavaScriptReplyProxy
      * @see WebMessageListener
      */
@@ -829,16 +815,12 @@ public class WebViewCompat {
      * however any message sent after this call won't reach the {@link WebMessageListener
      * WebMessageListener}.
      *
-     * <p>
-     * This method should only be called if {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#WEB_MESSAGE_LISTENER}.
-     *
      * @param webview      The WebView object to remove from.
      * @param jsObjectName The JavaScript object's name that was previously passed to {@link
      *                     #addWebMessageListener(WebView, String, Set, WebMessageListener)}.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#WEB_MESSAGE_LISTENER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#WEB_MESSAGE_LISTENER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see #addWebMessageListener(WebView, String, Set, WebMessageListener)
      */
     // UI thread not currently enforced, but required
@@ -886,8 +868,8 @@ public class WebViewCompat {
      * @return the {@link ScriptHandler}, which is a handle for removing the script.
      * @throws IllegalArgumentException      If one of the {@code allowedOriginRules} is invalid.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#DOCUMENT_START_SCRIPT}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#DOCUMENT_START_SCRIPT} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see #addWebMessageListener(WebView, String, Set, WebMessageListener)
      * @see ScriptHandler
      */
@@ -922,8 +904,8 @@ public class WebViewCompat {
      * @param webview The WebView object to associate with the world.
      * @param name    The name of the execution world.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(
@@ -977,8 +959,8 @@ public class WebViewCompat {
      *                                       or if
      *                                       the {@code world} is invalid.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see #addWebMessageListener(WebView, String, Set, WebMessageListener)
      * @see ScriptHandler
      */
@@ -1025,8 +1007,8 @@ public class WebViewCompat {
      * @param listener           The listener to receive messages.
      * @throws IllegalArgumentException      If the {@code world} is invalid.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(
@@ -1065,8 +1047,8 @@ public class WebViewCompat {
      * @param world        The execution world from which to remove the listener.
      * @param jsObjectName The name of the JavaScript object that was previously added.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(
@@ -1089,15 +1071,10 @@ public class WebViewCompat {
     /**
      * Gets the WebViewClient for the WebView argument.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#GET_WEB_VIEW_CLIENT}.
-     *
      * @return the WebViewClient, or a default client if not yet set
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#GET_WEB_VIEW_CLIENT}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#GET_WEB_VIEW_CLIENT} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.GET_WEB_VIEW_CLIENT,
@@ -1117,15 +1094,10 @@ public class WebViewCompat {
     /**
      * Gets the WebChromeClient.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#GET_WEB_CHROME_CLIENT}.
-     *
      * @return the WebChromeClient, or {@code null} if not yet set
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#GET_WEB_CHROME_CLIENT}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#GET_WEB_CHROME_CLIENT} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.GET_WEB_CHROME_CLIENT,
@@ -1155,16 +1127,12 @@ public class WebViewCompat {
      * handle to the renderer process associated with the WebView, which can
      * be used to control the renderer process.
      *
-     * <p>This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#GET_WEB_VIEW_RENDERER}.
-     *
      * @return the {@link WebViewRenderProcess} renderer handle associated
      * with this {@link WebView}, or {@code null} if
      * WebView is not running in multiprocess mode.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#GET_WEB_VIEW_RENDERER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#GET_WEB_VIEW_RENDERER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.GET_WEB_VIEW_RENDERER,
@@ -1195,17 +1163,14 @@ public class WebViewCompat {
      * Callbacks represent renderer events from the perspective of this WebView, and may or may
      * not be correlated with renderer events affecting other WebViews.
      *
-     * <p>This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE}.
-     *
      * @param webview                    the {@link WebView} on which to monitor responsiveness.
      * @param executor                   the {@link Executor} that will be used to execute
      *                                   callbacks.
      * @param webViewRenderProcessClient the {@link WebViewRenderProcessClient} to set for
      *                                   callbacks.
      * @throws UnsupportedOperationException if the
-     * {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE} feature is not supported.
+     *     {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     // WebViewRenderProcessClient is a callback class, so it should be last. See
     // https://issuetracker.google.com/issues/139770271.
@@ -1276,16 +1241,13 @@ public class WebViewCompat {
     /**
      * Gets the renderer client object associated with this WebView.
      *
-     * <p>This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)}
-     * returns {@code true} for {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE}.
-     *
      * @return the {@link WebViewRenderProcessClient} object associated with this WebView, if
      * one has been set via
      * {@link #setWebViewRenderProcessClient(WebView, WebViewRenderProcessClient)} or {@code null}
      * otherwise.
      * @throws UnsupportedOperationException if the
-     * {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE} feature is not supported.
+     *     {@link WebViewFeature#WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(name = WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE,
@@ -1321,8 +1283,8 @@ public class WebViewCompat {
      * application, but is not shared with other application processes.
      *
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#MULTI_PROCESS}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#MULTI_PROCESS} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @AnyThread
     @RequiresFeature(name = WebViewFeature.MULTI_PROCESS,
@@ -1344,15 +1306,11 @@ public class WebViewCompat {
      * base64 encoded ClientVariations proto:
      * <a href="https://source.chromium.org/chromium/chromium/src/+/main:components/variations/proto/client_variations.proto">
      * https://source.chromium.org/chromium/chromium/src/+/main:components/variations/proto/client_variations.proto</a>
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#GET_VARIATIONS_HEADER}.
      *
      * @return the variations header. The string may be empty if the header is not available.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#GET_VARIATIONS_HEADER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#GET_VARIATIONS_HEADER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see WebView#loadUrl(String, Map)
      */
     @AnyThread
@@ -1376,10 +1334,6 @@ public class WebViewCompat {
      * <li> This should be only called if WebView is to use a Profile other than the default.
      * <li> This method will create the profile if it doesn't exist.
      * </ul>
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#MULTI_PROFILE}.
      *
      * @param webView     the WebView to modify.
      * @param profileName the name of the profile to use in the passed {@code webView}.
@@ -1390,8 +1344,9 @@ public class WebViewCompat {
      * @throws IllegalStateException if {@link WebView#evaluateJavascript(String, ValueCallback)} is
      *                               called on the WebView before this method.
      * @throws IllegalStateException if the WebView has previously navigated to a web page.
-     * @throws UnsupportedOperationException if the {@link WebViewFeature#MULTI_PROFILE}
-     * feature is not supported.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#MULTI_PROFILE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(
@@ -1413,17 +1368,13 @@ public class WebViewCompat {
      * Gets the profile object set on this WebView using
      * {@link WebViewCompat#setProfile(WebView, String)}, or the default profile if it has not
      * been changed.
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#MULTI_PROFILE}.
      *
      * @param webView the WebView to get the profile object associated with.
      * @return the profile object set to this WebView.
      * @throws IllegalStateException         if the WebView has been destroyed.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#MULTI_PROFILE}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#MULTI_PROFILE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @UiThread
     @RequiresFeature(
@@ -1441,16 +1392,11 @@ public class WebViewCompat {
     /**
      * Returns whether this WebView is muted.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#MUTE_AUDIO}.
-     *
      * @param webView the WebView for which to check mute status.
      * @return true if the WebView is muted, false otherwise.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#MUTE_AUDIO}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#MUTE_AUDIO} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     // UI thread not currently enforced, but required
     @UiThread
@@ -1468,16 +1414,11 @@ public class WebViewCompat {
     /**
      * Mute or un-mute this WebView.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#MUTE_AUDIO}.
-     *
      * @param webView the WebView for which to control muting.
      * @param mute    true to mute the WebView; false to un-mute the WebView.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#MUTE_AUDIO}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#MUTE_AUDIO} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     // UI thread not currently enforced, but required
     @UiThread
@@ -1577,9 +1518,10 @@ public class WebViewCompat {
                 // - If the app's callback has a problem the stack trace will hopefully make it
                 // clearer that it's not WebView's fault since WebView code will not be in the
                 // stack trace.
-                getFactory().startUpWebView(config, (WebViewStartUpCallback) (result) -> {
-                    new Handler(Looper.getMainLooper()).post(() -> callback.onSuccess(result));
-                });
+                getFactory().startUpWebView(
+                        config,
+                        new Handler(Looper.getMainLooper())::post,
+                        callback);
                 return;
             }
             if (config.shouldRunUiThreadStartUpTasks()) {
@@ -1625,11 +1567,45 @@ public class WebViewCompat {
      * Startup is not expected to fail under normal circumstances, but can in rare cases. If a
      * failure has been reported to the callback, calling any other WebView APIs is likely to throw
      * an exception or immediately crash, and should be avoided if possible.
+     * <p>
+     * The callback will be executed on the main thread using {@link Looper#getMainLooper()}. To
+     * specify the execution thread for the callback, use
+     * {@link #startUpWebView(Context, WebViewStartUpConfig, Executor, WebViewOutcomeReceiver)}.
+     * Note that {@link WebViewStartUpConfig#getBackgroundExecutor()} is only used by WebView to
+     * run background startup tasks, not to invoke {@code callback}.
      *
      * @param context  Application Context.
      * @param config   configuration for startup.
      * @param callback the callback triggered when WebView startup is complete or fails. This will
-     *                 be called on the main looper (Looper.getMainLooper()).
+     *                 be called on the main looper ({@link Looper#getMainLooper()}).
+     * @see #startUpWebView(Context, WebViewStartUpConfig, Executor, WebViewOutcomeReceiver)
+     */
+    @AnyThread
+    public static void startUpWebView(
+            @NonNull Context context,
+            @NonNull WebViewStartUpConfig config,
+            @NonNull WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>
+                    callback) {
+        startUpWebView(context, config, new Handler(Looper.getMainLooper())::post, callback);
+    }
+
+    /**
+     * Asynchronously trigger WebView startup, invoking {@code callback} on
+     * {@code callbackExecutor}.
+     * <p>
+     * This method functions as
+     * {@link #startUpWebView(Context, WebViewStartUpConfig, WebViewOutcomeReceiver)}, but invokes
+     * {@code callback} on the provided {@code callbackExecutor} instead of the main looper.
+     * <p>
+     * Note that {@code callbackExecutor} only controls where {@code callback} is invoked, whereas
+     * {@link WebViewStartUpConfig#getBackgroundExecutor()} is used by WebView to run background
+     * startup tasks.
+     *
+     * @param context          Application Context.
+     * @param config           configuration for startup.
+     * @param callbackExecutor the {@link Executor} on which {@code callback} will be invoked.
+     * @param callback         the callback triggered when WebView startup is complete or fails.
+     * @see #startUpWebView(Context, WebViewStartUpConfig, WebViewOutcomeReceiver)
      */
     @SuppressLint("UnsafeOptInUsageError")
     @SuppressWarnings("deprecation")
@@ -1637,6 +1613,7 @@ public class WebViewCompat {
     public static void startUpWebView(
             @NonNull Context context,
             @NonNull WebViewStartUpConfig config,
+            @NonNull Executor callbackExecutor,
             @NonNull WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>
                     callback) {
         config.getBackgroundExecutor().execute(() -> {
@@ -1645,13 +1622,14 @@ public class WebViewCompat {
             // V2: If the ASYNC_WEBVIEW_STARTUP_V2 feature is supported, we call
             // the new version of the API which supports WebViewOutcomeReceiver.
             if (WebViewFeatureInternal.ASYNC_WEBVIEW_STARTUP_V2.isSupportedByWebView()) {
-                getFactory().startUpWebView(config, callback);
+                getFactory().startUpWebView(config, callbackExecutor, callback);
                 return;
             }
             // V1: If the ASYNC_WEBVIEW_STARTUP feature is supported, we call
             // the old version of the API and adapt the callback.
             if (WebViewFeatureInternal.ASYNC_WEBVIEW_STARTUP.isSupportedByWebView()) {
-                getFactory().startUpWebView(config, (WebViewStartUpCallback) callback::onResult);
+                getFactory().startUpWebView(
+                        config, callbackExecutor, (WebViewStartUpCallback) callback::onResult);
                 return;
             }
             // Default: If none of the async startup features are supported, we
@@ -1664,10 +1642,10 @@ public class WebViewCompat {
                 // of startup we can do without blocking the UI thread already happened during
                 // `getWebViewClassLoader` above and so there's nothing more to do.
             }
-            // Trigger the callback from the main looper.
+            // Trigger the callback using the provided executor.
             // The framework doesn't support providing any diagnostic information, therefore,
             // returning `null` for every method.
-            new Handler(Looper.getMainLooper()).post(
+            callbackExecutor.execute(
                     () -> callback.onResult(new NullReturningWebViewStartUpResult()));
         });
     }
@@ -1686,19 +1664,14 @@ public class WebViewCompat {
      * of multiplexed sockets (e.g. HTTP/2 and QUIC) will only be allowed if all requests have
      * the same socket tag. To minimize impact, you should not change the value of this tag often.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#DEFAULT_TRAFFICSTATS_TAGGING}.
-     *
      * @param tag the tag value used when accounting for socket traffic caused by the WebView
      *            library in your app. <em>Tags between {@code 0xFFFFFF00} and {@code 0xFFFFFFFF}
      *            are reserved and used internally by system services like
      *            {@link DownloadManager} when performing traffic on behalf of an
      *            application</em>.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#DEFAULT_TRAFFICSTATS_TAGGING}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#DEFAULT_TRAFFICSTATS_TAGGING} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @AnyThread
     @RequiresFeature(name = WebViewFeature.DEFAULT_TRAFFICSTATS_TAGGING,
@@ -1767,19 +1740,14 @@ public class WebViewCompat {
      * The {@link CancellationSignal} will make the best effort to cancel an
      * in-flight prerender request; however cancellation it is not guaranteed.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#PRERENDER_WITH_URL}.
-     *
      * @param webView            the WebView for which we trigger the prerender request.
      * @param url                the url associated with the prerender request.
      * @param cancellationSignal used to trigger prerender cancellation.
      * @param callbackExecutor   the executor to resolve the callback with.
      * @param callback           callbacks for reporting result back to application.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#PRERENDER_WITH_URL}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#PRERENDER_WITH_URL} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @RequiresFeature(name = WebViewFeature.PRERENDER_WITH_URL,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
@@ -1810,11 +1778,6 @@ public class WebViewCompat {
      * sent by the server. See {@link SpeculativeLoadingParameters} for more details on how to
      * configure the matching algorithm.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#PRERENDER_WITH_URL}.
-     *
      * @param webView            the WebView for which we trigger the prerender request.
      * @param url                the url associated with the prerender request.
      * @param cancellationSignal used to trigger prerender cancellation.
@@ -1823,8 +1786,8 @@ public class WebViewCompat {
      *                           behavior.
      * @param callback           callbacks for reporting result back to application.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#PRERENDER_WITH_URL}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#PRERENDER_WITH_URL} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @deprecated use {@link #prerenderUrlAsync(WebView, String, CancellationSignal, Executor,
      * PrerenderParameters, PrerenderOperationCallback)} instead.
      */
@@ -1861,11 +1824,6 @@ public class WebViewCompat {
      * sent by the server. See {@link PrerenderParameters} for more details on how to
      * configure the matching algorithm.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#PRERENDER_WITH_URL}.
-     *
      * @param webView            the WebView for which we trigger the prerender request.
      * @param url                the url associated with the prerender request.
      * @param cancellationSignal used to trigger prerender cancellation.
@@ -1874,8 +1832,8 @@ public class WebViewCompat {
      *                           behavior.
      * @param callback           callbacks for reporting result back to application.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#PRERENDER_WITH_URL}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#PRERENDER_WITH_URL} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @RequiresFeature(name = WebViewFeature.PRERENDER_WITH_URL,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
@@ -1908,9 +1866,9 @@ public class WebViewCompat {
      * (see {@link NavigationParameters.Builder#addAdditionalHeader(String, String)}).
      *
      * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1}.
+     * Note that this method will also cause the prefetch queue to be drained if
+     * the {@link WebViewFeature#WEBVIEW_NAVIGATE_DRAIN_PREFETCH} feature is supported.
+     * This can be checked using {@link WebViewFeature#isFeatureSupported}.
      *
      * @param webview The WebView to perform the navigation on.
      * @param url The URL to load.
@@ -1918,8 +1876,8 @@ public class WebViewCompat {
      * @return Navigation object that can be used to track progress through
      *         NavigationListener callbacks.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @RequiresFeature(name = WebViewFeature.WEBVIEW_NAVIGATE_EXPERIMENTAL_V1,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
@@ -1940,11 +1898,6 @@ public class WebViewCompat {
      * {@link WebView#saveState(Bundle)} and the returned state can be restored through
      * {@link WebView#restoreState(Bundle)}.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#SAVE_STATE}.
-     *
      * @param webView             the {@link WebView} whose state is to be saved.
      * @param outState            the {@link Bundle} to store the state in.
      * @param maxSizeBytes        the maximum size (in bytes) that the returned state can be. If the
@@ -1955,8 +1908,8 @@ public class WebViewCompat {
      *                            Some apps don't give the user a way to go forward, so won't need
      *                            to save the forward history.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#SAVE_STATE}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#SAVE_STATE} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @RequiresFeature(name = WebViewFeature.SAVE_STATE,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
@@ -1979,19 +1932,14 @@ public class WebViewCompat {
      * <p>A listener can only be added to a WebView once. Attempting to add the same listener to the
      * same WebView twice will result in an {@link IllegalStateException}.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#NAVIGATION_LISTENER}.
-     *
      * @param webView  The {@link WebView} to set the client for.
      * @param executor {@link Executor} where callbacks to the {@code listener} will be executed.
      * @param listener The {@link NavigationListener} to add.
      * @throws IllegalStateException         if the {@code listener} has already been added to the
      *                                       {@code webView}.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#NAVIGATION_LISTENER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#NAVIGATION_LISTENER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      */
     @RequiresFeature(name = WebViewFeature.NAVIGATION_LISTENER,
             enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
@@ -2016,16 +1964,11 @@ public class WebViewCompat {
      * {@link Looper#getMainLooper()}. To specify the execution thread, use
      * {@link #addNavigationListener(WebView, Executor, NavigationListener)}.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#NAVIGATION_LISTENER}.
-     *
      * @param webView  The {@link WebView} to set the client for.
      * @param listener The {@link NavigationListener} to add.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#NAVIGATION_LISTENER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#NAVIGATION_LISTENER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see #addNavigationListener(WebView, Executor, NavigationListener)
      */
     @RequiresFeature(name = WebViewFeature.NAVIGATION_LISTENER,
@@ -2044,16 +1987,11 @@ public class WebViewCompat {
      * <p>This method does nothing, if the {@code listener} has not previously been added with
      * {@link #addNavigationListener(WebView, Executor, NavigationListener)}.
      *
-     * <p>
-     * This method should only be called if
-     * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-     * {@link WebViewFeature#NAVIGATION_LISTENER}.
-     *
      * @param webView  The {@link WebView} to set the client for.
      * @param listener The {@link NavigationListener} to remove.
      * @throws UnsupportedOperationException if the
-     *                                       {@link WebViewFeature#NAVIGATION_LISTENER}
-     *                                       feature is not supported.
+     *     {@link WebViewFeature#NAVIGATION_LISTENER} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
      * @see #addNavigationListener(WebView, Executor, NavigationListener)
      */
     @RequiresFeature(name = WebViewFeature.NAVIGATION_LISTENER,
@@ -2064,6 +2002,248 @@ public class WebViewCompat {
         ApiFeature.NoFramework feature = WebViewFeatureInternal.NAVIGATION_LISTENER;
         if (feature.isSupportedByWebView()) {
             getProvider(webView).removeNavigationListener(listener);
+        } else {
+            throw WebViewFeatureInternal.getUnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Registers a callback to observe Google account change events on the specified
+     * {@link WebView}.
+     *
+     * <p>If a callback is set, users will not be able to change their Google account in this
+     * {@link WebView}. When the user attempts to change their account (e.g. logging out or adding
+     * a new account), the callback will instead be invoked on the given {@code executor}.
+     *
+     * <p>When this callback is set, Google account user interfaces will not present the option for
+     * users to add accounts or switch to incognito mode.
+     *
+     * <p>If the logged-in user changes, call this method again with a new {@code accountId} to
+     * update the value.
+     *
+     * <p><b>Privacy</b>
+     * <p>When active, this API will attach an {@code X-Chrome-Connected} header on all requests to
+     * Google-owned domains. The header will include the value of {@code accountId} on requests to
+     * {@code drive.google.com} and {@code docs.google.com}, but not on requests to any other
+     * domains. On all other requests, the information will be non-identifying.
+     *
+     * @param webView   The {@link WebView} to attach to.
+     * @param accountId The logged-in user Google account ID. Set to {@code null} if no user is
+     *                  logged in.
+     * @param executor  The {@link Executor} to call the {@code callback} on.
+     * @param callback  The callback implementation.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalGoogleAccountsCallback
+    @UiThread
+    public static void setGoogleAccountsCallback(
+            @NonNull WebView webView,
+            @Nullable String accountId,
+            @NonNull Executor executor,
+            @NonNull Consumer<GoogleAccountsEvent> callback) {
+        ApiFeature.NoFramework feature = WebViewFeatureInternal.GOOGLE_ACCOUNTS_CALLBACK;
+        if (feature.isSupportedByWebView()) {
+            getProvider(webView).setGoogleAccountsCallback(accountId, executor, callback);
+        } else {
+            throw WebViewFeatureInternal.getUnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Registers a callback to observe Google account change events on the specified
+     * {@link WebView}.
+     *
+     * <p>The callback will be executed on the main thread using {@link Looper#getMainLooper()}. To
+     * specify the execution thread, use
+     * {@link #setGoogleAccountsCallback(WebView, String, Executor, Consumer)}.
+     *
+     * @param webView   The {@link WebView} to attach to.
+     * @param accountId The logged-in user Google account ID. Set to {@code null} if no user is
+     *                  logged in.
+     * @param callback  The callback implementation.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     * @see #setGoogleAccountsCallback(WebView, String, Executor, Consumer)
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalGoogleAccountsCallback
+    @UiThread
+    public static void setGoogleAccountsCallback(
+            @NonNull WebView webView,
+            @Nullable String accountId,
+            @NonNull Consumer<GoogleAccountsEvent> callback) {
+        setGoogleAccountsCallback(webView, accountId, new Handler(Looper.getMainLooper())::post,
+                callback);
+    }
+
+    /**
+     * Clears any Google accounts callback set via {@link #setGoogleAccountsCallback} on the
+     * specified {@link WebView}.
+     *
+     * @param webView The {@link WebView} to clear the callback from.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     * @see #setGoogleAccountsCallback(WebView, String, Executor, Consumer)
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.GOOGLE_ACCOUNTS_CALLBACK_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalGoogleAccountsCallback
+    @UiThread
+    public static void clearGoogleAccountsCallback(@NonNull WebView webView) {
+        ApiFeature.NoFramework feature = WebViewFeatureInternal.GOOGLE_ACCOUNTS_CALLBACK;
+        if (feature.isSupportedByWebView()) {
+            getProvider(webView).clearGoogleAccountsCallback();
+        } else {
+            throw WebViewFeatureInternal.getUnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Registers a {@link HeaderInterceptor} for requests originating from the given
+     * {@link WebView} that match the provided {@link RequestMatcher}.
+     *
+     * <p>See {@link HeaderInterceptor} for detailed semantics and why
+     * {@link Profile#addHeaderInterceptor(RequestMatcher, HeaderInterceptor)} or
+     * {@link Profile#addCustomHeader(CustomHeader)} should generally be preferred.
+     *
+     * @param webView     The {@link WebView} instance to register the interceptor on.
+     * @param matcher     The {@link RequestMatcher} defining which requests should be intercepted.
+     * @param interceptor The {@link HeaderInterceptor} to invoke for matching requests.
+     * @return A {@link HeaderInterceptorHandle} that can be used to unregister this interceptor.
+     * @throws IllegalArgumentException      if one or more URL patterns in {@code matcher} cannot
+     *                                       be parsed.
+     * @throws UnsupportedOperationException if the {@link WebViewFeature#HEADER_INTERCEPTOR}
+     *                                       feature is not supported. This should be checked before
+     *                                       use with {@link WebViewFeature#isFeatureSupported}.
+     * @see HeaderInterceptor
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.HEADER_INTERCEPTOR,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @UiThread
+    public static @NonNull HeaderInterceptorHandle addHeaderInterceptor(
+            @NonNull WebView webView,
+            @NonNull RequestMatcher matcher,
+            @NonNull HeaderInterceptor interceptor) {
+        ApiFeature.NoFramework feature = WebViewFeatureInternal.HEADER_INTERCEPTOR;
+        if (feature.isSupportedByWebView()) {
+            return getProvider(webView).addHeaderInterceptor(matcher, interceptor);
+        } else {
+            throw WebViewFeatureInternal.getUnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Sets the handler that receives the downloads started in {@code webView}, replacing any
+     * previously set handler.
+     *
+     * <p>Setting a handler opts {@code webView} into the WebView-managed download API: WebView
+     * carries out each download itself, and the handler decides where the file is saved. The
+     * handler takes precedence over the {@link android.webkit.DownloadListener} set with
+     * {@link WebView#setDownloadListener(android.webkit.DownloadListener)}, which is not called
+     * while a handler is set. Other {@link WebView} instances are not affected.
+     *
+     * <p>For each download, {@code handler} is called once, on {@code executor}, with the
+     * {@link WebView} that started the download and a {@link WebDownload} that describes it. The
+     * handler must eventually call either {@link WebDownload#saveTo} or
+     * {@link WebDownload#cancel()}. It may return before deciding, and keep the
+     * {@link WebDownload} to decide later, for example after showing a file picker.
+     *
+     * @param webView  the {@link WebView} to set the handler on.
+     * @param executor the {@link Executor} on which {@code handler} is called.
+     * @param handler  the {@link DownloadHandler} that receives each new download.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#DOWNLOAD_HANDLER_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     * @see #setDownloadHandler(WebView, DownloadHandler)
+     * @see #clearDownloadHandler(WebView)
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.DOWNLOAD_HANDLER_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalDownloadHandler
+    @UiThread
+    public static void setDownloadHandler(
+            @NonNull WebView webView,
+            @NonNull Executor executor,
+            @NonNull DownloadHandler handler) {
+        ApiFeature.NoFramework feature = WebViewFeatureInternal.DOWNLOAD_HANDLER;
+        if (feature.isSupportedByWebView()) {
+            checkThread(webView);
+            getProvider(webView).setDownloadHandler(executor, handler);
+        } else {
+            throw WebViewFeatureInternal.getUnsupportedOperationException();
+        }
+    }
+
+    /**
+     * Sets the handler that receives the downloads started in {@code webView}, replacing any
+     * previously set handler.
+     *
+     * <p>{@code handler} is called on the UI thread. To call it on another thread, use
+     * {@link #setDownloadHandler(WebView, Executor, DownloadHandler)}, which describes the
+     * behavior in detail.
+     *
+     * @param webView the {@link WebView} to set the handler on.
+     * @param handler the {@link DownloadHandler} that receives each new download.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#DOWNLOAD_HANDLER_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     * @see #setDownloadHandler(WebView, Executor, DownloadHandler)
+     * @see #clearDownloadHandler(WebView)
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.DOWNLOAD_HANDLER_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalDownloadHandler
+    @UiThread
+    public static void setDownloadHandler(
+            @NonNull WebView webView,
+            @NonNull DownloadHandler handler) {
+        setDownloadHandler(webView, Runnable::run, handler);
+    }
+
+    /**
+     * Clears the handler set on {@code webView} with {@link #setDownloadHandler}.
+     *
+     * <p>Downloads that {@code webView} starts afterwards go to the
+     * {@link android.webkit.DownloadListener} set with
+     * {@link WebView#setDownloadListener(android.webkit.DownloadListener)}, if any. Downloads
+     * that were already passed to the handler are not affected.
+     *
+     * @param webView the {@link WebView} to clear the handler from.
+     * @throws UnsupportedOperationException if the
+     *     {@link WebViewFeature#DOWNLOAD_HANDLER_EXPERIMENTAL_V1} feature is not supported.
+     *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
+     * @see #setDownloadHandler(WebView, Executor, DownloadHandler)
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            name = WebViewFeature.DOWNLOAD_HANDLER_EXPERIMENTAL_V1,
+            enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")
+    @ExperimentalDownloadHandler
+    @UiThread
+    public static void clearDownloadHandler(@NonNull WebView webView) {
+        ApiFeature.NoFramework feature = WebViewFeatureInternal.DOWNLOAD_HANDLER;
+        if (feature.isSupportedByWebView()) {
+            checkThread(webView);
+            getProvider(webView).clearDownloadHandler();
         } else {
             throw WebViewFeatureInternal.getUnsupportedOperationException();
         }

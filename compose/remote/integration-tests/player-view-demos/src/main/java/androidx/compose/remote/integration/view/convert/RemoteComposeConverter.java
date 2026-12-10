@@ -31,6 +31,7 @@ import org.json.JSONObject;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -71,12 +72,28 @@ public class RemoteComposeConverter {
     /**
      * Convert RemoteCompose binary to JSON.
      *
+     * <p>A compressed document (see {@link Header#COMPRESS}) is described by its uncompressed
+     * operations, and an {@code "compression"} entry records how to compress it back.
+     *
      * @param rcBytes RemoteCompose binary
      * @return JSON string
      */
     @SuppressLint("RestrictedApiAndroidX")
     public static @NonNull String remoteComposeToJson(byte @NonNull [] rcBytes)
             throws JSONException {
+        Object compression = null;
+        try {
+            compression = Header.readDirect(new ByteArrayInputStream(rcBytes)).get(Header.COMPRESS);
+        } catch (IOException e) {
+            // No readable header; handled below like any other document.
+        }
+        if (compression != null) {
+            try {
+                rcBytes = Header.decompressDocument(rcBytes, rcBytes.length);
+            } catch (IOException e) {
+                throw new IllegalArgumentException("Invalid compressed document", e);
+            }
+        }
         WireBuffer buffer = new WireBuffer(rcBytes.length);
         System.arraycopy(rcBytes, 0, buffer.getBuffer(), 0, rcBytes.length);
 
@@ -109,6 +126,9 @@ public class RemoteComposeConverter {
         JSONObject rc = new JSONObject();
         rc.put("apiLevel", apiLevel);
         rc.put("profiles", profiles);
+        if (compression != null && !Integer.valueOf(Header.COMPRESSION_NONE).equals(compression)) {
+            rc.put("compression", compression);
+        }
         JSONArray opsJson = new JSONArray();
 
         while (buffer.getIndex() < totalLen) {
@@ -237,6 +257,56 @@ public class RemoteComposeConverter {
         }
         return 0f;
     }
+
+    /**
+     * Calculate the diff between two strings.
+     *
+     * @param a input string
+     * @param b input string
+     * @return diff string
+     */
+    public static @NonNull String diff(@NonNull String a, @NonNull String b) {
+        int m = a.length();
+        int n = b.length();
+
+        // dp[i][j] will store the length of LCS of a[0..i-1] and b[0..j-1]
+        int[][] dp = new int[m + 1][n + 1];
+
+        // Build the LCS matrix
+        for (int i = 1; i <= m; i++) {
+            for (int j = 1; j <= n; j++) {
+                if (a.charAt(i - 1) == b.charAt(j - 1)) {
+                    dp[i][j] = dp[i - 1][j - 1] + 1;
+                } else {
+                    dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+                }
+            }
+        }
+
+        // Backtrack from the bottom-right corner to construct the diff output
+        StringBuilder result = new StringBuilder();
+        int i = m, j = n;
+
+        while (i > 0 || j > 0) {
+            if (i > 0 && j > 0 && a.charAt(i - 1) == b.charAt(j - 1)) {
+                // Characters are the same, keep them as is
+                result.insert(0, a.charAt(i - 1));
+                i--;
+                j--;
+            } else if (j > 0 && (i == 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+                // Character was added in string b
+                result.insert(0, "+" + b.charAt(j - 1));
+                j--;
+            } else if (i > 0 && (j == 0 || dp[i - 1][j] >= dp[i][j - 1])) {
+                // Character was deleted from string a
+                result.insert(0, "-" + a.charAt(i - 1));
+                i--;
+            }
+        }
+
+        return result.toString();
+    }
+
 
     @SuppressLint("RestrictedApiAndroidX")
     private static JSONObject encodeField(WireBuffer buffer, OpcodeRegistry.FieldSpec spec,
@@ -467,6 +537,13 @@ public class RemoteComposeConverter {
 
         byte[] result = new byte[buffer.getSize()];
         System.arraycopy(buffer.getBuffer(), 0, result, 0, buffer.getSize());
+        int compression = rc.optInt("compression", Header.COMPRESSION_NONE);
+        if (compression == Header.COMPRESSION_DEFLATE) {
+            return Header.compressDocument(result, result.length);
+        }
+        if (compression != Header.COMPRESSION_NONE) {
+            throw new JSONException("Unsupported compression " + compression);
+        }
         return result;
     }
 

@@ -40,7 +40,7 @@ import androidx.health.connect.client.request.ReadMedicalResourcesRequest.Compan
  * [FEATURE_PERSONAL_HEALTH_RECORD] as an argument. An [UnsupportedOperationException] would be
  * thrown if the feature is not available.
  *
- * @property pageSize The maximum number of [MedicalResource]s to be read. Default value is
+ * @param pageSize The maximum number of [MedicalResource]s to be read. Default value is
  *   [DEFAULT_PAGE_SIZE]. An [IllegalArgumentException] might be thrown if [pageSize] is deemed as
  *   invalid, such as too large.
  * @property medicalResourceType Only [MedicalResource]s with this [MedicalResourceType] will be
@@ -53,9 +53,9 @@ import androidx.health.connect.client.request.ReadMedicalResourcesRequest.Compan
  * @see [HealthConnectClient.readMedicalResources]
  */
 @ExperimentalPersonalHealthRecordApi
-class ReadMedicalResourcesInitialRequest(
-    @MedicalResourceType val medicalResourceType: Int,
-    val medicalDataSourceIds: Set<String>,
+public class ReadMedicalResourcesInitialRequest(
+    @MedicalResourceType public val medicalResourceType: Int,
+    public val medicalDataSourceIds: Set<String>,
     pageSize: Int = DEFAULT_PAGE_SIZE,
 ) : ReadMedicalResourcesRequest(pageSize) {
     @SuppressLint("NewApi") // already checked with a feature availability check

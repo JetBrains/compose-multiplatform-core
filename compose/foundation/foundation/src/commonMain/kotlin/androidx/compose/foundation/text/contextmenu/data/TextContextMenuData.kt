@@ -17,6 +17,8 @@
 package androidx.compose.foundation.text.contextmenu.data
 
 import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.util.fastJoinToString
 
 /**
@@ -24,16 +26,47 @@ import androidx.compose.ui.util.fastJoinToString
  *
  * @param components the list of components to be rendered in the context menu.
  */
-class TextContextMenuData(val components: List<TextContextMenuComponent>) {
-    override fun toString(): String {
+public class TextContextMenuData(public val components: List<TextContextMenuComponent>) {
+    internal var textSelectionData: TextContextMenuSelectionData? = null
+
+    public override fun toString(): String {
         val componentsStr =
             components.fastJoinToString(prefix = "[\n\t", separator = "\n\t", postfix = "\n]")
         return "TextContextMenuData(components=$componentsStr)"
     }
 
-    companion object {
-        val Empty = TextContextMenuData(emptyList())
+    public companion object {
+        public val Empty: TextContextMenuData = TextContextMenuData(emptyList())
     }
+}
+
+/**
+ * Metadata representing the currently selected text and its locales for forwarding to platform
+ * selection toolbars (such as Android's `ActionMode.setTextSelection`).
+ */
+internal class TextContextMenuSelectionData(
+    val text: CharSequence,
+    val selection: TextRange,
+    val localeList: LocaleList,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TextContextMenuSelectionData) return false
+        if (selection != other.selection) return false
+        if (localeList != other.localeList) return false
+        if (text.toString() != other.text.toString()) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = text.toString().hashCode()
+        result = 31 * result + selection.hashCode()
+        result = 31 * result + localeList.hashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "TextContextMenuSelectionData(text=$text, selection=$selection, localeList=$localeList)"
 }
 
 /**
@@ -43,32 +76,35 @@ class TextContextMenuData(val components: List<TextContextMenuComponent>) {
  *   in [Modifier.filterTextContextMenuComponents][filterTextContextMenuComponents]. It is advisable
  *   to use a `data object` as a key here.
  */
-abstract class TextContextMenuComponent internal constructor(val key: Any)
+public abstract class TextContextMenuComponent internal constructor(public val key: Any)
 
 /** A [TextContextMenuComponent] separator in a text context menu. */
-object TextContextMenuSeparator : TextContextMenuComponent(Any())
+public object TextContextMenuSeparator : TextContextMenuComponent(Any())
 
 /** A session for an open text context menu that can be used to close the context menu. */
 @Suppress("NotCloseable") // AutoCloseable not available in common.
-interface TextContextMenuSession {
+public interface TextContextMenuSession {
     /** Closes the text context menu. */
-    fun close()
+    public fun close()
 }
 
 /** Contains the `object`s used as keys for the compose provided context menu items. */
-object TextContextMenuKeys {
+public object TextContextMenuKeys {
     /** Key for the context menu "Cut" item. */
-    val CutKey = Any()
+    public val CutKey: Any = Any()
 
     /** Key for the context menu "Copy" item. */
-    val CopyKey = Any()
+    public val CopyKey: Any = Any()
 
     /** Key for the context menu "Paste" item. */
-    val PasteKey = Any()
+    public val PasteKey: Any = Any()
 
     /** Key for the context menu "Select All" item. */
-    val SelectAllKey = Any()
+    public val SelectAllKey: Any = Any()
 
     /** Key for the context menu "Autofill" item. */
-    val AutofillKey = Any()
+    public val AutofillKey: Any = Any()
+
+    /** Key for the context menu "Look Up" item. */
+    public val LookUpKey: Any = Any()
 }

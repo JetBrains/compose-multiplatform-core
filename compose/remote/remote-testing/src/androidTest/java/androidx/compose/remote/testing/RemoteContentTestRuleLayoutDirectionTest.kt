@@ -19,15 +19,18 @@ package androidx.compose.remote.testing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.remote.core.CoreDocument
+import androidx.compose.remote.creation.compose.capture.LocalRemoteLayoutDirection
 import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
+import androidx.compose.remote.creation.compose.layout.RemoteLayoutDirection
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.player.compose.RemoteDocumentPlayer
 import androidx.compose.remote.testing.util.GoldenScreenshotNameTestRule
@@ -58,7 +61,7 @@ class RemoteContentTestRuleLayoutDirectionTest {
     @get:Rule val goldenScreenshotNameTestRule = GoldenScreenshotNameTestRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val creationDisplayInfo = createCreationDisplayInfo(context = context)
+    private val creationDisplayInfo = createRemoteCreationDisplayInfo(context = context)
 
     @Test
     fun creationLtr_playLtr() {
@@ -164,7 +167,7 @@ class RemoteContentTestRuleLayoutDirectionTest {
     @RemoteComposable
     private fun SimpleContent(modifier: RemoteModifier = RemoteModifier) {
         RemoteBox(modifier = modifier.fillMaxSize(), contentAlignment = RemoteAlignment.CenterEnd) {
-            RemoteBox(modifier = RemoteModifier.size(100.rdp).background(Color.Red))
+            RemoteBox(modifier = RemoteModifier.size(100.rdp).background(Color.Red.rc))
         }
     }
 
@@ -172,18 +175,22 @@ class RemoteContentTestRuleLayoutDirectionTest {
     @RemoteComposable
     private fun ComplexContent(modifier: RemoteModifier = RemoteModifier) {
         RemoteBox(modifier = modifier.fillMaxSize(), contentAlignment = RemoteAlignment.CenterEnd) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            CompositionLocalProvider(
+                LocalRemoteLayoutDirection provides RemoteLayoutDirection.Rtl
+            ) {
                 RemoteBox(
-                    modifier = RemoteModifier.size(300.rdp).background(Color.Red),
+                    modifier = RemoteModifier.size(300.rdp).background(Color.Red.rc),
                     contentAlignment = RemoteAlignment.CenterStart,
                 ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    CompositionLocalProvider(
+                        LocalRemoteLayoutDirection provides RemoteLayoutDirection.Ltr
+                    ) {
                         RemoteBox(
-                            modifier = RemoteModifier.size(200.rdp).background(Color.Green),
+                            modifier = RemoteModifier.size(200.rdp).background(Color.Green.rc),
                             contentAlignment = RemoteAlignment.CenterEnd,
                         ) {
                             RemoteBox(
-                                modifier = RemoteModifier.size(100.rdp).background(Color.Blue),
+                                modifier = RemoteModifier.size(100.rdp).background(Color.Blue.rc),
                                 contentAlignment = RemoteAlignment.CenterEnd,
                             ) {}
                         }
@@ -210,8 +217,8 @@ class RemoteContentTestRuleLayoutDirectionTest {
         Box(modifier = modifier.fillMaxSize()) {
             RemoteDocumentPlayer(
                 document = coreDocument,
-                documentWidth = creationDisplayInfo.size.width.toInt(),
-                documentHeight = creationDisplayInfo.size.height.toInt(),
+                documentWidth = creationDisplayInfo.width,
+                documentHeight = creationDisplayInfo.height,
             )
         }
     }

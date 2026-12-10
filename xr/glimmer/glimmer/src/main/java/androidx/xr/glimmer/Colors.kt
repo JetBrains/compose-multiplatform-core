@@ -36,24 +36,31 @@ import androidx.compose.ui.graphics.Color
  *   [Color.Black] to ensure maximum contrast.
  * @property surface The surface color that's applied to surfaces of components, such as buttons,
  *   cards, and list items.
- * @property outline Subtle color used for borders. This color helps to add contrast around
- *   components for accessibility purposes.
- * @property outlineVariant Utility color used for borders for decorative elements when strong
- *   contrast is not required.
  */
 @Immutable
 public class Colors(
-    public val primary: Color = Color(0xFF9BBFFF),
+    public val primary: Color = Color(0xFF79ACFE),
     public val secondary: Color = Color(0xFF4C88E9),
-    public val positive: Color = Color(0xFF63FEA8),
-    public val negative: Color = Color(0xFFFFA7A0),
+    public val positive: Color = Color(0xFF58FFA5),
+    public val negative: Color = Color(0xFFFF8981),
     public val background: Color = Color.Black,
-    public val surface: Color = Color(0xFF262626),
-    public val outline: Color = Color(0xFF606460),
-    public val outlineVariant: Color = Color(0xFF42434A),
+    public val surface: Color = Color(0xFF303030),
 ) {
 
-    /** Returns a copy of this Colors, optionally overriding some of the values. */
+    /**
+     * Returns a copy of this [Colors], optionally overriding some of the values.
+     *
+     * @param primary Accent color used for brand expression, typically used with text and icons for
+     *   emphasis, or with borders to accentuate a particular component
+     * @param secondary Accent color used for brand expression, typically used with text and icons
+     *   for emphasis, or with borders to accentuate a particular component
+     * @param positive Color that indicates positive or affirmative actions
+     * @param negative Color that indicates negative actions
+     * @param background Color that appears behind components
+     * @param surface Color that's applied to surfaces of components, such as buttons, cards, and
+     *   list items.
+     * @return a copy of this instance
+     */
     public fun copy(
         primary: Color = this.primary,
         secondary: Color = this.secondary,
@@ -61,8 +68,6 @@ public class Colors(
         negative: Color = this.negative,
         background: Color = this.background,
         surface: Color = this.surface,
-        outline: Color = this.outline,
-        outlineVariant: Color = this.outlineVariant,
     ): Colors =
         Colors(
             primary = primary,
@@ -71,8 +76,6 @@ public class Colors(
             negative = negative,
             background = background,
             surface = surface,
-            outline = outline,
-            outlineVariant = outlineVariant,
         )
 
     override fun equals(other: Any?): Boolean {
@@ -85,8 +88,6 @@ public class Colors(
         if (negative != other.negative) return false
         if (background != other.background) return false
         if (surface != other.surface) return false
-        if (outline != other.outline) return false
-        if (outlineVariant != other.outlineVariant) return false
 
         return true
     }
@@ -98,12 +99,10 @@ public class Colors(
         result = 31 * result + negative.hashCode()
         result = 31 * result + background.hashCode()
         result = 31 * result + surface.hashCode()
-        result = 31 * result + outline.hashCode()
-        result = 31 * result + outlineVariant.hashCode()
         return result
     }
 
     override fun toString(): String {
-        return "Colors(primary=$primary, secondary=$secondary, positive=$positive, negative=$negative, background=$background, surface=$surface, outline=$outline, outlineVariant=$outlineVariant)"
+        return "Colors(primary=$primary, secondary=$secondary, positive=$positive, negative=$negative, background=$background, surface=$surface)"
     }
 }

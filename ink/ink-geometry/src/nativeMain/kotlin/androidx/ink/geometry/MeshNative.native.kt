@@ -17,6 +17,7 @@
 package androidx.ink.geometry
 
 import androidx.annotation.VisibleForTesting
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.cinterop.MeshNative_createEmpty
 import androidx.ink.nativeloader.cinterop.MeshNative_fillAttributeUnpackingParams
 import androidx.ink.nativeloader.cinterop.MeshNative_free
@@ -29,13 +30,12 @@ import androidx.ink.nativeloader.cinterop.MeshNative_getVertexStride
 import androidx.ink.nativeloader.cinterop.MeshNative_isEmpty
 import androidx.ink.nativeloader.cinterop.MeshNative_newCopy
 import androidx.ink.nativeloader.cinterop.MeshNative_newCopyOfFormat
-import kotlin.math.min
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, InkInternalOnlyApi::class)
 actual internal object MeshNative {
 
     @VisibleForTesting actual fun createEmpty(): Long = MeshNative_createEmpty()
@@ -87,9 +87,6 @@ actual internal object MeshNative {
         }
         check(scales.size >= Mesh.MAX_ATTRIBUTE_UNPACKING_PARAM_COMPONENTS) {
             "scales must have at least ${Mesh.MAX_ATTRIBUTE_UNPACKING_PARAM_COMPONENTS} elements."
-        }
-        check(attributeIndex >= 0 && attributeIndex < min(offsets.size, scales.size)) {
-            "attributeIndex $attributeIndex must be in the range [0, ${min(offsets.size, scales.size)})"
         }
         offsets.usePinned { offsetsPinned ->
             scales.usePinned { scalesPinned ->

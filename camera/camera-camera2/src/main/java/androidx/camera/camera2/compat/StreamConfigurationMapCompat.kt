@@ -18,31 +18,58 @@ package androidx.camera.camera2.compat
 
 import android.graphics.ImageFormat
 import android.graphics.PixelFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.params.StreamConfigurationMap
 import android.os.Build
 import android.util.Range
 import android.util.Size
+import androidx.annotation.GuardedBy
+import androidx.camera.camera2.compat.quirk.DeviceQuirks
+import androidx.camera.camera2.compat.quirk.UnsupportedFormatsQuirk
 import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.config.CameraScope
 import androidx.camera.camera2.impl.Camera2Logger
+import androidx.camera.camera2.pipe.CameraMetadata
+import androidx.camera.camera2.pipe.CameraMetadata.Companion.supportsUltraHighResolutionSensor
 import androidx.camera.core.Logger
+import androidx.camera.core.impl.FrameRates.FRAME_RATE_UNLIMITED
+import androidx.camera.core.impl.ImageFormatConstants
+import java.util.Collections
 import javax.inject.Inject
 
 /**
  * Helper for accessing features in [StreamConfigurationMap] in a backwards compatible fashion.
  *
  * @param map [StreamConfigurationMap] class to wrap workarounds when output sizes are retrieved.
- * @param outputSizesCorrector [OutputSizesCorrector] class to perform correction on sizes.
+ * @param cameraMetadata [CameraMetadata] class.
  */
 @CameraScope
 public class StreamConfigurationMapCompat
-@Inject
-constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: OutputSizesCorrector) {
+internal constructor(
+    map: StreamConfigurationMap?,
+    private val cameraMetadata: CameraMetadata?,
+    applyOutputSizesCorrector: Boolean,
+) {
+    @Inject
+    public constructor(
+        map: StreamConfigurationMap?,
+        cameraMetadata: CameraMetadata? = null,
+    ) : this(map, cameraMetadata, applyOutputSizesCorrector = true)
+
+    private val outputSizesCorrector =
+        if (applyOutputSizesCorrector) OutputSizesCorrector(cameraMetadata, map) else null
     private val tag = "StreamConfigurationMapCompat"
-    private val cachedFormatOutputSizes = mutableMapOf<Int, Array<Size>>()
+    private val lock = Any()
+    @GuardedBy("lock") private val cachedFormatOutputSizes = mutableMapOf<Int, Array<Size>>()
+    @GuardedBy("lock")
     private val cachedFormatHighResolutionOutputSizes = mutableMapOf<Int, Array<Size>?>()
-    private val cachedClassOutputSizes = mutableMapOf<Class<*>, Array<Size>>()
-    private var impl: StreamConfigurationMapCompatImpl =
+    @GuardedBy("lock") private val cachedClassOutputSizes = mutableMapOf<Class<*>, Array<Size>>()
+    private val unsupportedFormats: Set<Int> by lazy {
+        DeviceQuirks[UnsupportedFormatsQuirk::class.java]?.getUnsupportedFormats(cameraMetadata)
+            ?.toSet() ?: emptySet()
+    }
+    private val impl: StreamConfigurationMapCompatImpl =
         if (Build.VERSION.SDK_INT >= 34) {
             StreamConfigurationMapCompatApi34Impl(map)
         } else {
@@ -60,7 +87,9 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
      * @see [PixelFormat]
      */
     public fun getOutputFormats(): Array<Int>? {
-        return impl.getOutputFormats()
+        val formats = impl.getOutputFormats() ?: return null
+        if (unsupportedFormats.isEmpty()) return formats
+        return formats.filter { !unsupportedFormats.contains(it) }.toTypedArray()
     }
 
     /**
@@ -72,8 +101,12 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
      * @return an array of supported sizes, or `null` if the `format` is not a supported output
      */
     public fun getOutputSizes(format: Int): Array<Size>? {
-        if (cachedFormatOutputSizes.contains(format)) {
-            return cachedFormatOutputSizes[format]?.clone()
+        if (unsupportedFormats.contains(format)) {
+            return null
+        }
+        val cachedSizes = synchronized(lock) { cachedFormatOutputSizes[format] }
+        if (cachedSizes != null) {
+            return cachedSizes.clone()
         }
 
         val outputSizes =
@@ -91,9 +124,9 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
             return outputSizes
         }
 
-        outputSizesCorrector.applyQuirks(outputSizes, format).let {
-            cachedFormatOutputSizes[format] = it
-            return it.clone()
+        val correctedSizes = outputSizesCorrector?.applyQuirks(outputSizes, format) ?: outputSizes
+        return synchronized(lock) {
+            cachedFormatOutputSizes.getOrPut(format) { correctedSizes }.clone()
         }
     }
 
@@ -108,8 +141,9 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
      * @throws NullPointerException if `klass` was `null`
      */
     public fun <T> getOutputSizes(klass: Class<T>): Array<Size>? {
-        if (cachedClassOutputSizes.contains(klass)) {
-            return cachedClassOutputSizes[klass]?.clone()
+        val cachedSizes = synchronized(lock) { cachedClassOutputSizes[klass] }
+        if (cachedSizes != null) {
+            return cachedSizes.clone()
         }
 
         val outputSizes =
@@ -127,9 +161,9 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
             return outputSizes
         }
 
-        outputSizesCorrector.applyQuirks(outputSizes, klass).let {
-            cachedClassOutputSizes[klass] = it
-            return it.clone()
+        val correctedSizes = outputSizesCorrector?.applyQuirks(outputSizes, klass) ?: outputSizes
+        return synchronized(lock) {
+            cachedClassOutputSizes.getOrPut(klass) { correctedSizes }.clone()
         }
     }
 
@@ -143,19 +177,38 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
      * @return an array of supported sizes, or `null` if the `format` is not a supported output
      */
     public fun getHighResolutionOutputSizes(format: Int): Array<Size>? {
-        if (cachedFormatHighResolutionOutputSizes.contains(format)) {
-            return cachedFormatHighResolutionOutputSizes[format]?.clone()
+        if (unsupportedFormats.contains(format)) {
+            return null
+        }
+        synchronized(lock) {
+            if (cachedFormatHighResolutionOutputSizes.containsKey(format)) {
+                return cachedFormatHighResolutionOutputSizes[format]?.clone()
+            }
         }
 
-        var outputSizes = impl.getHighResolutionOutputSizes(format)
+        var outputSizes =
+            try {
+                // b/378508360: try-catch to workaround the exception when using
+                // StreamConfigurationMap provided by Robolectric.
+                impl.getHighResolutionOutputSizes(format)
+            } catch (t: Throwable) {
+                Logger.w(tag, "Failed to get high-resolution output sizes for $format", t)
+                null
+            }
 
         // High resolution output sizes can be null.
         if (!outputSizes.isNullOrEmpty()) {
-            outputSizes = outputSizesCorrector.applyQuirks(outputSizes, format)
+            outputSizes = outputSizesCorrector?.applyQuirks(outputSizes, format) ?: outputSizes
         }
 
-        cachedFormatHighResolutionOutputSizes[format] = outputSizes
-        return outputSizes?.clone()
+        return synchronized(lock) {
+            if (cachedFormatHighResolutionOutputSizes.containsKey(format)) {
+                cachedFormatHighResolutionOutputSizes[format]?.clone()
+            } else {
+                cachedFormatHighResolutionOutputSizes[format] = outputSizes
+                outputSizes?.clone()
+            }
+        }
     }
 
     /** Get a list of supported high speed video recording FPS ranges. */
@@ -203,6 +256,27 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
         return impl.unwrap()
     }
 
+    /**
+     * Returns all distinct output sizes (normal and high-resolution) reported by this map for
+     * [format].
+     */
+    internal fun getAllOutputSizes(format: Int): List<Size> {
+        val outputSizes =
+            if (format == ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE) {
+                getOutputSizes(SurfaceTexture::class.java)
+            } else {
+                getOutputSizes(format)
+            }
+        val highResSizes = getHighResolutionOutputSizes(format)
+        return Collections.unmodifiableList(
+            buildList {
+                outputSizes?.let(::addAll)
+                highResSizes?.let(::addAll)
+            }
+                .distinct()
+        )
+    }
+
     internal interface StreamConfigurationMapCompatImpl {
         fun getOutputFormats(): Array<Int>?
 
@@ -228,3 +302,52 @@ constructor(map: StreamConfigurationMap?, private val outputSizesCorrector: Outp
         fun unwrap(): StreamConfigurationMap?
     }
 }
+
+/**
+ * Computes the maximum supported frame rate for [imageFormat] and [size] from its minimum frame
+ * duration, applying [CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR] semantics
+ * for non-positive durations.
+ */
+internal fun StreamConfigurationMapCompat.getMaxFrameRate(
+    imageFormat: Int,
+    size: Size,
+    isManualSensorSupported: Boolean,
+): Int {
+    val minFrameDuration = getOutputMinFrameDuration(imageFormat, size)
+    if (minFrameDuration <= 0L) {
+        if (isManualSensorSupported) {
+            Camera2Logger.warn {
+                "minFrameDuration: $minFrameDuration is invalid for " +
+                    "imageFormat = $imageFormat, size = $size"
+            }
+            return 0
+        }
+        // According to the doc, getOutputMinFrameDuration may return 0 if device doesn't
+        // support manual sensor. Return MAX_VALUE indicates no limit.
+        return FRAME_RATE_UNLIMITED
+    }
+    return (1_000_000_000.0 / minFrameDuration + 0.5).toInt()
+}
+
+/**
+ * Returns a [StreamConfigurationMapCompat] wrapping
+ * [CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION] if the device runs
+ * Android 12+ and advertises the ultra-high-resolution sensor capability, or `null` otherwise.
+ *
+ * Default-mode [OutputSizesCorrector] quirks are disabled because `ExtraSupportedOutputSizeQuirk`
+ * injects default-mode sizes and `DngCreatorSizeMismatch` compares RAW sizes against the default
+ * `SENSOR_INFO_PIXEL_ARRAY_SIZE`.
+ */
+internal fun CameraMetadata.getMaximumResolutionStreamConfigurationMapCompat():
+    StreamConfigurationMapCompat? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsUltraHighResolutionSensor) {
+        this[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION]?.let {
+            StreamConfigurationMapCompat(
+                it,
+                cameraMetadata = this,
+                applyOutputSizesCorrector = false,
+            )
+        }
+    } else {
+        null
+    }

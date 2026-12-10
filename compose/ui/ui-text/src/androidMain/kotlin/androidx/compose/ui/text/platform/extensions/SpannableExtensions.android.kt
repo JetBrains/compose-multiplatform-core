@@ -17,14 +17,13 @@
 package androidx.compose.ui.text.platform.extensions
 
 import android.graphics.Typeface
-import android.os.Build
 import android.text.Spannable
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
-import android.text.style.LocaleSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.ScaleXSpan
@@ -56,7 +55,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intersect
-import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.platform.style.CustomBulletSpan
 import androidx.compose.ui.text.platform.style.DrawStyleSpan
@@ -66,12 +64,12 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.isApplicable
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastFilteredMap
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlin.math.ceil
@@ -126,22 +124,41 @@ internal fun Spannable.setBulletSpans(
     density: Density,
     textIndent: TextIndent?,
 ) {
-    val textIndentPx =
-        textIndent?.let {
-            with(density) {
-                when (textIndent.firstLine.type) {
-                    TextUnitType.Sp -> textIndent.firstLine.toPx()
-                    TextUnitType.Em -> textIndent.firstLine.value * contextFontSize
-                    else -> 0f
-                }
-            }
-        } ?: 0f
+    // `setBulletSpans` is called on every paragraph in `createCharSequence`, but almost no
+    // paragraphs contain `Bullet` annotations. Deferring `textIndentPx` resolution until the first
+    // `Bullet` avoids eagerly reading `textIndent.firstLine`, unpacking `TextUnit.type`, and
+    // dispatching `Density.toPx--R2X_6o(J)F` (`invoke-interface`) on every indented non-bullet
+    // paragraph.
+    //
+    // Why `Float.NaN` is used as the uninitialized sentinel:
+    // 1. A nullable `Float?` local would box (`Float.valueOf(F)Ljava/lang/Float;`) on write and
+    //    unbox (`Float.floatValue()F`) on read. `Float.NaN` stays in a primitive float register
+    //    (`const/high16 v0, 0x7fc00000` in DEX / `mov w0, #0x7fc00000; fmov s0, w0` on ARM64) and
+    //    `isNaN()` compiles to a single self-compare (`cmpg-float v1, v0, v0; if-nez v1` in DEX /
+    //    `fcmp s0, s0; b.vs` on ARM64).
+    // 2. Every valid branch of `textIndent.firstLine` resolves to a finite pixel value (`Sp` ->
+    //    `toPx()`, `Em` -> `value * contextFontSize`, `Unspecified` -> `0f`), so a resolved indent
+    //    is never `NaN` (and even a pathological `Float.NaN.sp` indent is idempotent if
+    // recomputed).
+    var textIndentPx = Float.NaN
     annotations.fastForEach {
         (it.item as? Bullet)?.let { bullet ->
             val bulletWidthPx = resolveBulletTextUnitToPx(bullet.width, contextFontSize, density)
             val bulletHeightPx = resolveBulletTextUnitToPx(bullet.height, contextFontSize, density)
             val gapWidthPx = resolveBulletTextUnitToPx(bullet.padding, contextFontSize, density)
             if (!bulletWidthPx.isNaN() && !bulletHeightPx.isNaN() && !gapWidthPx.isNaN()) {
+                if (textIndentPx.isNaN()) {
+                    textIndentPx =
+                        textIndent?.let {
+                            with(density) {
+                                when (textIndent.firstLine.type) {
+                                    TextUnitType.Sp -> textIndent.firstLine.toPx()
+                                    TextUnitType.Em -> textIndent.firstLine.value * contextFontSize
+                                    else -> 0f
+                                }
+                            }
+                        } ?: 0f
+                }
                 setSpan(
                     CustomBulletSpan(
                         shape = bullet.shape,
@@ -199,8 +216,8 @@ internal fun Spannable.setLineHeight(
                     lineHeight = resolvedLineHeight,
                     startIndex = 0,
                     endIndex = endIndex,
-                    trimFirstLineTop = lineHeightStyle.trim.isTrimFirstLineTop(),
-                    trimLastLineBottom = lineHeightStyle.trim.isTrimLastLineBottom(),
+                    trimFirstLineTop = lineHeightStyle.trim.trimsFirstLineTop,
+                    trimLastLineBottom = lineHeightStyle.trim.trimsLastLineBottom,
                     topRatio = lineHeightStyle.alignment.topRatio,
                     mode = lineHeightStyle.mode,
                 ),
@@ -255,16 +272,16 @@ internal fun Spannable.setSpanStyles(
     density: Density,
     resolveTypeface: (FontFamily?, FontWeight, FontStyle, FontSynthesis) -> Typeface,
 ) {
+    if (annotations.isEmpty()) return
 
     setFontAttributes(contextTextStyle, annotations, resolveTypeface)
     var hasLetterSpacing = false
-    for (i in annotations.indices) {
-        val annotationRange = annotations[i]
-        if (annotationRange.item !is SpanStyle) continue
+    annotations.fastForEach { annotationRange ->
+        if (annotationRange.item !is SpanStyle) return@fastForEach
         val start = annotationRange.start
         val end = annotationRange.end
 
-        if (start < 0 || start >= length || end <= start || end > length) continue
+        if (start < 0 || start >= length || end <= start || end > length) return@fastForEach
 
         setSpanStyle(annotationRange.item, start, end, density)
 
@@ -279,13 +296,12 @@ internal fun Spannable.setSpanStyles(
         // letterSpacing relies on the fontSize on [Paint] to compute Px/Sp from Em. So it must be
         // applied after all spans that changes the fontSize.
 
-        for (i in annotations.indices) {
-            val spanStyleRange = annotations[i]
+        annotations.fastForEach { spanStyleRange ->
             val style = spanStyleRange.item
-            if (style !is SpanStyle) continue
+            if (style !is SpanStyle) return@fastForEach
             val start = spanStyleRange.start
             val end = spanStyleRange.end
-            if (start < 0 || start >= length || end <= start || end > length) continue
+            if (start < 0 || start >= length || end <= start || end > length) return@fastForEach
 
             createLetterSpacingSpan(style.letterSpacing, density)?.let { setSpan(it, start, end) }
         }
@@ -295,19 +311,22 @@ internal fun Spannable.setSpanStyles(
 private fun Spannable.setSpanStyle(style: SpanStyle, start: Int, end: Int, density: Density) {
     // Be aware that SuperscriptSpan needs to be applied before all other spans which
     // affect FontMetrics
-    setBaselineShift(style.baselineShift, start, end)
+    if (style.hasBaselineShift) setBaselineShift(style.baselineShiftOrNone, start, end)
 
-    setColor(style.color, start, end)
+    setRenderColor(style.color, start, end)
 
-    setBrush(style.brush, style.alpha, start, end)
+    val brush = style.brush
+    if (brush != null) setBrush(brush, style.alpha, start, end)
 
-    setTextDecoration(style.textDecoration, start, end)
+    if (style.hasTextDecoration) setTextDecoration(style.textDecoration, start, end)
 
     setFontSize(style.fontSize, density, start, end)
 
     setFontFeatureSettings(style.fontFeatureSettings, start, end)
 
-    setGeometricTransform(style.textGeometricTransform, start, end)
+    if (style.hasTextGeometricTransform) {
+        setGeometricTransform(style.textGeometricTransform, start, end)
+    }
 
     setLocaleList(style.localeList, start, end)
 
@@ -342,39 +361,34 @@ private fun Spannable.setFontAttributes(
     annotations: List<AnnotatedString.Range<out AnnotatedString.Annotation>>,
     resolveTypeface: (FontFamily?, FontWeight, FontStyle, FontSynthesis) -> Typeface,
 ) {
-    @Suppress("UNCHECKED_CAST")
-    val fontRelatedSpanStyles =
-        annotations.fastFilteredMap({
-            it.item is SpanStyle && (it.item.hasFontAttributes() || it.item.fontSynthesis != null)
-        }) {
-            it as AnnotatedString.Range<SpanStyle>
+    var fontRelatedSpanStyles: ArrayList<AnnotatedString.Range<SpanStyle>>? = null
+    for (i in annotations.indices) {
+        val itemRange = annotations[i]
+        val item = itemRange.item
+        if (item is SpanStyle && (item.hasFontAttributes() || item.hasFontSynthesis)) {
+            val list =
+                fontRelatedSpanStyles
+                    ?: ArrayList<AnnotatedString.Range<SpanStyle>>(annotations.size).also {
+                        fontRelatedSpanStyles = it
+                    }
+            @Suppress("UNCHECKED_CAST") list.add(itemRange as AnnotatedString.Range<SpanStyle>)
         }
+    }
+    val nonEmptyFontSpanStyles = fontRelatedSpanStyles ?: return
 
     // Create a SpanStyle if contextTextStyle has font related attributes, otherwise use
     // null to avoid unnecessary object creation.
     val contextFontSpanStyle =
         if (contextTextStyle.hasFontAttributes()) {
-            SpanStyle(
-                fontFamily = contextTextStyle.fontFamily,
-                fontWeight = contextTextStyle.fontWeight,
-                fontStyle = contextTextStyle.fontStyle,
-                fontSynthesis = contextTextStyle.fontSynthesis,
-            )
+            contextTextStyle.toSpanStyle().copyFontAttributes()
         } else {
             null
         }
 
-    flattenFontStylesAndApply(contextFontSpanStyle, fontRelatedSpanStyles) { spanStyle, start, end
+    flattenFontStylesAndApply(contextFontSpanStyle, nonEmptyFontSpanStyles) { spanStyle, start, end
         ->
         setSpan(
-            TypefaceSpan(
-                resolveTypeface(
-                    spanStyle.fontFamily,
-                    spanStyle.fontWeight ?: FontWeight.Normal,
-                    spanStyle.fontStyle ?: FontStyle.Normal,
-                    spanStyle.fontSynthesis ?: FontSynthesis.All,
-                )
-            ),
+            TypefaceSpan(spanStyle.invokeResolveTypeface(resolveTypeface)),
             start,
             end,
             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -504,12 +518,7 @@ internal fun Spannable.setBackground(color: Color, start: Int, end: Int) {
 internal fun Spannable.setLocaleList(localeList: LocaleList?, start: Int, end: Int) {
     localeList?.let {
         setSpan(
-            if (Build.VERSION.SDK_INT >= 24) {
-                LocaleListHelperMethods.localeSpan(it)
-            } else {
-                val locale = if (it.isEmpty()) Locale.current else it[0]
-                LocaleSpan(locale.platformLocale)
-            },
+            LocaleListHelperMethods.localeSpan(it),
             start,
             end,
         )
@@ -569,16 +578,33 @@ internal fun Spannable.setColor(color: Color, start: Int, end: Int) {
     }
 }
 
+private fun Spannable.setRenderColor(color: Color, start: Int, end: Int) {
+    if (color.isSpecified) {
+        setSpan(ShaderClearingForegroundColorSpan(color.toArgb()), start, end)
+    }
+}
+
+private class ShaderClearingForegroundColorSpan(color: Int) : ForegroundColorSpan(color) {
+    override fun updateDrawState(textPaint: TextPaint) {
+        if (textPaint.shader != null) {
+            textPaint.shader = null
+        }
+        super.updateDrawState(textPaint)
+    }
+}
+
 @OptIn(InternalPlatformTextApi::class)
-private fun Spannable.setBaselineShift(baselineShift: BaselineShift?, start: Int, end: Int) {
-    baselineShift?.let { setSpan(BaselineShiftSpan(it.multiplier), start, end) }
+private fun Spannable.setBaselineShift(baselineShift: BaselineShift, start: Int, end: Int) {
+    if (baselineShift.isApplicable) {
+        setSpan(BaselineShiftSpan(baselineShift.multiplier), start, end)
+    }
 }
 
 private fun Spannable.setBrush(brush: Brush?, alpha: Float, start: Int, end: Int) {
     brush?.let {
         when (brush) {
             is SolidColor -> {
-                setColor(brush.value, start, end)
+                setRenderColor(brush.value, start, end)
             }
             is ShaderBrush -> {
                 setSpan(ShaderBrushSpan(brush, alpha), start, end)
@@ -593,7 +619,7 @@ private fun Spannable.setBrush(brush: Brush?, alpha: Float, start: Int, end: Int
  * @see hasFontAttributes
  */
 private fun TextStyle.hasFontAttributes(): Boolean {
-    return toSpanStyle().hasFontAttributes() || fontSynthesis != null
+    return toSpanStyle().hasFontAttributes() || toSpanStyle().hasFontSynthesis
 }
 
 /** Helper function that merges a nullable [SpanStyle] with another [SpanStyle]. */

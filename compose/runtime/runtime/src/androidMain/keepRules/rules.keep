@@ -6,11 +6,11 @@
 
 # Composer's class initializer doesn't do anything but create an EMPTY object. Marking the
 # initializers as having no side effects can help encourage shrinkers to merge/devirtualize Composer
-# with ComposerImpl.
+# with GapComposer.
 -assumenosideeffects public class androidx.compose.runtime.Composer {
     void <clinit>();
 }
--assumenosideeffects public class androidx.compose.runtime.ComposerImpl {
+-assumenosideeffects public class androidx.compose.runtime.GapComposer {
     void <clinit>();
 }
 
@@ -37,7 +37,7 @@
      private static boolean isMinified return true;
 }
 
-# Assume the experimental link-buffer composer is not enabled
+# Prohibit runtime writes to the isLinkBufferComposerEnabled field in release builds
 -assumevalues public class androidx.compose.runtime.ComposeRuntimeFlags {
-    static boolean isLinkBufferComposerEnabled return false;
+    private static boolean isMinified return true;
 }

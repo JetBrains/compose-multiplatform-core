@@ -15,13 +15,20 @@
  */
 package androidx.compose.remote.tooling.preview
 
+import androidx.annotation.RestrictTo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.remote.core.CoreDocument
+import androidx.compose.remote.core.RemoteComposeBuffer
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
+import androidx.compose.remote.creation.compose.capture.toCoreProfile
 import androidx.compose.remote.player.compose.RemoteDocumentPlayer
 import androidx.compose.remote.player.core.RemoteDocument
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
+import java.io.ByteArrayInputStream
 
 /**
  * Displays a [RemoteDocument] in the Android Studio Preview.
@@ -32,6 +39,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
  * @param remoteDocument The [RemoteDocument] containing the content to be displayed.
  * @param modifier The modifier to be applied to the box containing the preview.
  */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 @Composable
 public fun RemoteDocumentPreview(remoteDocument: RemoteDocument, modifier: Modifier = Modifier) {
     Box(modifier = modifier) {
@@ -50,11 +58,38 @@ public fun RemoteDocumentPreview(remoteDocument: RemoteDocument, modifier: Modif
 /**
  * Displays a [RemoteDocument] in the Android Studio Preview from a [ByteArray].
  *
- * This is a convenience overload that takes the raw document bytes directly.
+ * This is a convenience overload that takes the raw document bytes directly and optionally
+ * configures the document buffer with [profile] before inflating the [RemoteDocument].
  *
  * @param document The raw byte array representing the [RemoteDocument].
  * @param modifier The modifier to be applied to the box containing the preview.
+ * @param profile Optional [RemoteProfile] used to configure the document buffer before inflation.
  */
 @Composable
-public fun RemoteDocumentPreview(document: ByteArray, modifier: Modifier = Modifier): Unit =
-    RemoteDocumentPreview(remoteDocument = RemoteDocument(document), modifier = modifier)
+public fun RemoteDocumentPreview(
+    document: ByteArray,
+    modifier: Modifier = Modifier,
+    profile: RemoteProfile? = null,
+) {
+    val remoteDocument =
+        remember(document, profile) {
+            if (profile != null) {
+                val coreProfile = profile.toCoreProfile()
+                val coreDoc =
+                    CoreDocument().apply {
+                        val buffer =
+                            RemoteComposeBuffer.fromInputStream(ByteArrayInputStream(document))
+                        buffer.setVersion(
+                            coreProfile.apiLevel,
+                            coreProfile.operationsProfiles,
+                            coreProfile.supportedOperations,
+                        )
+                        initFromBuffer(buffer)
+                    }
+                RemoteDocument(coreDoc)
+            } else {
+                RemoteDocument(document)
+            }
+        }
+    RemoteDocumentPreview(remoteDocument = remoteDocument, modifier = modifier)
+}

@@ -107,6 +107,8 @@ import androidx.compose.remote.core.operations.layout.ImpulseOperation;
 import androidx.compose.remote.core.operations.layout.ImpulseProcess;
 import androidx.compose.remote.core.operations.layout.LayoutComponentContent;
 import androidx.compose.remote.core.operations.layout.LoopOperation;
+import androidx.compose.remote.core.operations.layout.PropertyBundleLookupOperation;
+import androidx.compose.remote.core.operations.layout.PropertyBundleModifierOperation;
 import androidx.compose.remote.core.operations.layout.RootLayoutComponent;
 import androidx.compose.remote.core.operations.layout.TouchCancelModifierOperation;
 import androidx.compose.remote.core.operations.layout.TouchDownModifierOperation;
@@ -123,11 +125,13 @@ import androidx.compose.remote.core.operations.layout.managers.FlowLayout;
 import androidx.compose.remote.core.operations.layout.managers.ImageLayout;
 import androidx.compose.remote.core.operations.layout.managers.RowLayout;
 import androidx.compose.remote.core.operations.layout.managers.StateLayout;
+import androidx.compose.remote.core.operations.layout.managers.TextInputLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextLayout;
 import androidx.compose.remote.core.operations.layout.managers.TextStyle;
 import androidx.compose.remote.core.operations.layout.modifiers.AlignByModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BackgroundModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.BorderModifierOperation;
+import androidx.compose.remote.core.operations.layout.modifiers.ClipPathModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ClipRectModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.CollapsiblePriorityModifierOperation;
 import androidx.compose.remote.core.operations.layout.modifiers.ComponentVisibilityOperation;
@@ -164,6 +168,7 @@ import androidx.compose.remote.core.operations.matrix.MatrixConstant;
 import androidx.compose.remote.core.operations.matrix.MatrixExpression;
 import androidx.compose.remote.core.operations.matrix.MatrixVectorMath;
 import androidx.compose.remote.core.operations.paint.PaintBundle;
+import androidx.compose.remote.core.operations.utilities.IntMap;
 import androidx.compose.remote.core.semantics.CoreSemantics;
 import androidx.compose.remote.core.types.BooleanConstant;
 import androidx.compose.remote.core.types.IntegerConstant;
@@ -182,6 +187,12 @@ public class BinaryRoundTripTest {
 
         // --- Protocol & Data Types ---
         originalOps.add(new Header(100, 100, 0, 0, 0, 1.0f, 0L));
+        IntMap<Object> properties = new IntMap<>();
+        properties.put(Header.DOC_WIDTH, 123);
+        properties.put(Header.DOC_HEIGHT, 456);
+        properties.put(Header.DOC_PROFILES, 3);
+        properties.put(Header.DOC_CONTENT_DESCRIPTION, "test description");
+        originalOps.add(new Header(1, 1, 0, properties));
         originalOps.add(new Theme(1));
         originalOps.add(new ClickArea(1, 100, 0, 0, 100, 100, -1));
         originalOps.add(new RootContentBehavior(0, 0, 0, 0));
@@ -296,6 +307,7 @@ public class BinaryRoundTripTest {
                         null, null, null, null, null, null, null, null, null));
         originalOps.add(new ComponentStart(1, 16, 0f, 0f));
         originalOps.add(new ComponentValue(1, 16, 17));
+        originalOps.add(new PropertyBundleLookupOperation(18, 16, 15, -1));
         originalOps.add(new ContainerEnd());
 
         // --- Modifiers ---
@@ -308,10 +320,12 @@ public class BinaryRoundTripTest {
         originalOps.add(new AlignByModifierOperation(8f, (short) 0));
         originalOps.add(new ScrollModifierOperation(1, 0f, 100f, 0f));
         originalOps.add(new MarqueeModifierOperation(1, 1, 1, 1, 1, 1));
+        originalOps.add(new TextInputLayout(null, 16, -1, 42, 3, 7, 1, 10, 1, 43, 4));
         originalOps.add(new ClickModifierOperation());
         originalOps.add(new DrawContentOperation());
         originalOps.add(new ClipRectModifierOperation());
         originalOps.add(new RoundedClipRectModifierOperation(0, 0, 10, 10));
+        originalOps.add(new ClipPathModifierOperation(101));
         originalOps.add(new CollapsiblePriorityModifierOperation(1, 10f));
         originalOps.add(new ComponentVisibilityOperation(2));
         originalOps.add(new DimensionConstraintsModifierOperation((byte) 0, 0f, 100f));
@@ -323,6 +337,9 @@ public class BinaryRoundTripTest {
         originalOps.add(new TouchCancelModifierOperation());
         originalOps.add(new TouchDownModifierOperation());
         originalOps.add(new TouchUpModifierOperation());
+        originalOps.add(
+                new PropertyBundleModifierOperation(
+                        1, 2, new int[] {15, 20}, new int[] {100, 200}));
         originalOps.add(new CoreSemantics(100, (byte) 1, 101, 102, 1, true, true));
 
         // --- Actions ---
@@ -357,6 +374,17 @@ public class BinaryRoundTripTest {
                         (short) 1,
                         AnimationSpec.ANIMATION.values()[0],
                         AnimationSpec.ANIMATION.values()[0]));
+        originalOps.add(
+                new AnimationSpec(
+                        2,
+                        500,
+                        1,
+                        500,
+                        1,
+                        AnimationSpec.ANIMATION.CUSTOM,
+                        AnimationSpec.ANIMATION.CUSTOM,
+                        42,
+                        43));
 
         // --- Particles ---
         originalOps.add(new ParticlesCreate(800, new int[] {1}, new float[][] {{1}}, 100));
@@ -446,5 +474,31 @@ public class BinaryRoundTripTest {
                     originalBytes[i],
                     copiedBytes[i]);
         }
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testHeaderUnsupportedPropertyTypeThrows() {
+        IntMap<Object> properties = new IntMap<>();
+        properties.put((short) 1, true); // Boolean is unsupported
+        Header header = new Header(1, 1, 0, properties);
+        WireBuffer buffer = new WireBuffer();
+        header.write(buffer);
+    }
+
+    @Test
+    public void testHeaderForwardCompatibility() {
+        IntMap<Object> properties = new IntMap<>();
+        properties.put(Header.DOC_WIDTH, 123);
+        // Use a high future version (99.99) to test fallback behavior
+        Header headerWithProps = new Header(99, 99, 0, properties);
+        WireBuffer writeBuffer = new WireBuffer();
+        // Should not throw on future version
+        headerWithProps.write(writeBuffer);
+
+        writeBuffer.setIndex(0);
+        assertEquals(Operations.HEADER, writeBuffer.readByte());
+        // Verify it down-levels to library's version instead of writing 99.99
+        assertEquals(CoreDocument.MAJOR_VERSION | 0x048C0000, writeBuffer.readInt());
+        assertEquals(CoreDocument.MINOR_VERSION, writeBuffer.readInt());
     }
 }

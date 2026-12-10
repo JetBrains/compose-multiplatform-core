@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.wear.compose.foundation.ExperimentalWearFoundationApi
+import androidx.wear.compose.foundation.WearComposeFoundationFlags
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScrollProgress.Companion.downwardMeasuredItemScrollProgress
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScrollProgress.Companion.upwardMeasuredItemScrollProgress
 import androidx.wear.compose.foundation.lazy.layout.LazyLayoutItemAnimation
@@ -50,7 +52,7 @@ internal data class TransformingLazyColumnMeasuredItem(
      */
     val rightPadding: Int,
 
-    /** The scroll progress computed a the end of the measure pass. */
+    /** The scroll progress computed at the end of the measure pass. */
     private var measureScrollProgress: TransformingLazyColumnItemScrollProgress,
     override var measurementDirection: MeasurementDirection,
     /** The horizontal alignment to apply during placement. */
@@ -102,19 +104,45 @@ internal data class TransformingLazyColumnMeasuredItem(
     val minimumBottomContentPadding: Dp? =
         (placeable?.parentData as? TransformingLazyColumnParentData)?.minimumBottomContentPadding
 
+    internal val snapSegmentThresholdProvider: ((Int, Int) -> Int)? =
+        (placeable?.parentData as? TransformingLazyColumnParentData)?.snapSegmentThreshold
+
+    private val measuredWidth: Int = placeable?.width ?: 0
+
+    /**
+     * The snap segment threshold that the item requests for its measured size, or 0 if none was
+     * specified or a non-positive value was returned. Evaluated lazily on read rather than during
+     * measurement so that snapshot reads inside the lambda do not invalidate measure. Not evaluated
+     * when segment snapping is disabled, as item based snapping does not use it.
+     */
+    @OptIn(ExperimentalWearFoundationApi::class)
+    override val snapSegmentThreshold: Int
+        get() =
+            if (WearComposeFoundationFlags.isTransformingLazyColumnSnapSegmentsEnabled) {
+                placeable?.let {
+                    snapSegmentThresholdProvider
+                        ?.invoke(measuredWidth, measuredHeight)
+                        ?.coerceAtLeast(0)
+                } ?: 0
+            } else {
+                0
+            }
+
+    private val heightProvider =
+        (placeable?.parentData as? TransformingLazyColumnParentData)?.heightProvider
+
     private var lastMeasuredTransformedHeight = placeable?.height ?: 0
+
+    override fun transformedHeight(progress: TransformingLazyColumnItemScrollProgress): Int =
+        placeable?.let { p ->
+            heightProvider?.invoke(p.height, progress)?.coerceAtLeast(0) ?: p.height
+        } ?: 0
 
     /** The height of the item after transformations applied. */
     override val transformedHeight: Int
         get() {
             if (isInMeasure) {
-                lastMeasuredTransformedHeight =
-                    // TODO: Save transformedHeight provider.
-                    placeable?.let { p ->
-                        (p.parentData as? TransformingLazyColumnParentData)?.let {
-                            it.heightProvider?.invoke(p.height, measureScrollProgress)
-                        } ?: p.height
-                    } ?: 0
+                lastMeasuredTransformedHeight = transformedHeight(measureScrollProgress)
             }
             return lastMeasuredTransformedHeight
         }
@@ -193,12 +221,28 @@ internal data class TransformingLazyColumnMeasuredItem(
                         )
 
                 val currentAnimation = animationProvider()
+
+                // Compute the animated transformed height locally without mutating
+                // lastMeasuredTransformedHeight, so TransformingLazyColumnVisibleItemInfo
+                // .transformedHeight stays consistent with offset.
+                val animatedTransformedHeight =
+                    if (currentAnimation?.isPlacementAnimationInProgress == true) {
+                        transformedHeight(
+                            currentAnimation.animatedScrollProgress.takeIf { it.isSpecified }
+                                ?: measureScrollProgress
+                        )
+                    } else {
+                        transformedHeight
+                    }
+
                 val animationDelta = currentAnimation?.placementDelta ?: IntOffset.Zero
                 val animatedLogicalY = offset + animationDelta.y
 
                 val finalVisualY =
                     if (reverseLayout) {
-                        containerConstraints.maxHeight - animatedLogicalY - transformedHeight
+                        containerConstraints.maxHeight -
+                            animatedLogicalY -
+                            animatedTransformedHeight
                     } else {
                         animatedLogicalY
                     }
@@ -211,17 +255,9 @@ internal data class TransformingLazyColumnMeasuredItem(
                         ?: placeable.placeWithLayer(finalOffset)
                     currentAnimation.finalOffset = finalOffset
                     currentAnimation.logicalOffset = IntOffset(x = xOffset, y = animatedLogicalY)
+                    // Keep the animation's height in sync for the next frame's scroll progress.
+                    currentAnimation.transformedHeight = animatedTransformedHeight
                 }
             }
         }
-
-    fun pinToCenter() {
-        measureScrollProgress =
-            downwardMeasuredItemScrollProgress(
-                containerConstraints.maxHeight / 2 - measuredHeight / 2,
-                measuredHeight,
-                containerConstraints.maxHeight,
-            )
-        offset = containerConstraints.maxHeight / 2 - transformedHeight / 2
-    }
 }

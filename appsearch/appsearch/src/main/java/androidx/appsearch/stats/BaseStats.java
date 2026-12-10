@@ -21,6 +21,9 @@ import android.annotation.SuppressLint;
 import androidx.annotation.IntDef;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.flags.Flags;
+import androidx.appsearch.flags.RequiresFlag;
 import androidx.core.util.Preconditions;
 
 import org.jspecify.annotations.NonNull;
@@ -28,14 +31,15 @@ import org.jspecify.annotations.NonNull;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Encapsulates base statistics information for AppSearch results.
  *
  * This class provides a convenient way to store and retrieve key statistics,
  * such as the result code and a bitmask of enabled features.
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class BaseStats {
 
@@ -96,6 +100,11 @@ public class BaseStats {
             INTERNAL_CALL_TYPE_MAINTAIN_ANN_INDEX_JOB,
             CALL_TYPE_INITIALIZE_TRIVIAL,
             CALL_TYPE_INITIALIZE_PENDING,
+            INTERNAL_CALL_TYPE_HANDLE_EXPIRED_DOCUMENTS_JOB,
+            CALL_TYPE_GLOBAL_GET_DOCUMENT_CHANGES,
+            CALL_TYPE_COMMIT_ENCRYPTED_BLOB,
+            CALL_TYPE_GET_WRAPPED_BLOB_ENCRYPTION_KEYS,
+            CALL_TYPE_GLOBAL_GET_WRAPPED_BLOB_ENCRYPTION_KEYS,
     })
     @Retention(RetentionPolicy.SOURCE)
     public @interface CallType {
@@ -168,6 +177,20 @@ public class BaseStats {
     public static final int CALL_TYPE_INITIALIZE_TRIVIAL = 53;
     // Represents INITIALIZE tasks that retrieve a user instance whose creation was on-going.
     public static final int CALL_TYPE_INITIALIZE_PENDING = 54;
+    // Represents internal background task to handle expired documents.
+    public static final int INTERNAL_CALL_TYPE_HANDLE_EXPIRED_DOCUMENTS_JOB = 55;
+    // Represents the offline observers getDocumentChanges API of GlobalSearchSession.
+    @RequiresFlag(Flags.FLAG_ENABLE_OFFLINE_OBSERVERS)
+    public static final int CALL_TYPE_GLOBAL_GET_DOCUMENT_CHANGES = 56;
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final int CALL_TYPE_COMMIT_ENCRYPTED_BLOB = 57;
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final int CALL_TYPE_GET_WRAPPED_BLOB_ENCRYPTION_KEYS = 58;
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final int CALL_TYPE_GLOBAL_GET_WRAPPED_BLOB_ENCRYPTION_KEYS = 59;
 
     // These strings are for the subset of call types that correspond to an AppSearchManager API
     public static final String CALL_TYPE_STRING_INITIALIZE = "initialize";
@@ -224,6 +247,22 @@ public class BaseStats {
             "maintainAnnIndexJob";
     public static final String CALL_TYPE_STRING_INITIALIZE_TRIVIAL = "initializeTrivial";
     public static final String CALL_TYPE_STRING_INITIALIZE_PENDING = "initializePending";
+    public static final String INTERNAL_CALL_TYPE_STRING_HANDLE_EXPIRED_DOCUMENTS_JOB =
+            "handleExpiredDocumentsJob";
+    @RequiresFlag(Flags.FLAG_ENABLE_OFFLINE_OBSERVERS)
+    public static final String CALL_TYPE_STRING_GLOBAL_GET_DOCUMENT_CHANGES =
+            "globalGetDocumentChanges";
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final String CALL_TYPE_STRING_COMMIT_ENCRYPTED_BLOB = "commitEncryptedBlob";
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final String CALL_TYPE_STRING_GET_WRAPPED_BLOB_ENCRYPTION_KEYS =
+            "getWrappedBlobEncryptionKeys";
+
+    @RequiresFlag(Flags.FLAG_ENABLE_COMMIT_ENCRYPTED_BLOB)
+    public static final String CALL_TYPE_STRING_GLOBAL_GET_WRAPPED_BLOB_ENCRYPTION_KEYS =
+            "globalGetWrappedBlobEncryptionKeys";
 
     // Enabled features bitmask with all features disabled.
     public static final long NO_FEATURES_ENABLED_BITMASK = 0;
@@ -334,14 +373,12 @@ public class BaseStats {
         private final BuilderType mBuilderTypeInstance;
         long mEnabledFeatures;
         /**
-         * The latency in ms to get the lock.
+         * The total latency in ms to get the lock.
          *
-         * <p> For multi-level call like checkForOptimize -> optimize. We only need to set the java
-         * lock latency in the first level call. Since the write lock won't be released, the latency
-         * in the second and deeper level will include the actually work in top level and won't be
-         * accurate.
+         * <p>For multi-level calls like checkForOptimize -> optimize, the deeper levels re-enter
+         * the lock that is already held, which adds (almost) nothing.
          */
-        int mJavaLockAcquisitionLatencyMillis = -1;
+        int mJavaLockAcquisitionLatencyMillis;
 
         // The call type of the last mutation call that hold the write lock.
         @CallType
@@ -361,6 +398,24 @@ public class BaseStats {
             mBuilderTypeInstance = (BuilderType) this;
         }
 
+        /**
+         * Copy constructor for {@link BaseStats.Builder}.
+         *
+         * @param baseStats The {@link BaseStats} to copy from.
+         */
+        @SuppressWarnings("unchecked")
+        public Builder(@NonNull BaseStats baseStats) {
+            Objects.requireNonNull(baseStats);
+            mBuilderTypeInstance = (BuilderType) this;
+            mEnabledFeatures = baseStats.getEnabledFeatures();
+            mJavaLockAcquisitionLatencyMillis = baseStats.getJavaLockAcquisitionLatencyMillis();
+            mLastBlockingOperation = baseStats.getLastBlockingOperation();
+            mLastBlockingOperationLatencyMillis = baseStats.getLastBlockingOperationLatencyMillis();
+            mGetVmLatencyMillis = baseStats.getGetVmLatencyMillis();
+            mUnblockedAppSearchLatencyMillis = baseStats.getUnblockedAppSearchLatencyMillis();
+            mNumIcingCalls = baseStats.getNumIcingCalls();
+        }
+
         /** Sets bitmask for enable the vm features . */
         @CanIgnoreReturnValue
         public @NonNull BuilderType setLaunchVmEnabled(boolean enabled) {
@@ -376,14 +431,16 @@ public class BaseStats {
         }
 
         /**
-         * Sets latency for waiting to acquire the lock during Java function calls in milliseconds.
+         * Adds latency for waiting to acquire the lock during Java function calls in milliseconds.
+         *
+         * <p>The latency of each lock acquisition is added up, so that an operation that acquires
+         * the lock more than once records its total waiting time. Re-entering a lock that is
+         * already held adds (almost) nothing.
          */
         @CanIgnoreReturnValue
-        public @NonNull BuilderType setJavaLockAcquisitionLatencyMillis(
+        public @NonNull BuilderType addJavaLockAcquisitionLatencyMillis(
                 int javaLockAcquisitionLatencyMillis) {
-            if (mJavaLockAcquisitionLatencyMillis < 0) {
-                mJavaLockAcquisitionLatencyMillis = javaLockAcquisitionLatencyMillis;
-            }
+            mJavaLockAcquisitionLatencyMillis += javaLockAcquisitionLatencyMillis;
             return mBuilderTypeInstance;
         }
 

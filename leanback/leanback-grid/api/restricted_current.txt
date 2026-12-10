@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-non-atomic-group
 package androidx.leanback.widget {
 
   public abstract class BaseGridView extends androidx.recyclerview.widget.RecyclerView {
@@ -141,6 +142,8 @@ package androidx.leanback.widget {
   public final class GridLayoutManager extends androidx.recyclerview.widget.RecyclerView.LayoutManager {
     ctor public GridLayoutManager();
     method public androidx.recyclerview.widget.RecyclerView.LayoutParams generateDefaultLayoutParams();
+    method public int getViewCenter(android.view.View);
+    method public int getWindowKeyLine();
     method public void setFocusOutAllowed(boolean, boolean);
     method public void setOrientation(@androidx.recyclerview.widget.RecyclerView.Orientation int);
   }

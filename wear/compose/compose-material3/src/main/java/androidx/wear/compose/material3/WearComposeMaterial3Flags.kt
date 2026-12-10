@@ -51,28 +51,13 @@ package androidx.wear.compose.material3
 @ExperimentalWearComposeMaterial3Api
 public object WearComposeMaterial3Flags {
     /**
-     * Determines whether dual-threshold logic is enabled for flinging in
-     * [androidx.wear.compose.material3.SwipeToReveal].
-     * * When true, users can swipe at a normal speed to reach the next immediate anchor, or perform
-     *   a fast swipe (fling) to bypass positional checks and snap directly to the end state.
-     * * If false, fast swipes will not bypass positional checks, meaning a fling may not result in
-     *   the end state being revealed unless the positional threshold is also met.
+     * Determines whether inset focus rings are enabled.
+     *
+     * When true, components can display an inset focus ring when focused, if configured by
+     * [LocalRippleThemeConfiguration].
+     *
+     * When false, inset focus rings are disabled and components fall back to opacity-based focus.
      */
-    // TODO: b/497773496
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isSwipeToRevealDualFlingThresholdEnabled: Boolean = true
-
-    /**
-     * Determines whether Material3 [androidx.wear.compose.material3.AlertDialog] components
-     * automatically respond to one-handed gestures.
-     * * When `true`, [androidx.wear.compose.material3.AlertDialog] intercepts and reacts to
-     *   one-handed gestures internally.
-     * * When `false`, gestures are ignored by the component, allowing default system behavior to
-     *   take precedence.
-     */
-    // TODO: b/510778679
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isOneHandedGesturesInAlertDialogEnabled: Boolean = true
+    // TODO: b/568671837 - Remove this flag once UI highlighting is released.
+    @field:Suppress("MutableBareField") @JvmField public var isInsetFocusRingEnabled: Boolean = true
 }

@@ -28,6 +28,7 @@ import androidx.xr.scenecore.SpatialAudioTrackBuilder
 import androidx.xr.scenecore.SpatializerConstants
 import androidx.xr.scenecore.testing.internal.FakeSceneRuntime
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
@@ -53,7 +54,7 @@ class SpatialAudioTrackBuilderTesterTest {
     private lateinit var underTest: SpatialAudioTrackBuilderTester
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
         activity = activityController.create().start().get()
         val result =
@@ -78,7 +79,7 @@ class SpatialAudioTrackBuilderTesterTest {
 
     @Test
     fun getPointSourceParams_setPointSourceParams_setsSuccessfully() {
-        val pointSourceParams = PointSourceParams()
+        val pointSourceParams = PointSourceParams.Builder().build()
         val entity = Entity.create(session, "test")
 
         assertThat(underTest.getPointSourceParams(builder)).isNull()
@@ -108,7 +109,7 @@ class SpatialAudioTrackBuilderTesterTest {
     fun isSoundPlayedOnEntity_setPointSourceParams_returnsTrueForConfiguredEntity() {
         val entity = Entity.create(session, "test")
         val otherEntity = Entity.create(session, "other_entity")
-        val pointSourceParams = PointSourceParams()
+        val pointSourceParams = PointSourceParams.Builder().build()
 
         SpatialAudioTrackBuilder.setPointSourceParams(session, builder, pointSourceParams, entity)
 

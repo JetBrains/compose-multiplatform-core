@@ -21,12 +21,12 @@ import androidx.collection.MutableScatterSet
 import androidx.collection.ScatterSet
 import androidx.collection.emptyObjectList
 import androidx.collection.emptyScatterSet
+import androidx.collection.mutableObjectListOf
 import androidx.collection.mutableScatterMapOf
 import androidx.collection.mutableScatterSetOf
 import androidx.compose.runtime.collection.MultiValueMap
 import androidx.compose.runtime.collection.fastForEach
 import androidx.compose.runtime.collection.fastMap
-import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.runtime.collection.wrapIntoSet
 import androidx.compose.runtime.external.kotlinx.collections.immutable.persistentSetOf
 import androidx.compose.runtime.internal.AtomicReference
@@ -184,6 +184,9 @@ internal interface RecomposerErrorInfo {
 
 /**
  * The scheduler for performing recomposition and applying updates to one or more [Composition]s.
+ *
+ * @param effectCoroutineContext The [CoroutineContext] with which effects for the composition will
+ *   be executed in.
  */
 // RedundantVisibilityModifier suppressed because metalava picks up internal function overrides
 // if 'internal' is not explicitly specified - b/171342041
@@ -254,8 +257,11 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
     private var closeCause: Throwable? = null
     private val _knownCompositions = mutableListOf<ControlledComposition>()
     private var _knownCompositionsCache: List<ControlledComposition>? = null
+    // Compositions that are sent state changes but are not recomposed, such as a paused
+    // composition composing its initial content.
+    private val knownNonRecomposingCompositions = mutableListOf<ControlledComposition>()
     private var snapshotInvalidations = MutableScatterSet<Any>()
-    private val compositionInvalidations = mutableVectorOf<ControlledComposition>()
+    private val compositionInvalidations = mutableObjectListOf<ControlledComposition>()
     private val compositionsAwaitingApply = mutableListOf<ControlledComposition>()
     private val movableContentAwaitingInsert = mutableListOf<MovableContentStateReference>()
     private val movableContentRemoved =
@@ -312,12 +318,11 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                         workContinuation = null
                         runnerJob.invokeOnCompletion { runnerJobCause ->
                             synchronized(stateLock) {
-                                closeCause =
-                                    throwable?.apply {
-                                        runnerJobCause
-                                            ?.takeIf { it !is CancellationException }
-                                            ?.let { addSuppressed(it) }
-                                    }
+                                closeCause = throwable?.apply {
+                                    runnerJobCause
+                                        ?.takeIf { it !is CancellationException }
+                                        ?.let { addSuppressed(it) }
+                                }
                                 _state.value = State.ShutDown
                             }
                         }
@@ -353,6 +358,7 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
     private fun deriveStateLocked(): CancellableContinuation<Unit>? {
         if (_state.value <= State.ShuttingDown) {
             clearKnownCompositionsLocked()
+            knownNonRecomposingCompositions.clear()
             snapshotInvalidations = MutableScatterSet()
             compositionInvalidations.clear()
             compositionsAwaitingApply.clear()
@@ -507,6 +513,15 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
             synchronized(stateLock) {
                 if (snapshotInvalidations.isEmpty()) return hasFrameWorkLocked
                 compositions = knownCompositionsLocked()
+                if (knownNonRecomposingCompositions.isNotEmpty()) {
+                    val known = compositions
+                    compositions =
+                        ArrayList(known).apply {
+                            knownNonRecomposingCompositions.fastForEach {
+                                if (it !in known) add(it)
+                            }
+                        }
+                }
                 snapshotInvalidations.wrapIntoSet().also {
                     snapshotInvalidations = MutableScatterSet()
                 }
@@ -813,9 +828,7 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
 
                 errorState.value = RecomposerErrorState(isRecoverable = recoverable, cause = e)
 
-                if (failedInitialComposition != null) {
-                    recordFailedCompositionLocked(failedInitialComposition)
-                }
+                failedInitialComposition?.let { recordFailedCompositionChainLocked(it) }
 
                 if (deriveStateLocked() != null) {
                     composeImmediateRuntimeError(
@@ -978,8 +991,15 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                 ?: return
         try {
             while (compositionsToRetry.isNotEmpty()) {
-                val composition = compositionsToRetry.removeLastKt()
+                val composition = compositionsToRetry.removeNextCompositionToRetry()
                 if (composition !is CompositionImpl) continue
+                if (
+                    composition.isDisposed ||
+                        composition.isRemoved ||
+                        composition.hasRemovedAncestor
+                ) {
+                    continue
+                }
 
                 composition.invalidateAll()
                 composition.setContent(composition.composable)
@@ -994,6 +1014,43 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                     compositionsToRetry.fastForEach { recordFailedCompositionLocked(it) }
                 }
             }
+        }
+    }
+
+    private fun MutableList<ControlledComposition>.removeNextCompositionToRetry():
+        ControlledComposition {
+        val nextIndex = indexOfLast { composition ->
+            composition !is CompositionImpl || !composition.hasFailedAncestorIn(this)
+        }
+        return if (nextIndex >= 0) removeAt(nextIndex) else removeLastKt()
+    }
+
+    private fun CompositionImpl.hasFailedAncestorIn(
+        failedCompositions: List<ControlledComposition>
+    ): Boolean = anyAncestor { it in failedCompositions }
+
+    private val CompositionImpl.hasRemovedAncestor: Boolean
+        get() = anyAncestor { it.isRemoved }
+
+    private inline fun CompositionImpl.anyAncestor(
+        predicate: (CompositionImpl) -> Boolean
+    ): Boolean {
+        var parent = parent.composition as? CompositionImpl
+        while (parent != null) {
+            if (predicate(parent)) return true
+            parent = parent.parent.composition as? CompositionImpl
+        }
+        return false
+    }
+
+    private val ControlledComposition.isRemoved: Boolean
+        get() = synchronized(stateLock) { compositionsRemoved?.contains(this) == true }
+
+    private fun recordFailedCompositionChainLocked(composition: ControlledComposition) {
+        var current: ControlledComposition? = composition
+        while (current != null) {
+            recordFailedCompositionLocked(current)
+            current = (current as? CompositionImpl)?.parent?.composition as? ControlledComposition
         }
     }
 
@@ -1049,27 +1106,30 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
             // Observe snapshot changes and propagate them to known composers only from
             // this caller's dispatcher, never working with the same composer in parallel.
             // unregisterApplyObserver is called as part of the big finally below
-            val unregisterApplyObserver =
-                Snapshot.registerApplyObserver { changed, _ ->
-                    synchronized(stateLock) {
-                            if (_state.value >= State.Idle) {
-                                val snapshotInvalidations = snapshotInvalidations
-                                changed.fastForEach {
-                                    if (
+            val unregisterApplyObserver = Snapshot.registerApplyObserver { changed, _ ->
+                synchronized(stateLock) {
+                        if (_state.value >= State.Idle) {
+                            val snapshotInvalidations = snapshotInvalidations
+                            // A composition that is still composing its initial content may read
+                            // the state later.
+                            val keepUnread = knownNonRecomposingCompositions.isNotEmpty()
+                            changed.fastForEach {
+                                if (
+                                    !keepUnread &&
                                         it is StateObjectImpl &&
-                                            !it.isReadIn(ReaderKind.Composition)
-                                    ) {
-                                        // continue if we know that state is never read in
-                                        // composition
-                                        return@fastForEach
-                                    }
-                                    snapshotInvalidations.add(it)
+                                        !it.isReadIn(ReaderKind.Composition)
+                                ) {
+                                    // continue if we know that state is never read in
+                                    // composition
+                                    return@fastForEach
                                 }
-                                deriveStateLocked()
-                            } else null
-                        }
-                        ?.resume(Unit)
-                }
+                                snapshotInvalidations.add(it)
+                            }
+                            deriveStateLocked()
+                        } else null
+                    }
+                    ?.resume(Unit)
+            }
 
             addRunning(recomposerInfo)
 
@@ -1142,14 +1202,14 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
      * [action] will be invoked when the current frame fully finishes composing. If a frame isn't
      * currently in-progress, a new frame will be scheduled (if one hasn't been already) and
      * [action] will execute at the completion of the next frame's composition. If a new frame is
-     * scheduled and there is no other work to execute, [action] will still execute.
+     * scheduled and there is no other work to execute, [action] will still execute. [action] will
+     * always execute on the applier thread.
      *
-     * [action] will always execute on the applier thread.
-     *
-     * @return A [CancellationHandle] that can be used to unregister the [action]. The returned
-     *   handle is thread-safe and may be cancelled from any thread. Cancelling the handle only
-     *   removes the callback from the queue. If [action] is currently executing, it will not be
-     *   cancelled by this handle.
+     * @return A [CancellationHandle] to unregister [action]. The handle is thread-safe and may be
+     *   cancelled from any thread. Cancelling the handle only removes the callback from the queue.
+     *   If [action] is currently executing, it will not be cancelled by this handle.
+     * @throws kotlin.coroutines.cancellation.CancellationException if the [Recomposer] that owns
+     *   the associated composition is shutting down or has shut down.
      */
     public override fun scheduleFrameEndCallback(action: () -> Unit): CancellationHandle {
         return nextFrameEndCallbackQueue.scheduleFrameEndCallback(action)
@@ -1227,6 +1287,17 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
         shouldPause: ShouldPauseCallback,
         content: @Composable () -> Unit,
     ): ScatterSet<RecomposeScopeImpl> {
+        // The composition only becomes known once its initial content is composed, which can be on
+        // another thread. Until then, send it state changes without recomposing it.
+        val nonRecomposing =
+            synchronized(stateLock) {
+                if (
+                    _state.value > State.ShuttingDown && composition !in knownCompositionsLocked()
+                ) {
+                    knownNonRecomposingCompositions += composition
+                    true
+                } else false
+            }
         return try {
             composition.pausable(shouldPause) {
                 composeInitial(composition, content)
@@ -1234,6 +1305,9 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
             }
         } finally {
             pausedScopes.set(null)
+            if (nonRecomposing) {
+                synchronized(stateLock) { knownNonRecomposingCompositions -= composition }
+            }
         }
     }
 
@@ -1386,10 +1460,9 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                         // Return the content not moving to the awaiting list. These will come back
                         // here in the next iteration of the caller's loop and either have content
                         // to move or by still needing to create the content.
-                        val toReturn =
-                            pairs.fastMapNotNull { item ->
-                                if (item.second == null) item.first else null
-                            }
+                        val toReturn = pairs.fastMapNotNull { item ->
+                            if (item.second == null) item.first else null
+                        }
                         synchronized(stateLock) { movableContentAwaitingInsert += toReturn }
 
                         // Only insert the moving content this time
@@ -1418,8 +1491,9 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                     movableContentRemoved.clear()
                     movableContentNestedStatesAvailable.clear()
                     movableContentNestedExtractionsPending.clear()
-                    val unusedValues =
-                        references.fastMap { it to movableContentStatesAvailable[it] }
+                    val unusedValues = references.fastMap {
+                        it to movableContentStatesAvailable[it]
+                    }
                     movableContentStatesAvailable.clear()
                     unusedValues
                 } else emptyObjectList()
@@ -1573,6 +1647,7 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
     internal override fun unregisterComposition(composition: ControlledComposition) {
         synchronized(stateLock) {
             removeKnownCompositionLocked(composition)
+            knownNonRecomposingCompositions -= composition
             compositionInvalidations -= composition
             compositionsAwaitingApply -= composition
         }
@@ -1580,7 +1655,10 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
 
     internal override fun invalidate(composition: ControlledComposition) {
         synchronized(stateLock) {
-                if (composition !in compositionInvalidations) {
+                if (
+                    composition !in compositionInvalidations &&
+                        composition !in knownNonRecomposingCompositions
+                ) {
                     compositionInvalidations += composition
                     deriveStateLocked()
                 } else null
@@ -1749,7 +1827,9 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
             _runningRecomposers.value.mapNotNull { it.currentError }
 
         internal fun clearErrors() {
-            _runningRecomposers.value.mapNotNull { it.resetErrorState() }
+            _runningRecomposers.value.forEach {
+                val _ = it.resetErrorState()
+            }
         }
     }
 }

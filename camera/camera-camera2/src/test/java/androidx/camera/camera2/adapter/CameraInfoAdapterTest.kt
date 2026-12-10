@@ -13,40 +13,42 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.camera2.adapter
 
-import android.graphics.Rect
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_OFF
 import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON
-import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
 import android.hardware.camera2.CameraExtensionCharacteristics
 import android.hardware.camera2.CameraMetadata.CONTROL_AE_MODE_OFF
-import android.hardware.camera2.CameraMetadata.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY
 import android.os.Build
 import android.util.Range
 import android.util.Size
 import android.util.SizeF
 import androidx.annotation.OptIn
 import androidx.camera.camera2.adapter.CameraInfoAdapter.Companion.unwrapAs
-import androidx.camera.camera2.config.CameraConfig
-import androidx.camera.camera2.impl.CameraPipeCameraProperties
+import androidx.camera.camera2.impl.Camera2ImplConfig
+import androidx.camera.camera2.impl.DisplayInfoManager
 import androidx.camera.camera2.impl.ZoomControl
 import androidx.camera.camera2.internal.DOLBY_VISION_10B_UNCONSTRAINED
 import androidx.camera.camera2.internal.HLG10_UNCONSTRAINED
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.pipe.CameraBackendId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeCameraDevices
 import androidx.camera.camera2.pipe.testing.FakeCameraExtensionMetadata
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
+import androidx.camera.camera2.testing.FakeCameraInfoAdapterCreator
 import androidx.camera.camera2.testing.FakeCameraInfoAdapterCreator.createCameraInfoAdapter
 import androidx.camera.camera2.testing.FakeCameraProperties
 import androidx.camera.camera2.testing.FakeUseCaseCameraRequestControl
 import androidx.camera.camera2.testing.FakeZoomCompat
+import androidx.camera.camera2.testing.TestShadowWindowManager
+import androidx.camera.common.CameraId
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.DynamicRange.DOLBY_VISION_10_BIT
@@ -55,12 +57,21 @@ import androidx.camera.core.DynamicRange.HDR10_10_BIT
 import androidx.camera.core.DynamicRange.HDR10_PLUS_10_BIT
 import androidx.camera.core.DynamicRange.HLG_10_BIT
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.ZoomState
 import androidx.camera.core.impl.AdapterCameraInfo
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.CameraMode
 import androidx.camera.core.impl.ImageFormatConstants
+import androidx.camera.core.impl.ResolvedStreamInfo
+import androidx.camera.core.impl.StreamSpec
+import androidx.camera.core.impl.UseCaseConfigFactory.CaptureType
+import androidx.camera.core.internal.CalculatedUseCaseInfo
+import androidx.camera.core.internal.StreamSpecQueryResult
 import androidx.camera.testing.impl.fakes.FakeCameraConfig
+import androidx.camera.testing.impl.fakes.FakeUseCaseConfig
+import androidx.camera.testing.impl.fakes.FakeUseCaseConfigFactory
 import androidx.testutils.MainDispatcherRule
 import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
@@ -69,11 +80,14 @@ import com.google.common.util.concurrent.MoreExecutors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
+import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
 @DoNotInstrument
@@ -85,43 +99,28 @@ class CameraInfoAdapterTest {
     @get:Rule
     val dispatcherRule = MainDispatcherRule(MoreExecutors.directExecutor().asCoroutineDispatcher())
 
+    @After
+    fun tearDown() {
+        DisplayInfoManager.releaseInstance()
+    }
+
     private val defaultCameraId = "0"
-    private val defaultCameraCharacteristics =
-        mapOf(
-            CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_BACK,
-            CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS to floatArrayOf(1.0f),
-            CameraCharacteristics.SENSOR_ORIENTATION to 0,
-            CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE to Size(10, 10),
-            CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE to Rect(0, 0, 10, 10),
-            CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE to SizeF(10f, 10f),
-        )
-    private val defaultCameraProperties =
-        FakeCameraProperties(FakeCameraMetadata(characteristics = defaultCameraCharacteristics))
+    private val defaultCameraProperties = FakeCameraProperties()
 
     private val telephotoCameraId = "2"
 
     // Only SENSOR_INFO_PHYSICAL_SIZE has been made less wider and everything else kept the same
     private val telephotoCameraProperties =
-        FakeCameraProperties(
-            FakeCameraMetadata(
-                characteristics =
-                    defaultCameraCharacteristics.toMutableMap().apply {
-                        put(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(1f, 10f))
-                    }
-            )
+        createCameraProperties(
+            mapOf(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE to SizeF(1f, 1f))
         )
 
     private val ultraWideCameraId = "2"
 
     // Only SENSOR_INFO_PHYSICAL_SIZE has been made wider and everything else kept the same
     private val ultraWideCameraProperties =
-        FakeCameraProperties(
-            FakeCameraMetadata(
-                characteristics =
-                    defaultCameraCharacteristics.toMutableMap().apply {
-                        put(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(100f, 10f))
-                    }
-            )
+        createCameraProperties(
+            mapOf(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE to SizeF(100f, 100f))
         )
 
     @Test
@@ -143,7 +142,10 @@ class CameraInfoAdapterTest {
 
         // Assert.
         assertThat(ranges)
-            .containsExactly(Range(12, 30), Range(24, 24), Range(30, 30), Range(60, 60))
+            .containsExactlyElementsIn(
+                defaultCameraProperties.metadata[
+                        CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]!!
+            )
     }
 
     @Test
@@ -204,13 +206,10 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
-                                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
+                                CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
                         )
                     )
             )
@@ -220,42 +219,13 @@ class CameraInfoAdapterTest {
 
     @Test
     fun cameraInfo_getImplementationType_noneLegacy() {
-        val cameraInfo: CameraInfoInternal =
-            createCameraInfoAdapter(
-                cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
-                                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL
-                                )
-                        )
-                    )
-            )
+        val cameraInfo: CameraInfoInternal = createCameraInfoAdapter()
         assertThat(cameraInfo.implementationType).isEqualTo(CameraInfo.IMPLEMENTATION_TYPE_CAMERA2)
     }
 
     @Test
     fun cameraInfo_isPreviewStabilizationSupported() {
-        val cameraInfo: CameraInfoInternal =
-            createCameraInfoAdapter(
-                cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
-                                        intArrayOf(
-                                            CONTROL_VIDEO_STABILIZATION_MODE_OFF,
-                                            CONTROL_VIDEO_STABILIZATION_MODE_ON,
-                                            CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION,
-                                        )
-                                )
-                        )
-                    )
-            )
+        val cameraInfo: CameraInfoInternal = createCameraInfoAdapter()
 
         assertThat(cameraInfo.isPreviewStabilizationSupported).apply {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -271,16 +241,12 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
-                                        intArrayOf(
-                                            CONTROL_VIDEO_STABILIZATION_MODE_OFF,
-                                            CONTROL_VIDEO_STABILIZATION_MODE_ON,
-                                        )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
+                                intArrayOf(
+                                    CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+                                    CONTROL_VIDEO_STABILIZATION_MODE_ON,
                                 )
                         )
                     )
@@ -291,23 +257,7 @@ class CameraInfoAdapterTest {
 
     @Test
     fun cameraInfo_isVideoStabilizationSupported() {
-        val cameraInfo: CameraInfoInternal =
-            createCameraInfoAdapter(
-                cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
-                                        intArrayOf(
-                                            CONTROL_VIDEO_STABILIZATION_MODE_OFF,
-                                            CONTROL_VIDEO_STABILIZATION_MODE_ON,
-                                        )
-                                )
-                        )
-                    )
-            )
+        val cameraInfo: CameraInfoInternal = createCameraInfoAdapter()
 
         assertThat(cameraInfo.isVideoStabilizationSupported).isTrue()
     }
@@ -317,14 +267,10 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
-                                        intArrayOf(CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
+                                intArrayOf(CONTROL_VIDEO_STABILIZATION_MODE_OFF)
                         )
                     )
             )
@@ -339,14 +285,10 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfo =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_UNCONSTRAINED
                         )
                     )
             )
@@ -370,20 +312,46 @@ class CameraInfoAdapterTest {
             .containsExactly(HLG_10_BIT)
     }
 
+    @Test
+    fun cameraInfo_getSupportedColorSpaces_returnsSrgbBaselineWithoutProfiles() {
+        val cameraInfo: CameraInfo = createCameraInfoAdapter()
+
+        assertThat(cameraInfo.getSupportedColorSpaces(DynamicRange.SDR))
+            .containsExactly(androidx.camera.core.ColorSpace.SRGB)
+        assertThat(cameraInfo.getSupportedColorSpaces(HLG_10_BIT)).isEmpty()
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun cameraInfo_getSupportedColorSpaces_hlg10SupportedWithoutColorSpaceProfiles_returnsEmpty() {
+        val cameraInfo: CameraInfo =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_UNCONSTRAINED
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.querySupportedDynamicRanges(setOf(HLG_10_BIT)))
+            .containsExactly(HLG_10_BIT)
+        assertThat(cameraInfo.getSupportedColorSpaces(HLG_10_BIT)).isEmpty()
+        assertThat(cameraInfo.getSupportedColorSpaces(DynamicRange.SDR))
+            .containsExactly(androidx.camera.core.ColorSpace.SRGB)
+    }
+
     @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
     @Test
     fun cameraInfo_tenBitHdrDynamicRangeSupported_whenAlsoQuerying8Bit() {
         val cameraInfo: CameraInfo =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        DOLBY_VISION_10B_UNCONSTRAINED
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                DOLBY_VISION_10B_UNCONSTRAINED
                         )
                     )
             )
@@ -403,14 +371,10 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfo =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_UNCONSTRAINED
                         )
                     )
             )
@@ -427,20 +391,43 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfo =
             createCameraInfoAdapter(
                 cameraProperties =
-                    FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_UNCONSTRAINED
                         )
                     )
             )
 
         assertThat(cameraInfo.querySupportedDynamicRanges(setOf(DynamicRange.SDR, HLG_10_BIT)))
             .containsExactly(DynamicRange.SDR, HLG_10_BIT)
+    }
+
+    // b/570642640: Devices may list 10-bit dynamic range profiles without advertising the
+    // DYNAMIC_RANGE_TEN_BIT capability. Such devices can't configure 10-bit outputs.
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun cameraInfo_onlySdrSupported_whenProfilesListedWithoutTenBitCapability() {
+        val cameraInfo: CameraInfo =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to null,
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_UNCONSTRAINED,
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.querySupportedDynamicRanges(setOf(DynamicRange.UNSPECIFIED)))
+            .containsExactly(DynamicRange.SDR)
+        assertThat(
+                cameraInfo.querySupportedDynamicRanges(
+                    setOf(HLG_10_BIT, DynamicRange.HDR_UNSPECIFIED_10_BIT)
+                )
+            )
+            .isEmpty()
     }
 
     // Analog to Camera2CameraInfoImplTest#apiVersionNotMet_canReturnSupportedDynamicRanges()
@@ -492,11 +479,12 @@ class CameraInfoAdapterTest {
     @OptIn(ExperimentalCamera2Interop::class)
     @Test
     fun cameraInfo_getPhysicalCameraInfos() {
-        val physicalCameraIds = setOf(CameraId.fromCamera2Id("5"), CameraId.fromCamera2Id("6"))
         val cameraInfo: CameraInfo = createCameraInfoAdapter()
+        val physicalCameraIds =
+            checkNotNull(cameraInfo.unwrapAs(CameraMetadata::class.java)).physicalCameraIds
 
         assertThat(cameraInfo.physicalCameraInfos).isNotNull()
-        assertThat(cameraInfo.physicalCameraInfos.size).isEqualTo(2)
+        assertThat(cameraInfo.physicalCameraInfos.size).isEqualTo(physicalCameraIds.size)
         for (info in cameraInfo.physicalCameraInfos) {
             assertThat(physicalCameraIds)
                 .contains(CameraId(Camera2CameraInfo.from(info).getCameraId()))
@@ -552,14 +540,7 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoLensFacingInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.LENS_FACING)
-                        }
-                )
-            )
+            createCameraProperties(mapOf(CameraCharacteristics.LENS_FACING to null))
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraId = CameraId(defaultCameraId),
@@ -582,13 +563,8 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoLensFocalLengthInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        }
-                )
+            createCameraProperties(
+                mapOf(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS to null)
             )
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
@@ -612,14 +588,7 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoSensorOrientationInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_ORIENTATION)
-                        }
-                )
-            )
+            createCameraProperties(mapOf(CameraCharacteristics.SENSOR_ORIENTATION to null))
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraId = CameraId(defaultCameraId),
@@ -642,13 +611,8 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoSensorPixelArraySizeInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                        }
-                )
+            createCameraProperties(
+                mapOf(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE to null)
             )
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
@@ -672,13 +636,8 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoSensorActiveArraySizeInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                        }
-                )
+            createCameraProperties(
+                mapOf(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE to null)
             )
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
@@ -702,14 +661,7 @@ class CameraInfoAdapterTest {
     @Test
     fun intrinsicZoomRatioIsUnknown_whenNoSensorPhysicalSizeInfo() {
         val cameraProperties =
-            FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
-                        defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                        }
-                )
-            )
+            createCameraProperties(mapOf(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE to null))
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraId = CameraId(defaultCameraId),
@@ -741,8 +693,8 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics = mapOf(),
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
                             extensionMetadata =
                                 extensions.associateWith {
                                     FakeCameraExtensionMetadata(
@@ -759,14 +711,61 @@ class CameraInfoAdapterTest {
 
     @Test
     @Config(minSdk = 31)
+    fun isExtensionSupported_returnsCorrectValue() {
+        val extensions = setOf(100)
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    FakeCameraProperties(
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            extensionMetadata =
+                                extensions.associateWith {
+                                    FakeCameraExtensionMetadata(
+                                        camera = CameraId("0"),
+                                        cameraExtension = it,
+                                    )
+                                },
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.isExtensionSupported(100)).isTrue()
+        assertThat(cameraInfo.isExtensionSupported(101)).isFalse()
+    }
+
+    @Test
+    @Config(minSdk = 31)
+    fun isExtensionSupported_returnsTrueForHiddenMode() {
+        val extensionMode = 100
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    FakeCameraProperties(
+                        object : CameraMetadata by FakeCameraMetadata() {
+                            override val supportedExtensions: Set<Int>
+                                get() = emptySet()
+
+                            override fun isExtensionSupported(extension: Int): Boolean =
+                                extension == extensionMode
+                        }
+                    )
+            )
+
+        assertThat(cameraInfo.isExtensionSupported(extensionMode)).isTrue()
+        assertThat(cameraInfo.supportedExtensions).doesNotContain(extensionMode)
+    }
+
+    @Test
+    @Config(minSdk = 31)
     fun getCameraExtensionCapabilities_returnsCorrectValue() {
         val extensions = setOf(CameraExtensionCharacteristics.EXTENSION_BOKEH)
         val cameraInfo: CameraInfoInternal =
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics = mapOf(),
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
                             extensionMetadata =
                                 extensions.associateWith {
                                     FakeCameraExtensionMetadata(
@@ -804,22 +803,7 @@ class CameraInfoAdapterTest {
     @Test
     @Config(minSdk = Build.VERSION_CODES.VANILLA_ICE_CREAM)
     fun returnLowLightBoostSupported_whenAeModeOnLowLightBoostBrightnessPriorityAvailable() {
-        val cameraInfo: CameraInfo =
-            createCameraInfoAdapter(
-                cameraProperties =
-                    CameraPipeCameraProperties(
-                        CameraConfig(CameraId(defaultCameraId)),
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES to
-                                        intArrayOf(
-                                            CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY
-                                        )
-                                )
-                        ),
-                    )
-            )
+        val cameraInfo: CameraInfo = createCameraInfoAdapter()
 
         assertThat(cameraInfo.isLowLightBoostSupported).isTrue()
     }
@@ -830,18 +814,411 @@ class CameraInfoAdapterTest {
         val cameraInfo: CameraInfo =
             createCameraInfoAdapter(
                 cameraProperties =
-                    CameraPipeCameraProperties(
-                        CameraConfig(CameraId(defaultCameraId)),
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES to
-                                        intArrayOf(CONTROL_AE_MODE_OFF)
-                                )
-                        ),
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES to
+                                intArrayOf(CONTROL_AE_MODE_OFF)
+                        )
                     )
             )
 
         assertThat(cameraInfo.isLowLightBoostSupported).isFalse()
     }
+
+    @Test
+    fun resolveRepeatingStream_validatesAgainstAlreadyResolvedStreamSpecs() {
+        val factory = FakeUseCaseConfigFactory()
+        val previewConfig =
+            FakeUseCaseConfig.Builder(
+                    factory.getConfig(
+                        CaptureType.PREVIEW,
+                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    ),
+                    CaptureType.PREVIEW,
+                    ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE,
+                )
+                .useCaseConfig
+        val imageCaptureConfig =
+            FakeUseCaseConfig.Builder(
+                    factory.getConfig(
+                        CaptureType.IMAGE_CAPTURE,
+                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    ),
+                    CaptureType.IMAGE_CAPTURE,
+                    android.graphics.ImageFormat.JPEG,
+                )
+                .useCaseConfig
+        val videoConfig =
+            FakeUseCaseConfig.Builder(
+                    factory.getConfig(
+                        CaptureType.VIDEO_CAPTURE,
+                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    ),
+                    CaptureType.VIDEO_CAPTURE,
+                    ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE,
+                )
+                .useCaseConfig
+        val unionInfo =
+            CalculatedUseCaseInfo(
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                emptyMap(),
+                StreamSpecQueryResult(),
+                null,
+            )
+
+        // 1. Preview (PRIV) + ImageCapture (JPEG): adding MeteringRepeating (PRIV <= 640x480) is
+        // supported (PRIV + PRIV + JPEG).
+        val supportedRepeating =
+            cameraInfoAdapter.resolveRepeatingStream(
+                unionInfo,
+                listOf(
+                    ResolvedStreamInfo(previewConfig, StreamSpec.builder(Size(1920, 1080)).build()),
+                    ResolvedStreamInfo(
+                        imageCaptureConfig,
+                        StreamSpec.builder(Size(1920, 1080)).build(),
+                    ),
+                ),
+            )
+        assertThat(supportedRepeating).isNotNull()
+        assertThat(supportedRepeating!!.useCaseConfig.captureType)
+            .isEqualTo(CaptureType.METERING_REPEATING)
+        assertThat(supportedRepeating.streamSpec.resolution).isEqualTo(Size(640, 480))
+
+        // 2. Preview (PRIV) + VideoCapture (PRIV) + ImageCapture (JPEG): adding a 3rd PRIV stream
+        // for MeteringRepeating is NOT supported in the surface combination table.
+        val unsupportedRepeating =
+            cameraInfoAdapter.resolveRepeatingStream(
+                unionInfo,
+                listOf(
+                    ResolvedStreamInfo(previewConfig, StreamSpec.builder(Size(1920, 1080)).build()),
+                    ResolvedStreamInfo(videoConfig, StreamSpec.builder(Size(1920, 1080)).build()),
+                    ResolvedStreamInfo(
+                        imageCaptureConfig,
+                        StreamSpec.builder(Size(1920, 1080)).build(),
+                    ),
+                ),
+            )
+        assertThat(unsupportedRepeating).isNull()
+    }
+
+    @Test
+    @Config(shadows = [TestShadowWindowManager::class])
+    fun resolveRepeatingStream_selectsFpsCompatibleSizeStatelessly() {
+        ShadowDisplayManager.changeDisplay(android.view.Display.DEFAULT_DISPLAY, "w1920dp-h1080dp")
+        DisplayInfoManager.releaseInstance()
+        val mockMap =
+            FakeCameraInfoAdapterCreator.createMockStreamConfigurationMap(
+                mapOf(
+                    Size(1920, 1080) to 16_666_666L,
+                    Size(1280, 720) to 16_666_666L,
+                    Size(640, 480) to 33_333_332L,
+                )
+            )
+        val cameraInfoAdapter =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to mockMap,
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    android.hardware.camera2.CameraMetadata
+                                        .REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR
+                                ),
+                        )
+                    )
+            )
+        val factory = FakeUseCaseConfigFactory()
+        val videoConfig =
+            FakeUseCaseConfig.Builder(
+                    factory.getConfig(
+                        CaptureType.VIDEO_CAPTURE,
+                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                    ),
+                    CaptureType.VIDEO_CAPTURE,
+                    ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE,
+                )
+                .useCaseConfig
+        val unionInfo =
+            CalculatedUseCaseInfo(
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                emptyMap(),
+                StreamSpecQueryResult(),
+                null,
+            )
+
+        // 1. 60 FPS resolves MeteringRepeating to 1280x720 (640x480 max FPS is 30).
+        val repeating60Fps =
+            cameraInfoAdapter.resolveRepeatingStream(
+                unionInfo,
+                listOf(
+                    ResolvedStreamInfo(
+                        videoConfig,
+                        StreamSpec.builder(Size(1920, 1080))
+                            .setExpectedFrameRateRange(Range(60, 60))
+                            .build(),
+                    )
+                ),
+            )
+        assertThat(repeating60Fps).isNotNull()
+        assertThat(requireNotNull(repeating60Fps).streamSpec.resolution).isEqualTo(Size(1280, 720))
+
+        // 2. Subsequent UNSPECIFIED query on the same CameraInfoAdapter returns 640x480 cleanly.
+        val repeatingUnspecified =
+            cameraInfoAdapter.resolveRepeatingStream(
+                unionInfo,
+                listOf(
+                    ResolvedStreamInfo(videoConfig, StreamSpec.builder(Size(1920, 1080)).build())
+                ),
+            )
+        assertThat(repeatingUnspecified).isNotNull()
+        assertThat(requireNotNull(repeatingUnspecified).streamSpec.resolution)
+            .isEqualTo(Size(640, 480))
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.S)
+    @Test
+    fun returnUltraHighResolutionSensorSupported_whenCapabilityAndMaxResMapAvailable() {
+        val maxResMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                // 0x21 is HAL_PIXEL_FORMAT_BLOB, which maps to ImageFormat.JPEG in
+                // StreamConfigurationMap.
+                .apply { addOutputSize(/* format= */ 0x21, Size(8000, 6000)) }
+                .build()
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR
+                                ),
+                            CameraCharacteristics
+                                .SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION to maxResMap,
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.isUltraHighResolutionSensorSupported).isTrue()
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.S)
+    @Test
+    fun returnUltraHighResolutionSensorUnsupported_whenMaximumResolutionMapMissing() {
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR
+                                ),
+                            CameraCharacteristics
+                                .SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION to null,
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.isUltraHighResolutionSensorSupported).isFalse()
+        assertThat(cameraInfo.getSupportedUltraHighResolutions(ImageFormat.JPEG)).isEmpty()
+    }
+
+    @Test
+    fun returnUltraHighResolutionSensorUnsupported_whenCapabilityUnavailable() {
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE
+                                )
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.isUltraHighResolutionSensorSupported).isFalse()
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.S)
+    @Test
+    fun returnSupportedUltraHighResolutions_whenMaximumResolutionMapAvailable() {
+        val ultraHighSize = Size(8000, 6000)
+        val defaultSize = Size(4000, 3000)
+        val defaultMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                .apply { addOutputSize(/* format= */ 0x21, defaultSize) }
+                .build()
+        val maxResMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                // 0x21 is HAL_PIXEL_FORMAT_BLOB, which maps to ImageFormat.JPEG in
+                // StreamConfigurationMap.
+                .apply {
+                    addOutputSize(/* format= */ 0x21, ultraHighSize)
+                    addOutputSize(/* format= */ 0x21, defaultSize)
+                }
+                .build()
+        val characteristicsOverrides =
+            mapOf(
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                    intArrayOf(
+                        CameraCharacteristics
+                            .REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR
+                    ),
+                CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to defaultMap,
+                CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION to
+                    maxResMap,
+            )
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties = createCameraProperties(characteristicsOverrides),
+                streamConfigurationMap = defaultMap,
+            )
+
+        assertThat(cameraInfo.isUltraHighResolutionSensorSupported).isTrue()
+        // Returns all sizes reported by SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION,
+        // including sizes that also appear in the default map.
+        val supportedUltraHighSizes = cameraInfo.getSupportedUltraHighResolutions(ImageFormat.JPEG)
+        assertThat(supportedUltraHighSizes).containsExactly(ultraHighSize, defaultSize)
+        assertThrows<UnsupportedOperationException> {
+            (supportedUltraHighSizes as MutableList<Size>).add(Size(100, 100))
+        }
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.S)
+    @Test
+    fun returnSupportedUltraHighResolutions_preservesRawSizesLargerThanDefaultPixelArray() {
+        val ultraHighRawSize = Size(8000, 6000)
+        val maxResMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                // 0x20 is HAL_PIXEL_FORMAT_RAW16, which maps to ImageFormat.RAW_SENSOR.
+                .apply { addOutputSize(/* format= */ 0x20, ultraHighRawSize) }
+                .build()
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE to Size(4000, 3000),
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR,
+                                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW,
+                                ),
+                            CameraCharacteristics
+                                .SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION to maxResMap,
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.getSupportedUltraHighResolutions(ImageFormat.RAW_SENSOR))
+            .containsExactly(ultraHighRawSize)
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.S)
+    @Test
+    fun resolveRepeatingStream_withUltraHighResolutionImageCapture_returnsMeteringRepeating() {
+        val ultraHighSize = Size(8000, 6000)
+        val defaultMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                .apply {
+                    addOutputSize(Size(1920, 1080))
+                    addOutputSize(Size(640, 480))
+                    addOutputSize(/* format= */ 0x21, Size(4000, 3000))
+                }
+                .build()
+        val maxResMap =
+            StreamConfigurationMapBuilder.newBuilder()
+                .apply { addOutputSize(/* format= */ 0x21, ultraHighSize) }
+                .build()
+        val uhrCameraInfoAdapter =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    createCameraProperties(
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                                intArrayOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR
+                                ),
+                            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to defaultMap,
+                            CameraCharacteristics
+                                .SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION to maxResMap,
+                        )
+                    )
+            )
+        val imageCaptureConfig =
+            FakeUseCaseConfig.Builder(CaptureType.IMAGE_CAPTURE, ImageFormat.JPEG).useCaseConfig
+        val unionInfo =
+            CalculatedUseCaseInfo(
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                emptyList(),
+                null,
+                null,
+                emptyMap(),
+                StreamSpecQueryResult(),
+                null,
+                CameraMode.ULTRA_HIGH_RESOLUTION_CAMERA,
+            )
+        val maxResOptions =
+            Camera2ImplConfig.Builder()
+                .addSensorPixelModeUsed(
+                    android.hardware.camera2.CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION
+                )
+                .build()
+
+        val resolvedRepeating =
+            uhrCameraInfoAdapter.resolveRepeatingStream(
+                unionInfo,
+                listOf(
+                    ResolvedStreamInfo(
+                        imageCaptureConfig,
+                        StreamSpec.builder(ultraHighSize)
+                            .setImplementationOptions(maxResOptions)
+                            .build(),
+                    )
+                ),
+            )
+
+        assertThat(resolvedRepeating).isNotNull()
+        assertThat(resolvedRepeating!!.useCaseConfig.captureType)
+            .isEqualTo(CaptureType.METERING_REPEATING)
+    }
+
+    @Config(maxSdk = Build.VERSION_CODES.R)
+    @Test
+    fun returnSupportedUltraHighResolutions_preS_returnsEmpty() {
+        val cameraInfo: CameraInfoInternal = createCameraInfoAdapter()
+        assertThat(cameraInfo.isUltraHighResolutionSensorSupported).isFalse()
+        assertThat(cameraInfo.getSupportedUltraHighResolutions(ImageFormat.JPEG)).isEmpty()
+    }
+
+    private fun createCameraProperties(
+        characteristicsOverrides: Map<CameraCharacteristics.Key<*>, Any?>
+    ) =
+        FakeCameraProperties(
+            FakeCameraMetadata.fromTemplate(characteristicsOverrides = characteristicsOverrides)
+        )
 }

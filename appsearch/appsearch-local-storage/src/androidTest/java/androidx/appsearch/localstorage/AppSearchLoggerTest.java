@@ -24,6 +24,7 @@ import androidx.appsearch.app.AppSearchSchema.PropertyConfig;
 import androidx.appsearch.app.AppSearchSchema.StringPropertyConfig;
 import androidx.appsearch.app.GenericDocument;
 import androidx.appsearch.app.InternalSetSchemaResponse;
+import androidx.appsearch.app.InternalVisibilityConfig;
 import androidx.appsearch.app.JoinSpec;
 import androidx.appsearch.app.SearchResultPage;
 import androidx.appsearch.app.SearchSpec;
@@ -40,8 +41,10 @@ import androidx.appsearch.testutil.SimpleTestLogger;
 
 import com.google.android.icing.proto.DeleteStatsProto;
 import com.google.android.icing.proto.DocumentProto;
+import com.google.android.icing.proto.IcingApiCallType;
 import com.google.android.icing.proto.InitializeStatsProto;
 import com.google.android.icing.proto.OptimizeStatsProto;
+import com.google.android.icing.proto.PersistType;
 import com.google.android.icing.proto.PutDocumentStatsProto;
 import com.google.android.icing.proto.PutResultProto;
 import com.google.android.icing.proto.QueryStatsProto;
@@ -124,7 +127,22 @@ public class AppSearchLoggerTest {
                 InitializeStatsProto.RecoveryCause.DEPENDENCIES_CHANGED_VALUE;
         StatusProto.Code initializeIcuDataStatusCode = StatusProto.Code.OK;
         int nativeNumFailedReindexedDocuments = 18;
+        InitializeStatsProto.FailureStage.Code nativeFailureStageCode =
+                InitializeStatsProto.FailureStage.Code.BASE_DIRECTORY_CREATION;
+        StatusProto.Code nativeIcuSegmenterCreationStatusCode = StatusProto.Code.ABORTED;
+        StatusProto.Code nativeIcuNormalizerCreationStatusCode = StatusProto.Code.UNAVAILABLE;
+        PersistType.Code nativeLastPersistType = PersistType.Code.RECOVERY_PROOF;
+        List<IcingApiCallType.Code> nativeAfterLastPersistFullCallTypes =
+                ImmutableList.of(IcingApiCallType.Code.DELETE, IcingApiCallType.Code.PUT);
+        List<IcingApiCallType.Code> nativeAfterLastPersistRecoveryProofCallTypes =
+                ImmutableList.of(IcingApiCallType.Code.BATCH_PUT);
+        List<IcingApiCallType.Code> nativeAfterLastPersistLiteCallTypes =
+                ImmutableList.of(
+                        IcingApiCallType.Code.INITIALIZE,
+                        IcingApiCallType.Code.OPTIMIZE,
+                        IcingApiCallType.Code.REPORT_USAGE);
         long nativeSchemaProtoByteSize = 19;
+
         InitializeStatsProto.Builder nativeInitBuilder = InitializeStatsProto.newBuilder()
                 .setLatencyMs(nativeLatencyMillis)
                 .setDocumentStoreRecoveryCause(InitializeStatsProto.RecoveryCause.forNumber(
@@ -154,6 +172,16 @@ public class AppSearchLoggerTest {
                 .setInitializeIcuDataStatus(StatusProto.newBuilder()
                         .setCode(initializeIcuDataStatusCode))
                 .setNumFailedReindexedDocuments(nativeNumFailedReindexedDocuments)
+                .setFailureStage(nativeFailureStageCode)
+                .setIcuSegmenterCreationStatus(
+                        StatusProto.newBuilder().setCode(nativeIcuSegmenterCreationStatusCode))
+                .setIcuNormalizerCreationStatus(
+                        StatusProto.newBuilder().setCode(nativeIcuNormalizerCreationStatusCode))
+                .setLastPersistToDiskType(nativeLastPersistType)
+                .addAllAfterLastFlushFullCallTypes(nativeAfterLastPersistFullCallTypes)
+                .addAllAfterLastFlushRecoveryProofCallTypes(
+                        nativeAfterLastPersistRecoveryProofCallTypes)
+                .addAllAfterLastFlushLiteCallTypes(nativeAfterLastPersistLiteCallTypes)
                 .setSchemaProtoByteSize(nativeSchemaProtoByteSize);
         InitializeStats.Builder initBuilder = new InitializeStats.Builder();
 
@@ -188,6 +216,18 @@ public class AppSearchLoggerTest {
                 .isEqualTo(initializeIcuDataStatusCode.getNumber());
         assertThat(iStats.getNativeNumFailedReindexedDocuments())
                 .isEqualTo(nativeNumFailedReindexedDocuments);
+        assertThat(iStats.getNativeFailureStageCode()).isEqualTo(nativeFailureStageCode);
+        assertThat(iStats.getNativeIcuSegmenterCreationStatusCode())
+                .isEqualTo(nativeIcuSegmenterCreationStatusCode.getNumber());
+        assertThat(iStats.getNativeIcuNormalizerCreationStatusCode())
+                .isEqualTo(nativeIcuNormalizerCreationStatusCode.getNumber());
+        assertThat(iStats.getNativeLastPersistType()).isEqualTo(nativeLastPersistType);
+        assertThat(iStats.getNativeAfterLastPersistFullCallTypes())
+                .containsExactlyElementsIn(nativeAfterLastPersistFullCallTypes);
+        assertThat(iStats.getNativeAfterLastPersistRecoveryProofCallTypes())
+                .containsExactlyElementsIn(nativeAfterLastPersistRecoveryProofCallTypes);
+        assertThat(iStats.getNativeAfterLastPersistLiteCallTypes())
+                .containsExactlyElementsIn(nativeAfterLastPersistLiteCallTypes);
         assertThat(iStats.getNativeSchemaProtoByteSize()).isEqualTo(nativeSchemaProtoByteSize);
     }
 
@@ -555,6 +595,7 @@ public class AppSearchLoggerTest {
         int indexRestorationLatencyMillis = 5;
         int scorablePropertyCacheRegenerationLatencyMillis = 6;
         long schemaProtoByteSize = 7;
+        int schemaStoreReinitializationLatencyMillis = 8;
 
         SetSchemaResultProto setSchemaResultProto = SetSchemaResultProto.newBuilder()
                 .addAllNewSchemaTypes(newSchemaTypeChangeList)
@@ -579,7 +620,9 @@ public class AppSearchLoggerTest {
                         .setIndexRestorationLatencyMs(indexRestorationLatencyMillis)
                         .setScorablePropertyCacheRegenerationLatencyMs(
                                 scorablePropertyCacheRegenerationLatencyMillis)
-                        .setSchemaProtoByteSize(schemaProtoByteSize))
+                        .setSchemaProtoByteSize(schemaProtoByteSize)
+                        .setSchemaStoreReinitializationLatencyMs(
+                                schemaStoreReinitializationLatencyMillis))
                 .build();
         SetSchemaStats.Builder sBuilder = new SetSchemaStats.Builder(PACKAGE_NAME, DATABASE);
 
@@ -614,6 +657,8 @@ public class AppSearchLoggerTest {
         assertThat(sStats.getNativeScorablePropertyCacheRegenerationLatencyMillis()).isEqualTo(
                 scorablePropertyCacheRegenerationLatencyMillis);
         assertThat(sStats.getNativeSchemaProtoByteSize()).isEqualTo(schemaProtoByteSize);
+        assertThat(sStats.getNativeSchemaStoreReinitializationLatencyMillis()).isEqualTo(
+                schemaStoreReinitializationLatencyMillis);
     }
 
     //
@@ -681,6 +726,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -768,6 +814,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -838,6 +885,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -900,6 +948,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -950,6 +999,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -999,6 +1049,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1042,8 +1093,11 @@ public class AppSearchLoggerTest {
                         .setRankingStrategy(SearchSpec.RANKING_STRATEGY_CREATION_TIMESTAMP)
                         .build();
         String queryStr = "testPut e";
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, testPackageName)
+                        .setDatabase(testDatabase);
         SearchResultPage searchResultPage = mAppSearchImpl.query(testPackageName, testDatabase,
-                queryStr, searchSpec, /*logger=*/ mLogger,
+                queryStr, searchSpec, /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
 
         assertThat(searchResultPage.getResults()).hasSize(2);
@@ -1051,7 +1105,7 @@ public class AppSearchLoggerTest {
         assertThat(searchResultPage.getResults().get(0).getGenericDocument()).isEqualTo(document2);
         assertThat(searchResultPage.getResults().get(1).getGenericDocument()).isEqualTo(document1);
 
-        QueryStats sStats = mLogger.mQueryStats;
+        QueryStats sStats = queryStatsBuilder.build();
 
         assertThat(sStats).isNotNull();
         // If the process goes really fast, the total latency could be 0. Since the default of total
@@ -1097,6 +1151,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1107,13 +1162,16 @@ public class AppSearchLoggerTest {
                         .addFilterPackageNames("anotherPackage")
                         .build();
 
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, testPackageName)
+                        .setDatabase(testPackageName);
         mAppSearchImpl.query(testPackageName,
                 testPackageName,
                 /* queryExpression= */ "",
-                searchSpec, /*logger=*/ mLogger,
+                searchSpec, /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
 
-        QueryStats sStats = mLogger.mQueryStats;
+        QueryStats sStats = queryStatsBuilder.build();
         assertThat(sStats).isNotNull();
         assertThat(sStats.getPackageName()).isEqualTo(testPackageName);
         assertThat(sStats.getDatabase()).isEqualTo(testPackageName);
@@ -1155,6 +1213,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
 
@@ -1250,15 +1309,18 @@ public class AppSearchLoggerTest {
                 .build();
 
         String queryStr = "entity";
+        QueryStats.Builder queryStatsBuilder =
+                new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, testPackageName)
+                        .setDatabase(testDatabase);
         SearchResultPage searchResultPage = mAppSearchImpl.query(testPackageName, testDatabase,
-                queryStr, searchSpec, /*logger=*/ mLogger,
+                queryStr, searchSpec, /*callerAccess=*/ null, queryStatsBuilder,
                 /*callStatsBuilder=*/null);
 
         assertThat(searchResultPage.getResults()).hasSize(2);
         assertThat(searchResultPage.getResults().get(0).getGenericDocument()).isEqualTo(entity1);
         assertThat(searchResultPage.getResults().get(1).getGenericDocument()).isEqualTo(entity2);
 
-        QueryStats sStats = mLogger.mQueryStats;
+        QueryStats sStats = queryStatsBuilder.build();
 
         assertThat(sStats).isNotNull();
 
@@ -1319,6 +1381,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1363,6 +1426,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1418,6 +1482,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1483,6 +1548,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 /* setSchemaStatsBuilder= */null,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isTrue();
@@ -1498,6 +1564,7 @@ public class AppSearchLoggerTest {
                 /*accountPropertyPaths=*/ Collections.emptyMap(),
                 /*forceOverride=*/ false,
                 /*version=*/ 0,
+                /* callingUid= */ InternalVisibilityConfig.INVALID_UID,
                 sStatsBuilder,
                 /*callStatsBuilder=*/null);
         assertThat(internalSetSchemaResponse.isSuccess()).isFalse();

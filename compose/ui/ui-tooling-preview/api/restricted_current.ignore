@@ -1,35 +1,13 @@
 // Baseline format: 1.0
-AddedAbstractMethod: androidx.compose.ui.tooling.preview.PreviewWrapper#wrapper():
-    Binary breaking change: Added method androidx.compose.ui.tooling.preview.PreviewWrapper.wrapper()
-AddedAbstractMethod: androidx.compose.ui.tooling.preview.PreviewWrapperProvider#Wrap(kotlin.jvm.functions.Function0<kotlin.Unit>):
-    Source breaking change: Added method androidx.compose.ui.tooling.preview.PreviewWrapperProvider.Wrap(kotlin.jvm.functions.Function0<kotlin.Unit>)
-AddedAbstractMethod: androidx.compose.ui.tooling.preview.PreviewWrapperProvider#Wrap(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer,? super java.lang.Integer,kotlin.Unit>, androidx.compose.runtime.Composer, int):
-    Binary breaking change: Added method androidx.compose.ui.tooling.preview.PreviewWrapperProvider.Wrap(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer,? super java.lang.Integer,kotlin.Unit>,androidx.compose.runtime.Composer,int)
-
-
-AddedAbstractProperty: androidx.compose.ui.tooling.preview.PreviewWrapper#wrapper:
-    Source breaking change: Added property androidx.compose.ui.tooling.preview.PreviewWrapper#wrapper
-
-
-AddedMethod: androidx.compose.ui.tooling.preview.PreviewWrapper#PreviewWrapper(kotlin.reflect.KClass<? extends androidx.compose.ui.tooling.preview.PreviewWrapperProvider>):
-    Added constructor androidx.compose.ui.tooling.preview.PreviewWrapper(kotlin.reflect.KClass<? extends androidx.compose.ui.tooling.preview.PreviewWrapperProvider>)
-
-
-ChangedClass: androidx.compose.ui.tooling.preview.PreviewWrapper:
-    Binary breaking change: Class androidx.compose.ui.tooling.preview.PreviewWrapper changed class/interface declaration
-ChangedClass: androidx.compose.ui.tooling.preview.PreviewWrapperProvider:
-    Binary breaking change: Class androidx.compose.ui.tooling.preview.PreviewWrapperProvider changed class/interface declaration
-
-
-RemovedMethod: androidx.compose.ui.tooling.preview.PreviewWrapper#Wrap(kotlin.jvm.functions.Function0<kotlin.Unit>):
-    Source breaking change: Removed method androidx.compose.ui.tooling.preview.PreviewWrapper.Wrap(kotlin.jvm.functions.Function0<kotlin.Unit>)
-RemovedMethod: androidx.compose.ui.tooling.preview.PreviewWrapper#Wrap(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer,? super java.lang.Integer,kotlin.Unit>, androidx.compose.runtime.Composer, int):
-    Binary breaking change: Removed method androidx.compose.ui.tooling.preview.PreviewWrapper.Wrap(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer,? super java.lang.Integer,kotlin.Unit>,androidx.compose.runtime.Composer,int)
-RemovedMethod: androidx.compose.ui.tooling.preview.PreviewWrapperProvider#PreviewWrapperProvider(kotlin.reflect.KClass<? extends androidx.compose.ui.tooling.preview.PreviewWrapper>):
-    Source breaking change: Removed constructor androidx.compose.ui.tooling.preview.PreviewWrapperProvider(kotlin.reflect.KClass<? extends androidx.compose.ui.tooling.preview.PreviewWrapper>)
-RemovedMethod: androidx.compose.ui.tooling.preview.PreviewWrapperProvider#wrapper():
-    Binary breaking change: Removed method androidx.compose.ui.tooling.preview.PreviewWrapperProvider.wrapper()
-
-
-RemovedProperty: androidx.compose.ui.tooling.preview.PreviewWrapperProvider#wrapper:
-    Source breaking change: Removed property androidx.compose.ui.tooling.preview.PreviewWrapperProvider#wrapper
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#DESKTOP:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.DESKTOP has changed value from "spec:width=1920dp,height=1080dp,dpi=160" to "spec:width=1920dp,height=1080dp,dpi=160,windowPosture=flat,pointerPrecision=fine,keyboardKind=physical,hasCamera=true,hasMicrophone=true,viewingDistance=medium"
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#FOLDABLE:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.FOLDABLE has changed value from "spec:width=673dp,height=841dp" to "spec:width=673dp,height=841dp,windowPosture=tabletop,pointerPrecision=coarse,keyboardKind=none,hasCamera=true,hasMicrophone=true,viewingDistance=near"
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#PHONE:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.PHONE has changed value from "spec:width=411dp,height=891dp" to "spec:width=411dp,height=891dp,windowPosture=flat,pointerPrecision=coarse,keyboardKind=none,hasCamera=true,hasMicrophone=true,viewingDistance=near"
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#TABLET:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.TABLET has changed value from "spec:width=1280dp,height=800dp,dpi=240" to "spec:width=1280dp,height=800dp,dpi=240,windowPosture=flat,pointerPrecision=coarse,keyboardKind=none,hasCamera=true,hasMicrophone=true,viewingDistance=medium"
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#TV_1080p:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.TV_1080p has changed value from "spec:width=1920dp,height=1080dp" to "spec:width=1920dp,height=1080dp,windowPosture=flat,pointerPrecision=none,keyboardKind=none,hasCamera=false,hasMicrophone=true,viewingDistance=far"
+ChangedValue: androidx.compose.ui.tooling.preview.Devices#TV_720p:
+    Binary breaking change: Field androidx.compose.ui.tooling.preview.Devices.TV_720p has changed value from "spec:width=1280dp,height=720dp" to "spec:width=1280dp,height=720dp,windowPosture=flat,pointerPrecision=none,keyboardKind=none,hasCamera=false,hasMicrophone=true,viewingDistance=far"

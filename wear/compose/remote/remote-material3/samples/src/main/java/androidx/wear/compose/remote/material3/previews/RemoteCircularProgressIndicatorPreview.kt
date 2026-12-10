@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-@file:Suppress("RestrictedApiAndroidX")
-
 package androidx.wear.compose.remote.material3.previews
 
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -28,7 +27,6 @@ import androidx.compose.remote.creation.compose.state.rb
 import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
-import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -42,7 +40,7 @@ import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 @WearPreviewDevices
 @Composable
 private fun RemoteCircularProgressIndicatorPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) {
     RemoteContentPreview(profile = profile) { Container { RemoteCircularProgressEnabled() } }
 }
@@ -55,7 +53,7 @@ fun RemoteCircularProgressEnabled() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCircularProgressNoGapCustomAnglePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) {
     RemoteContentPreview(profile = profile) {
         Container { RemoteCircularProgressNoGapCustomAngle() }
@@ -76,7 +74,7 @@ fun RemoteCircularProgressNoGapCustomAngle() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCircularProgressIndicatorCustomColorPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) {
     RemoteContentPreview(profile = profile) {
         Container { RemoteCircularProgressIndicatorCustomColor() }
@@ -99,7 +97,7 @@ fun RemoteCircularProgressIndicatorCustomColor() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCircularProgressIndicatorDisabledPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) {
     RemoteContentPreview(profile = profile) {
         Container { RemoteCircularProgressIndicatorDisabled() }
@@ -138,5 +136,81 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
+}
+
+@Composable
+@RemoteComposable
+public fun RemoteCircularProgressLargeStrokeLargeScreen() {
+    Container(modifier = RemoteModifier.size(250.rdp)) {
+        RemoteCircularProgressIndicator(
+            progress = 0.75f.rf,
+            strokeWidth = RemoteProgressIndicatorDefaults.largeStrokeWidth(250.rdp),
+        )
+    }
+}
+
+@WearPreviewDevices
+@Composable
+public fun RemoteCircularProgressLargeStrokeLargeScreenPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) {
+    RemoteContentPreview(profile = profile) { RemoteCircularProgressLargeStrokeLargeScreen() }
+}
+
+@Composable
+@RemoteComposable
+public fun RemoteCircularProgressLargeStrokeSmallScreen() {
+    Container(modifier = RemoteModifier.size(192.rdp)) {
+        RemoteCircularProgressIndicator(
+            progress = 0.75f.rf,
+            strokeWidth = RemoteProgressIndicatorDefaults.largeStrokeWidth(192.rdp),
+        )
+    }
+}
+
+@WearPreviewDevices
+@Composable
+public fun RemoteCircularProgressLargeStrokeSmallScreenPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) {
+    RemoteContentPreview(profile = profile) { RemoteCircularProgressLargeStrokeSmallScreen() }
+}
+
+@Composable
+@RemoteComposable
+public fun RemoteCircularProgressSmallStrokeLargeScreen() {
+    Container(modifier = RemoteModifier.size(250.rdp)) {
+        RemoteCircularProgressIndicator(
+            progress = 0.75f.rf,
+            strokeWidth = RemoteProgressIndicatorDefaults.smallStrokeWidth(250.rdp),
+        )
+    }
+}
+
+@WearPreviewDevices
+@Composable
+public fun RemoteCircularProgressSmallStrokeLargeScreenPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) {
+    RemoteContentPreview(profile = profile) { RemoteCircularProgressSmallStrokeLargeScreen() }
+}
+
+@Composable
+@RemoteComposable
+public fun RemoteCircularProgressSmallStrokeSmallScreen() {
+    Container(modifier = RemoteModifier.size(192.rdp)) {
+        RemoteCircularProgressIndicator(
+            progress = 0.75f.rf,
+            strokeWidth = RemoteProgressIndicatorDefaults.smallStrokeWidth(192.rdp),
+        )
+    }
+}
+
+@WearPreviewDevices
+@Composable
+public fun RemoteCircularProgressSmallStrokeSmallScreenPreview(
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
+) {
+    RemoteContentPreview(profile = profile) { RemoteCircularProgressSmallStrokeSmallScreen() }
 }

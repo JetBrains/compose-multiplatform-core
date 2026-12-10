@@ -1,4 +1,6 @@
+# Bug component: 461356
 adamp@google.com
+aidmelvin@google.com
 asfalcone@google.com
 aurimas@google.com
 ccraik@google.com
@@ -14,18 +16,21 @@ prajakt@google.com
 radhanakade@google.com
 seanmcq@google.com
 sindhujasubr@google.com
+suyoglokhande@google.com
 
 # docs
 per-file docs-tip-of-tree/build.gradle = set noparent
 per-file docs-tip-of-tree/build.gradle = asfalcone@google.com, juliamcclellan@google.com, aurimas@google.com, omarismail@google.com
+# automated docs updates
+per-file *docs-public/build.gradle = androidx-jetpad@google.com
 # settings.gradle
 per-file *settings.gradle = set noparent
 per-file *settings.gradle = aurimas@google.com, omarismail@google.com, asfalcone@google.com
 # Core-Telecom
-per-file *libraryversions.toml = breadley@google.com, tgunn@google.com, tjstuart@google.com
+per-file *libraryversions.toml =tgunn@google.com, tjstuart@google.com
 # Wear
 per-file *libraryversions.toml = ashleyingram@google.com, flerda@google.com, gregbullock@google.com, tneda@google.com
-per-file *libraryversions.toml = diegovela@google.com, akulian@google.com, kchyn@google.com
+per-file *libraryversions.toml = diegovela@google.com, akulian@google.com
 # WebKit
 per-file *libraryversions.toml = pbirk@google.com, elabadysayed@google.com
 per-file *docs-public/build.gradle = juanrdz@google.com, diegovela@google.com
@@ -33,24 +38,26 @@ per-file *docs-public/build.gradle = juanrdz@google.com, diegovela@google.com
 per-file *libraryversions.toml = juanrdz@google.com
 # Credentials *
 per-file *libraryversions.toml = helenqin@google.com, leecam@google.com, reemabajwa@google.com
-# Glance
-per-file *libraryversions.toml = zakcohen@google.com
 # Android BTS (Build Test Suite)
 per-file *libraryversions.toml = joeyong@google.com
 # AppSearch
-per-file *libraryversions.toml = adorokhine@google.com, tjbarron@google.com, xyj@google.com
+per-file *libraryversions.toml =tjbarron@google.com
 # AppFunctions
 per-file *libraryversions.toml = tonymak@google.com, shikhamalhotra@google.com, utkarshnigam@google.com, mingweiliao@google.com
 # XR *
-per-file *libraryversions.toml = rafiahmad@google.com, leoferrer@google.com, mrw@google.com
+per-file *libraryversions.toml =leoferrer@google.com, mrw@google.com
 # MediaRouter *
 per-file *libraryversions.toml = aquilescanta@google.com, asargent@google.com, asapperstein@google.com, halliwell@google.com, taesuny@google.com, tanaykhemani@google.com, tkourim@google.com
 # PDF *
-per-file *libraryversions.toml = anuragadarsh@google.com, bhavyajain@google.com, rahulkanojia@google.com
+per-file *libraryversions.toml = aadishgoel@google.com, rahulkanojia@google.com
 # Camera *
 per-file *libraryversions.toml = wujulie@google.com, scottnien@google.com, trevormcguire@google.com
 # Health Connect
 per-file *libraryversions.toml = abeltsegaye@google.com, sameerj@google.com, bhupindersd@google.com
+# Enterprise
+per-file *libraryversions.toml = dveduard@google.com, pgrafov@google.com, rubinxu@google.com, sandness@google.com
+# ExifInterface
+per-file *libraryversions.toml = andrewlewis@google.com, ibaker@google.com, tonihei@google.com #{LAST_RESORT_SUGGESTION}
 
 # Agents
 per-file AGENTS.md = file:/TAG_OWNERS

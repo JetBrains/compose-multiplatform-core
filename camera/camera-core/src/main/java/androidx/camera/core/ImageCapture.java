@@ -44,6 +44,7 @@ import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_TARGET_CLASS;
 import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_TARGET_NAME;
 import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_TARGET_RESOLUTION;
 import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_TARGET_ROTATION;
+import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_ULTRA_HIGH_RESOLUTION_SENSOR_ENABLED;
 import static androidx.camera.core.impl.ImageCaptureConfig.OPTION_USE_SOFTWARE_JPEG_ENCODER;
 import static androidx.camera.core.impl.ImageInputConfig.OPTION_INPUT_DYNAMIC_RANGE;
 import static androidx.camera.core.impl.ImageInputConfig.OPTION_INPUT_FORMAT;
@@ -128,6 +129,8 @@ import androidx.camera.core.internal.IoConfig;
 import androidx.camera.core.internal.ScreenFlashWrapper;
 import androidx.camera.core.internal.SupportedOutputSizesSorter;
 import androidx.camera.core.internal.TargetConfig;
+import androidx.camera.core.internal.compat.quirk.DeviceQuirks;
+import androidx.camera.core.internal.compat.quirk.SimultaneousRawJpegNotSupportedQuirk;
 import androidx.camera.core.internal.compat.quirk.SoftwareJpegEncodingPreferredQuirk;
 import androidx.camera.core.internal.compat.workaround.ExifRotationAvailability;
 import androidx.camera.core.internal.utils.ImageUtil;
@@ -178,10 +181,8 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @SuppressWarnings("unused")
 public final class ImageCapture extends UseCase {
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase lifetime constant] - Stays constant for the lifetime of the UseCase. Which means
     // they could be created in the constructor.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
      * An unknown error occurred.
@@ -371,10 +372,8 @@ public final class ImageCapture extends UseCase {
     @FlashType
     private final int mFlashType;
 
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase lifetime dynamic] - Dynamic variables which could change during anytime during
     // the UseCase lifetime.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     /** Current flash mode. */
     @GuardedBy("mLockedFlashMode")
@@ -383,9 +382,7 @@ public final class ImageCapture extends UseCase {
     private Rational mCropAspectRatio = null;
     private @NonNull ScreenFlashWrapper mScreenFlashWrapper;
 
-    ////////////////////////////////////////////////////////////////////////////////////////////
     // [UseCase attached dynamic] - Can change but is only available when the UseCase is attached.
-    ////////////////////////////////////////////////////////////////////////////////////////////
 
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     SessionConfig.Builder mSessionConfigBuilder;
@@ -413,6 +410,10 @@ public final class ImageCapture extends UseCase {
 
         mFlashType = useCaseConfig.getFlashType(FLASH_TYPE_ONE_SHOT_FLASH);
         mScreenFlashWrapper = ScreenFlashWrapper.from(useCaseConfig.getScreenFlash());
+
+        if (useCaseConfig.containsOption(OPTION_FLASH_MODE)) {
+            mFlashMode = useCaseConfig.getFlashMode();
+        }
     }
 
     private boolean isSessionProcessorEnabledInCurrentCamera() {
@@ -518,6 +519,28 @@ public final class ImageCapture extends UseCase {
                                 ImageFormat.YUV_420_888);
                     }
                 }
+            }
+        }
+
+        // Disable ZSL when ultra-high-resolution sensor mode is enabled (default-mode ZSL ring
+        // buffers cannot reprocess into maximum-resolution streams).
+        if (Boolean.TRUE.equals(builder.getMutableConfig().retrieveOption(
+                OPTION_ULTRA_HIGH_RESOLUTION_SENSOR_ENABLED, false))) {
+            builder.getMutableConfig().insertOption(OPTION_ZSL_DISABLED, true);
+        }
+
+        // Disable ZSL if it's not supported by the camera with the given UseCaseConfig.
+        boolean isZslDisabled = Boolean.TRUE.equals(
+                builder.getMutableConfig().retrieveOption(OPTION_ZSL_DISABLED, false));
+        if (!isZslDisabled) {
+            Rect sensorRect = cameraInfo.getSensorRect();
+            Size activeArraySize = new Size(sensorRect.width(), sensorRect.height());
+            SupportedOutputSizesSorter sorter = new SupportedOutputSizesSorter(cameraInfo,
+                    activeArraySize);
+            List<Size> sortedSizes = sorter.getSortedSupportedOutputSizes(
+                    builder.getUseCaseConfig());
+            if (!cameraInfo.canSupportZsl(sortedSizes)) {
+                builder.getMutableConfig().insertOption(OPTION_ZSL_DISABLED, true);
             }
         }
 
@@ -671,6 +694,9 @@ public final class ImageCapture extends UseCase {
         }
 
         synchronized (mLockedFlashMode) {
+            if (getFlashMode() == flashMode) {
+                return;
+            }
             mFlashMode = flashMode;
             trySetFlashModeToCameraControl();
         }
@@ -1086,6 +1112,14 @@ public final class ImageCapture extends UseCase {
         }
 
         @Override
+        public boolean isUltraHighResolutionSensorSupported() {
+            if (mCameraInfo instanceof CameraInfoInternal) {
+                return ((CameraInfoInternal) mCameraInfo).isUltraHighResolutionSensorSupported();
+            }
+            return false;
+        }
+
+        @Override
         public @NonNull Set<@OutputFormat Integer> getSupportedOutputFormats() {
             Set<Integer> outputFormatsFromAdapterCameraInfo =
                     getSupportedOutputFormatsFromAdapterCameraInfo();
@@ -1102,7 +1136,11 @@ public final class ImageCapture extends UseCase {
 
             if (isRawSupported()) {
                 formats.add(OUTPUT_FORMAT_RAW);
-                formats.add(OUTPUT_FORMAT_RAW_JPEG);
+                // Exclude simultaneous RAW+JPEG on devices where HAL cannot configure concurrent
+                // maximum-resolution RAW and JPEG streams.
+                if (DeviceQuirks.get(SimultaneousRawJpegNotSupportedQuirk.class) == null) {
+                    formats.add(OUTPUT_FORMAT_RAW_JPEG);
+                }
             }
 
             return formats;
@@ -1453,7 +1491,7 @@ public final class ImageCapture extends UseCase {
         }
 
         mImagePipeline = new ImagePipeline(config, resolution, cameraCharacteristics, getEffect(),
-                isVirtualCamera, postviewSettings);
+                isVirtualCamera, postviewSettings, getPhysicalCameraId());
 
         if (mTakePictureManager == null) {
             // mTakePictureManager is reused when the Surface is reset.
@@ -1467,7 +1505,8 @@ public final class ImageCapture extends UseCase {
         sessionConfigBuilder.setSessionType(streamSpec.getSessionType());
         if (Build.VERSION.SDK_INT >= 23
                 && getCaptureMode() == CAPTURE_MODE_ZERO_SHUTTER_LAG
-                && !streamSpec.getZslDisabled()) {
+                && !streamSpec.getZslDisabled()
+                && !config.isUltraHighResolutionSensorEnabled()) {
             getCameraControl().addZslConfig(sessionConfigBuilder);
         }
         if (streamSpec.getImplementationOptions() != null) {
@@ -1555,7 +1594,8 @@ public final class ImageCapture extends UseCase {
             List<Size> result =
                     SupportedOutputSizesSorter.sortSupportedOutputSizesByResolutionSelector(
                             postviewSizeSelector, sizes, null, getTargetRotation(), fullFov,
-                            cameraInfo.getSensorRotationDegrees(), cameraInfo.getLensFacing());
+                            cameraInfo.getSensorRotationDegrees(), cameraInfo.getLensFacing(),
+                            null);
 
             if (result.isEmpty()) {
                 throw new IllegalArgumentException(
@@ -1767,6 +1807,16 @@ public final class ImageCapture extends UseCase {
      */
     public boolean isPostviewEnabled() {
         return getCurrentConfig().retrieveOption(OPTION_POSTVIEW_ENABLED, false);
+    }
+
+    /**
+     * Returns whether ultra-high-resolution sensor mode is enabled.
+     *
+     * @see Builder#setUltraHighResolutionSensorEnabled(boolean)
+     */
+    public boolean isUltraHighResolutionSensorEnabled() {
+        return getCurrentConfig().retrieveOption(
+                OPTION_ULTRA_HIGH_RESOLUTION_SENSOR_ENABLED, false);
     }
 
     /**
@@ -2117,7 +2167,7 @@ public final class ImageCapture extends UseCase {
         private static final int DEFAULT_SURFACE_OCCUPANCY_PRIORITY = 4;
         private static final StreamUseCase DEFAULT_STREAM_USE_CASE = StreamUseCase.STILL_CAPTURE;
         private static final int DEFAULT_ASPECT_RATIO = AspectRatio.RATIO_4_3;
-        private static final int DEFAULT_OUTPUT_FORMAT = OUTPUT_FORMAT_JPEG;
+        static final int DEFAULT_OUTPUT_FORMAT = OUTPUT_FORMAT_JPEG;
 
         private static final ResolutionSelector DEFAULT_RESOLUTION_SELECTOR =
                 new ResolutionSelector.Builder().setAspectRatioStrategy(
@@ -2526,6 +2576,11 @@ public final class ImageCapture extends UseCase {
             return mMutableConfig;
         }
 
+        @RestrictTo(Scope.LIBRARY_GROUP)
+        public @NonNull MutableConfig getInteropMutableConfig() {
+            return mMutableConfig;
+        }
+
         /**
          * {@inheritDoc}
          */
@@ -2533,6 +2588,41 @@ public final class ImageCapture extends UseCase {
         @Override
         public @NonNull ImageCaptureConfig getUseCaseConfig() {
             return new ImageCaptureConfig(OptionsBundle.from(mMutableConfig));
+        }
+
+        /**
+         * Applies interoperability configuration to this builder.
+         *
+         * <p>To configure Camera2 options, use {@code Camera2Interop.forImageCapture(configurator)}
+         * (from the {@code camera-camera2} artifact) to create a configurator, then pass it to
+         * this method.
+         *
+         * <p><b>Note:</b> Using Camera2 interop options can override internal CameraX
+         * configurations. The capture request keys for one-shot still captures (e.g.
+         * {@link ImageCapture#takePicture}) are determined by copying all repeating request keys
+         * (which may include keys added via
+         * {@link androidx.camera.core.SessionConfig.Builder#setInterop} or
+         * {@link CameraControl#applyInteropAsync}) and then overriding them with the still capture
+         * request keys configured here. If an option configured via interop conflicts with
+         * options required by CameraX internally, the option from Camera2Interop will override,
+         * which may result in unexpected behavior.
+         *
+         * <p><b>Warning:</b> Callbacks configured via interop receive raw
+         * {@link android.hardware.camera2.CameraCaptureSession} instances. Directly invoking
+         * state-altering methods on these raw objects (such as
+         * {@link android.hardware.camera2.CameraCaptureSession#close()} or
+         * {@link android.hardware.camera2.CameraCaptureSession#abortCaptures()}) bypasses CameraX
+         * pipeline management and may cause state desynchronization, stream interruption, or
+         * application crashes.
+         *
+         * @param configurator the configurator that sets the interoperability options
+         * @return this builder
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setInterop(
+                @NonNull InteropConfigurator<Builder> configurator) {
+            configurator.configure(this);
+            return this;
         }
 
         /**
@@ -2927,6 +3017,46 @@ public final class ImageCapture extends UseCase {
         public @NonNull Builder setPostviewEnabled(boolean postviewEnabled) {
             getMutableConfig().insertOption(OPTION_POSTVIEW_ENABLED,
                     postviewEnabled);
+            return this;
+        }
+
+        /**
+         * Enables or disables ultra-high-resolution sensor mode for still image capture.
+         *
+         * <p>When enabled, {@link ImageCapture} queries all output sizes (both normal and
+         * high-resolution) exclusively from
+         * {@link CameraCharacteristics#SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION} and
+         * captures using maximum-resolution sensor pixel mode on Android 12 (API level 31) and
+         * above. Because all maximum-resolution output sizes are queried,
+         * {@link ResolutionSelector#getAllowedResolutionMode()} has no effect while this mode is
+         * enabled. Enabling this mode might result in slower capture times or higher processing
+         * latency, and switching the sensor pixel mode for a capture might cause concurrent
+         * repeating streams (such as {@link Preview} or video capture) to temporarily stall or drop
+         * frames. Zero-shutter lag ({@link #CAPTURE_MODE_ZERO_SHUTTER_LAG}) is automatically
+         * disabled when this mode is enabled.
+         *
+         * <p>Applications should check whether the camera supports an ultra-high-resolution sensor
+         * by calling {@link #getImageCaptureCapabilities(CameraInfo)} and inspecting
+         * {@link ImageCaptureCapabilities#isUltraHighResolutionSensorSupported()}.
+         *
+         * <p>An {@link IllegalArgumentException} will be thrown when binding the UseCase if the
+         * device or camera does not support ultra-high-resolution sensors, on Android versions
+         * prior to Android 12, when combined with incompatible features or camera modes (such as
+         * 10-bit or HDR dynamic range, Ultra HDR output, simultaneous RAW+JPEG output, preview
+         * stabilization, feature groups, Camera Extensions, concurrent camera, dual camera,
+         * high-speed sessions, physical cameras, or stream sharing on this {@link ImageCapture}),
+         * or when the bound stream combination cannot be supported in maximum-resolution mode.
+         *
+         * <p>If not set, ultra-high-resolution sensor mode defaults to {@code false}.
+         *
+         * @param enabled {@code true} to enable ultra-high-resolution sensor mode, {@code false}
+         *                to use default sensor pixel mode.
+         * @return the current Builder.
+         * @see ImageCaptureCapabilities#isUltraHighResolutionSensorSupported()
+         */
+        public @NonNull Builder setUltraHighResolutionSensorEnabled(boolean enabled) {
+            getMutableConfig().insertOption(
+                    OPTION_ULTRA_HIGH_RESOLUTION_SENSOR_ENABLED, enabled);
             return this;
         }
 

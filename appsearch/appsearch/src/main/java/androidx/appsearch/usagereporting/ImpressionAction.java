@@ -76,12 +76,31 @@ public class ImpressionAction extends TakenAction {
     @Document.LongProperty
     private final int mResultRankGlobal;
 
-    ImpressionAction(@NonNull BuilderImpl<? extends BuilderImpl<?>> builder) {
-        super(builder);
+    /**
+     * Constructs an {@link ImpressionAction} from a {@link Builder}.
+     *
+     * @param builder The builder to construct the {@link ImpressionAction} from.
+     */
+    ImpressionAction(@NonNull Builder builder) {
+        super(builder.mTakenActionBuilder);
         mQuery = builder.mQuery;
         mReferencedQualifiedId = builder.mReferencedQualifiedId;
         mResultRankInBlock = builder.mResultRankInBlock;
         mResultRankGlobal = builder.mResultRankGlobal;
+    }
+
+    /**
+     * Constructs an {@link ImpressionAction} by copying existing values from the given
+     * {@link ImpressionAction}.
+     *
+     * @param impressionAction An existing {@link ImpressionAction} object to copy fields from.
+     */
+    public ImpressionAction(@NonNull ImpressionAction impressionAction) {
+        super(Preconditions.checkNotNull(impressionAction));
+        mQuery = impressionAction.mQuery;
+        mReferencedQualifiedId = impressionAction.mReferencedQualifiedId;
+        mResultRankInBlock = impressionAction.mResultRankInBlock;
+        mResultRankGlobal = impressionAction.mResultRankGlobal;
     }
 
     /**
@@ -143,9 +162,19 @@ public class ImpressionAction extends TakenAction {
 
     /** Builder for {@link ImpressionAction}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final TakenAction.Builder mTakenActionBuilder;
+        private String mQuery;
+        private String mReferencedQualifiedId;
+        private int mResultRankInBlock;
+        private int mResultRankGlobal;
+
         /**
          * Constructor for {@link ImpressionAction.Builder}.
+         *
+         * <p>The {@link TakenAction.ActionType} for the Document returned from
+         * {@link TakenAction#getActionType()} will be
+         * {@link TakenAction#ACTION_TYPE_IMPRESSION}.
          *
          * @param namespace             Namespace for the Document. See {@link Document.Namespace}.
          * @param id                    Unique identifier for the Document. See {@link Document.Id}.
@@ -153,7 +182,7 @@ public class ImpressionAction extends TakenAction {
          *                              since Unix epoch.
          */
         public Builder(@NonNull String namespace, @NonNull String id, long actionTimestampMillis) {
-            super(namespace, id, actionTimestampMillis, ActionConstants.ACTION_TYPE_IMPRESSION);
+            this(namespace, id, actionTimestampMillis, TakenAction.ACTION_TYPE_IMPRESSION);
         }
 
         /**
@@ -163,9 +192,13 @@ public class ImpressionAction extends TakenAction {
          * @param impressionAction an existing {@link ImpressionAction} object.
          */
         public Builder(@NonNull ImpressionAction impressionAction) {
-            super(impressionAction);
+            mTakenActionBuilder =
+                    new TakenAction.Builder(Preconditions.checkNotNull(impressionAction));
+            mQuery = impressionAction.getQuery();
+            mReferencedQualifiedId = impressionAction.getReferencedQualifiedId();
+            mResultRankInBlock = impressionAction.getResultRankInBlock();
+            mResultRankGlobal = impressionAction.getResultRankGlobal();
         }
-
 
         /**
          * Constructor for {@link ImpressionAction.Builder}.
@@ -181,31 +214,8 @@ public class ImpressionAction extends TakenAction {
          */
         Builder(@NonNull String namespace, @NonNull String id, long actionTimestampMillis,
                 @TakenAction.ActionType int actionType) {
-            super(namespace, id, actionTimestampMillis, actionType);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends TakenAction.BuilderImpl<T> {
-        private String mQuery;
-        private String mReferencedQualifiedId;
-        private int mResultRankInBlock;
-        private int mResultRankGlobal;
-
-        /**
-         * Constructs {@link BuilderImpl} with given {@code namespace}, {@code id},
-         * {@code actionTimestampMillis} and {@code actionType}.
-         *
-         * @param namespace             Namespace for the Document. See {@link Document.Namespace}.
-         * @param id                    Unique identifier for the Document. See {@link Document.Id}.
-         * @param actionTimestampMillis The timestamp when the user took the action, in milliseconds
-         *                              since Unix epoch.
-         * @param actionType            Action type enum for the Document. See
-         *                              {@link TakenAction.ActionType}.
-         */
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-                long actionTimestampMillis, @TakenAction.ActionType int actionType) {
-            super(namespace, id, actionTimestampMillis, actionType);
+            mTakenActionBuilder =
+                    new TakenAction.Builder(namespace, id, actionTimestampMillis, actionType);
 
             // Default for unset result rank fields. Since negative number is invalid for ranking,
             // -1 is used as an unset value and AppSearch will ignore it.
@@ -214,18 +224,21 @@ public class ImpressionAction extends TakenAction {
         }
 
         /**
-         * Constructs {@link BuilderImpl} by copying existing values from the given
-         * {@link ImpressionAction}.
+         * Sets the time-to-live (TTL) of the {@link TakenAction} document as a duration in
+         * milliseconds.
          *
-         * @param impressionAction an existing {@link ImpressionAction} object.
+         * <p>The document will be automatically deleted when the TTL expires (since
+         * {@link TakenAction#getActionTimestampMillis()}).
+         *
+         * <p>The default TTL for {@link TakenAction} document is 60 days.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
          */
-        BuilderImpl(@NonNull ImpressionAction impressionAction) {
-            super(Preconditions.checkNotNull(impressionAction));
-
-            mQuery = impressionAction.getQuery();
-            mReferencedQualifiedId = impressionAction.getReferencedQualifiedId();
-            mResultRankInBlock = impressionAction.getResultRankInBlock();
-            mResultRankGlobal = impressionAction.getResultRankGlobal();
+        @CanIgnoreReturnValue
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mTakenActionBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
         }
 
         /**
@@ -233,9 +246,9 @@ public class ImpressionAction extends TakenAction {
          * the {@link androidx.appsearch.app.SearchResult} which impressed the user.
          */
         @CanIgnoreReturnValue
-        public @NonNull T setQuery(@Nullable String query) {
+        public @NonNull Builder setQuery(@Nullable String query) {
             mQuery = query;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -247,9 +260,9 @@ public class ImpressionAction extends TakenAction {
          * String,String,String,String)} for more details.
          */
         @CanIgnoreReturnValue
-        public @NonNull T setReferencedQualifiedId(@Nullable String referencedQualifiedId) {
+        public @NonNull Builder setReferencedQualifiedId(@Nullable String referencedQualifiedId) {
             mReferencedQualifiedId = referencedQualifiedId;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -259,9 +272,9 @@ public class ImpressionAction extends TakenAction {
          * @see ImpressionAction#getResultRankInBlock
          */
         @CanIgnoreReturnValue
-        public @NonNull T setResultRankInBlock(int resultRankInBlock) {
+        public @NonNull Builder setResultRankInBlock(int resultRankInBlock) {
             mResultRankInBlock = resultRankInBlock;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -270,13 +283,12 @@ public class ImpressionAction extends TakenAction {
          * @see ImpressionAction#getResultRankGlobal
          */
         @CanIgnoreReturnValue
-        public @NonNull T setResultRankGlobal(int resultRankGlobal) {
+        public @NonNull Builder setResultRankGlobal(int resultRankGlobal) {
             mResultRankGlobal = resultRankGlobal;
-            return (T) this;
+            return this;
         }
 
         /** Builds an {@link ImpressionAction}. */
-        @Override
         public @NonNull ImpressionAction build() {
             return new ImpressionAction(this);
         }

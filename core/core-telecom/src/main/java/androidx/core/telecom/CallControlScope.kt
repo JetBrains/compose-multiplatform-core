@@ -69,8 +69,8 @@ import kotlinx.coroutines.flow.flow
  */
 public interface CallControlScope : CoroutineScope {
     /**
-     * @return the 128-bit universally unique identifier Telecom assigned to this CallControlScope.
-     *   This id can be helpful for debugging when dumping the telecom system.
+     * Returns the 128-bit universally unique identifier Telecom assigned to this CallControlScope.
+     * This id can be helpful for debugging when dumping the telecom system.
      */
     public fun getCallId(): ParcelUuid
 
@@ -120,7 +120,12 @@ public interface CallControlScope : CoroutineScope {
      *     <li>[DisconnectCause#LOCAL]</li>
      *     <li>[DisconnectCause#REMOTE]</li>
      *     <li>[DisconnectCause#REJECTED]</li>
-     *     <li>[DisconnectCause#MISSED]</li> </ul>
+     *     <li>[DisconnectCause#MISSED]</li>
+     *     <li>[DisconnectCause#ERROR] (Starting in SDK 38, you can report this new ERROR option.
+     *       You should report [DisconnectCause#ERROR] if the call terminated unexpectedly due to an
+     *       error in your app (for example bad network connection, server error or a media error).
+     *       On devices running SDK versions less than 38, [DisconnectCause#ERROR] will be
+     *       automatically remapped to [DisconnectCause#LOCAL].)</li> </ul>
      *
      * @return [CallControlResult.Success] will be returned if Telecom is able to disconnect the
      *   call successfully. Otherwise [CallControlResult.Error] will be returned with an error code

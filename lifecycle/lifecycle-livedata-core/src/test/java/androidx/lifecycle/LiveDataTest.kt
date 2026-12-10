@@ -825,6 +825,70 @@ class LiveDataTest {
         assertThat<List<Boolean>>(activeCalls, `is`(mutableListOf(true, false)))
     }
 
+    @Test
+    fun dispatchAfterObserverThrows() {
+        val throwingObserver =
+            Observer<String> { value ->
+                if (value == "boom") {
+                    throw IllegalStateException("boom")
+                }
+            }
+        val received = mutableListOf<String>()
+        liveData.observeForever(throwingObserver)
+        liveData.observeForever { received.add(it) }
+
+        var caught: IllegalStateException? = null
+        try {
+            liveData.value = "boom"
+        } catch (e: IllegalStateException) {
+            caught = e
+        }
+        assertThat(caught?.message, `is`("boom"))
+        assertThat(received, equalTo(emptyList()))
+
+        liveData.value = "after"
+        assertThat(received, equalTo(listOf("after")))
+
+        val lateReceived = mutableListOf<String>()
+        liveData.observeForever { lateReceived.add(it) }
+        assertThat(lateReceived, equalTo(listOf("after")))
+    }
+
+    @Test
+    fun toString_uninitialized_showsNotSetAndZeroActiveObservers() {
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=NOT_SET, activeObservers=0}"))
+    }
+
+    @Test
+    fun toString_withNonNullValue_showsValue() {
+        liveData.value = "hello"
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=hello, activeObservers=0}"))
+    }
+
+    @Test
+    fun toString_withExplicitNull_showsNullDistinctFromNotSet() {
+        liveData.value = null
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=null, activeObservers=0}"))
+    }
+
+    @Test
+    fun toString_withActiveAndInactiveObservers_showsActiveObserverCount() {
+        val observer1 = mock() as Observer<in String>
+        val observer2 = mock() as Observer<in String>
+        liveData.observe(owner, observer1)
+        liveData.observe(owner2, observer2)
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=NOT_SET, activeObservers=0}"))
+
+        owner.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=NOT_SET, activeObservers=1}"))
+
+        owner2.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=NOT_SET, activeObservers=2}"))
+
+        owner.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        assertThat(liveData.toString(), `is`("PublicLiveData{value=NOT_SET, activeObservers=1}"))
+    }
+
     private fun getLiveDataInternalObserver(lifecycle: Lifecycle?): LifecycleEventObserver {
         val captor: KArgumentCaptor<LifecycleEventObserver> = argumentCaptor()
         verify(lifecycle)?.addObserver(captor.capture())

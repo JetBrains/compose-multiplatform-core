@@ -16,6 +16,7 @@
 
 package androidx.appsearch.app;
 
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable;
 
@@ -23,6 +24,8 @@ import androidx.annotation.IntDef;
 import androidx.annotation.NonNull;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.CanIgnoreReturnValue;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
 import androidx.appsearch.safeparcel.AbstractSafeParcelable;
@@ -128,6 +131,7 @@ import java.util.Objects;
 // TODO(b/384721898): Switching to JSpecify annotations changes APIs once synced to platform.
 //  Do not switch unless you've checked that no APIs are affected.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class JoinSpec extends AbstractSafeParcelable {
     /** Creator class for {@link JoinSpec}. */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -157,17 +161,15 @@ public final class JoinSpec extends AbstractSafeParcelable {
      *
      * <p> For instance, if a document with an id of "id1" exists in the namespace "ns" within
      * the database "db" created by package "pkg", this would evaluate to "pkg$db/ns#id1".
-     *
-     * <!--@exportToFramework:hide-->
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public static final String QUALIFIED_ID = "this.qualifiedId()";
 
     /**
      * Aggregation scoring strategy for join spec.
-     *
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     // NOTE: The integer values of these constants must match the proto enum constants in
     // {@link JoinSpecProto.AggregationScoreStrategy.Code}
     @IntDef(value = {
@@ -212,7 +214,6 @@ public final class JoinSpec extends AbstractSafeParcelable {
         mMaxJoinedResultCount = maxJoinedResultCount;
         mAggregationScoringStrategy = aggregationScoringStrategy;
     }
-
 
     /**
      * Returns the query to run on the joined documents.

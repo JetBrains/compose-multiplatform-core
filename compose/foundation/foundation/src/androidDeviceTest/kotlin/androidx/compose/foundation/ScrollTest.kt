@@ -113,7 +113,6 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,7 +141,7 @@ class ScrollTest(private val config: Config) {
             )
     }
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val scrollerTag = "ScrollerTest"
 
@@ -462,8 +461,12 @@ class ScrollTest(private val config: Config) {
 
         rule.onNodeWithTag(scrollerTag).performSemanticsAction(SemanticsActions.ScrollBy) {
             when (config.orientation) {
-                Vertical -> it(0f, 100f)
-                Horizontal -> it(100f, 0f)
+                Vertical -> {
+                    val _ = it(0f, 100f)
+                }
+                Horizontal -> {
+                    val _ = it(100f, 0f)
+                }
             }
         }
 
@@ -500,8 +503,12 @@ class ScrollTest(private val config: Config) {
                 .config[SemanticsActions.ScrollByOffset]
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             when (config.orientation) {
-                Vertical -> action(Offset(0f, 100f))
-                Horizontal -> action(Offset(100f, 0f))
+                Vertical -> {
+                    val _ = action(Offset(0f, 100f))
+                }
+                Horizontal -> {
+                    val _ = action(Offset(100f, 0f))
+                }
             }
         }
 

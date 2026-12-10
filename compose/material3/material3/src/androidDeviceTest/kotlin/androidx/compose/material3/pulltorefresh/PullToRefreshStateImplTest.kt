@@ -35,7 +35,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +42,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class PullToRefreshStateImplTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun refreshTrigger_onlyAfterThreshold() {
@@ -60,6 +59,7 @@ class PullToRefreshStateImplTest {
             PullToRefreshBox(
                 modifier = Modifier.testTag(PullRefreshTag),
                 isRefreshing = isRefreshing,
+                state = state,
                 onRefresh = {
                     isRefreshing = true
                     refreshCount++
@@ -89,7 +89,10 @@ class PullToRefreshStateImplTest {
             swipeDown(endY = 2 * positionalThreshold + touchSlop + 1f)
         }
 
-        rule.runOnIdle { assertThat(refreshCount).isEqualTo(1) }
+        rule.runOnIdle {
+            assertThat(refreshCount).isEqualTo(1)
+            assertThat(state.distanceFraction).isEqualTo(0f)
+        }
     }
 
     @Test

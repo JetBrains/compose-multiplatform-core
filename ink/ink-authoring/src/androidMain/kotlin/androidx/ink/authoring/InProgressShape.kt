@@ -24,12 +24,16 @@ import androidx.ink.strokes.StrokeInputBatch
  * rendering frames with incremental freehand inputs.
  *
  * Resembles the interface of [androidx.ink.strokes.InProgressStroke], but can be implemented with
- * custom functionality to achieve low latency authoring with custom geometry and rendering.
+ * custom functionality to achieve low latency authoring with custom geometry and rendering. For
+ * standard Jetpack Ink strokes, see [InkInProgressShape], which can also be composed inside a
+ * custom [InProgressShape] to conditionally delegate standard Ink behavior.
  *
  * The internal state of this object should only be modified by the functions of this interface so
  * that its rendered state stays in sync properly with its logical state. Low latency rendering
  * avoids re-rendering the object each time, so managing this improperly could result in graphics
- * artifacts or poor performance.
+ * artifacts or poor performance. All functions on a given instance are invoked on the same thread
+ * (typically a separate render thread, or the UI thread prior to
+ * [android.os.Build.VERSION_CODES.Q]).
  *
  * This instance will be reused for performance purposes according to the following lifecycle:
  * 1. [start] is called to set the [ShapeSpecT] on this object, reset any previous state, and do any
@@ -53,7 +57,6 @@ import androidx.ink.strokes.StrokeInputBatch
  *   immutable data.
  * @param CompletedShapeT A type that represents the completed form of this [InProgressShape].
  */
-@ExperimentalCustomShapeWorkflowApi
 public interface InProgressShape<in ShapeSpecT : Any, out CompletedShapeT : Any> {
 
     /**
@@ -63,9 +66,12 @@ public interface InProgressShape<in ShapeSpecT : Any, out CompletedShapeT : Any>
      * valid until [prepareToRecycle] is called.
      *
      * @param shapeSpec The [ShapeSpecT] to apply as stylus configuration to the upcoming inputs.
-     * @param systemElapsedTimeMillis The system time in the [android.os.SystemClock] time base
-     *   corresponding to a timestamp of 0 in [enqueueInputs] and [update]. It is monotonically
-     *   non-decreasing. Most implementations shouldn't use this and should instead rely on the
+     * @param systemElapsedTimeMillis The system time (in the [System.nanoTime] /
+     *   [android.os.SystemClock.uptimeMillis] time base) corresponding to an elapsed time of 0 in
+     *   [enqueueInputs] and [update] for this shape. Because a shape may be started with a non-zero
+     *   initial [androidx.ink.strokes.StrokeInput.elapsedTimeMillis] whose zero point lies in the
+     *   past, this value may decrease across calls to [start] (including on a recycled instance)
+     *   and may be negative. Most implementations shouldn't use this and should instead rely on the
      *   relative timestamps in [enqueueInputs] and [update], but this value can be added to those
      *   if a more "absolute" timestamp is needed, e.g. when aligning with animations in the rest of
      *   an application, similar to how [android.view.Choreographer.FrameCallback] timestamps are
@@ -107,20 +113,23 @@ public interface InProgressShape<in ShapeSpecT : Any, out CompletedShapeT : Any>
      * passed to [enqueueInputs] since the last call to [update]. Will be called exactly once for
      * each call to [InProgressShapeRenderer.draw].
      *
-     * @param shapeDurationMillis The current timestamp that is directly comparable to those in the
-     *   [StrokeInputBatch] objects provided to [enqueueInputs], which is the time since the first
-     *   input event for this stroke. This timestamp is monotonically non-decreasing. It is derived
-     *   from a value that is aligned with frame timestamps, similar to
-     *   [android.view.Choreographer.FrameCallback.doFrame], so that time-based effects on shapes
-     *   are updated in sync with animations throughout the entire system. This relative timestamp
-     *   is suitable (and preferred) for most calculations, but if the more absolute system
-     *   timestamp is needed for animation synchronization, add this value to the timestamp passed
-     *   to [start] to get the "current" system frame time.
+     * @param shapeDurationMillis The current elapsed time in milliseconds relative to the zero
+     *   point of the [androidx.ink.strokes.StrokeInput.elapsedTimeMillis] values in the
+     *   [StrokeInputBatch] objects provided to [enqueueInputs] (which is typically, though not
+     *   necessarily, the time of the first input event for this shape). Within a single shape
+     *   (between [start] and [prepareToRecycle]), this value is non-negative and monotonically
+     *   non-decreasing. It is derived from a timestamp chosen to align as closely as possible with
+     *   frame animations (similar to [android.view.Choreographer.FrameCallback.doFrame]), though
+     *   exact alignment with system frames is not guaranteed across all implementations due to the
+     *   nature of low-latency rendering. This relative timestamp is suitable (and preferred) for
+     *   most calculations, but if the more absolute system timestamp is needed for animation
+     *   synchronization, add this value to the timestamp passed to [start] to get the current
+     *   system timestamp.
      */
     public fun update(shapeDurationMillis: Long)
 
     /**
-     * Indicates that this shape will longer be drawn. It will not receive any further calls to
+     * Indicates that this shape will no longer be drawn. It will not receive any further calls to
      * [enqueueInputs] or [update], and it will never receive a call to [finishInput].
      *
      * After [cancel], the region returned by [getUpdatedRegion] must include the entire shape's

@@ -235,8 +235,13 @@ public class DrawBitmapFontTextOnPath extends PaintOperation implements Variable
                 prevGlyph = "";
                 continue;
             }
-
-            pos += glyph.mChars.length();
+            int cLen = glyph.mChars.length();
+            if (cLen == 0) {
+                pos++;
+                prevGlyph = "";
+                continue;
+            }
+            pos += cLen;
             if (glyph.mBitmapId == -1) {
                 // Space is represented by a glyph of -1.
                 width += glyph.mMarginLeft + glyph.mMarginRight;
@@ -290,8 +295,13 @@ public class DrawBitmapFontTextOnPath extends PaintOperation implements Variable
                 prevGlyph = "";
                 continue;
             }
-
-            pos += glyph.mChars.length();
+            int cLen = glyph.mChars.length();
+            if (cLen == 0) {
+                pos++;
+                prevGlyph = "";
+                continue;
+            }
+            pos += cLen;
             if (glyph.mBitmapId == -1) {
                 // Space is represented by a glyph of -1.
                 progress += glyph.mMarginLeft + glyph.mMarginRight;
@@ -331,5 +341,40 @@ public class DrawBitmapFontTextOnPath extends PaintOperation implements Variable
                 .add("start", mStart)
                 .add("end", mEnd)
                 .add("mGlyphSpacing", mGlyphSpacing);
+    }
+
+    /** Returns {@code mTextID}. */
+    public int getTextID() {
+        return mTextID;
+    }
+
+    /** Returns {@code mBitmapFontID}. */
+    public int getBitmapFontID() {
+        return mBitmapFontID;
+    }
+
+    /** Returns {@code mPathID}. */
+    public int getPathID() {
+        return mPathID;
+    }
+
+    /** Returns {@code mStart}. */
+    public int getStart() {
+        return mStart;
+    }
+
+    /** Returns {@code mEnd}. */
+    public int getEnd() {
+        return mEnd;
+    }
+
+    /** Returns {@code mOutYAdj}. */
+    public float getOutYAdj() {
+        return mOutYAdj;
+    }
+
+    /** Returns {@code mOutGlyphSpacing}. */
+    public float getOutGlyphSpacing() {
+        return mOutGlyphSpacing;
     }
 }

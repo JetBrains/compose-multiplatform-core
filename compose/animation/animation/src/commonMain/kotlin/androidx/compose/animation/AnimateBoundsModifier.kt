@@ -49,8 +49,10 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -212,7 +214,6 @@ internal class BoundsAnimationElement(
  * @param animateMotionFrameOfReference Whether to include changes under
  *   [LayoutCoordinates.introducesMotionFrameOfReference] to trigger animations.
  */
-@OptIn(ExperimentalLookaheadAnimationVisualDebugApi::class)
 internal class BoundsAnimationModifierNode(
     var lookaheadScope: LookaheadScope,
     var boundsTransform: BoundsTransform,
@@ -231,6 +232,7 @@ internal class BoundsAnimationModifierNode(
     var currentResolver: FontFamily.Resolver? = null
     var currentDensity: Density? = null
     var currentLayoutDirection: LayoutDirection? = null
+    var currentLocaleList: LocaleList? = null
 
     override fun isMeasurementApproachInProgress(lookaheadSize: IntSize): Boolean {
         // Update target size, it will serve to know if we expect an approach in progress
@@ -326,33 +328,39 @@ internal class BoundsAnimationModifierNode(
             }
             val lookaheadAnimationVisualDebugConfig =
                 currentValueOf(LocalLookaheadAnimationVisualDebugConfig)
-            if (lookaheadAnimationVisualDebugConfig.isEnabled) {
+            if (lookaheadAnimationVisualDebugConfig != null) {
                 if (currentDensity == null) {
                     currentDensity = currentValueOf(LocalDensity)
                     currentLayoutDirection = currentValueOf(LocalLayoutDirection)
                 }
                 val lookaheadAnimationVisualDebugHelper =
-                    boundsAnimation.lookaheadAnimationVisualDebugHelper!!
-                updateTextMeasurer(currentValueOf(LocalFontFamilyResolver))
+                    boundsAnimation.lookaheadAnimationVisualDebugHelper
+                        ?: LookaheadAnimationVisualDebugHelper().also {
+                            boundsAnimation.lookaheadAnimationVisualDebugHelper = it
+                        }
+                updateTextMeasurer(
+                    currentValueOf(LocalFontFamilyResolver),
+                    currentValueOf(LocalLocaleList),
+                )
                 if (boundsAnimation.isIdle) {
                     with(lookaheadAnimationVisualDebugHelper) {
                         drawInactiveVisualizations(
                             lookaheadAnimationVisualDebugConfig.inactiveElementColor,
-                            lookaheadAnimationVisualDebugConfig.isShowKeyLabelEnabled,
+                            lookaheadAnimationVisualDebugConfig.showKeyLabels,
                             2.5.dp.toPx(),
                             boundsAnimation.toString().substring(60),
                             textMeasurer,
                         )
                     }
-                } else {
+                } else if (lookaheadAnimationVisualDebugConfig.showActiveElementVisualizations) {
                     with(lookaheadAnimationVisualDebugHelper) {
                         drawLocalVisualizations(
-                            currentValueOf(LocalLookaheadAnimationVisualDebugColor),
+                            lookaheadAnimationVisualDebugConfig.activeElementColor,
                             boundsAnimation.targetOffset,
                             boundsAnimation.targetSize,
                             boundsAnimation.value!!,
                             center,
-                            lookaheadAnimationVisualDebugConfig.isShowKeyLabelEnabled,
+                            lookaheadAnimationVisualDebugConfig.showKeyLabels,
                             2.5.dp.toPx(),
                             boundsAnimation.toString().substring(60),
                             textMeasurer,
@@ -363,11 +371,24 @@ internal class BoundsAnimationModifierNode(
         }
     }
 
-    private fun updateTextMeasurer(fontFamilyResolver: FontFamily.Resolver) {
-        if (textMeasurer == null || currentResolver != fontFamilyResolver) {
+    private fun updateTextMeasurer(
+        fontFamilyResolver: FontFamily.Resolver,
+        localeList: LocaleList,
+    ) {
+        if (
+            textMeasurer == null ||
+                currentResolver != fontFamilyResolver ||
+                currentLocaleList != localeList
+        ) {
             textMeasurer =
-                TextMeasurer(fontFamilyResolver, currentDensity!!, currentLayoutDirection!!)
+                TextMeasurer(
+                    defaultFontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = localeList,
+                    defaultDensity = currentDensity!!,
+                    defaultLayoutDirection = currentLayoutDirection!!,
+                )
             currentResolver = fontFamilyResolver
+            currentLocaleList = localeList
         }
     }
 }

@@ -23,16 +23,16 @@ import androidx.compose.remote.creation.compose.layout.RemoteColumn
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
-import androidx.compose.remote.creation.compose.state.rc
+import androidx.compose.remote.creation.compose.state.RemoteColor
+import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.creation.compose.state.rsp
 import androidx.compose.remote.creation.compose.text.RemoteFontFamily
+import androidx.compose.remote.creation.compose.text.RemoteFontVariation
 import androidx.compose.remote.creation.compose.text.RemoteTextStyle
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.compose.test.utils.RemoteScreenshotTestRule
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -74,7 +74,7 @@ class RemoteTypographyTest {
             remoteCreationDisplayInfo = creationDisplayInfo,
             profile = TestProfiles.androidXWithCoreText,
         ) {
-            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(Color.Black)) {
+            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(RemoteColor.Black)) {
                 RemoteMaterialTheme(typography = monoTypography) {
                     RemoteColumn {
                         RemoteText("Mono default".rs)
@@ -118,19 +118,19 @@ class RemoteTypographyTest {
             remoteCreationDisplayInfo = creationDisplayInfo,
             profile = TestProfiles.androidXWithCoreText,
         ) {
-            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(Color.Black)) {
+            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(RemoteColor.Black)) {
                 RemoteMaterialTheme(typography = robotoFlexTypography) {
                     RemoteColumn {
                         RemoteText(
                             "RobotoFlex".rs,
                             fontVariationSettings =
-                                FontVariation.Settings(FontVariation.weight(100)),
+                                RemoteFontVariation.Settings(RemoteFontVariation.weight(100.rf)),
                         )
                         RemoteText("RobotoFlex".rs)
                         RemoteText(
                             "RobotoFlex".rs,
                             fontVariationSettings =
-                                FontVariation.Settings(FontVariation.weight(900)),
+                                RemoteFontVariation.Settings(RemoteFontVariation.weight(900.rf)),
                         )
                     }
                 }
@@ -141,13 +141,15 @@ class RemoteTypographyTest {
     @Test
     fun typography_override_style() {
         val myTypography =
-            RemoteTypography(bodyLarge = RemoteTextStyle(fontSize = 40.rsp, color = Color.Red.rc))
+            RemoteTypography(
+                bodyLarge = RemoteTextStyle(fontSize = 40.rsp, color = RemoteColor.Red)
+            )
 
         remoteComposeTestRule.runScreenshotTest(
             remoteCreationDisplayInfo = creationDisplayInfo,
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
         ) {
-            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(Color.Black)) {
+            RemoteBox(modifier = RemoteModifier.fillMaxSize().background(RemoteColor.Black)) {
                 RemoteMaterialTheme(typography = myTypography) {
                     // Should use the overridden bodyLarge which is Red and 40sp
                     ProvideRemoteTextStyle(value = RemoteMaterialTheme.typography.bodyLarge) {
@@ -187,14 +189,15 @@ class RemoteTypographyTest {
     fun typography_from_compose_typography_inherits_correctly() {
         val myComposeTypography =
             Typography(bodyLarge = TextStyle(fontSize = 40.sp, color = Color.Red))
-        val myTypography = RemoteTypography(myComposeTypography)
+        val myTypography =
+            RemoteTypography(myComposeTypography, defaultFontFamily = RemoteFontFamily.Default)
 
         remoteComposeTestRule.runScreenshotTest(
             remoteCreationDisplayInfo = creationDisplayInfo,
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
         ) {
             RemoteMaterialTheme(typography = myTypography) {
-                RemoteBox(modifier = RemoteModifier.fillMaxSize().background(Color.Black)) {
+                RemoteBox(modifier = RemoteModifier.fillMaxSize().background(RemoteColor.Black)) {
                     RemoteText(
                         "red bodyLarge 40sp".rs,
                         style = RemoteMaterialTheme.typography.bodyLarge,

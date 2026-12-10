@@ -19,13 +19,14 @@ package androidx.compose.remote.player.compose.test.utils
 import android.content.Context
 import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.compose.RemoteDocumentPlayer
 import androidx.compose.remote.player.core.state.StateUpdater
-import androidx.compose.remote.testing.RemoteBaseContentTestRule
+import androidx.compose.remote.testing.RecordedDocument
+import androidx.compose.remote.testing.RemoteBaseContentTester
 import androidx.compose.remote.testing.RemoteContentTestRule
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Size
@@ -43,7 +44,7 @@ class RemoteInteractionTestRule(private val remoteCreationDisplayInfo: RemoteCre
 
     constructor(
         context: Context
-    ) : this(remoteCreationDisplayInfo = createCreationDisplayInfo(context))
+    ) : this(remoteCreationDisplayInfo = createRemoteCreationDisplayInfo(context))
 
     val clickEvents: MutableList<Pair<String, Any?>> = mutableListOf()
 
@@ -76,11 +77,11 @@ class RemoteInteractionTestRule(private val remoteCreationDisplayInfo: RemoteCre
     }
 
     private class PlayerImpl(private val clickEvents: MutableList<Pair<String, Any?>>) :
-        RemoteBaseContentTestRule.Player {
+        RemoteBaseContentTester.Player {
         @Composable
-        override fun Play(coreDocument: CoreDocument, size: Size) {
+        override fun Play(document: RecordedDocument, size: Size) {
             RemoteDocumentPlayer(
-                document = coreDocument,
+                document = document.coreDocument,
                 documentWidth = size.width.toInt(),
                 documentHeight = size.height.toInt(),
                 onNamedAction = { name: String, value: Any?, _: StateUpdater ->

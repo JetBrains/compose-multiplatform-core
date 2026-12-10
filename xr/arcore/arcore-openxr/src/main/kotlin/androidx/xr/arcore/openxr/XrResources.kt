@@ -17,6 +17,8 @@
 
 package androidx.xr.arcore.openxr
 
+import androidx.xr.arcore.runtime.SpatialAnnotationId
+import androidx.xr.arcore.runtime.SpatialAnnotationQuadAlignment
 import androidx.xr.arcore.runtime.Trackable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -26,6 +28,17 @@ internal class XrResources(timeSource: OpenXrTimeSource) {
     /** Map of native trackable pointer to [androidx.xr.arcore.runtime.Trackable]. */
     private val _trackablesMap = ConcurrentHashMap<Long, Trackable>()
     val trackablesMap: Map<Long, Trackable> = _trackablesMap
+
+    /** Configuration and handle for a spatial annotation. */
+    internal data class SpatialAnnotationConfig(
+        val handle: Long,
+        val alignment: SpatialAnnotationQuadAlignment? = null,
+    )
+
+    /** Map of spatial annotation id to its native tracking configuration. */
+    private val _annotationConfigs =
+        ConcurrentHashMap<SpatialAnnotationId, SpatialAnnotationConfig>()
+    val annotationConfigs: Map<SpatialAnnotationId, SpatialAnnotationConfig> = _annotationConfigs
 
     /** List of [Updatable]s that are updated every frame. */
     private val _updatables = CopyOnWriteArrayList<Updatable>()
@@ -72,9 +85,7 @@ internal class XrResources(timeSource: OpenXrTimeSource) {
         _trackablesMap[trackableId] = trackable
     }
 
-    internal fun removeTrackable(trackableId: Long) {
-        _trackablesMap.remove(trackableId)
-    }
+    internal fun removeTrackable(trackableId: Long): Trackable? = _trackablesMap.remove(trackableId)
 
     internal fun addUpdatable(updatable: Updatable) {
         _updatables.add(updatable)
@@ -84,8 +95,39 @@ internal class XrResources(timeSource: OpenXrTimeSource) {
         _updatables.remove(updatable)
     }
 
+    /**
+     * Registers [handle] as the native tracking handle for [id].
+     *
+     * @return the handle previously registered for [id], or null if there was none. The caller is
+     *   responsible for stopping the returned handle natively so it is not leaked.
+     */
+    internal fun addAnnotationHandle(
+        id: SpatialAnnotationId,
+        handle: Long,
+        alignment: SpatialAnnotationQuadAlignment? = null,
+    ): Long? = _annotationConfigs.put(id, SpatialAnnotationConfig(handle, alignment))?.handle
+
+    internal fun removeAnnotationHandle(id: SpatialAnnotationId): Long? {
+        return _annotationConfigs.remove(id)?.handle
+    }
+
+    /**
+     * Removes the annotation config for [id] only if its currently registered handle equals
+     * [handle], avoiding clobbering a newer handle after re-tracking.
+     *
+     * @return true if the config was removed; the caller is then responsible for stopping [handle]
+     *   natively.
+     */
+    internal fun removeAnnotationHandleIfMatches(id: SpatialAnnotationId, handle: Long): Boolean {
+        val current = _annotationConfigs[id] ?: return false
+        if (current.handle != handle) return false
+        return _annotationConfigs.remove(id, current)
+    }
+
     internal fun clear() {
+        _annotationConfigs.clear()
         _trackablesMap.clear()
         _updatables.clear()
+        arDevice.resetTrackingState()
     }
 }

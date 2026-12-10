@@ -17,7 +17,6 @@ package androidx.compose.remote.integration.view.demos;
 
 import static android.widget.LinearLayout.VERTICAL;
 
-import static androidx.compose.remote.integration.view.demos.DemosComposeKt.getRemoteComposable;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -55,16 +54,19 @@ import android.view.Window;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.RemoteViews;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ToggleButton;
 
 import androidx.compose.remote.core.CoreDocument.ShaderControl;
-import androidx.compose.remote.core.RemoteComposeBuffer;
+import androidx.compose.remote.core.Limits;
 import androidx.compose.remote.creation.RemoteComposeContext;
 import androidx.compose.remote.creation.RemoteComposeWriter;
+import androidx.compose.remote.integration.view.demos.customviews.AndroidCustomSupport;
 import androidx.compose.remote.integration.view.demos.examples.DemoPaths;
+import androidx.compose.remote.integration.view.demos.utils.DemoRcResolver;
 import androidx.compose.remote.integration.view.demos.utils.RCDoc;
 import androidx.compose.remote.player.core.RemoteDocument;
 import androidx.compose.remote.player.view.RemoteComposePlayer;
@@ -87,12 +89,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
+import java.text.NumberFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -104,16 +109,20 @@ import java.util.zip.ZipOutputStream;
 @SuppressLint("RestrictedApiAndroidX")
 public class ExperimentRecyclerActivity extends Activity {
     static Bitmap sPersonImage3;
-    static RemoteComposeBuffer sCurrentBuffer = DemoPaths.pathTest().getBuffer();
+    static byte @NonNull [] sCurrentDoc = DemoPaths.pathTest().encodeToByteArray();
     private FrameMetrics mMetrics;
     static final String CHANNEL_ID = "custom_notification_channel";
     static int sNotificationId = 1;
     public static final boolean BACKGROUND = false;
     private static final boolean NO_COMPOSE = false;
 
+    static {
+        Limits.DEFAULT_MAX_AVG_FPS = 120;
+    }
 
-    public static @NonNull RemoteComposeBuffer getCurrentDoc() {
-        return sCurrentBuffer;
+
+    public static byte @NonNull [] getCurrentDoc() {
+        return sCurrentDoc;
     }
 
     @Override
@@ -122,30 +131,93 @@ public class ExperimentRecyclerActivity extends Activity {
         paletteChange();
     }
 
+    /** Preference that remembers the category shown last time. */
+    private static final String PREF_CATEGORY = "experiment_recycler_category";
+
+    /** The demos by category, from {@link DemosCreation#getCatalog}. */
+    LinkedHashMap<String, ArrayList<RCDoc>> mCatalog;
+    /** The category on screen. */
+    String mCategory;
+    Button mCategoryButton;
+
     /**
-     * Get the list of demos
+     * Get the list of demos of a category, sorted by name.
      *
-     * @param context The context
+     * @param category a key of {@link #mCatalog}
      * @return The list of demos
      */
-    public @NonNull List<RCDoc> getDocs(@NonNull Context context) {
-
-        sPersonImage3 = BitmapFactory.decodeResource(context.getResources(),
-                R.drawable.mostly_cloudy);
-        ArrayList<RCDoc> list = new ArrayList<>(DemosCreation.getDemos(this));
-        list.addAll(getRemoteComposable(context));
-
+    public @NonNull List<RCDoc> getDocs(@NonNull String category) {
+        ArrayList<RCDoc> list = new ArrayList<>(Objects.requireNonNull(mCatalog.get(category)));
+        list.sort(Comparator.comparing(RCDoc::toString));
         return list;
+    }
+
+    /** The category to show first: the one shown last time, if it still exists. */
+    private @NonNull String initialCategory() {
+        String saved = getPreferences(MODE_PRIVATE).getString(PREF_CATEGORY, null);
+        if (saved != null && mCatalog.containsKey(saved)) {
+            return saved;
+        }
+        return mCatalog.keySet().iterator().next();
+    }
+
+    /**
+     * Shows the demos of {@code category}: swaps the list, scrolls to its first demo, and
+     * remembers the choice.
+     */
+    void selectCategory(@NonNull String category) {
+        if (!mCatalog.containsKey(category)) {
+            return;
+        }
+        mCategory = category;
+        getPreferences(MODE_PRIVATE).edit().putString(PREF_CATEGORY, category).apply();
+        if (mCategoryButton != null) {
+            mCategoryButton.setText(category);
+        }
+        mStepTarget = RecyclerView.NO_POSITION;
+        mRecyclerView.suppressLayout(false);
+        setLockToggle(false);
+        mDocList = getDocs(category);
+        mRecyclerView.setAdapter(new MyAdapter(mDocList));
+        mRecyclerView.scrollToPosition(0);
+        mTextView.setText("0");
+        if (!mDocList.isEmpty()) {
+            byte[] firstBytes = docToBytes(mDocList.get(0));
+            if (firstBytes != null) {
+                sCurrentDoc = firstBytes;
+            }
+        }
+    }
+
+    /** Pops the category menu under {@code anchor}. */
+    private void showCategoryMenu(@NonNull View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        int order = 0;
+        for (String name : mCatalog.keySet()) {
+            int count = Objects.requireNonNull(mCatalog.get(name)).size();
+            menu.getMenu().add(0, order, order, name + "  (" + count + ")");
+            order++;
+        }
+        List<String> names = new ArrayList<>(mCatalog.keySet());
+        menu.setOnMenuItemClickListener(item -> {
+            selectCategory(names.get(item.getItemId()));
+            return true;
+        });
+        menu.show();
     }
 
     RecyclerView mRecyclerView;
     LinearLayoutManager mLinearLayoutManager;
+    ToggleButton mLockButton;
+    /** Demo a Prev/Next step is heading for, or {@link RecyclerView#NO_POSITION} when settled. */
+    private int mStepTarget = RecyclerView.NO_POSITION;
     static int sScrWidth = 1080;
     static int sWidth = 1080;
     static int sHeight = 1080;
     List<RCDoc> mDocList;
     TextView mTextView;
     TextView mStatsView;
+    ToggleButton mLock;
     private static final boolean DEBUG = false;
 
     @Override
@@ -167,14 +239,15 @@ public class ExperimentRecyclerActivity extends Activity {
 
         mRecyclerView.setLayoutManager(mLinearLayoutManager);
         // Sample data
-        mDocList = getDocs(getBaseContext());
-        mDocList.sort(new Comparator<RCDoc>() {
-            @Override
-            public int compare(RCDoc d1, RCDoc d2) {
-                return d1.toString().compareTo(d2.toString());
-            }
-        });
-        sCurrentBuffer = Objects.requireNonNull(mDocList.get(0).getDoc()).getDocument().getBuffer();
+        sPersonImage3 = BitmapFactory.decodeResource(getBaseContext().getResources(),
+                R.drawable.mostly_cloudy);
+        mCatalog = DemosCreation.getCatalog(this);
+        mCategory = initialCategory();
+        mDocList = getDocs(mCategory);
+        byte[] firstBytes = docToBytes(mDocList.get(0));
+        if (firstBytes != null) {
+            sCurrentDoc = firstBytes;
+        }
 
         // Set adapter to RecyclerView
         mRecyclerView.setAdapter(new MyAdapter(mDocList));
@@ -185,12 +258,14 @@ public class ExperimentRecyclerActivity extends Activity {
         LinearLayout docControl = new LinearLayout(this);
         docControl.setOrientation(LinearLayout.HORIZONTAL);
         ToggleButton lock = new ToggleButton(this);
-        //        lock.setSwitchMinWidth(200);
-        lock.setOnCheckedChangeListener(this::lock);
-        lock.setText("lock Off");
-        lock.setTextOff("lock Off");
-        lock.setTextOn("lock On");
-        lock.setTextSize(24);
+        mLockButton = lock;
+        mLock = lock;
+         //        lock.setSwitchMinWidth(200);
+        mLock.setOnCheckedChangeListener(this::lock);
+        mLock.setText("lock Off");
+        mLock.setTextOff("lock Off");
+        mLock.setTextOn("lock On");
+        mLock.setTextSize(24);
         mStatsView = new TextView(this);
         mStatsView.setTextSize(24);
         mStatsView.setPadding(20, 20, 20, 20);
@@ -211,9 +286,18 @@ public class ExperimentRecyclerActivity extends Activity {
                 mTextView.setText("" + off);
             }
         });
+        // Re-lock once a Prev/Next step stops moving; see stepDemo.
+        mRecyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    onStepSettled();
+                }
+            }
+        });
         docControl.addView(mTextView);
-        lock.setBackgroundColor(0xFFAAFFAA);
-        docControl.addView(lock);
+        mLock.setBackgroundColor(0xFFAAFFAA);
+        docControl.addView(mLock);
         docControl.addView(mStatsView);
         // ===================== Next section button ================
         TextView next = new TextView(this);
@@ -246,6 +330,45 @@ public class ExperimentRecyclerActivity extends Activity {
         layout.addView(docControl);
         LinearLayout row = new LinearLayout(this);
         float textSize = 15;
+
+        // ============ Demo stepping: unlock, scroll one demo, lock it again ============
+        // One tap per demo, so a screen recording can be driven without touching the list.
+        // Its own row above the Menu row, since the doc control row is already full.
+        LinearLayout stepRow = new LinearLayout(this);
+        Button prevDemo = new Button(this);
+        LinearLayout.LayoutParams prevParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        prevParams.weight = 1;
+        prevDemo.setLayoutParams(prevParams);
+        prevDemo.setTextSize(textSize);
+        prevDemo.setText("Prev");
+        prevDemo.setOnClickListener(v -> stepDemo(-1));
+        stepRow.addView(prevDemo);
+
+        // ============ Category picker: a popup menu of the catalog's categories ============
+        mCategoryButton = new Button(this);
+        LinearLayout.LayoutParams categoryParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        categoryParams.weight = 2;
+        mCategoryButton.setLayoutParams(categoryParams);
+        mCategoryButton.setTextSize(textSize);
+        mCategoryButton.setAllCaps(false);
+        mCategoryButton.setSingleLine(true);
+        mCategoryButton.setText(mCategory);
+        mCategoryButton.setOnClickListener(this::showCategoryMenu);
+        stepRow.addView(mCategoryButton);
+
+        Button nextDemo = new Button(this);
+        LinearLayout.LayoutParams nextParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextParams.weight = 1;
+        nextDemo.setLayoutParams(nextParams);
+        nextDemo.setTextSize(textSize);
+        nextDemo.setText("Next");
+        nextDemo.setOnClickListener(v -> stepDemo(1));
+        stepRow.addView(nextDemo);
+        layout.addView(stepRow);
+
         // ==================== ExperimentActivity  launch ==========================
 
         Button launch = new Button(this);
@@ -333,6 +456,96 @@ public class ExperimentRecyclerActivity extends Activity {
 
     }
 
+    /** Index of the demo currently filling the screen, or {@link RecyclerView#NO_POSITION}. */
+    private int currentDemoPosition() {
+        int off = mLinearLayoutManager.findFirstVisibleItemPosition();
+        if (off == RecyclerView.NO_POSITION) {
+            return RecyclerView.NO_POSITION;
+        }
+        View view = mLinearLayoutManager.findViewByPosition(off);
+        // The first visible item is still the previous demo once it is mostly scrolled off.
+        if (view != null && view.getLeft() < -sScrWidth / 2) {
+            off++;
+        }
+        return off;
+    }
+
+    /**
+     * Unlocks, smooth scrolls {@code direction} demos, then locks again once the scroll settles.
+     *
+     * <p>The lock is what holds a demo still for a screen recording, and a suppressed RecyclerView
+     * silently drops scroll requests, so stepping has to bracket the scroll rather than just issue
+     * it.
+     *
+     * <p>Taps land during a scroll as readily as between them, and count from wherever the step in
+     * flight is heading rather than from what is on screen at that instant - so three quick taps
+     * advance three demos, and a tap is never swallowed for arriving at an awkward moment.
+     */
+    private void stepDemo(int direction) {
+        int from = mStepTarget != RecyclerView.NO_POSITION ? mStepTarget : currentDemoPosition();
+        if (from == RecyclerView.NO_POSITION) {
+            return;
+        }
+        mStepTarget = Math.max(0, Math.min(mDocList.size() - 1, from + direction));
+
+        mRecyclerView.suppressLayout(false);
+        setLockToggle(false);
+        // Supersedes any smooth scroll already running.
+        mRecyclerView.smoothScrollToPosition(mStepTarget);
+    }
+
+    /**
+     * Locks the demo a step landed on, once the RecyclerView stops moving.
+     *
+     * <p>Going idle is not the same as having arrived - a touch on the list cancels a smooth scroll
+     * wherever it happens to be, and a slow demo can have one time out - so an unfinished scroll is
+     * snapped the rest of the way first. Locking on idle alone is what leaves the list frozen
+     * halfway between two demos.
+     */
+    private void onStepSettled() {
+        if (mStepTarget == RecyclerView.NO_POSITION) {
+            return;
+        }
+        View view = mLinearLayoutManager.findViewByPosition(mStepTarget);
+        if (view == null || Math.abs(view.getLeft()) > 2) {
+            int pending = mStepTarget;
+            mLinearLayoutManager.scrollToPositionWithOffset(mStepTarget, 0);
+            // The snap needs a layout pass before suppressLayout freezes it.
+            mRecyclerView.post(() -> {
+                if (mStepTarget == pending) {
+                    lockStep();
+                }
+            });
+            return;
+        }
+        lockStep();
+    }
+
+    private void lockStep() {
+        mStepTarget = RecyclerView.NO_POSITION;
+        lockCurrentDemo();
+    }
+
+    /** Freezes the RecyclerView on the demo now on screen. */
+    private void lockCurrentDemo() {
+        mRecyclerView.suppressLayout(true);
+        setLockToggle(true);
+    }
+
+    /**
+     * Moves the lock toggle to {@code checked} without running {@link #lock}, whose own scroll and
+     * suppress sequence would fight the one {@link #stepDemo} is in the middle of.
+     */
+    private void setLockToggle(boolean checked) {
+        if (mLockButton == null || mLockButton.isChecked() == checked) {
+            return;
+        }
+        mLockButton.setOnCheckedChangeListener(null);
+        mLockButton.setChecked(checked);
+        mLockButton.setBackgroundColor(checked ? 0xFFFFAAAA : 0xFFAAFFAA);
+        mLockButton.setOnCheckedChangeListener(this::lock);
+    }
+
     void setUpMetrics() {
         Handler handler = new Handler();
         // Log.d("Metrics", "setup");
@@ -405,18 +618,11 @@ public class ExperimentRecyclerActivity extends Activity {
     }
 
     private void sendDoc(RCDoc doc) {
-        sCurrentBuffer = Objects.requireNonNull(doc.getDoc()).getDocument().getBuffer();
-        byte[] buffer = Arrays.copyOf(sCurrentBuffer.getBuffer().getBuffer(),
-                sCurrentBuffer.getBuffer().getSize());
-        int bufferSize = buffer.length;
-        byte[] bytes = new byte[bufferSize];
-        try (ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(buffer, 0,
-                bufferSize)) {
-            int read = byteArrayInputStream.read(bytes);
-            Log.v("MAIN", "save   " + read + " bytes");
+        byte[] bytes = docToBytes(doc);
+        if (bytes != null) {
+            sCurrentDoc = bytes;
+            Log.v("MAIN", "save   " + bytes.length + " bytes");
             saveDoc(doc.toString(), bytes, getApplicationContext(), false);
-        } catch (IOException e) {
-            Log.e("MAIN", "Error reading bytes");
         }
     }
 
@@ -438,19 +644,12 @@ public class ExperimentRecyclerActivity extends Activity {
         RCDoc doc = mDocList.get(off);
 //        MyViewHolder holder = (MyViewHolder) mRecyclerView.findViewHolderForAdapterPosition(off);
 
-        sCurrentBuffer = Objects.requireNonNull(doc.getDoc()).getDocument().getBuffer();
-        byte[] buffer = Arrays.copyOf(sCurrentBuffer.getBuffer().getBuffer(),
-                sCurrentBuffer.getBuffer().getSize());
-        int bufferSize = buffer.length;
-        byte[] bytes = new byte[bufferSize];
-        try (ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(buffer, 0,
-                bufferSize)) {
-            int read = byteArrayInputStream.read(bytes);
-            System.out.println("read " + read);
-            saveDoc(doc.toString(), bytes, getApplicationContext(), false);
-        } catch (IOException e) {
-            Log.e("MAIN", "Error reading bytes");
+        byte[] bytes = docToBytes(doc);
+        if (bytes == null) {
+            return;
         }
+        sCurrentDoc = bytes;
+        saveDoc(doc.toString(), bytes, getApplicationContext(), false);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             RemoteViews.DrawInstructions drawInstruction = new RemoteViews.DrawInstructions.Builder(
@@ -556,22 +755,12 @@ public class ExperimentRecyclerActivity extends Activity {
     }
 
     static byte[] docToBytes(RCDoc doc) {
-        RemoteDocument rcdoc = doc.getDoc();
-        if (rcdoc == null) {
+        if (doc == null) {
             return null;
         }
-        sCurrentBuffer = rcdoc.getDocument().getBuffer();
-
-        byte[] buffer = Arrays.copyOf(sCurrentBuffer.getBuffer().getBuffer(),
-                sCurrentBuffer.getBuffer().getSize());
-        int bufferSize = buffer.length;
-        byte[] bytes = new byte[bufferSize];
-        try (ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(buffer, 0,
-                bufferSize)) {
-            int read = byteArrayInputStream.read(bytes);
-            Log.v("MAIN", "read " + read);
-        } catch (IOException e) {
-            Log.d("MAIN", "Unable to read doc ");
+        byte[] bytes = doc.getBytes();
+        if (bytes != null) {
+            sCurrentDoc = bytes;
         }
         return bytes;
     }
@@ -613,19 +802,12 @@ public class ExperimentRecyclerActivity extends Activity {
 
         AppWidgetManager appWidgetManager = AppWidgetManager.getInstance(getApplicationContext());
 
-        sCurrentBuffer = Objects.requireNonNull(doc.getDoc()).getDocument().getBuffer();
-        byte[] buffer = Arrays.copyOf(sCurrentBuffer.getBuffer().getBuffer(),
-                sCurrentBuffer.getBuffer().getSize());
-        int bufferSize = buffer.length;
-        byte[] bytes = new byte[bufferSize];
-        try (ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(buffer, 0,
-                bufferSize)) {
-            int read = byteArrayInputStream.read(bytes);
-            System.out.println("read " + read);
-            saveDoc(doc.toString(), bytes, getApplicationContext(), false);
-        } catch (Exception e) {
-            // Handle the exception
+        byte[] bytes = docToBytes(doc);
+        if (bytes == null) {
+            return;
         }
+        sCurrentDoc = bytes;
+        saveDoc(doc.toString(), bytes, getApplicationContext(), false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             RemoteViews.DrawInstructions drawInstruction = new RemoteViews.DrawInstructions.Builder(
                     List.of(bytes)).build();
@@ -735,6 +917,15 @@ public class ExperimentRecyclerActivity extends Activity {
         }
     }
 
+    /**
+     * Toggle the lock
+     */
+    public void toggleLock() {
+        if (mLock != null) {
+            mLock.setChecked(!mLock.isChecked());
+        }
+    }
+
     @SuppressLint("RestrictedApiAndroidX")
     static class Card extends LinearLayout {
         RemoteComposePlayer mPlayer;
@@ -746,8 +937,12 @@ public class ExperimentRecyclerActivity extends Activity {
             super(context);
             setOrientation(VERTICAL);
             mPlayer = new RemoteComposePlayer(context);
+            mPlayer.setCustomSupport(new AndroidCustomSupport(mPlayer));
+            mPlayer.setRcResolver(DemoRcResolver.create(context));
             mTitle = new TextView(context);
             mStats = new TextView(context);
+            System.out.println("adding id listener");
+
             mPlayer.setShaderControl(new ShaderControl() {
                 @Override
                 public boolean isShaderValid(@NonNull String shader) {
@@ -782,6 +977,23 @@ public class ExperimentRecyclerActivity extends Activity {
             addView(mPlayer, params);
             addView(mTitle);
             addView(mStats);
+
+            if (context instanceof ExperimentRecyclerActivity) {
+                ExperimentRecyclerActivity activity = (ExperimentRecyclerActivity) context;
+                OnClickListener doubleClickListener = new OnClickListener() {
+                    long mLastClickTime = 0;
+                    @Override
+                    public void onClick(View v) {
+                        long clickTime = System.currentTimeMillis();
+                        if (clickTime - mLastClickTime < 400) {
+                            activity.toggleLock();
+                        }
+                        mLastClickTime = clickTime;
+                    }
+                };
+                mTitle.setOnClickListener(doubleClickListener);
+                mStats.setOnClickListener(doubleClickListener);
+            }
 
             setPadding(10, 10, 10, 10);
         }
@@ -959,6 +1171,9 @@ public class ExperimentRecyclerActivity extends Activity {
                 }
                 if (docData != null) {
                     mUi.mPlayer.setDocument(byteData);
+                    mUi.mPlayer.addIdActionListener((id, action) -> {
+                        System.out.println("action id: " + id + " action: \"" + action + "\"");
+                    });
                 }
             }
 
@@ -979,12 +1194,15 @@ public class ExperimentRecyclerActivity extends Activity {
             float build = mItem.getBuildTime();
             String stats = "  Load: " + mTimeStr + " bld: " + mDf2.format(build) + "ms\n   cmd: "
                     + ops + " / " + mDocOps
-                    + "\n  Size: " + mDf2.format(mSize) + "/" + mDf2.format(mZipSize)
-                    + " B" + "\n Frame: "
+                    + "\n  Size: " + formatBytes(mSize) + " / " + formatBytes(mZipSize)
+                    + " " + "\n Frame: "
                     + mDf2.format(evalTime) + " ms";
             mUi.mStats.setText(stats);
         }
 
+        /**
+         * Called when the checked state of a compound button has changed.
+         */
         public void updateItem() {
             int ops = mUi.mPlayer.getOpsPerFrame();
             float time = mUi.mPlayer.getEvalTime();
@@ -992,6 +1210,30 @@ public class ExperimentRecyclerActivity extends Activity {
         }
     }
 
+
+    private static String formatBytes(int bytes) {
+        final int kb = 1024;
+        final int mb = kb * kb;
+
+        // Standard Java formatter for commas/periods
+        NumberFormat nf = NumberFormat.getInstance();
+        nf.setGroupingUsed(true);
+
+        // Set this high so NumberFormat doesn't clip the precision
+        // we are manually calculating via MathContext
+        nf.setMaximumFractionDigits(4);
+
+        if (bytes < kb) {
+            return nf.format(bytes) + "B";
+        } else if (bytes < mb) {
+            // MathContext(4) enforces exactly 4 significant digits total
+            BigDecimal bd = new BigDecimal((double) bytes / kb, new MathContext(4));
+            return nf.format(bd) + "KB";
+        } else {
+            BigDecimal bd = new BigDecimal((double) bytes / mb, new MathContext(4));
+            return nf.format(bd) + "MB";
+        }
+    }
     /**
      * Creates a document with a name and a writer supplier
      *
@@ -1004,7 +1246,6 @@ public class ExperimentRecyclerActivity extends Activity {
             @NonNull Supplier<RemoteComposeContext> gen) {
         return getp(name, () -> gen.get().mRemoteWriter);
     }
-
 
     /**
      * Creates a document with a name and a writer supplier
@@ -1072,6 +1313,11 @@ public class ExperimentRecyclerActivity extends Activity {
             }
 
             @Override
+            public byte @NonNull [] getBytes() {
+                return doc();
+            }
+
+            @Override
             public RemoteDocument getDoc() {
                 Log.v("perf", "build doc \"" + name + "\"");
                 long time = System.nanoTime();
@@ -1083,7 +1329,6 @@ public class ExperimentRecyclerActivity extends Activity {
         };
     }
 
-    /**
     /**
      * Creates a document with a name and a writer supplier
      *
@@ -1147,6 +1392,11 @@ public class ExperimentRecyclerActivity extends Activity {
             @NonNull
             public String toString() {
                 return name;
+            }
+
+            @Override
+            public byte @NonNull [] getBytes() {
+                return writer().encodeToByteArray();
             }
 
             @Override
@@ -1242,6 +1492,11 @@ public class ExperimentRecyclerActivity extends Activity {
                 RemoteComposeWriter w = writer2();
                 return new RemoteDocument(
                         new ByteArrayInputStream(w.buffer(), 0, w.bufferSize()));
+            }
+
+            @Override
+            public byte @NonNull [] getBytes() {
+                return writer().encodeToByteArray();
             }
 
             @Override

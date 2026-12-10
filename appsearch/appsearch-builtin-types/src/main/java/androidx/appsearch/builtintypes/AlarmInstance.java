@@ -20,6 +20,7 @@ import androidx.annotation.IntDef;
 import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.annotation.Document;
+import androidx.appsearch.annotation.HideInPlatform;
 import androidx.appsearch.app.ExperimentalAppSearchApi;
 import androidx.appsearch.utils.DateTimeFormatValidator;
 import androidx.core.util.Preconditions;
@@ -45,7 +46,7 @@ import java.util.List;
  */
 @Document(name = "builtin:AlarmInstance")
 public class AlarmInstance extends Thing {
-    /** @exportToFramework:hide */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY)
     @IntDef({STATUS_UNKNOWN, STATUS_SCHEDULED, STATUS_FIRING, STATUS_DISMISSED, STATUS_SNOOZED,
             STATUS_MISSED})
@@ -74,18 +75,30 @@ public class AlarmInstance extends Thing {
     @Document.LongProperty
     private final long mSnoozeDurationMillis;
 
+    /**
+     * Constructor for {@link AlarmInstance}.
+     *
+     * @param builder The builder to construct the {@link AlarmInstance} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    AlarmInstance(@NonNull String namespace, @NonNull String id, int documentScore,
-            long creationTimestampMillis, long documentTtlMillis, @Nullable String name,
-            @Nullable List<String> alternateNames, @Nullable String description,
-            @Nullable String image, @Nullable String url,
-            @NonNull List<PotentialAction> potentialActions, @NonNull String scheduledTime,
-            int status, long snoozeDurationMillis) {
-        super(namespace, id, documentScore, creationTimestampMillis, documentTtlMillis, name,
-                alternateNames, description, image, url, potentialActions);
-        mScheduledTime = Preconditions.checkNotNull(scheduledTime);
-        mStatus = status;
-        mSnoozeDurationMillis = snoozeDurationMillis;
+    AlarmInstance(@NonNull Builder builder) {
+        super(builder.mThingBuilder);
+        mScheduledTime = builder.mScheduledTime;
+        mStatus = builder.mStatus;
+        mSnoozeDurationMillis = builder.mSnoozeDurationMillis;
+    }
+
+    /**
+     * Copy constructor for {@link AlarmInstance}.
+     *
+     * @param alarmInstance The existing {@link AlarmInstance} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public AlarmInstance(@NonNull AlarmInstance alarmInstance) {
+        super(Preconditions.checkNotNull(alarmInstance));
+        mScheduledTime = alarmInstance.mScheduledTime;
+        mStatus = alarmInstance.mStatus;
+        mSnoozeDurationMillis = alarmInstance.mSnoozeDurationMillis;
     }
 
     /**
@@ -121,7 +134,12 @@ public class AlarmInstance extends Thing {
 
     /** Builder for {@link AlarmInstance}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final Thing.Builder mThingBuilder;
+        private final String mScheduledTime;
+        private int mStatus;
+        private long mSnoozeDurationMillis;
+
         /**
          * Constructor for {@link AlarmInstance.Builder}.
          *
@@ -133,26 +151,7 @@ public class AlarmInstance extends Thing {
          */
         public Builder(@NonNull String namespace, @NonNull String id,
                 @NonNull String scheduledTime) {
-            super(namespace, id, scheduledTime);
-        }
-
-        /**
-         * Constructor for {@link AlarmInstance.Builder} with all the existing values.
-         */
-        public Builder(@NonNull AlarmInstance alarmInstance) {
-            super(alarmInstance);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends AlarmInstance.BuilderImpl<T>> extends Thing.BuilderImpl<T> {
-        protected final String mScheduledTime;
-        protected int mStatus;
-        protected long mSnoozeDurationMillis;
-
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-                @NonNull String scheduledTime) {
-            super(namespace, id);
+            mThingBuilder = new Thing.Builder(namespace, id);
             Preconditions.checkNotNull(scheduledTime);
             Preconditions.checkArgument(
                     DateTimeFormatValidator.validateISO8601DateTime(scheduledTime),
@@ -164,11 +163,145 @@ public class AlarmInstance extends Thing {
             mSnoozeDurationMillis = -1;
         }
 
-        BuilderImpl(@NonNull AlarmInstance alarmInstance) {
-            super(new Thing.Builder(alarmInstance).build());
+        /**
+         * Constructor for {@link AlarmInstance.Builder} with all the existing values.
+         *
+         * @param alarmInstance The existing {@link AlarmInstance} to copy values from.
+         */
+        public Builder(@NonNull AlarmInstance alarmInstance) {
+            mThingBuilder = new Thing.Builder(alarmInstance);
             mScheduledTime = alarmInstance.getScheduledTime();
             mStatus = alarmInstance.getStatus();
             mSnoozeDurationMillis = alarmInstance.getSnoozeDurationMillis();
+        }
+
+        /**
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.Score} for more information on
+         * score.
+         */
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mThingBuilder.setDocumentScore(documentScore);
+            return this;
+        }
+
+        /**
+         * Sets the creation timestamp for the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mThingBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
+        }
+
+        /**
+         * Sets the time-to-live (TTL) for the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mThingBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mThingBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mThingBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mThingBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases, if any, for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mThingBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets the description for the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mThingBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets the URL for an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mThingBuilder.setImage(image);
+            return this;
+        }
+
+        /**
+         * Sets the deeplink URL of the item.
+         *
+         * <p>If this item can be displayed by any system UI surface, or can be read by another
+         * Android package, through one of the
+         * {@link androidx.appsearch.app.SetSchemaRequest.Builder} methods, this {@code url}
+         * should act as a deeplink into the activity that can open it. Callers should be able to
+         * construct an {@link android.content.Intent#ACTION_VIEW} intent with the {@code url} as
+         * the {@link android.content.Intent#setData(android.net.Uri)} to view the item inside your
+         * application.
+         *
+         * <p>See <a href="//training/basics/intents/filters">Allowing Other Apps to Start Your
+         * Activity</a> for more details on how to make activities in your app open for use by other
+         * apps by defining intent filters.
+         */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mThingBuilder.setUrl(url);
+            return this;
+        }
+
+        /**
+         * Add a new action to the list of potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction newPotentialAction) {
+            mThingBuilder.addPotentialAction(newPotentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for this document. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> newPotentialActions) {
+            mThingBuilder.setPotentialActions(newPotentialActions);
+            return this;
+        }
+
+        /**
+         * Clear all the potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mThingBuilder.clearPotentialActions();
+            return this;
         }
 
         /**
@@ -178,9 +311,9 @@ public class AlarmInstance extends Thing {
          * {@link #STATUS_FIRING}, {@link #STATUS_DISMISSED}, {@link #STATUS_SNOOZED}, or
          * {@link #STATUS_MISSED}.
          */
-        public @NonNull T setStatus(@Status int status) {
+        public @NonNull Builder setStatus(@Status int status) {
             mStatus = status;
-            return (T) this;
+            return this;
         }
 
         /**
@@ -189,18 +322,14 @@ public class AlarmInstance extends Thing {
          *
          * <p>If not set, or set to -1, then it does not support snoozing.
          */
-        public @NonNull T setSnoozeDurationMillis(long snoozeDurationMillis) {
+        public @NonNull Builder setSnoozeDurationMillis(long snoozeDurationMillis) {
             mSnoozeDurationMillis = snoozeDurationMillis;
-            return (T) this;
+            return this;
         }
 
         /** Builds the {@link AlarmInstance}. */
-        @Override
         public @NonNull AlarmInstance build() {
-            return new AlarmInstance(mNamespace, mId, mDocumentScore, mCreationTimestampMillis,
-                    mDocumentTtlMillis, mName, mAlternateNames, mDescription, mImage, mUrl,
-                    mPotentialActions,
-                    mScheduledTime, mStatus, mSnoozeDurationMillis);
+            return new AlarmInstance(this);
         }
     }
 }

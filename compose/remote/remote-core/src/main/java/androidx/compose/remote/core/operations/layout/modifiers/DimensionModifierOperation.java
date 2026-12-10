@@ -16,10 +16,12 @@
 package androidx.compose.remote.core.operations.layout.modifiers;
 
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.CoreDocument;
 import androidx.compose.remote.core.Operation;
 import androidx.compose.remote.core.RemoteContext;
 import androidx.compose.remote.core.VariableSupport;
 import androidx.compose.remote.core.operations.Utils;
+import androidx.compose.remote.core.operations.layout.managers.LayoutManager;
 import androidx.compose.remote.core.operations.utilities.StringSerializer;
 
 import org.jspecify.annotations.NonNull;
@@ -86,13 +88,38 @@ public abstract class DimensionModifierOperation extends Operation
     @Override
     public void updateVariables(@NonNull RemoteContext context) {
         if (mType == Type.EXACT) {
+            float pre = mOutValue;
             mOutValue = Float.isNaN(mValue) ? context.getFloat(Utils.idFromNan(mValue)) : mValue;
+            if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP) {
+                mOutValue *= context.getDensity();
+            }
+            if (pre != mOutValue
+                    && context.getDocument() != null
+                    && context.getDocument().getRootLayoutComponent() != null) {
+                context.getDocument().getRootLayoutComponent().invalidateMeasure();
+            }
         }
         if (mType == Type.EXACT_DP) {
             float pre = mOutValue;
             mOutValue = Float.isNaN(mValue) ? context.getFloat(Utils.idFromNan(mValue)) : mValue;
             mOutValue *= context.getDensity();
-            if (pre != mOutValue) {
+            if (pre != mOutValue
+                    && context.getDocument() != null
+                    && context.getDocument().getRootLayoutComponent() != null) {
+                context.getDocument().getRootLayoutComponent().invalidateMeasure();
+            }
+        }
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
+        if (compositional
+                && (mType == Type.WEIGHT
+                        || mType == Type.FILL
+                        || mType == Type.FILL_PARENT_MAX_WIDTH
+                        || mType == Type.FILL_PARENT_MAX_HEIGHT)
+                && Utils.isVariable(mValue)) {
+            float pre = mOutValue;
+            mOutValue = context.getFloat(Utils.idFromNan(mValue));
+            if (pre != mOutValue
+                    && context.getDocument().getRootLayoutComponent() != null) {
                 context.getDocument().getRootLayoutComponent().invalidateMeasure();
             }
         }
@@ -104,11 +131,24 @@ public abstract class DimensionModifierOperation extends Operation
             if (Float.isNaN(mValue)) {
                 context.listensTo(Utils.idFromNan(mValue), this);
             }
+            if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP) {
+                context.listensTo(RemoteContext.ID_DENSITY, this);
+            }
         }
         if (mType == Type.EXACT_DP) {
             if (Float.isNaN(mValue)) {
                 context.listensTo(Utils.idFromNan(mValue), this);
             }
+            context.listensTo(RemoteContext.ID_DENSITY, this);
+        }
+        boolean compositional = LayoutManager.isCompositionalMeasure(context);
+        if (compositional
+                && (mType == Type.WEIGHT
+                        || mType == Type.FILL
+                        || mType == Type.FILL_PARENT_MAX_WIDTH
+                        || mType == Type.FILL_PARENT_MAX_HEIGHT)
+                && Utils.isVariable(mValue)) {
+            context.listensTo(Utils.idFromNan(mValue), this);
         }
     }
 
@@ -198,5 +238,10 @@ public abstract class DimensionModifierOperation extends Operation
     @Override
     public String toString() {
         return "DimensionModifierOperation(" + mValue + ")";
+    }
+
+    /** Returns the raw (possibly NaN-encoded variable id) {@code mValue}. */
+    public float getRawValue() {
+        return mValue;
     }
 }

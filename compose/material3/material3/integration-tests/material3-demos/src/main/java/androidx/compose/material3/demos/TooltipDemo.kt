@@ -23,8 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -49,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TooltipDemo() {
     val listData = remember { mutableStateListOf<ItemInfo>() }
@@ -59,7 +63,7 @@ fun TooltipDemo() {
     ) {
         Text("Add items to the list")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            var textFieldValue by remember { mutableStateOf("") }
+            val textFieldState = rememberTextFieldState()
             var textFieldTooltipText by remember { mutableStateOf("") }
             val textFieldTooltipState = rememberTooltipState()
             val scope = rememberCoroutineScope()
@@ -69,22 +73,18 @@ fun TooltipDemo() {
                 tooltip = { PlainTooltip { Text(textFieldTooltipText) } },
                 state = textFieldTooltipState,
             ) {
-                OutlinedTextField(
-                    value = textFieldValue,
-                    placeholder = { Text("Item Name") },
-                    onValueChange = { newVal -> textFieldValue = newVal },
-                )
+                OutlinedTextField(state = textFieldState, placeholder = { Text("Item Name") })
             }
 
             OutlinedButton(
                 onClick = {
-                    if (textFieldValue.isBlank()) {
+                    if (textFieldState.text.isBlank()) {
                         textFieldTooltipText = "Please give the item a name!"
                         scope.launch { textFieldTooltipState.show() }
                     } else {
-                        val listItem = ItemInfo(textFieldValue, TooltipState())
+                        val listItem = ItemInfo(textFieldState.text.toString(), TooltipState())
                         listData.add(listItem)
-                        textFieldValue = ""
+                        textFieldState.clearText()
                         scope.launch { listItem.addedTooltipState.show() }
                     }
                 }
@@ -110,11 +110,12 @@ fun TooltipDemo() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListItemCard(itemName: String, onDelete: () -> Unit) {
     OutlinedCard(modifier = Modifier.fillMaxSize()) {
         ListItem(
-            headlineContent = { Text(itemName) },
+            content = { Text(itemName) },
             trailingContent = {
                 TooltipBox(
                     positionProvider =
@@ -137,4 +138,5 @@ fun ListItemCard(itemName: String, onDelete: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 class ItemInfo(val itemName: String, val addedTooltipState: TooltipState)

@@ -21,8 +21,10 @@ import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.gestures.DefaultFlingBehavior
+import androidx.compose.foundation.gestures.DifferentialVelocityTracker
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollConfig
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.ScrollableState
@@ -53,6 +55,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.matchers.isZero
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
@@ -73,13 +76,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.indirect.IndirectPointerEventPrimaryDirectionalMotionAxis
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -94,11 +100,13 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsActions.ScrollBy
+import androidx.compose.ui.semantics.SemanticsActions.ScrollByOffset
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -117,6 +125,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.sendIndirectPointerInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -125,6 +134,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
@@ -139,6 +149,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlin.collections.first
 import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.sign
@@ -149,13 +160,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import org.hamcrest.CoreMatchers.allOf
 import org.hamcrest.CoreMatchers.instanceOf
 import org.junit.After
 import org.junit.Assert
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -164,7 +175,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScrollableTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val scrollableBoxTag = "scrollableBox"
 
@@ -211,11 +222,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -248,7 +258,14 @@ class ScrollableTest {
         setScrollableContent(enableInitialFocus = true) {
             Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
         rule.runOnIdle {
             assertThat(total).isNonZero()
             // Swipe forward has a negative sign because indirect pointer events are inverted in
@@ -256,8 +273,441 @@ class ScrollableTest {
             assertThat(total.sign).isEqualTo(-1f)
         }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe backward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.runOnIdle { assertThat(total).isWithin(0.5f).of(0.0f) }
+    }
+
+    @Ignore("b/590725313")
+    @Test
+    fun scrollable_indirectPointer_ltr_reverseDirectionFalse_forwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = false,
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
+
+        // With reverseDirection = false, a forward swipe should give a positive delta.
+        rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            assertThat(flingVelocity).isGreaterThan(0f)
+        }
+    }
+
+    @Ignore("b/590725313")
+    @Test
+    fun scrollable_indirectPointer_ltr_reverseDirectionFalse_backwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = false,
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
+
+        // With reverseDirection = false, a backward swipe should give a negative delta.
+        rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            assertThat(flingVelocity).isLessThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_rtl_reverseDirectionFalse_forwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = false,
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
+
+        // With reverseDirection = false, a forward swipe gives a positive delta in RTL.
+        rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            assertThat(flingVelocity).isGreaterThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_rtl_reverseDirectionFalse_backwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = false,
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
+
+        // With reverseDirection = false, a backward swipe gives a negative delta in RTL.
+        rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            assertThat(flingVelocity).isLessThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_ltr_defaultReverseDirection_forwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection =
+                                ScrollableDefaults.reverseDirection(
+                                    layoutDirection = LayoutDirection.Ltr,
+                                    orientation = Orientation.Horizontal,
+                                    reverseScrolling = false,
+                                ),
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
+
+        // reverseDirection is true in LTR, which cancels the inversion, so a forward swipe gives a
+        // positive delta.
+        rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            assertThat(flingVelocity).isGreaterThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_ltr_defaultReverseDirection_backwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection =
+                                ScrollableDefaults.reverseDirection(
+                                    layoutDirection = LayoutDirection.Ltr,
+                                    orientation = Orientation.Horizontal,
+                                    reverseScrolling = false,
+                                ),
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
+
+        // reverseDirection is true in LTR, which cancels the inversion, so a backward swipe gives a
+        // negative delta.
+        rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            assertThat(flingVelocity).isLessThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_rtl_defaultReverseDirection_forwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection =
+                                ScrollableDefaults.reverseDirection(
+                                    layoutDirection = LayoutDirection.Rtl,
+                                    orientation = Orientation.Horizontal,
+                                    reverseScrolling = false,
+                                ),
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
+
+        // reverseDirection is false in RTL, and RTL cancels the inversion, so a forward swipe gives
+        // a positive delta, the same as in LTR.
+        rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            assertThat(flingVelocity).isGreaterThan(0f)
+        }
+    }
+
+    @Test
+    fun scrollable_indirectPointer_rtl_defaultReverseDirection_backwardSwipe() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingVelocity = 0f
+        val flingBehavior =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(
+                    Modifier.size(100.dp)
+                        .scrollable(
+                            state = scrollableState,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection =
+                                ScrollableDefaults.reverseDirection(
+                                    layoutDirection = LayoutDirection.Rtl,
+                                    orientation = Orientation.Horizontal,
+                                    reverseScrolling = false,
+                                ),
+                            flingBehavior = flingBehavior,
+                        )
+                ) {
+                    Box(Modifier.size(100.dp).focusRequester(focusRequester).focusable())
+                }
+            }
+        }
+        rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
+
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
+
+        // reverseDirection is false in RTL, and RTL cancels the inversion, so a backward swipe
+        // gives a negative delta, the same as in LTR.
+        rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            assertThat(flingVelocity).isLessThan(0f)
+        }
     }
 
     @Test
@@ -323,11 +773,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Vertical)
@@ -357,11 +806,10 @@ class ScrollableTest {
             this.scroll(Offset(-100f, 0f)) // only moved horizontally
         }
 
-        var lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(Offset(0f, -100f)) // only moved vertically
@@ -465,14 +913,14 @@ class ScrollableTest {
             Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
         }
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
-            this.pan(Offset(100f, 0f)) // only moved horizontally
+            moveTo(center)
+            pan(Offset(300f, 0f)) // only moved horizontally
         }
 
-        var lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
             this.pan(Offset(0f, 100f)) // only moved vertically
@@ -480,7 +928,7 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
-            this.pan(Offset(-100f, 0f)) // only moved horizontally
+            this.pan(Offset(-300f, 0f)) // only moved horizontally
         }
         rule.runOnIdle { assertThat(total).isLessThan(0.01f) }
     }
@@ -577,11 +1025,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -618,7 +1065,14 @@ class ScrollableTest {
                 orientation = Orientation.Horizontal,
             )
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         rule.runOnIdle {
             assertThat(total).isNonZero()
@@ -628,7 +1082,14 @@ class ScrollableTest {
             assertThat(total.sign).isEqualTo(1f)
         }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe backward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.runOnIdle { assertThat(total).isWithin(0.5f).of(0.0f) }
     }
 
@@ -653,11 +1114,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
@@ -690,11 +1150,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -731,11 +1190,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
@@ -808,11 +1266,10 @@ class ScrollableTest {
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput { this.scroll(Offset(0f, -100f)) }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput { this.scroll(Offset(-100f, 0f)) }
 
         rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
@@ -1008,14 +1465,14 @@ class ScrollableTest {
             Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
-            this.pan(Offset(0f, 100f)) // only moved vertically
+            moveTo(center)
+            this.pan(Offset(0f, 300f)) // only moved vertically
         }
 
-        var lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
             this.pan(Offset(100f, 0f)) // only moved horizontally
@@ -1023,7 +1480,7 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
         rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
-            this.pan(Offset(0f, -100f)) // only moved vertically
+            this.pan(Offset(0f, -300f)) // only moved vertically
         }
         rule.runOnIdle { assertThat(total).isLessThan(0.01f) }
     }
@@ -1119,11 +1576,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -1164,11 +1620,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Horizontal)
@@ -1206,12 +1661,11 @@ class ScrollableTest {
                 durationMillis = 100,
             )
         }
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0f)
-                enabled.value = false
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            enabled.value = false
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -1313,6 +1767,59 @@ class ScrollableTest {
             down(this.center)
             up()
         }
+        // shouldn't assert in clickable lambda
+    }
+
+    @Test
+    fun scrollable_blocksDownEvents_ifOverscrollSettling() {
+        val mockOverscroll =
+            object : OverscrollEffect {
+                override fun applyToScroll(
+                    delta: Offset,
+                    source: NestedScrollSource,
+                    performScroll: (Offset) -> Offset,
+                ): Offset = performScroll(delta)
+
+                override suspend fun applyToFling(
+                    velocity: Velocity,
+                    performFling: suspend (Velocity) -> Velocity,
+                ) {
+                    val _ = performFling(velocity)
+                }
+
+                // Mark this overscroll as always settling. This should block clicks while true
+                override val isInProgress: Boolean
+                    get() = true
+            }
+
+        val scrollableState = ScrollableState(consumeScrollDelta = { it })
+        rule.setContent {
+            Box {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier.size(300.dp)
+                            .scrollable(
+                                orientation = Orientation.Horizontal,
+                                state = scrollableState,
+                                overscrollEffect = mockOverscroll,
+                            ),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier.size(300.dp).testTag(scrollableBoxTag).clickable {
+                                assertWithMessage(
+                                        "Clickable shouldn't click when overscroll settling"
+                                    )
+                                    .fail()
+                            }
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTouchInput { click(this.center) }
+
         // shouldn't assert in clickable lambda
     }
 
@@ -1440,14 +1947,13 @@ class ScrollableTest {
                 endVelocity = 0f,
             )
         }
-        val lastEqualDrag =
-            rule.runOnIdle {
-                assertThat(innerDrag).isGreaterThan(0f)
-                assertThat(outerDrag).isGreaterThan(0f)
-                // we consumed half delta in child, so exactly half should go to the parent
-                assertThat(outerDrag).isEqualTo(innerDrag)
-                innerDrag
-            }
+        val lastEqualDrag = rule.runOnIdle {
+            assertThat(innerDrag).isGreaterThan(0f)
+            assertThat(outerDrag).isGreaterThan(0f)
+            // we consumed half delta in child, so exactly half should go to the parent
+            assertThat(outerDrag).isEqualTo(innerDrag)
+            innerDrag
+        }
         rule.runOnIdle {
             // values should be the same since no fling
             assertThat(innerDrag).isEqualTo(lastEqualDrag)
@@ -1502,20 +2008,29 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        // make the swipe really slow so it won't generate velocities
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 64L)
-        val lastEqualDrag =
-            rule.runOnIdle {
-                assertThat(innerDrag).isNonZero()
-                assertThat(outerDrag).isNonZero()
-                // Swipe forward has a negative sign because indirect pointer events are inverted in
-                // Scrollable.
-                assertThat(innerDrag.sign).isEqualTo(-1f)
-                assertThat(outerDrag.sign).isEqualTo(-1f)
-                // we consumed half delta in child, so exactly half should go to the parent
-                assertThat(outerDrag).isEqualTo(innerDrag)
-                innerDrag
-            }
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 64L * defaultStepCount,
+            )
+        }
+
+        val lastEqualDrag = rule.runOnIdle {
+            assertThat(innerDrag).isNonZero()
+            assertThat(outerDrag).isNonZero()
+            // Swipe forward has a negative sign because indirect pointer events are inverted in
+            // Scrollable.
+            assertThat(innerDrag.sign).isEqualTo(-1f)
+            assertThat(outerDrag.sign).isEqualTo(-1f)
+            // we consumed half delta in child, so exactly half should go to the parent
+            assertThat(outerDrag).isEqualTo(innerDrag)
+            innerDrag
+        }
         rule.runOnIdle {
             // values should be the same since no fling
             assertThat(innerDrag).isEqualTo(lastEqualDrag)
@@ -1698,7 +2213,7 @@ class ScrollableTest {
             }
         }
         rule.onNodeWithTag(scrollableBoxTag).performSemanticsAction(ScrollBy) {
-            it.invoke(200f, 0f)
+            val _ = it.invoke(200f, 0f)
         }
 
         rule.runOnIdle {
@@ -1747,7 +2262,7 @@ class ScrollableTest {
         }
 
         rule.onNodeWithTag(scrollableBoxTag).performSemanticsAction(ScrollBy) {
-            it.invoke(0f, 200f)
+            val _ = it.invoke(0f, 200f)
         }
 
         rule.runOnIdle {
@@ -1755,6 +2270,87 @@ class ScrollableTest {
             assertThat(outerDrag).isGreaterThan(0f)
             assertThat(innerDrag).isEqualTo(outerDrag)
             innerDrag
+        }
+    }
+
+    @Test
+    fun scrollable_nestedScroll_scrollCaptureInProgress_doesNotDispatchForSemantics() {
+        var captureInProgress by mutableStateOf(true)
+        var preScrollDelta = Offset.Zero
+        var postScrollDelta = Offset.Zero
+        var scrolledDelta = 0f
+        var consumedScroll = Offset.Unspecified
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    // Consume only half so unconsumed delta would reach onPostScroll if nested
+                    // scroll were dispatched.
+                    val consumed = it / 2f
+                    scrolledDelta += consumed
+                    consumed
+                }
+            )
+        val parentNestedScroll =
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    preScrollDelta += available
+                    return available / 2f
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    postScrollDelta += available
+                    return available
+                }
+            }
+
+        @Suppress("UNCHECKED_CAST")
+        val providableScrollCaptureInProgress =
+            LocalScrollCaptureInProgress as ProvidableCompositionLocal<Boolean>
+
+        rule.setContentAndGetScope {
+            CompositionLocalProvider(providableScrollCaptureInProgress provides captureInProgress) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(300.dp).nestedScroll(parentNestedScroll),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier.testTag(scrollableBoxTag)
+                                .size(300.dp)
+                                .scrollable(
+                                    state = scrollableState,
+                                    orientation = Orientation.Vertical,
+                                )
+                    )
+                }
+            }
+        }
+
+        val action =
+            rule.onNodeWithTag(scrollableBoxTag).fetchSemanticsNode().config[ScrollByOffset]
+
+        scope.launch(TestScrollMotionDurationScale(0f)) { consumedScroll = action(Offset(0f, 80f)) }
+        rule.runOnIdle {
+            assertThat(preScrollDelta).isEqualTo(Offset.Zero)
+            assertThat(postScrollDelta).isEqualTo(Offset.Zero)
+            assertThat(scrolledDelta).isEqualTo(40f)
+            assertThat(consumedScroll).isEqualTo(Offset(0f, 40f))
+        }
+
+        scrolledDelta = 0f
+        captureInProgress = false
+        rule.waitForIdle()
+
+        scope.launch(TestScrollMotionDurationScale(0f)) { consumedScroll = action(Offset(0f, 80f)) }
+        rule.runOnIdle {
+            assertThat(preScrollDelta).isEqualTo(Offset(0f, 80f))
+            assertThat(postScrollDelta).isEqualTo(Offset(0f, 20f))
+            assertThat(scrolledDelta).isEqualTo(20f)
+            assertThat(consumedScroll).isEqualTo(Offset(0f, 80f))
         }
     }
 
@@ -1806,7 +2402,17 @@ class ScrollableTest {
         }
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 64L)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 64L * defaultStepCount,
+            )
+        }
 
         rule.runOnIdle {
             assertThat(innerDrag).isNonZero()
@@ -1959,7 +2565,13 @@ class ScrollableTest {
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
         // swipe again with velocity
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         assertThat(innerDrag).isNonZero()
         assertThat(outerDrag).isNonZero()
@@ -2090,7 +2702,17 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 300)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 300L * defaultStepCount,
+            )
+        }
 
         val preFlingValue = rule.runOnIdle { value }
         rule.runOnIdle {
@@ -2132,7 +2754,7 @@ class ScrollableTest {
                 ): Velocity {
                     val expected = velocityFlung - consumed.x
                     assertThat(consumed.x).isLessThan(velocityFlung)
-                    assertThat(abs(available.x - expected)).isLessThan(0.1f)
+                    assertThat(abs(available.x - expected)).isLessThan(0.05f * expected)
                     return available
                 }
             }
@@ -2201,7 +2823,7 @@ class ScrollableTest {
                 ): Velocity {
                     val expected = velocityFlung - consumed.x
                     assertThat(consumed.x).isLessThan(velocityFlung)
-                    assertThat(abs(available.x - expected)).isLessThan(0.1f)
+                    assertThat(abs(available.x - expected)).isLessThan(0.05f * expected)
                     return available
                 }
             }
@@ -2273,22 +2895,21 @@ class ScrollableTest {
             }
         }
 
-        val lastValueBeforeFling =
-            rule.runOnIdle {
-                val preScrollConsumed =
-                    dispatcher.dispatchPreScroll(Offset(20f, 20f), NestedScrollSource.UserInput)
-                // scrollable is not interested in pre scroll
-                assertThat(preScrollConsumed).isEqualTo(Offset.Zero)
+        val lastValueBeforeFling = rule.runOnIdle {
+            val preScrollConsumed =
+                dispatcher.dispatchPreScroll(Offset(20f, 20f), NestedScrollSource.UserInput)
+            // scrollable is not interested in pre scroll
+            assertThat(preScrollConsumed).isEqualTo(Offset.Zero)
 
-                val consumed =
-                    dispatcher.dispatchPostScroll(
-                        Offset(20f, 20f),
-                        Offset(50f, 50f),
-                        NestedScrollSource.UserInput,
-                    )
-                assertThat(consumed.x - expectedConsumed).isWithin(0.001f).of(0.0f)
-                value
-            }
+            val consumed =
+                dispatcher.dispatchPostScroll(
+                    Offset(20f, 20f),
+                    Offset(50f, 50f),
+                    NestedScrollSource.UserInput,
+                )
+            assertThat(consumed.x - expectedConsumed).isWithin(0.001f).of(0.0f)
+            value
+        }
 
         scope.launch {
             val preFlingConsumed = dispatcher.dispatchPreFling(Velocity(50f, 50f))
@@ -2718,7 +3339,7 @@ class ScrollableTest {
                     available: Velocity,
                 ): Velocity {
                     assertThat(consumed.x).isEqualTo(0f)
-                    assertThat(available.x).isWithin(0.1f).of(velocityFlung)
+                    assertThat(available.x).isWithin(0.05f * velocityFlung).of(velocityFlung)
                     return available
                 }
             }
@@ -2996,7 +3617,13 @@ class ScrollableTest {
                 orientation = Orientation.Horizontal,
             )
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
         rule.waitForIdle()
         assertThat(flingCalled).isEqualTo(1)
         assertThat(flingVelocity).isNonZero()
@@ -3007,7 +3634,14 @@ class ScrollableTest {
         flingCalled = 0
         flingVelocity = 0.0f
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe back
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.waitForIdle()
         assertThat(flingCalled).isEqualTo(1)
         assertThat(flingVelocity).isNonZero()
@@ -3081,11 +3715,10 @@ class ScrollableTest {
             moveBy(Offset(x = 100f, y = 0f))
         }
 
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0f)
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput { up() }
 
@@ -3126,11 +3759,10 @@ class ScrollableTest {
             moveBy(Offset(x = 100f, y = 0f))
         }
 
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0f)
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput { up() }
 
@@ -3534,7 +4166,14 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onRoot().sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         rule.runOnIdle {
             assertThat(consumedOuter).isEqualTo(consumedInner)
@@ -3990,30 +4629,18 @@ class ScrollableTest {
             )
         }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollByOffset))
 
         rule.runOnIdle { enabled = false }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyNotDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyNotDefined(ScrollByOffset))
 
         rule.runOnIdle { enabled = true }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollByOffset))
     }
 
     @Test
@@ -4090,13 +4717,12 @@ class ScrollableTest {
 
         rule.runOnIdle {
             // causes the inner scrollable to dispatch a post fling to the outer scrollable
-            flingJob =
-                scope.launch {
-                    innerState.scroll {
-                        dispatcher.dispatchPreFling(Velocity(0f, 10000f))
-                        dispatcher.dispatchPostFling(Velocity.Zero, Velocity(0f, 10000f))
-                    }
+            flingJob = scope.launch {
+                innerState.scroll {
+                    dispatcher.dispatchPreFling(Velocity(0f, 10000f))
+                    dispatcher.dispatchPostFling(Velocity.Zero, Velocity(0f, 10000f))
                 }
+            }
         }
 
         rule.mainClock.advanceTimeBy(200L)
@@ -4109,7 +4735,7 @@ class ScrollableTest {
         outerStateDeltas = 0f
 
         rule.runOnIdle {
-            flingJob?.cancel() // cancel job mid fling
+            flingJob?.cancel() // cancel job mid-fling
 
             // try to run fling again
             scope.launch {
@@ -4146,7 +4772,7 @@ class ScrollableTest {
                     velocity: Velocity,
                     performFling: suspend (Velocity) -> Velocity,
                 ) {
-                    performFling(velocity)
+                    val _ = performFling(velocity)
                 }
 
                 // Forcing true should mean that applyToScroll is called
@@ -4213,7 +4839,7 @@ class ScrollableTest {
 }
 
 // Very low tolerance on the difference
-internal val VelocityTrackerCalculationThreshold = 1
+internal const val VelocityTrackerCalculationThreshold = 1
 
 @OptIn(ExperimentalComposeUiApi::class)
 internal suspend fun savePointerInputEvents(
@@ -4236,6 +4862,71 @@ internal suspend fun savePointerInputEvents(
                         }
 
                         event = currentEvent
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun saveTrackpadInputEvents(
+    tracker: DifferentialVelocityTracker,
+    pointerInputScope: PointerInputScope,
+) {
+    suspend fun AwaitPointerEventScope.awaitPanEvent(): PointerEvent {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            when (event.type) {
+                PointerEventType.PanStart,
+                PointerEventType.PanMove,
+                PointerEventType.PanEnd -> return event
+            }
+        }
+    }
+
+    with(pointerInputScope) {
+        coroutineScope {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPanEvent()
+                    val change = event.changes.firstOrNull()
+                    if (change != null) {
+                        change.historical.fastForEach {
+                            tracker.addDelta(it.uptimeMillis, it.panOffset)
+                        }
+                        tracker.addDelta(change.uptimeMillis, change.panOffset)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun saveScrollInputEvents(
+    tracker: DifferentialVelocityTracker,
+    scrollConfig: ScrollConfig,
+    pointerInputScope: PointerInputScope,
+) {
+    suspend fun AwaitPointerEventScope.awaitScrollEvent(): PointerEvent {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type == PointerEventType.Scroll) return event
+        }
+    }
+
+    with(pointerInputScope) {
+        coroutineScope {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitScrollEvent()
+                    val change = event.changes.firstOrNull() ?: continue
+                    with(scrollConfig) {
+                        tracker.addDelta(
+                            timeMillis = change.uptimeMillis,
+                            delta = calculateMouseWheelScroll(event, size),
+                        )
                     }
                 }
             }

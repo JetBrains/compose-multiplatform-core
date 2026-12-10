@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-@file:Suppress("RestrictedApiAndroidX")
-
 package androidx.wear.compose.remote.material3.previews
 
 import androidx.compose.remote.creation.compose.action.hostAction
+import androidx.compose.remote.creation.compose.capture.RemoteProfile
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -26,15 +25,15 @@ import androidx.compose.remote.creation.compose.modifier.RemoteModifier
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.size
 import androidx.compose.remote.creation.compose.shapes.RemoteRoundedCornerShape
-import androidx.compose.remote.creation.compose.state.RemoteColor
+import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.compose.state.rs
-import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.wear.compose.remote.material3.RemoteBorderStroke
 import androidx.wear.compose.remote.material3.RemoteButtonDefaults
 import androidx.wear.compose.remote.material3.RemoteCompactButton
 import androidx.wear.compose.remote.material3.RemoteIcon
@@ -64,7 +63,7 @@ fun RemoteCompactButtonWithIcon() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCompactButtonWithIconPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) = RemoteContentPreview(profile = profile) { Container { RemoteCompactButtonWithIcon() } }
 
 @Composable
@@ -80,7 +79,7 @@ fun RemoteCompactButtonWithLabel() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCompactButtonWithLabelPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) = RemoteContentPreview(profile = profile) { Container { RemoteCompactButtonWithLabel() } }
 
 @Composable
@@ -104,7 +103,7 @@ fun RemoteCompactButtonWithIconAndLabel() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCompactButtonWithIconAndLabelPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) = RemoteContentPreview(profile = profile) { Container { RemoteCompactButtonWithIconAndLabel() } }
 
 @Composable
@@ -112,8 +111,7 @@ private fun RemoteCompactButtonWithIconAndLabelPreview(
 fun RemoteCompactButtonWithBorder() {
     RemoteCompactButton(
         onClick = testAction,
-        border = 2.rdp,
-        borderColor = RemoteColor(Color.Cyan),
+        border = RemoteBorderStroke(width = 2.rdp, color = Color.Cyan.rc),
         label = { RemoteText("With border".rs) },
     )
 }
@@ -121,7 +119,7 @@ fun RemoteCompactButtonWithBorder() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCompactButtonWithBorderPreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) = RemoteContentPreview(profile = profile) { Container { RemoteCompactButtonWithBorder() } }
 
 @Composable
@@ -137,7 +135,7 @@ fun RemoteCompactButtonWithShape() {
 @WearPreviewDevices
 @Composable
 private fun RemoteCompactButtonWithShapePreview(
-    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
+    @PreviewParameter(ProfilePreviewParameterProvider::class) profile: RemoteProfile
 ) = RemoteContentPreview(profile = profile) { Container { RemoteCompactButtonWithShape() } }
 
 @Composable
@@ -146,7 +144,7 @@ private fun Container(
     modifier: RemoteModifier = RemoteModifier.fillMaxSize(),
     content: @Composable @RemoteComposable () -> Unit,
 ) {
-    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = content)
+    RemoteBox(modifier, contentAlignment = RemoteAlignment.Center, content = { content() })
 }
 
 private val testAction = hostAction("testAction".rs, 1.rf)

@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: 14_0_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,18 +21,62 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object AppBarTokens {
-    val AvatarSize = 32.0.dp
-    val ContainerColor = ColorSchemeKeyTokens.Surface
-    val ContainerElevation = ElevationTokens.Level0
-    val ContainerShape = ShapeKeyTokens.CornerNone
-    val IconButtonSpace = 0.0.dp
-    val IconSize = 24.0.dp
-    val LeadingIconColor = ColorSchemeKeyTokens.OnSurface
-    val LeadingSpace = 4.0.dp
-    val OnScrollContainerColor = ColorSchemeKeyTokens.SurfaceContainer
-    val OnScrollContainerElevation = ElevationTokens.Level2
-    val SubtitleColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val TitleColor = ColorSchemeKeyTokens.OnSurface
-    val TrailingIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val TrailingSpace = 4.0.dp
+    // References
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.Surface
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerNone
+
+    inline val LeadingIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val OnScrollContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.SurfaceContainer
+
+    inline val SearchContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.SurfaceContainer
+
+    inline val SearchLabelColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val SearchOnScrollContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.SurfaceContainerHighest
+
+    inline val SubtitleColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val TitleColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val TrailingIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    // Values
+    inline val AvatarSize: androidx.compose.ui.unit.Dp
+        get() = 32.0.dp
+
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    inline val IconButtonSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space0
+
+    inline val IconSize: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
+
+    inline val LeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
+
+    inline val OnScrollContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level2
+
+    inline val SearchLeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val SearchTrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val TrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space50
 }

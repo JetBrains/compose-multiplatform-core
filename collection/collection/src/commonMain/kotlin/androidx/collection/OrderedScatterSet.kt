@@ -139,7 +139,8 @@ public fun <E> OrderedScatterSet<E>.toMutableOrderedScatterSet(): MutableOrdered
  * added elements to the set.
  *
  * This implementation guarantees the order of the elements when iterating over them using [forEach]
- * or the iterator provided by [asSet].
+ * or the iterator provided by [asSet]. Insertion order is not affected if an element is re-inserted
+ * into the set.
  *
  * Though [OrderedScatterSet] offers a read-only interface, it is always backed by a
  * [MutableOrderedScatterSet]. Read operations alone are thread-safe. However, any mutations done
@@ -298,23 +299,20 @@ public sealed class OrderedScatterSet<E> {
         val m = metadata
         val lastIndex = m.size - 2 // We always have 0 or at least 2 elements
 
-        for (i in 0..lastIndex) {
-            var slot = m[i]
-            if (slot.maskEmptyOrDeleted() != BitmaskMsb) {
-                // Branch-less if (i == lastIndex) 7 else 8
-                // i - lastIndex returns a negative value when i < lastIndex,
-                // so 1 is set as the MSB. By inverting and shifting we get
-                // 0 when i < lastIndex, 1 otherwise.
-                val bitCount = 8 - ((i - lastIndex).inv() ushr 31)
-                for (j in 0 until bitCount) {
-                    if (isFull(slot and 0xFFL)) {
-                        val index = (i shl 3) + j
-                        block(index)
-                    }
-                    slot = slot shr 8
-                }
-                if (bitCount != 8) return
+        var i = 0
+        while (i <= lastIndex) {
+            val slot = m[i]
+            // In metadata, Empty (0x80), Deleted (0xFE), and Sentinel (0xFF) all have bit 7
+            // set; Full slots have bit 7 unset (< 0x80). Inverting the word and masking
+            // with BitmaskMsb sets bit (8j + 7) if slot j is Full. Sentinel (0xFF) at
+            // capacity index is naturally skipped since its bit 7 is set.
+            var mask = slot.inv() and BitmaskMsb
+            while (mask != 0L) {
+                val index = (i shl 3) + mask.lowestBitSet()
+                block(index)
+                mask = mask and (mask - 1L)
             }
+            i++
         }
     }
 
@@ -383,8 +381,8 @@ public sealed class OrderedScatterSet<E> {
      * set, `true` is returned. The order in which the predicate is called over the elements is
      * arbitrary.
      *
-     * @param predicate called for elements in the set to determine if it returns return `true` for
-     *   all elements.
+     * @param predicate called for elements in the set to determine if it returns `true` for all
+     *   elements.
      */
     public inline fun all(predicate: (element: E) -> Boolean): Boolean {
         contract { callsInPlace(predicate) }
@@ -444,7 +442,7 @@ public sealed class OrderedScatterSet<E> {
     public fun joinToString(
         separator: CharSequence = ", ",
         prefix: CharSequence = "",
-        postfix: CharSequence = "", // I know this should be suffix, but this is kotlin's name
+        postfix: CharSequence = "", // I know this should be "suffix", but this is kotlin's name
         limit: Int = -1,
         truncated: CharSequence = "...",
         transform: ((E) -> CharSequence)? = null,
@@ -543,17 +541,20 @@ public sealed class OrderedScatterSet<E> {
         val probeMask = _capacity
         var probeOffset = h1(hash) and probeMask
         var probeIndex = 0
+
         while (true) {
             val g = group(metadata, probeOffset)
-            var m = g.match(hash2)
-            while (m.hasNext()) {
-                val index = (probeOffset + m.get()) and probeMask
+            var match = g.match(hash2)
+
+            while (match.hasNext()) {
+                val index = (probeOffset + match.get()) and probeMask
                 if (elements[index] == element) {
                     return index
                 }
-                m = m.next()
+                match = match.next()
             }
 
+            // An Empty slot indicates the element cannot be present further along the probe chain.
             if (g.maskEmpty() != 0L) {
                 break
             }
@@ -588,7 +589,8 @@ public sealed class OrderedScatterSet<E> {
  * accommodate newly added elements to the set.
  *
  * This implementation guarantees the order of the elements when iterating over them using [forEach]
- * or the iterator provided by [asMutableSet].
+ * or the iterator provided by [asMutableSet]. Insertion order is not affected if an element is
+ * re-inserted into the set.
  *
  * This implementation is not thread-safe: if multiple threads access this container concurrently,
  * and one or more threads modify the structure of the set (insertion or removal for instance), the
@@ -662,8 +664,11 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
         val oldSize = size
         val index = findAbsoluteInsertIndex(element)
         elements[index] = element
-        moveNodeToHead(index)
-        return size != oldSize
+        if (size != oldSize) {
+            moveNodeToHead(index)
+            return true
+        }
+        return false
     }
 
     /**
@@ -672,9 +677,12 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
      * @param element The element to add to the set.
      */
     public operator fun plusAssign(element: E) {
+        val oldSize = size
         val index = findAbsoluteInsertIndex(element)
         elements[index] = element
-        moveNodeToHead(index)
+        if (size != oldSize) {
+            moveNodeToHead(index)
+        }
     }
 
     /**
@@ -864,7 +872,7 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
     /**
      * Removes the specified [elements] from the set, if present.
      *
-     * @param elements A Iterable of elements to be removed from the set.
+     * @param elements An Iterable of elements to be removed from the set.
      * @return `true` if the set was changed or `false` if none of the elements were present.
      */
     public fun removeAll(elements: Iterable<E>): Boolean {
@@ -930,7 +938,7 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
     /**
      * Removes the specified [elements] from the set, if present.
      *
-     * @param elements A Iterable of elements to be removed from the set.
+     * @param elements An Iterable of elements to be removed from the set.
      */
     public operator fun minusAssign(elements: Iterable<E>) {
         elements.forEach { element -> minusAssign(element) }
@@ -1096,6 +1104,11 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
     /** Removes all elements from this set. */
     public fun clear() {
         _size = 0
+        // When the set was never allocated (or capacity is 0), avoid redundant array fill calls
+        if (_capacity == 0) {
+            growthLimit = 0
+            return
+        }
         if (metadata !== EmptyGroup) {
             metadata.fill(AllEmpty)
             writeRawMetadata(metadata, _capacity, Sentinel)
@@ -1112,65 +1125,88 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
      * already exists in the set, its index will be returned, otherwise the index of an empty slot
      * will be returned. Calling this function may cause the internal storage to be reallocated if
      * the set is full.
+     *
+     * This method executes a single-pass probe: as candidate slots matching H2 are checked for
+     * [element], the first available (Empty or Deleted) slot encountered along the probe sequence
+     * is tracked in `firstAvail`. Probing terminates as soon as a group containing an Empty slot is
+     * encountered (as guaranteed by quadratic probing invariants), avoiding a second probe pass to
+     * find a slot.
      */
     private fun findAbsoluteInsertIndex(element: E): Int {
         val hash = hash(element)
         val hash1 = h1(hash)
-        val hash2 = h2(hash)
+        val hash2 = h2(hash).toLong()
 
+        // There is no `probeMask == 0` early return: an unallocated table uses [EmptyGroup]
+        // (Sentinel, Empty x7) as metadata, so the probe below terminates in its first group and
+        // the insertion sees growthLimit == 0, routing to [insertSlowPath]. No hash value is live
+        // across the probe loop: insertion takes H2 from the low byte of h2Pattern, and only the
+        // cold [insertSlowPath] recomputes the hash, which avoids register spills around equals().
         val probeMask = _capacity
+
+        val h2Pattern = BitmaskLsb * hash2
         var probeOffset = hash1 and probeMask
         var probeIndex = 0
+        var firstAvail = -1
 
         while (true) {
             val g = group(metadata, probeOffset)
-            var m = g.match(hash2)
-            while (m.hasNext()) {
-                val index = (probeOffset + m.get()) and probeMask
+            var match = g.matchWithPattern(h2Pattern)
+            while (match.hasNext()) {
+                val index = (probeOffset + match.get()) and probeMask
                 if (elements[index] == element) {
                     return index
                 }
-                m = m.next()
+                match = match.next()
             }
 
-            if (g.maskEmpty() != 0L) {
-                break
+            // Test for empty or deleted slots in the current group
+            val emptyOrDeleted = g.maskEmptyOrDeleted()
+            if (emptyOrDeleted != 0L) {
+                if (firstAvail == -1) {
+                    firstAvail = (probeOffset + emptyOrDeleted.lowestBitSet()) and probeMask
+                }
+                if (g.maskEmpty() != 0L) {
+                    break
+                }
             }
 
             probeIndex += GroupWidth
             probeOffset = (probeOffset + probeIndex) and probeMask
         }
 
-        var index = findFirstAvailableSlot(hash1)
-        if (growthLimit == 0 && !isDeleted(metadata, index)) {
-            adjustStorage()
-            index = findFirstAvailableSlot(hash1)
+        val growthLimit = growthLimit
+        // `firstAvail` is guaranteed to be `Empty` or `Deleted` when `_capacity > 0`, and wraps to
+        // slot 0 (`Sentinel`) when `_capacity == 0` (`EmptyGroup`, where `growthLimit == 0`).
+        // In both cases `!isDeleted` is equivalent to `isEmpty` (or unallocated), allowing a single
+        // metadata read to serve both the `growthLimit == 0` check and the decrement below.
+        val isDeleted = isDeleted(metadata, firstAvail)
+        if (growthLimit == 0 && !isDeleted) {
+            return insertSlowPath(element)
         }
-
-        _size += 1
-        growthLimit -= if (isEmpty(metadata, index)) 1 else 0
-        writeMetadata(metadata, _capacity, index, hash2.toLong())
-
-        return index
+        // H2 is the low byte of h2Pattern (BitmaskLsb * h2, with h2 <= 0x7F)
+        writeMetadata(metadata, _capacity, firstAvail, h2Pattern and 0x7FL)
+        _size++
+        this.growthLimit = growthLimit - if (isDeleted) 0 else 1
+        return firstAvail
     }
 
-    /**
-     * Finds the first empty or deleted slot in the set in which we can store an element without
-     * resizing the internal storage.
-     */
-    private fun findFirstAvailableSlot(hash1: Int): Int {
-        val probeMask = _capacity
-        var probeOffset = hash1 and probeMask
-        var probeIndex = 0
-        while (true) {
-            val g = group(metadata, probeOffset)
-            val m = g.maskEmptyOrDeleted()
-            if (m != 0L) {
-                return (probeOffset + m.lowestBitSet()) and probeMask
-            }
-            probeIndex += GroupWidth
-            probeOffset = (probeOffset + probeIndex) and probeMask
-        }
+    private fun insertSlowPath(element: E): Int {
+        // Recomputing the hash here (only when storage must be adjusted) keeps it out of the
+        // probe loop's live set in the caller.
+        val hash = hash(element)
+        adjustStorage()
+        val m = metadata
+        val capacity = _capacity
+        val index = findFirstAvailableSlot(m, capacity, h1(hash))
+        // After `adjustStorage()`, `capacity > 0`, so `index` is guaranteed to be `Empty` (0x80) or
+        // `Deleted` (0xFE) (never `Full` or `Sentinel`), making `!isDeleted` equivalent to
+        // `isEmpty`.
+        val notDeleted = if (isDeleted(m, index)) 0 else 1
+        writeMetadata(m, capacity, index, h2(hash).toLong())
+        _size++
+        growthLimit -= notDeleted
+        return index
     }
 
     /**
@@ -1213,8 +1249,18 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
      * detailed in the implementation of abseil's `raw_hash_map`.
      */
     internal fun adjustStorage() { // Internal to prevent inlining
-        if (_capacity > GroupWidth && _size.toULong() * 32UL <= _capacity.toULong() * 25UL) {
-            dropDeletes()
+        if (_capacity > GroupWidth && _size.toLong() * 32L <= _capacity.toLong() * 25L) {
+            // Fast-path when size is 0: directly reset metadata to AllEmpty and restore Sentinel
+            // without slot-by-slot rehashing.
+            if (_size == 0) {
+                metadata.fill(AllEmpty)
+                writeRawMetadata(metadata, _capacity, Sentinel)
+                head = NodeInvalidLink
+                tail = NodeInvalidLink
+                initializeGrowth()
+            } else {
+                dropDeletes()
+            }
         } else {
             resizeStorage(nextCapacity(_capacity))
         }
@@ -1240,12 +1286,12 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
         // to find the next/previous node. Since this method will move the values inside the
         // data structure, we need to patch the nodes array when we're done. We could skip the
         // mapping array but that would require scanning the entire nodes array every time we move
-        // a value inside the data structure which would be more expensive. Instead we traverse
+        // a value inside the data structure which would be more expensive. Instead, we traverse
         // the nodes array only once in [fixup].
         //
         // Each index mapping is a (src, dst) pair. The source index indicates which
         // index the current value came, and the destination index indicates where the
-        // value previously held was moved. For instance we want to swap the values
+        // value previously held was moved. For instance, we want to swap the values
         // at index 4 and 21:
         //
         // indexMapping[4] = (21, 21)
@@ -1279,6 +1325,9 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
         // Converts Sentinel and Deleted to Empty, and Full to Deleted
         convertMetadataForCleanup(metadata, capacity)
 
+        // Track remaining live elements so iteration terminates early as soon as all active
+        // entries are placed, skipping remaining empty and deleted slots.
+        var remaining = _size
         var index = 0
 
         // Drop deleted items and re-hashes surviving entries
@@ -1299,7 +1348,7 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
 
             val hash = hash(elements[index])
             val hash1 = h1(hash)
-            val targetIndex = findFirstAvailableSlot(hash1)
+            val targetIndex = findFirstAvailableSlot(metadata, capacity, hash1)
 
             // Test if the current index (index) and the new index (targetIndex) fall
             // within the same group based on the hash. If the group doesn't change,
@@ -1318,8 +1367,10 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
                 }
 
                 // Copies the metadata into the clone area
-                metadata[metadata.size - 1] = metadata[0]
+                metadata[metadata.lastIndex] = metadata[0]
 
+                remaining--
+                if (remaining == 0) break
                 index++
                 continue
             }
@@ -1377,8 +1428,10 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
             }
 
             // Copies the metadata into the clone area
-            metadata[metadata.size - 1] = metadata[0]
+            metadata[metadata.lastIndex] = metadata[0]
 
+            remaining--
+            if (remaining == 0) break
             index++
         }
 
@@ -1392,9 +1445,8 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
         val previousMetadata = metadata
         val previousElements = elements
         val previousNodes = nodes
-        val previousCapacity = _capacity
 
-        val indexMapping = IntArray(previousCapacity)
+        val indexMapping = IntArray(_capacity)
 
         initializeStorage(newCapacity)
 
@@ -1403,18 +1455,26 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
         val newNodes = nodes
         val capacity = _capacity
 
-        for (i in 0 until previousCapacity) {
-            if (isFull(previousMetadata, i)) {
-                val previousKey = previousElements[i]
+        val lastIndex = previousMetadata.size - 2 // We always have 0 or at least 2 entries
+        var i = 0
+        while (i <= lastIndex) {
+            val slot = previousMetadata[i]
+            var mask = slot.inv() and BitmaskMsb
+            while (mask != 0L) {
+                val previousIndex = (i shl 3) + mask.lowestBitSet()
+                val previousKey = previousElements[previousIndex]
                 val hash = hash(previousKey)
-                val index = findFirstAvailableSlot(h1(hash))
+                val index = findFirstAvailableSlot(newMetadata, capacity, h1(hash))
 
                 writeMetadata(newMetadata, capacity, index, h2(hash).toLong())
-                newElements[index] = previousKey
-                newNodes[index] = previousNodes[i]
 
-                indexMapping[i] = index
+                newElements[index] = previousKey
+                newNodes[index] = previousNodes[previousIndex]
+
+                indexMapping[previousIndex] = index
+                mask = mask and (mask - 1L)
             }
+            i++
         }
 
         fixupNodes(indexMapping)
@@ -1447,7 +1507,7 @@ public class MutableOrderedScatterSet<E>(initialCapacity: Int = DefaultScatterCa
     /**
      * Wraps this [OrderedScatterSet] with a [MutableSet] interface. The [MutableSet] is backed by
      * the [OrderedScatterSet], so changes to the [OrderedScatterSet] are reflected in the
-     * [MutableSet] and vice-versa. If the [OrderedScatterSet] is modified while an iteration over
+     * [MutableSet] and vice versa. If the [OrderedScatterSet] is modified while an iteration over
      * the [MutableSet] is in progress (and vice- versa), the results of the iteration are
      * undefined.
      *
@@ -1486,11 +1546,17 @@ private open class OrderedSetWrapper<E>(private val parent: OrderedScatterSet<E>
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other == null || this::class != other::class) return false
 
-        other as OrderedSetWrapper<*>
+        if (other is OrderedSetWrapper<*>) return parent == other.parent
+        if (other is Set<*>) {
+            if (parent._size != other.size) return false
+            parent.forEach { value ->
+                if (value !in other) return false
+            }
+            return true
+        }
 
-        return parent == other.parent
+        return false
     }
 
     override fun hashCode(): Int {

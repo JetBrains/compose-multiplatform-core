@@ -1,6 +1,6 @@
 ---
 name: Scaffold Remote Component
-description: Scaffold a new RemoteCompose wear material3 component with test, sample, and preview
+description: Scaffold a new RemoteCompose Wear Material 3 component with test, sample, and preview
 ---
 
 # Scaffold Remote Component
@@ -19,7 +19,7 @@ Ensure you know the name of the new component (e.g., `RemoteSlider`). If the use
 * **onClick Parameters**: Use `Action.Empty` to mock any dummy `onClick` actions in samples, previews, and tests.
 
 ### Step 1: Create Component Implementation
-Create the file at relative to the root of the remote-material3 project:
+Create the file relative to the root of the remote-material3 project:
 `src/main/java/androidx/wear/compose/remote/material3/$COMPONENT_NAME.kt`
 
 Use this base template:
@@ -74,25 +74,32 @@ Use this base template, separating out components into clear descriptive variati
 ```kotlin
 package androidx.wear.compose.remote.material3.previews
 
+import androidx.compose.remote.creation.compose.layout.RemoteAlignment
+import androidx.compose.remote.creation.compose.layout.RemoteBox
+import androidx.compose.remote.creation.compose.layout.RemoteComposable
+import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.fillMaxSize
+import androidx.compose.remote.creation.compose.modifier.padding
+import androidx.compose.remote.creation.compose.state.rdp
+import androidx.compose.remote.creation.profile.Profile
+import androidx.compose.remote.tooling.preview.RemoteContentPreview
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.PreviewParameter
-import androidx.wear.compose.material3.ui.util.WearPreviewDevices
 import androidx.wear.compose.remote.material3.${COMPONENT_NAME}
-import androidx.compose.remote.creation.compose.preview.RemotePreview
-import androidx.compose.remote.creation.compose.preview.Profile
-import androidx.compose.remote.creation.compose.preview.ProfilePreviewParameterProvider
+import androidx.wear.compose.remote.material3.previews.utils.ProfilePreviewParameterProvider
+import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 
 @WearPreviewDevices
 @Composable
 fun ${COMPONENT_NAME}DefaultPreview(
     @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { ${COMPONENT_NAME}Default() } }
+) = RemoteContentPreview(profile = profile) { Container { ${COMPONENT_NAME}Default() } }
 
 @WearPreviewDevices
 @Composable
 fun ${COMPONENT_NAME}WithVariantPreview(
     @PreviewParameter(ProfilePreviewParameterProvider::class) profile: Profile
-) = RemotePreview(profile = profile) { Container { ${COMPONENT_NAME}WithVariant() } }
+) = RemoteContentPreview(profile = profile) { Container { ${COMPONENT_NAME}WithVariant() } }
 
 @Composable
 @RemoteComposable
@@ -118,14 +125,13 @@ private fun Container(
 
 ### Step 4: Create the Screenshot Test
 Create the test file relative to the root of the remote-material3 project:
-`src/androidTest/java/androidx/wear/compose/remote/material3/$COMPONENT_NAMETest.kt`
+`src/androidTest/java/androidx/wear/compose/remote/material3/${COMPONENT_NAME}Test.kt`
 
 Use this boilerplate, ensuring a separate `@Test` method exists for each explicit preview variation you generated in Step 3:
 ```kotlin
 package androidx.wear.compose.remote.material3
 
 import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.compose.test.utils.screenshot.rule.RemoteScreenshotTestRule
 import androidx.compose.ui.geometry.Size
 import androidx.test.core.app.ApplicationProvider
@@ -135,6 +141,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.wear.compose.remote.material3.previews.${COMPONENT_NAME}Default
 import androidx.wear.compose.remote.material3.previews.${COMPONENT_NAME}WithVariant
 import androidx.wear.compose.remote.material3.util.SCREENSHOT_GOLDEN_DIRECTORY
+import androidx.wear.compose.remote.material3.util.TestProfiles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,7 +163,7 @@ class ${COMPONENT_NAME}Test {
     @Test
     fun ${COMPONENT_NAME}Default() {
         remoteComposeTestRule.runScreenshotTest(
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
             remoteCreationDisplayInfo = creationDisplayInfo,
         ) {
             ${COMPONENT_NAME}Default()
@@ -166,7 +173,7 @@ class ${COMPONENT_NAME}Test {
     @Test
     fun ${COMPONENT_NAME}WithVariant() {
         remoteComposeTestRule.runScreenshotTest(
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
             remoteCreationDisplayInfo = creationDisplayInfo,
         ) {
             ${COMPONENT_NAME}WithVariant()
@@ -176,15 +183,14 @@ class ${COMPONENT_NAME}Test {
 ```
 
 ### Step 5: Create the Screenshot Test for Sample
-Create screenshot test for the sample at:
-`src/androidTest/java/androidx/wear/compose/remote/material3/samples/`
+Create the screenshot test for the sample at:
+`src/androidTest/java/androidx/wear/compose/remote/material3/samples/${COMPONENT_NAME}SampleTest.kt`
 
 Use this boilerplate:
 ```kotlin
 package androidx.wear.compose.remote.material3.samples
 
 import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.compose.test.utils.screenshot.rule.RemoteScreenshotTestRule
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Size
@@ -196,6 +202,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.wear.compose.remote.material3.util.SCREENSHOT_GOLDEN_DIRECTORY
 import androidx.wear.compose.remote.material3.samples.${COMPONENT_NAME}Sample
 import androidx.wear.compose.remote.material3.util.ComponentContainer
+import androidx.wear.compose.remote.material3.util.TestProfiles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,7 +224,7 @@ class ${COMPONENT_NAME}SampleTest {
     @Test
     fun ${COMPONENT_NAME}SampleTest() {
         remoteComposeTestRule.runScreenshotTest(
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
             remoteCreationDisplayInfo = creationDisplayInfo,
         ) {
             ComponentContainer { ${COMPONENT_NAME}Sample() }

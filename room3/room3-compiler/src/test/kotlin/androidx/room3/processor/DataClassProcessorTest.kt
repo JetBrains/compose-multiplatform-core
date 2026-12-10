@@ -20,7 +20,7 @@ import COMMON
 import androidx.kruth.assertThat
 import androidx.room3.Embedded
 import androidx.room3.compiler.codegen.XClassName
-import androidx.room3.compiler.processing.XFieldElement
+import androidx.room3.compiler.processing.XPropertyElement
 import androidx.room3.compiler.processing.util.Source
 import androidx.room3.compiler.processing.util.XTestInvocation
 import androidx.room3.compiler.processing.util.runKspTest
@@ -528,9 +528,7 @@ class DataClassProcessorTest {
                 invocation.assertCompilationResult { compilationDidFail() }
             } else {
                 invocation.assertCompilationResult {
-                    hasErrorContaining(
-                        "Element 'foo.bar.MyDataClass' references a type that is not present"
-                    )
+                    hasErrorContaining("Element 'user' references a type that is not present")
                 }
             }
         }
@@ -1125,7 +1123,7 @@ class DataClassProcessorTest {
             assertThat(dataClass5, sameInstance(dataClass4))
 
             val type = invocation.context.processingEnv.requireType(CommonTypeNames.STRING)
-            val mockElement = mock(XFieldElement::class.java)
+            val mockElement = mock(XPropertyElement::class.java)
             doReturn(type).`when`(mockElement).type
             val fakeProperty =
                 Property(
@@ -1161,6 +1159,17 @@ class DataClassProcessorTest {
                     )
                     .process()
             assertThat(dataClass7, sameInstance(dataClass6))
+
+            val fakeEmbedded2 = EmbeddedProperty(fakeProperty, "", null)
+            val dataClass8 =
+                DataClassProcessor.createFor(
+                        invocation.context,
+                        element,
+                        PropertyProcessor.BindingScope.TWO_WAY,
+                        fakeEmbedded2,
+                    )
+                    .process()
+            assertThat(dataClass8, not(sameInstance(dataClass6)))
         }
     }
 

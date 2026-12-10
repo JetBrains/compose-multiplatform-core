@@ -23,9 +23,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
 // TODO(b/442842414): Replace with `kotlinx.io.IOException` when it is stable.
-actual open class IOException actual constructor(message: String?, cause: Throwable?) :
+@Suppress("AcronymName")
+public actual open class IOException actual constructor(message: String?, cause: Throwable?) :
     Exception() {
-    actual constructor(message: String?) : this(message, null)
+    public actual constructor(message: String?) : this(message, null)
 }
 
 // TODO(b/441511612): Support locking for LocalStorage and OPFS.

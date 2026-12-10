@@ -15,11 +15,14 @@
  */
 package androidx.appsearch.safeparcel.stub;
 
+import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
 import androidx.appsearch.app.AppSearchBlobHandle;
 import androidx.appsearch.app.AppSearchSchema;
 import androidx.appsearch.app.CommitBlobResponse;
+import androidx.appsearch.app.CommitEncryptedBlobRequest;
 import androidx.appsearch.app.EmbeddingVector;
+import androidx.appsearch.app.ExperimentalAppSearchApi;
 import androidx.appsearch.app.GetByDocumentIdRequest;
 import androidx.appsearch.app.GetSchemaResponse;
 import androidx.appsearch.app.InternalSetSchemaResponse;
@@ -30,6 +33,8 @@ import androidx.appsearch.app.OpenBlobForWriteResponse;
 import androidx.appsearch.app.RemoveBlobResponse;
 import androidx.appsearch.app.RemoveByDocumentIdRequest;
 import androidx.appsearch.app.ReportUsageRequest;
+import androidx.appsearch.app.GetWrappedBlobEncryptionKeysRequest;
+import androidx.appsearch.app.GetWrappedBlobEncryptionKeysResponse;
 import androidx.appsearch.app.SchemaVisibilityConfig;
 import androidx.appsearch.app.SearchResult;
 import androidx.appsearch.app.SearchResult.EmbeddingMatchInfo;
@@ -44,7 +49,12 @@ import androidx.appsearch.app.SetSchemaResponse;
 import androidx.appsearch.app.SetSchemaResponse.MigrationFailure;
 import androidx.appsearch.app.StorageInfo;
 import androidx.appsearch.app.VisibilityPermissionConfig;
+import androidx.appsearch.app.WrappedBlobEncryptionKey;
+import androidx.appsearch.observer.DocumentChangeRecord;
+import androidx.appsearch.observer.DocumentChangeResponse;
+import androidx.appsearch.observer.OfflineObserverPaginationToken;
 import androidx.appsearch.observer.ObserverSpec;
+import androidx.appsearch.safeparcel.PackageIdentifierWithTagsParcel;
 import androidx.appsearch.safeparcel.PropertyConfigParcel;
 import androidx.appsearch.safeparcel.PropertyConfigParcel.DocumentIndexingConfigParcel;
 import androidx.appsearch.safeparcel.PropertyConfigParcel.EmbeddingIndexingConfigParcel;
@@ -122,6 +132,11 @@ public class StubCreators {
     /** Stub creator for {@link VisibilityPermissionConfig}. */
     public static class VisibilityPermissionConfigCreator extends
             AbstractCreator<VisibilityPermissionConfig> {
+    }
+
+    /** Stub creator for {@link PackageIdentifierWithTagsParcel}. */
+    public static class PackageIdentifierWithTagsParcelCreator extends
+            AbstractCreator<PackageIdentifierWithTagsParcel> {
     }
 
     /** Stub creator for {@link androidx.appsearch.stats.SchemaMigrationStats}. */
@@ -231,6 +246,26 @@ public class StubCreators {
             AbstractCreator<OpenBlobForWriteResponse> {
     }
 
+    /** Stub creator for {@link CommitEncryptedBlobRequest}. */
+    public static class CommitEncryptedBlobRequestCreator extends
+            AbstractCreator<CommitEncryptedBlobRequest> {
+    }
+
+    /** Stub creator for {@link WrappedBlobEncryptionKey}. */
+    public static class WrappedBlobEncryptionKeyCreator extends
+            AbstractCreator<WrappedBlobEncryptionKey> {
+    }
+
+    /** Stub creator for {@link GetWrappedBlobEncryptionKeysRequest}. */
+    public static class GetWrappedBlobEncryptionKeysRequestCreator extends
+            AbstractCreator<GetWrappedBlobEncryptionKeysRequest> {
+    }
+
+    /** Stub creator for {@link GetWrappedBlobEncryptionKeysResponse}. */
+    public static class GetWrappedBlobEncryptionKeysResponseCreator extends
+            AbstractCreator<GetWrappedBlobEncryptionKeysResponse> {
+    }
+
     /** Stub creator for {@link CommitBlobResponse}. */
     public static class CommitBlobResponseCreator extends
             AbstractCreator<CommitBlobResponse> {
@@ -244,5 +279,22 @@ public class StubCreators {
     /** Stub creator for {@link RemoveBlobResponse}. */
     public static class RemoveBlobResponseCreator extends
             AbstractCreator<RemoveBlobResponse> {
+    }
+
+    /** Stub creator for {@link DocumentChangeResponse}. */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public static class DocumentChangeResponseCreator extends
+            AbstractCreator<DocumentChangeResponse> {
+    }
+
+    /** Stub creator for {@link OfflineObserverPaginationToken}. */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public static class OfflineObserverPaginationTokenCreator extends
+            AbstractCreator<OfflineObserverPaginationToken> {
+    }
+
+    /** Stub creator for {@link DocumentChangeRecord}. */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public static class DocumentChangeRecordCreator extends AbstractCreator<DocumentChangeRecord> {
     }
 }

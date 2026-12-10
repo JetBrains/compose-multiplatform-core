@@ -20,22 +20,19 @@ package androidx.ink.storage
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.annotation.RestrictTo
 import androidx.ink.brush.BrushFamily
-import androidx.ink.brush.BrushPaint
 import androidx.ink.brush.TextureBitmapStore
 import androidx.ink.brush.Version
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.zip.GZIPOutputStream
 
 /** A callback to use with [decode] to manage texture image assets. */
 public fun interface BrushFamilyDecodeCallback {
     /**
      * Called for each texture used by a BrushFamily when that BrushFamily is decoded. In the
-     * implementation of this method, the returned String should be mapped to [bitmap] (or a client-
+     * implementation of this method, the returned string should be mapped to [bitmap] (or a client-
      * provided replacement) in the supporting [TextureBitmapStore].
      *
      * @param clientTextureId the ID for this texture in the serialized form of the BrushFamily.
@@ -43,8 +40,10 @@ public fun interface BrushFamilyDecodeCallback {
      *   BrushFamily. Null indicates that the serialized form did not store a bitmap for
      *   clientTextureId.
      * @return The client texture ID for this texture in the in-memory format of the [BrushFamily].
-     *   This will typically match [clientTextureId], but can be different, for example when there
-     *   are naming collisions in the [TextureBitmapStore] and one texture needs to be renamed.
+     *   This can be different from [clientTextureId], in particular when there are naming
+     *   collisions in the [TextureBitmapStore] or when the texture store uses its own scheme for
+     *   ensuring unique names. In that case, override [TextureBitmapStore.getEncodedTextureId] to
+     *   write [clientTextureId] back when the [BrushFamily] is encoded again.
      */
     public fun onDecodeTexture(clientTextureId: String, bitmap: Bitmap?): String
 }
@@ -59,17 +58,12 @@ public fun interface BrushFamilyDecodeCallback {
  * @param textureBitmapStore The [TextureBitmapStore] to use to encode the texture images within the
  *   encoded [BrushFamily]. If this is not desired behavior, e.g. if the application has a static
  *   set of texture images that it includes as resources, then this can be a [TextureBitmapStore]
- *   that always returns `null`.
+ *   that always returns `null`. Texture IDs are written as returned by
+ *   [TextureBitmapStore.getEncodedTextureId].
  * @receiver The [BrushFamily] object to encode.
  */
 public fun BrushFamily.encode(output: OutputStream, textureBitmapStore: TextureBitmapStore) {
-    val textureIdToNativeBitmaps = mutableMapOf<String, ByteArray>()
-    collectTextureBitmaps(textureBitmapStore, textureIdToNativeBitmaps)
-    GZIPOutputStream(output).use {
-        it.write(
-            BrushSerializationNative.serializeBrushFamily(nativePointer, textureIdToNativeBitmaps)
-        )
-    }
+    encode(output, textureBitmapStore.toTexturePngBytesLookup())
 }
 
 /**
@@ -86,26 +80,15 @@ public fun BrushFamily.encode(output: OutputStream, textureBitmapStore: TextureB
  * @param textureBitmapStore The [TextureBitmapStore] to use to encode the texture images within the
  *   encoded [BrushFamily]s. If this is not desired behavior, e.g. if the application has a static
  *   set of texture images that it includes as resources, then this can be a [TextureBitmapStore]
- *   that always returns `null`.
+ *   that always returns `null`. Texture IDs are written as returned by
+ *   [TextureBitmapStore.getEncodedTextureId].
  * @receiver The [List] of [BrushFamily] objects to encode.
  */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
 public fun List<BrushFamily>.encodeMultiple(
     output: OutputStream,
     textureBitmapStore: TextureBitmapStore,
 ) {
-    val textureIdToNativeBitmaps = mutableMapOf<String, ByteArray>()
-    for (family in this) {
-        family.collectTextureBitmaps(textureBitmapStore, textureIdToNativeBitmaps)
-    }
-    GZIPOutputStream(output).use {
-        it.write(
-            BrushSerializationNative.serializeMultipleBrushFamilies(
-                LongArray(this.size) { index -> this[index].nativePointer },
-                textureIdToNativeBitmaps,
-            )
-        )
-    }
+    encodeMultiple(output, textureBitmapStore.toTexturePngBytesLookup())
 }
 
 /**
@@ -125,24 +108,12 @@ public fun List<BrushFamily>.encodeMultiple(
  * @throws [IllegalArgumentException] [input] does not provide a valid `ink.proto.BrushFamily` proto
  *   message, or the corresponding [BrushFamily] is invalid.
  */
-@SuppressWarnings("ExecutorRegistration")
 public fun BrushFamily.Companion.decode(
     input: InputStream,
     maxVersion: Version,
     getClientTextureId: BrushFamilyDecodeCallback,
 ): BrushFamily =
-    BrushFamily.wrapNative {
-        val decompressed = DecompressedBytes(input)
-        BrushSerializationNative.newBrushFamilyFromProto(
-                brushFamilyDirectByteBuffer = null,
-                brushFamilyByteArray = decompressed.bytes,
-                offset = 0,
-                length = decompressed.size,
-                callback = getClientTextureId.toNativeCallback(),
-                maxVersion = maxVersion.value,
-            )
-            .also { check(it != 0L) { "Should have thrown exception if decoding failed." } }
-    }
+    BrushFamily.decode(input, maxVersion, getClientTextureId.toOnDecodeTexturePngBytes())
 
 /**
  * Read a serialized [BrushFamily] from the given [InputStream] and parse it into a [List] of
@@ -161,25 +132,14 @@ public fun BrushFamily.Companion.decode(
  * @throws [IllegalArgumentException] [input] does not provide a valid `ink.proto.BrushFamily` proto
  *   message, or any of the corresponding [BrushFamily]s are invalid.
  */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
-@SuppressWarnings("ExecutorRegistration")
 public fun BrushFamily.Companion.decodeMultiple(
     input: InputStream,
     maxVersion: Version,
     getClientTextureId: BrushFamilyDecodeCallback,
-): List<BrushFamily> {
-    val decompressed = DecompressedBytes(input)
-    return MultipleBrushFamilies.decode(
-        brushFamilyDirectByteBuffer = null,
-        brushFamilyByteArray = decompressed.bytes,
-        length = decompressed.size,
-        callback = getClientTextureId.toNativeCallback(),
-        maxVersion = maxVersion.value,
-    )
-}
+): List<BrushFamily> =
+    decodeMultiple(input, maxVersion, getClientTextureId.toOnDecodeTexturePngBytes())
 
 /** See [decodeMultiple] above. This overload uses [Version.MAX_SUPPORTED]. */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
 @SuppressWarnings("ExecutorRegistration")
 public fun BrushFamily.Companion.decodeMultiple(
     input: InputStream,
@@ -211,7 +171,8 @@ public object AndroidBrushFamilySerialization {
      * @param textureBitmapStore The [TextureBitmapStore] to use to encode the texture images within
      *   the encoded [BrushFamily]. If this is not desired behavior, e.g. if the application has a
      *   static set of texture images that it includes as resources, then this can be a
-     *   [TextureBitmapStore] that always returns `null`.
+     *   [TextureBitmapStore] that always returns `null`. Texture IDs are written as returned by
+     *   [TextureBitmapStore.getEncodedTextureId].
      */
     @JvmStatic
     @Throws(IOException::class)
@@ -243,7 +204,6 @@ public object AndroidBrushFamilySerialization {
      * @throws [IllegalArgumentException] [input] does not provide a valid `ink.proto.BrushFamily`
      *   proto message, or the corresponding [BrushFamily] is invalid.
      */
-    @SuppressWarnings("ExecutorRegistration")
     @JvmStatic
     @Throws(IOException::class)
     public fun decode(
@@ -276,9 +236,9 @@ public object AndroidBrushFamilySerialization {
      * @param textureBitmapStore The [TextureBitmapStore] to use to encode the texture images within
      *   the encoded [BrushFamily]s. If this is not desired behavior, e.g. if the application has a
      *   static set of texture images that it includes as resources, then this can be a
-     *   [TextureBitmapStore] that always returns `null`.
+     *   [TextureBitmapStore] that always returns `null`. Texture IDs are written as returned by
+     *   [TextureBitmapStore.getEncodedTextureId].
      */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
     @JvmStatic
     @Throws(IOException::class)
     public fun encodeMultiple(
@@ -310,7 +270,6 @@ public object AndroidBrushFamilySerialization {
      * @throws [IllegalArgumentException] [input] does not provide a valid `ink.proto.BrushFamily`
      *   proto message, or any of the corresponding [BrushFamily]s are invalid.
      */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
     @SuppressWarnings("ExecutorRegistration")
     @JvmStatic
     @Throws(IOException::class)
@@ -321,7 +280,6 @@ public object AndroidBrushFamilySerialization {
     ): List<BrushFamily> = BrushFamily.decodeMultiple(input, maxVersion, getClientTextureId)
 
     /** See [decodeMultiple] above. This overload uses [Version.MAX_SUPPORTED]. */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // FutureJetpackApi
     @SuppressWarnings("ExecutorRegistration")
     @JvmStatic
     public fun decodeMultiple(
@@ -330,39 +288,23 @@ public object AndroidBrushFamilySerialization {
     ): List<BrushFamily> = decodeMultiple(input, Version.MAX_SUPPORTED, getClientTextureId)
 }
 
-private fun BrushFamily.collectTextureBitmaps(
-    textureBitmapStore: TextureBitmapStore,
-    textureIdToNativeBitmaps: MutableMap<String, ByteArray>,
-) {
-    for (coat in coats) {
-        for (paint in coat.paintPreferences) {
-            for (layer in paint.textureLayers) {
-                val clientTextureId =
-                    when (layer) {
-                        is BrushPaint.StampingTexture -> layer.clientTextureId
-                        is BrushPaint.TilingTexture -> layer.clientTextureId
-                        else -> ""
-                    }
-                if (clientTextureId.isEmpty()) continue
-                if (textureIdToNativeBitmaps.containsKey(clientTextureId)) continue
+private fun TextureBitmapStore.toTexturePngBytesLookup(): TexturePngBytesLookup =
+    object : TexturePngBytesLookup {
+        override fun getTexturePngBytes(clientTextureId: String): ByteArray? =
+            this@toTexturePngBytesLookup[clientTextureId]?.toPngBytes()
 
-                val bitmap = textureBitmapStore[clientTextureId] ?: continue
-
-                val pngBytes =
-                    ByteArrayOutputStream().use { outputStream ->
-                        // Encode bitmap as PNG bytes. PNG is lossless, so the quality value is
-                        // ignored.
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-                        outputStream.toByteArray()
-                    }
-                textureIdToNativeBitmaps[clientTextureId] = pngBytes
-            }
-        }
+        override fun getEncodedTextureId(clientTextureId: String): String =
+            this@toTexturePngBytesLookup.getEncodedTextureId(clientTextureId)
     }
-}
 
-private fun BrushFamilyDecodeCallback.toNativeCallback(): (String, ByteArray?) -> String =
-    { textureId: String, pngBytes: ByteArray? ->
-        val bitmap: Bitmap? = pngBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        onDecodeTexture(textureId, bitmap)
+private fun Bitmap.toPngBytes(): ByteArray =
+    ByteArrayOutputStream().use { outputStream ->
+        // Encode bitmap as PNG bytes. PNG is lossless, so the quality value is ignored.
+        compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+        outputStream.toByteArray()
+    }
+
+private fun BrushFamilyDecodeCallback.toOnDecodeTexturePngBytes(): OnDecodeTexturePngBytes =
+    OnDecodeTexturePngBytes { textureId: String, pngBytes: ByteArray? ->
+        onDecodeTexture(textureId, pngBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) })
     }

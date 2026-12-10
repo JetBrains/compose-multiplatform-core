@@ -23,6 +23,12 @@ import androidx.camera.core.DynamicRange;
 import androidx.core.util.Preconditions;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
 
 /** Configuration containing options for configuring the input image data of a pipeline. */
 public interface ImageInputConfig extends ReadableConfig {
@@ -33,6 +39,9 @@ public interface ImageInputConfig extends ReadableConfig {
     Config.Option<DynamicRange> OPTION_INPUT_DYNAMIC_RANGE =
             Config.Option.create("camerax.core.imageInput.inputDynamicRange",
                     DynamicRange.class);
+    Config.Option<Set<DynamicRange>> OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES =
+            Config.Option.create("camerax.core.imageInput.inputSupportedDynamicRanges",
+                    Set.class);
 
     /**
      * Retrieve the input image format.
@@ -66,6 +75,23 @@ public interface ImageInputConfig extends ReadableConfig {
     }
 
     /**
+     * Returns the list of input image formats configured for this pipeline.
+     *
+     * <p>If a secondary input format is specified (e.g. for simultaneous capture), both primary
+     * and secondary input formats will be returned in order (e.g. {@code [RAW_SENSOR, JPEG]}).
+     * Otherwise, a single-element list containing {@link #getInputFormat()} is returned.
+     *
+     * @return An unmodifiable list of input image formats.
+     */
+    default @NonNull List<Integer> getInputFormats() {
+        int secondary = getSecondaryInputFormat();
+        if (secondary != ImageFormat.UNKNOWN) {
+            return Collections.unmodifiableList(Arrays.asList(getInputFormat(), secondary));
+        }
+        return Collections.singletonList(getInputFormat());
+    }
+
+    /**
      * Retrieve the required input {@link DynamicRange}.
      *
      * <p>This is the dynamic range that is required as input and it must be
@@ -87,6 +113,23 @@ public interface ImageInputConfig extends ReadableConfig {
      */
     default boolean hasDynamicRange() {
         return containsOption(OPTION_INPUT_DYNAMIC_RANGE);
+    }
+
+    /**
+     * Retrieves the fully specified {@link DynamicRange}s that the consumer of the images can
+     * handle.
+     *
+     * <p>When set, a dynamic range that is not fully specified, such as
+     * {@link DynamicRange#HDR_UNSPECIFIED_10_BIT}, is only resolved to one of these dynamic
+     * ranges. For example, a {@code VideoCapture} sets the dynamic ranges supported by its
+     * {@code VideoOutput}. An empty set means no dynamic range can be resolved, so a consumer that
+     * doesn't know which dynamic ranges it can handle should leave it unset instead.
+     *
+     * @return the supported dynamic ranges, or {@code null} if not set, which means any dynamic
+     * range supported by the camera can be used.
+     */
+    default @Nullable Set<DynamicRange> getSupportedDynamicRanges() {
+        return retrieveOption(OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES, null);
     }
 
     /**

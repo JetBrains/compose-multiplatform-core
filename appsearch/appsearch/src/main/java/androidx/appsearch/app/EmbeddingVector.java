@@ -16,6 +16,7 @@
 
 package androidx.appsearch.app;
 
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable;
 
@@ -24,6 +25,8 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.annotation.RequiresFeature;
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
+import androidx.appsearch.annotation.SdkExtensionApi;
 import androidx.appsearch.flags.FlaggedApi;
 import androidx.appsearch.flags.Flags;
 import androidx.appsearch.safeparcel.AbstractSafeParcelable;
@@ -58,6 +61,7 @@ import java.util.Objects;
 //  Do not switch until this is resolved.
 @SuppressWarnings({"HiddenSuperclass", "JSpecifyNullness"})
 @OptIn(markerClass = ExperimentalAppSearchApi.class)
+@SdkExtensionApi(Build.VERSION_CODES.TIRAMISU)
 public final class EmbeddingVector extends AbstractSafeParcelable {
 
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
@@ -140,9 +144,7 @@ public final class EmbeddingVector extends AbstractSafeParcelable {
             return mQuantizedValues;
         }
 
-        /**
-         * @exportToFramework:hide
-         */
+        @HideInPlatform
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         public @NonNull byte[] getPackedBytes() {
             ByteBuffer buffer =
@@ -240,8 +242,8 @@ public final class EmbeddingVector extends AbstractSafeParcelable {
      * @param quantizedData The pre-quantized data containing the quantizer header and vector data,
      *     if available.
      * @throws IllegalArgumentException if neither values nor quantized data are provided.
-     * @exportToFramework:hide
      */
+    @HideInPlatform
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     @Constructor
     public EmbeddingVector(

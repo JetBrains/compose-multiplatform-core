@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: v0_162
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,22 +21,62 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object SecondaryNavigationTabTokens {
-    val ActiveLabelTextColor = ColorSchemeKeyTokens.OnSurface
-    val ContainerColor = ColorSchemeKeyTokens.Surface
-    val ContainerElevation = ElevationTokens.Level0
-    val ContainerHeight = 48.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerNone
-    val DividerColor = ColorSchemeKeyTokens.SurfaceVariant
-    val DividerHeight = 1.0.dp
-    val FocusLabelTextColor = ColorSchemeKeyTokens.OnSurface
-    val HoverLabelTextColor = ColorSchemeKeyTokens.OnSurface
-    val InactiveLabelTextColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val LabelTextFont = TypographyKeyTokens.TitleSmall
-    val PressedLabelTextColor = ColorSchemeKeyTokens.OnSurface
-    val ActiveIconColor = ColorSchemeKeyTokens.OnSurface
-    val FocusIconColor = ColorSchemeKeyTokens.OnSurface
-    val HoverIconColor = ColorSchemeKeyTokens.OnSurface
-    val IconSize = 24.0.dp
-    val InactiveIconColor = ColorSchemeKeyTokens.OnSurfaceVariant
-    val PressedIconColor = ColorSchemeKeyTokens.OnSurface
+    // References
+    inline val ActiveIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val ActiveIndicatorColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val ActiveLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.Surface
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerNone
+
+    inline val FocusIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val FocusIndicatorColor: ColorToken
+        get() = ColorSchemeKeyTokens.Secondary
+
+    inline val FocusLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val HoverIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val HoverLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val InactiveIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val InactiveLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurfaceVariant
+
+    inline val LabelTextFont: TypographyToken
+        get() = TypographyKeyTokens.TitleSmall
+
+    inline val PressedIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val PressedLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    // Values
+    inline val ActiveIndicatorHeight: androidx.compose.ui.unit.Dp
+        get() = 2.0.dp
+
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 48.0.dp
+
+    inline val IconSize: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
 }

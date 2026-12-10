@@ -179,12 +179,27 @@ public interface VectorizedDurationBasedAnimationSpec<V : AnimationVector> :
         (delayMillis + durationMillis) * MillisToNanos
 }
 
-/**
- * Clamps the input [playTime] to the duration range of the given
- * [VectorizedDurationBasedAnimationSpec].
- */
-internal fun VectorizedDurationBasedAnimationSpec<*>.clampPlayTime(playTime: Long): Long {
-    return (playTime - delayMillis).fastCoerceIn(0, durationMillis.toLong())
+/** Clamps [playTimeMillis] to `[0, durationMillis]` after subtracting [delayMillis]. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun clampPlayTimeMillis(
+    playTimeMillis: Long,
+    delayMillis: Int,
+    durationMillis: Int,
+): Long {
+    return (playTimeMillis - delayMillis).fastCoerceIn(0L, durationMillis.toLong())
+}
+
+/** Clamps [playTimeNanos] to `[0, durationMillis * MillisToNanos]` after [delayMillis]. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun clampPlayTimeNanos(
+    playTimeNanos: Long,
+    delayMillis: Int,
+    durationMillis: Int,
+): Long {
+    return (playTimeNanos - delayMillis * MillisToNanos).fastCoerceIn(
+        0L,
+        durationMillis * MillisToNanos,
+    )
 }
 
 /**
@@ -355,24 +370,36 @@ internal constructor(
      * @Throws IllegalStateException When the initial or final value to animate within a keyframe is
      *   missing.
      */
+    @OptIn(ExperimentalAnimationCoreApi::class)
     override fun getValueFromNanos(
         playTimeNanos: Long,
         initialValue: V,
         targetValue: V,
         initialVelocity: V,
     ): V {
-        val playTimeMillis = playTimeNanos / MillisToNanos
-        val clampedPlayTime = clampPlayTime(playTimeMillis).toInt()
-
-        // If there is a key frame defined with the given time stamp, return that value
-        val keyframe = keyframes[clampedPlayTime]
-        if (keyframe != null) {
-            return keyframe.vectorValue
+        val clampedPlayTimeNanos: Long
+        val clampedPlayTimeMillis: Int
+        if (ComposeAnimationCoreFlags.isNanosecondAnimationSpecEnabled) {
+            clampedPlayTimeNanos = clampPlayTimeNanos(playTimeNanos, delayMillis, durationMillis)
+            clampedPlayTimeMillis = (clampedPlayTimeNanos / MillisToNanos).toInt()
+        } else {
+            val clampedMillis =
+                clampPlayTimeMillis(playTimeNanos / MillisToNanos, delayMillis, durationMillis)
+            clampedPlayTimeMillis = clampedMillis.toInt()
+            clampedPlayTimeNanos = clampedMillis * MillisToNanos
         }
 
-        if (clampedPlayTime >= durationMillis) {
+        // If there is a key frame defined with the given time stamp, return that value
+        if (clampedPlayTimeNanos == clampedPlayTimeMillis * MillisToNanos) {
+            val keyframe = keyframes[clampedPlayTimeMillis]
+            if (keyframe != null) {
+                return keyframe.vectorValue
+            }
+        }
+
+        if (clampedPlayTimeNanos >= durationMillis * MillisToNanos) {
             return targetValue
-        } else if (clampedPlayTime <= 0) {
+        } else if (clampedPlayTimeNanos <= 0L) {
             return initialValue
         }
 
@@ -381,10 +408,14 @@ internal constructor(
         // Cannot be null after calling init()
         val valueVector = valueVector!!
 
+        // There's no promise on the nature of the given time, so we need to search for the correct
+        // time range at every call
+        val index = findEntryForTimeMillis(clampedPlayTimeMillis)
+
         // ArcSpline is only initialized when necessary
         if (arcSpline !== EmptyArcSpline) {
             // ArcSpline requires eased play time in seconds
-            val easedTime = getEasedTime(clampedPlayTime)
+            val easedTime = getEasedTimeFromIndexNanos(index, clampedPlayTimeNanos, false)
 
             val posArray = posArray
             arcSpline.getPos(time = easedTime, v = posArray)
@@ -395,10 +426,8 @@ internal constructor(
         }
 
         // If ArcSpline is not required we do a simple linear interpolation
-        val index = findEntryForTimeMillis(clampedPlayTime)
-
         // For the `lerp` method we need the eased time as a fraction
-        val easedTime = getEasedTimeFromIndex(index, clampedPlayTime, true)
+        val easedTime = getEasedTimeFromIndexNanos(index, clampedPlayTimeNanos, true)
 
         val timestampStart = timestamps[index]
         val startKeyframe = keyframes[timestampStart]
@@ -420,15 +449,21 @@ internal constructor(
         return valueVector
     }
 
+    @OptIn(ExperimentalAnimationCoreApi::class)
     override fun getVelocityFromNanos(
         playTimeNanos: Long,
         initialValue: V,
         targetValue: V,
         initialVelocity: V,
     ): V {
-        val playTimeMillis = playTimeNanos / MillisToNanos
-        val clampedPlayTime = clampPlayTime(playTimeMillis)
-        if (clampedPlayTime < 0L) {
+        val clampedPlayTimeNanos =
+            if (ComposeAnimationCoreFlags.isNanosecondAnimationSpecEnabled) {
+                clampPlayTimeNanos(playTimeNanos, delayMillis, durationMillis)
+            } else {
+                clampPlayTimeMillis(playTimeNanos / MillisToNanos, delayMillis, durationMillis) *
+                    MillisToNanos
+            }
+        if (clampedPlayTimeNanos < 0L) {
             return initialVelocity
         }
 
@@ -439,7 +474,7 @@ internal constructor(
 
         // ArcSpline is only initialized when necessary
         if (arcSpline !== EmptyArcSpline) {
-            val easedTime = getEasedTime(clampedPlayTime.toInt())
+            val easedTime = getEasedTimeNanos(clampedPlayTimeNanos)
             val slopeArray = slopeArray
             arcSpline.getSlope(time = easedTime, v = slopeArray)
             for (i in slopeArray.indices) {
@@ -450,42 +485,59 @@ internal constructor(
 
         // Velocity calculation when ArcSpline is not used
         val startNum =
-            getValueFromMillis(clampedPlayTime - 1, initialValue, targetValue, initialVelocity)
-        val endNum = getValueFromMillis(clampedPlayTime, initialValue, targetValue, initialVelocity)
+            getValueFromNanos(
+                clampedPlayTimeNanos - MillisToNanos,
+                initialValue,
+                targetValue,
+                initialVelocity,
+            )
+        val endNum =
+            getValueFromNanos(
+                clampedPlayTimeNanos,
+                initialValue,
+                targetValue,
+                initialVelocity,
+            )
         for (i in 0 until startNum.size) {
             velocityVector[i] = (startNum[i] - endNum[i]) * 1000f
         }
         return velocityVector
     }
 
-    private fun getEasedTime(timeMillis: Int): Float {
+    private fun getEasedTimeNanos(timeNanos: Long): Float {
         // There's no promise on the nature of the given time, so we need to search for the correct
         // time range at every call
-        val index = findEntryForTimeMillis(timeMillis)
-        return getEasedTimeFromIndex(index, timeMillis, false)
+        val index = findEntryForTimeMillis((timeNanos / MillisToNanos).toInt())
+        return getEasedTimeFromIndexNanos(index, timeNanos, false)
     }
 
-    private fun getEasedTimeFromIndex(index: Int, timeMillis: Int, asFraction: Boolean): Float {
+    private fun getEasedTimeFromIndexNanos(
+        index: Int,
+        timeNanos: Long,
+        asFraction: Boolean,
+    ): Float {
         if (index >= timestamps.lastIndex) {
             // Return the same value. This may only happen at the end of the animation.
-            return timeMillis.toFloat() / SecondsToMillis
+            return (timeNanos.toDouble() / SecondsToNanos).toFloat()
         }
-        val timeMin = timestamps[index]
-        val timeMax = timestamps[index + 1]
+        val timeMinMillis = timestamps[index]
+        val timeMaxMillis = timestamps[index + 1]
+        val timeMinNanos = timeMinMillis * MillisToNanos
 
-        if (timeMillis == timeMin) {
-            return timeMin.toFloat() / SecondsToMillis
+        if (timeNanos == timeMinNanos) {
+            return if (asFraction) 0f else timeMinMillis.toFloat() / SecondsToMillis
         }
 
-        val timeRange = timeMax - timeMin
-        val easing = keyframes[timeMin]?.easing ?: defaultEasing
-        val rawFraction = (timeMillis - timeMin).toFloat() / timeRange
+        val timeRangeMillis = timeMaxMillis - timeMinMillis
+        val timeRangeNanos = timeRangeMillis * MillisToNanos
+        val easing = keyframes[timeMinMillis]?.easing ?: defaultEasing
+        val rawFraction = ((timeNanos - timeMinNanos).toDouble() / timeRangeNanos).toFloat()
         val easedFraction = easing.transform(rawFraction)
 
         if (asFraction) {
             return easedFraction
         }
-        return (timeRange * easedFraction + timeMin) / SecondsToMillis
+        return (timeRangeMillis * easedFraction + timeMinMillis) / SecondsToMillis
     }
 
     /**
@@ -521,20 +573,23 @@ public value class ArcMode internal constructor(internal val value: Int) {
          * Interpolates using a quarter of an Ellipse where the curve is "above" the center of the
          * Ellipse.
          */
-        public val ArcAbove: ArcMode = ArcMode(ArcSplineArcAbove)
+        public val ArcAbove: ArcMode
+            get() = ArcMode(ArcSplineArcAbove)
 
         /**
          * Interpolates using a quarter of an Ellipse where the curve is "below" the center of the
          * Ellipse.
          */
-        public val ArcBelow: ArcMode = ArcMode(ArcSplineArcBelow)
+        public val ArcBelow: ArcMode
+            get() = ArcMode(ArcSplineArcBelow)
 
         /**
          * An [ArcMode] that forces linear interpolation.
          *
          * You'll likely only use this mode within a keyframe.
          */
-        public val ArcLinear: ArcMode = ArcMode(ArcSplineArcStartLinear)
+        public val ArcLinear: ArcMode
+            get() = ArcMode(ArcSplineArcStartLinear)
     }
 }
 
@@ -849,7 +904,17 @@ internal interface Animations {
  */
 public class VectorizedSpringSpec<V : AnimationVector>
 private constructor(
+    /**
+     * Damping ratio of the spring.
+     *
+     * @see Spring.DampingRatioNoBouncy
+     */
     public val dampingRatio: Float,
+    /**
+     * Stiffness of the spring
+     *
+     * @see Spring.StiffnessMedium
+     */
     public val stiffness: Float,
     anims: Animations,
 ) : VectorizedFiniteAnimationSpec<V> by VectorizedFloatAnimationSpec(anims) {
@@ -875,11 +940,25 @@ private constructor(
     )
 }
 
+// Cache default spring parameters to reduce allocations for the default case.
+private object DefaultSpringAnimations : Animations {
+    private val anim = FloatSpringSpec(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
+
+    override fun get(index: Int): FloatSpringSpec = anim
+}
+
 private fun <V : AnimationVector> createSpringAnimations(
     visibilityThreshold: V?,
     dampingRatio: Float,
     stiffness: Float,
 ): Animations {
+    if (
+        visibilityThreshold == null &&
+            dampingRatio == Spring.DampingRatioNoBouncy &&
+            stiffness == Spring.StiffnessMedium
+    ) {
+        return DefaultSpringAnimations
+    }
     return if (visibilityThreshold != null) {
         object : Animations {
             private val anims =

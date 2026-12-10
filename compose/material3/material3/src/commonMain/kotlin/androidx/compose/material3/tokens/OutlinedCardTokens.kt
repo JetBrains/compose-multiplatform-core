@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_192
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -21,22 +21,60 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object OutlinedCardTokens {
-    val ContainerColor = ColorSchemeKeyTokens.Surface
-    val ContainerElevation = ElevationTokens.Level0
-    val ContainerShape = ShapeKeyTokens.CornerMedium
-    val DisabledContainerElevation = ElevationTokens.Level0
-    val DisabledOutlineColor = ColorSchemeKeyTokens.Outline
-    const val DisabledOutlineOpacity = 0.12f
-    val DraggedContainerElevation = ElevationTokens.Level3
-    val DraggedOutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val FocusContainerElevation = ElevationTokens.Level0
-    val FocusOutlineColor = ColorSchemeKeyTokens.OnSurface
-    val HoverContainerElevation = ElevationTokens.Level1
-    val HoverOutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val IconColor = ColorSchemeKeyTokens.Primary
-    val IconSize = 24.0.dp
-    val OutlineColor = ColorSchemeKeyTokens.OutlineVariant
-    val OutlineWidth = 1.0.dp
-    val PressedContainerElevation = ElevationTokens.Level0
-    val PressedOutlineColor = ColorSchemeKeyTokens.OutlineVariant
+    // References
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.Surface
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerMedium
+
+    inline val DisabledOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.Outline
+
+    inline val DraggedOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val FocusIndicatorColor: ColorToken
+        get() = ColorSchemeKeyTokens.Secondary
+
+    inline val FocusOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnSurface
+
+    inline val HoverOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val IconColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val OutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    inline val PressedOutlineColor: ColorToken
+        get() = ColorSchemeKeyTokens.OutlineVariant
+
+    // Values
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    inline val DisabledContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    const val DisabledOutlineOpacity: Float = 0.12f
+    inline val DraggedContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
+
+    inline val FocusContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
+
+    inline val HoverContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level1
+
+    inline val IconSize: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
+
+    inline val OutlineWidth: androidx.compose.ui.unit.Dp
+        get() = 1.0.dp
+
+    inline val PressedContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level0
 }

@@ -30,12 +30,17 @@ import android.widget.ImageButton
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.os.OperationCanceledException
 import androidx.lifecycle.lifecycleScope
+import androidx.pdf.BackgroundBitmapRelease
+import androidx.pdf.ExperimentalPdfApi
 import androidx.pdf.PdfDocument
 import androidx.pdf.content.ExternalLink
 import androidx.pdf.featureflag.PdfFeatureFlags
+import androidx.pdf.ocr.OcrProvider
+import androidx.pdf.ocr.playservices.MlKitOcrProvider
 import androidx.pdf.testapp.R
 import androidx.pdf.testapp.ui.FeatureFlagListener
 import androidx.pdf.testapp.ui.FeatureFlagNames.FORM_FILLING
+import androidx.pdf.testapp.ui.FeatureFlagNames.RELEASE_BITMAPS_IN_BACKGROUND
 import androidx.pdf.testapp.ui.FeatureFlagNames.THUMBNAIL_PREVIEW
 import androidx.pdf.testapp.ui.OpCancellationHandler
 import androidx.pdf.testapp.util.arePdfContentFeaturesAvailable
@@ -114,6 +119,11 @@ class PdfViewerFragmentExtended : PdfViewerFragment(), FeatureFlagListener {
     override fun onDestroyView() {
         super.onDestroyView()
         activePdfDocument = null
+    }
+
+    @OptIn(ExperimentalPdfApi::class)
+    override fun onInitOcrProvider(): OcrProvider {
+        return MlKitOcrProvider()
     }
 
     fun resetThumbnails() {
@@ -274,6 +284,7 @@ class PdfViewerFragmentExtended : PdfViewerFragment(), FeatureFlagListener {
 
     override fun onFeatureFlagUpdated(flagName: String, enabled: Boolean) {
         when (flagName) {
+            RELEASE_BITMAPS_IN_BACKGROUND -> setReleaseBitmapsInBackground(enabled)
             THUMBNAIL_PREVIEW -> {
                 pdfThumbnailToggleButton.visibility = if (enabled) View.VISIBLE else View.GONE
                 if (!enabled) {
@@ -293,6 +304,16 @@ class PdfViewerFragmentExtended : PdfViewerFragment(), FeatureFlagListener {
                 pdfView.isFormFillingEnabled = enabled
             }
         }
+    }
+
+    @OptIn(ExperimentalPdfApi::class)
+    override fun isReleaseBitmapsInBackgroundEnabled(): Boolean =
+        pdfView.backgroundBitmapRelease == BackgroundBitmapRelease.ALL
+
+    @OptIn(ExperimentalPdfApi::class)
+    private fun setReleaseBitmapsInBackground(enabled: Boolean) {
+        pdfView.backgroundBitmapRelease =
+            if (enabled) BackgroundBitmapRelease.ALL else BackgroundBitmapRelease.NONE
     }
 
     private fun getDynamicThumbnailSize(): Size {

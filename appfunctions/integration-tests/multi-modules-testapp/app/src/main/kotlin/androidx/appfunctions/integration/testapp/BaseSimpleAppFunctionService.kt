@@ -24,35 +24,35 @@ import androidx.appfunction.integration.test.sharedschema.MultiServiceCreateNote
 import androidx.appfunction.integration.test.sharedschema.MultiServiceFilesData
 import androidx.appfunction.integration.test.sharedschema.MultiServiceNote
 import androidx.appfunction.integration.test.sharedschema.MultiServiceProxyTypesWrapper
-import androidx.appfunctions.AppFunctionEntryPoint
+import androidx.appfunctions.AppFunctionDeclaration
 import androidx.appfunctions.AppFunctionIntValueConstraint
 import androidx.appfunctions.AppFunctionInvalidArgumentException
 import androidx.appfunctions.AppFunctionService
+import androidx.appfunctions.AppFunctionServiceEntryPoint
 import androidx.appfunctions.AppFunctionStringValueConstraint
 import androidx.appfunctions.AppFunctionUriGrant
-import androidx.appfunctions.service.AppFunction
 
 @RequiresApi(Build.VERSION_CODES.BAKLAVA)
-@AppFunctionEntryPoint(
+@AppFunctionServiceEntryPoint(
     serviceName = "SimpleAppFunctionService",
     appFunctionXmlFileName = "simple_app_function_service",
 )
 abstract class BaseSimpleAppFunctionService : AppFunctionService() {
-    @AppFunction
+    @AppFunctionDeclaration(isDescribedByKDoc = false)
     fun echoProxyTypes(value: MultiServiceProxyTypesWrapper): MultiServiceProxyTypesWrapper = value
 
-    @AppFunction
+    @AppFunctionDeclaration(isDescribedByKDoc = false)
     fun doThrow() {
         throw AppFunctionInvalidArgumentException("invalid")
     }
 
-    @AppFunction
+    @AppFunctionDeclaration(isDescribedByKDoc = false)
     fun enumValueFunction(
         @AppFunctionIntValueConstraint(enumValues = [0, 1]) intEnum: Int,
         @AppFunctionStringValueConstraint(enumValues = ["A", "B"]) stringEnum: String,
     ) {}
 
-    @AppFunction
+    @AppFunctionDeclaration(isDescribedByKDoc = false)
     fun getFilesData(): MultiServiceFilesData {
         return MultiServiceFilesData(
             readOnlyUri =
@@ -101,7 +101,7 @@ abstract class BaseSimpleAppFunctionService : AppFunctionService() {
      * @param createNoteParams Multi-service's createNoteParams.
      * @return The multiservice node.
      */
-    @AppFunction(isDescribedByKDoc = true)
+    @AppFunctionDeclaration(isDescribedByKDoc = true)
     fun createNote(createNoteParams: MultiServiceCreateNoteParams): MultiServiceNote {
         return MultiServiceNote(title = createNoteParams.title, content = createNoteParams.content)
     }

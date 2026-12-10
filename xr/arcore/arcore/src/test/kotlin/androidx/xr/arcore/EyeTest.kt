@@ -31,6 +31,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -45,6 +46,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class EyeTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -55,7 +57,7 @@ class EyeTest {
     private lateinit var session: Session
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -79,7 +81,6 @@ class EyeTest {
         assertFailsWith<IllegalStateException> { Eye.left(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_trackingStateMatchesRuntime() =
         runTest(testDispatcher) {
@@ -95,7 +96,6 @@ class EyeTest {
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_isOpen_poseMatchesRuntime() =
         runTest(testDispatcher) {
@@ -109,7 +109,6 @@ class EyeTest {
             assertThat(underTest.state.value.pose).isEqualTo(expectedPose)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_isClosed_poseDoesNotUpdate() =
         runTest(testDispatcher) {
@@ -131,7 +130,6 @@ class EyeTest {
         assertFailsWith<IllegalStateException> { Eye.right(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_trackingStateMatchesRuntime() =
         runTest(testDispatcher) {
@@ -147,7 +145,6 @@ class EyeTest {
             assertThat(underTest.state.value.trackingState).isEqualTo(TrackingState.PAUSED)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_isOpen_poseMatchesRuntime() =
         runTest(testDispatcher) {
@@ -161,7 +158,6 @@ class EyeTest {
             assertThat(underTest.state.value.pose).isEqualTo(expectedPose)
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_isClosed_poseDoesNotUpdate() =
         runTest(testDispatcher) {

@@ -18,7 +18,7 @@ package androidx.ink.brush
 
 import androidx.annotation.RestrictTo
 import androidx.collection.MutableIntObjectMap
-import androidx.ink.nativeloader.UsedByNative
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmStatic
 
@@ -26,10 +26,11 @@ import kotlin.jvm.JvmStatic
  * The type of input tool used in producing `androidx.ink.strokes.StrokeInput`, used by
  * `BrushBehavior` to define when a behavior is applicable.
  */
-@UsedByNative
+@OptIn(InkInternalOnlyApi::class)
 public class InputToolType
 private constructor(
     @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+    @InkInternalOnlyApi
     public val value: Int,
     private val name: String,
 ) {
@@ -40,16 +41,26 @@ private constructor(
 
     public override fun toString(): String = "InputToolType.$name"
 
+    /**
+     * Returns the minimum required [Version] for this [InputToolType].
+     *
+     * By default, decoding a [BrushFamily] containing an [InputToolType] with a minimum required
+     * version higher than [Version.MAX_SUPPORTED] will fail.
+     */
+    @ExperimentalInkCustomBrushApi
+    public fun calculateMinimumRequiredVersion(): Version =
+        Version.fromInt(InputToolTypeNative.calculateMinimumRequiredVersion(value))
+
     public companion object {
         private val VALUE_TO_INSTANCE = MutableIntObjectMap<InputToolType>()
 
         /**
          * Get InputToolType by Int. Accessible internally for conversion from C++ representation of
-         * ToolType from JNI, also called by the JNI.
+         * ToolType from JNI.
          */
         @JvmStatic
-        @UsedByNative
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+        @InkInternalOnlyApi
         public fun fromInt(value: Int): InputToolType =
             checkNotNull(VALUE_TO_INSTANCE.get(value)) { "Invalid InputToolType value: $value" }
 
@@ -58,4 +69,8 @@ private constructor(
         @JvmField public val TOUCH: InputToolType = InputToolType(2, "TOUCH")
         @JvmField public val STYLUS: InputToolType = InputToolType(3, "STYLUS")
     }
+}
+
+expect internal object InputToolTypeNative {
+    fun calculateMinimumRequiredVersion(value: Int): Int
 }

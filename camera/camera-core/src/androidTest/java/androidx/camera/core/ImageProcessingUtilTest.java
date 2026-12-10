@@ -53,6 +53,8 @@ import androidx.core.util.Preconditions;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
 
+import dalvik.system.BaseDexClassLoader;
+
 import org.jspecify.annotations.NonNull;
 import org.junit.After;
 import org.junit.Before;
@@ -173,7 +175,7 @@ public class ImageProcessingUtilTest {
         assertThat(imageProxy).isNotNull();
         ByteBuffer byteBuffer = imageProxy.getPlanes()[0].getBuffer();
         byteBuffer.rewind();
-        byte[] outputBytes = new byte[byteBuffer.capacity()];
+        byte[] outputBytes = new byte[byteBuffer.remaining()];
         byteBuffer.get(outputBytes);
 
         // Assert: the color and the dimension of the restored image.
@@ -196,7 +198,7 @@ public class ImageProcessingUtilTest {
         assertThat(imageProxy).isNotNull();
         ByteBuffer byteBuffer = imageProxy.getPlanes()[0].getBuffer();
         byteBuffer.rewind();
-        byte[] outputBytes = new byte[byteBuffer.capacity()];
+        byte[] outputBytes = new byte[byteBuffer.remaining()];
         byteBuffer.get(outputBytes);
 
         // Assert: the color and the dimension of the restored image.
@@ -209,7 +211,14 @@ public class ImageProcessingUtilTest {
 
     @Test
     public void convertYuvToJpegBytesIntoSurface_sizeAndRotationAreCorrect() throws IOException {
+        // Arrange: use 32x16 so that YuvImage.compressToJpeg() (which calls libjpeg's
+        // jpeg_write_raw_data() with 16-row vertical iMCUs for YUV 4:2:0) has a full 16-row
+        // vertical iMCU and does not leave trailing row pointers as NULL on MediaTek/OPPO devices.
+        final int width = 32;
+        final int height = 16;
         final int expectedRotation = 270;
+        closeTestResources();
+        createTestResources(width, height, expectedRotation);
 
         // Act: convert it into JPEG and write into the surface.
         ImageProcessingUtil.convertYuvToJpegBytesIntoSurface(mYUVImageProxy,
@@ -219,15 +228,15 @@ public class ImageProcessingUtilTest {
         assertThat(imageProxy).isNotNull();
         ByteBuffer byteBuffer = imageProxy.getPlanes()[0].getBuffer();
         byteBuffer.rewind();
-        byte[] outputBytes = new byte[byteBuffer.capacity()];
+        byte[] outputBytes = new byte[byteBuffer.remaining()];
         byteBuffer.get(outputBytes);
 
         // Assert: the format is JPEG and can decode,  the size is correct, the rotation in Exif
         // is correct.
         assertThat(imageProxy.getFormat()).isEqualTo(ImageFormat.JPEG);
         Bitmap bitmap = BitmapFactory.decodeByteArray(outputBytes, 0, outputBytes.length);
-        assertThat(bitmap.getWidth()).isEqualTo(WIDTH);
-        assertThat(bitmap.getHeight()).isEqualTo(HEIGHT);
+        assertThat(bitmap.getWidth()).isEqualTo(width);
+        assertThat(bitmap.getHeight()).isEqualTo(height);
         Exif exif = Exif.createFromImageProxy(imageProxy);
         assertThat(exif.getRotation()).isEqualTo(expectedRotation);
         imageProxy.close();
@@ -548,6 +557,24 @@ public class ImageProcessingUtilTest {
         assertBitmapColor(bitmap2, Color.YELLOW, 0);
     }
 
+    @Test
+    public void jniLib_resolvesFromAppAndLegacyNameIsNotPackaged() {
+        ClassLoader classLoader = ImageProcessingUtil.class.getClassLoader();
+        assertThat(classLoader).isInstanceOf(BaseDexClassLoader.class);
+        BaseDexClassLoader loader = (BaseDexClassLoader) classLoader;
+
+        String path = loader.findLibrary(ImageProcessingUtil.JNI_LIB_NAME);
+        assertThat(path).isNotNull();
+        assertThat(path).doesNotMatch("^/(system|system_ext|product|vendor|odm)/.*");
+
+        // The legacy generic soname must no longer ship in the APK; if anything resolves
+        // (e.g. an OEM /system copy on b/333473705 devices), it must not come from the app.
+        String legacy = loader.findLibrary("image_processing_util_jni");
+        if (legacy != null) {
+            assertThat(legacy).matches("^/(system|system_ext|product|vendor|odm)/.*");
+        }
+    }
+
     private void assertSolidYUVColorConvertedToRGBMatchesReferenceRGB(int[] yuvColor,
             int referenceColorRgb) {
         ImageProxy yuvImageProxy = createYuvImageProxyWithPlanes();
@@ -587,7 +614,7 @@ public class ImageProcessingUtilTest {
         // Ignore row stride here, we don't need to be efficient, so we'll fill the padding also.
         buffer.rewind();
         while (buffer.hasRemaining()) {
-            int nextPosition = Math.min(buffer.capacity(), buffer.position() + pixelStride);
+            int nextPosition = Math.min(buffer.limit(), buffer.position() + pixelStride);
             buffer.put(value);
             buffer.position(nextPosition);
         }

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION")
+
 package androidx.xr.projected
 
 import android.app.Application
@@ -102,7 +104,7 @@ class ProjectedDeviceLifecycleTest {
     }
 
     @Test
-    fun removeObserver_multipleObservers_removesOneObserver_doesNotChangeStateToIntialized() =
+    fun removeObserver_multipleObservers_removesOneObserver_doesNotChangeStateToInitialized() =
         runBlocking {
             val secondLifecycleObserver = mock<LifecycleEventObserver>()
             val projectedDeviceLifecycle =
@@ -136,6 +138,30 @@ class ProjectedDeviceLifecycleTest {
             .onStateChanged(eq(lifecycleOwner), eq(Lifecycle.Event.ON_START))
 
         assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+    }
+
+    @Test
+    fun addObserver_whenLifecycleStateSetBeforehand_transitionsToConfiguredState() = runBlocking {
+        projectedTestRule.lifecycleState = Lifecycle.State.STARTED
+        val projectedDeviceLifecycle =
+            ProjectedDeviceLifecycle(lifecycleOwner, context, testDispatcher)
+
+        projectedDeviceLifecycle.addObserver(lifecycleObserver)
+        testScheduler.advanceUntilIdle()
+
+        assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+    }
+
+    @Test
+    fun addObserver_whenLifecycleStateDestroyedSetBeforehand_transitionsToCreated() = runBlocking {
+        projectedTestRule.lifecycleState = Lifecycle.State.DESTROYED
+        val projectedDeviceLifecycle =
+            ProjectedDeviceLifecycle(lifecycleOwner, context, testDispatcher)
+
+        projectedDeviceLifecycle.addObserver(lifecycleObserver)
+        testScheduler.advanceUntilIdle()
+
+        assertThat(projectedDeviceLifecycle.currentState).isEqualTo(Lifecycle.State.CREATED)
     }
 
     @Test

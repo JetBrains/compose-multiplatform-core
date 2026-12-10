@@ -18,30 +18,39 @@ package androidx.glance.wear.parcel
 
 import android.content.Context
 import android.os.Bundle
-import androidx.compose.remote.creation.CreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.CapturedDocument
+import android.util.Log
+import androidx.collection.IntSet
+import androidx.compose.remote.creation.compose.capture.RemoteCapturedDocument
+import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
-import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.runtime.Composable
+import androidx.glance.wear.GlanceWearProfiles
+import androidx.glance.wear.WearWidgetContentTooLargeException
+import androidx.glance.wear.WearWidgetContentTooLargeException.Companion.MAX_CONTENT_SIZE_BYTES
+import androidx.glance.wear.WearWidgetContentTooLargeException.Companion.WARNING_CONTENT_SIZE_BYTES
 import androidx.glance.wear.core.WearWidgetRawContent
 
 internal object WearWidgetCapture {
     const val PENDING_INTENT_KEY = "pending_intents"
+
+    private const val TAG = "WearWidgetCapture"
 
     /**
      * Directly capture a RemoteCompose document and gather the pending intents used in the layout.
      */
     internal suspend fun capture(
         context: Context,
-        creationDisplayInfo: CreationDisplayInfo,
+        creationDisplayInfo: RemoteCreationDisplayInfo,
+        supportedOperations: IntSet,
         content: @Composable @RemoteComposable () -> Unit,
     ): WearWidgetRawContent {
         val remoteDocument =
             captureSingleRemoteDocument(
                 context = context,
                 creationDisplayInfo = creationDisplayInfo,
-                profile = RcPlatformProfiles.WEAR_WIDGETS,
+                profile =
+                    GlanceWearProfiles.createWearWidgetsProfileFromOperations(supportedOperations),
                 content = content,
             )
         return WearWidgetRawContent(
@@ -50,21 +59,37 @@ internal object WearWidgetCapture {
         )
     }
 
-    fun CapturedDocument.toBundle(): Bundle {
+    /**
+     * Checks that a captured document of [sizeBytes] can be sent to the host.
+     *
+     * Logs a warning if [sizeBytes] is above [WARNING_CONTENT_SIZE_BYTES], or throws
+     * [WearWidgetContentTooLargeException] if it is above [MAX_CONTENT_SIZE_BYTES].
+     */
+    internal fun checkContentSize(sizeBytes: Int) {
+        if (sizeBytes > MAX_CONTENT_SIZE_BYTES) {
+            throw WearWidgetContentTooLargeException(sizeBytes)
+        }
+        if (sizeBytes > WARNING_CONTENT_SIZE_BYTES) {
+            Log.w(
+                TAG,
+                "Wear widget content is $sizeBytes bytes, which is close to the maximum of " +
+                    "$MAX_CONTENT_SIZE_BYTES bytes. If you use bitmaps in RemoteImage, scale " +
+                    "them down to their displayed size (e.g. Bitmap.createScaledBitmap).",
+            )
+        }
+    }
+
+    fun RemoteCapturedDocument.toBundle(): Bundle {
         return Bundle().addPendingIntentsFrom(this)
     }
 
-    private fun Bundle.addPendingIntentsFrom(capturedDocument: CapturedDocument): Bundle {
-        putParcelable(
-            WearWidgetCapture.PENDING_INTENT_KEY,
-            capturedDocument.toPendingIntentBundle(),
-        )
+    private fun Bundle.addPendingIntentsFrom(capturedDocument: RemoteCapturedDocument): Bundle {
+        putParcelable(PENDING_INTENT_KEY, capturedDocument.toPendingIntentBundle())
         return this
     }
 
-    private fun CapturedDocument.toPendingIntentBundle(): Bundle {
-        return Bundle().apply {
+    private fun RemoteCapturedDocument.toPendingIntentBundle(): Bundle =
+        Bundle().apply {
             pendingIntents.forEach { key, pendingIntent -> putParcelable("$key", pendingIntent) }
         }
-    }
 }

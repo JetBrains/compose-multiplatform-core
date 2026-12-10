@@ -16,6 +16,9 @@
 
 package androidx.credentials.registry.digitalcredentials.mdoc
 
+import androidx.credentials.registry.provider.DelegationType
+import androidx.credentials.registry.provider.DelegationTypeAnnotation
+import androidx.credentials.registry.provider.digitalcredentials.DeduplicationInfo
 import androidx.credentials.registry.provider.digitalcredentials.DigitalCredentialEntry
 import androidx.credentials.registry.provider.digitalcredentials.EntryDisplayProperties
 
@@ -30,15 +33,27 @@ import androidx.credentials.registry.provider.digitalcredentials.EntryDisplayPro
  *   exact credential that the user has chosen
  * @property fields the given mdoc's individual properties used both for filtering and display
  *   purposes
+ * @property deduplicationInfo the deduplication metadata used to deduplicate and order entries
+ *   across providers, if applicable
  * @constructor
  * @throws IllegalArgumentException if [id] length is greater than 64 characters
  */
-public class MdocEntry(
+public class MdocEntry
+@JvmOverloads
+constructor(
     public val docType: String,
     public val fields: List<MdocField>,
     entryDisplayPropertySet: Set<EntryDisplayProperties>,
     id: String,
-) : DigitalCredentialEntry(id = id, entryDisplayPropertySet = entryDisplayPropertySet) {
+    @DelegationTypeAnnotation delegationType: Int = DelegationType.NONE,
+    deduplicationInfo: DeduplicationInfo? = null,
+) :
+    DigitalCredentialEntry(
+        id = id,
+        entryDisplayPropertySet = entryDisplayPropertySet,
+        delegationType = delegationType,
+        deduplicationInfo = deduplicationInfo,
+    ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is MdocEntry) return false
@@ -46,7 +61,8 @@ public class MdocEntry(
             this.entryDisplayPropertySet == other.entryDisplayPropertySet &&
             this.docType == other.docType &&
             this.fields == other.fields &&
-            this.entryDisplayPropertySet == other.entryDisplayPropertySet
+            this.delegationType == other.delegationType &&
+            this.deduplicationInfo == other.deduplicationInfo
     }
 
     override fun hashCode(): Int {
@@ -54,6 +70,8 @@ public class MdocEntry(
         result = 31 * result + entryDisplayPropertySet.hashCode()
         result = 31 * result + docType.hashCode()
         result = 31 * result + fields.hashCode()
+        result = 31 * result + delegationType
+        result = 31 * result + (deduplicationInfo?.hashCode() ?: 0)
         return result
     }
 }

@@ -45,6 +45,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.DrawResult
@@ -162,9 +164,9 @@ import kotlinx.coroutines.withTimeout
  * @param hasAction whether the associated tooltip contains an action.
  * @param content the composable that the tooltip will anchor to.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TooltipBox(
+@ExperimentalMaterial3Api
+public fun TooltipBox(
     positionProvider: PopupPositionProvider,
     tooltip: @Composable TooltipScope.() -> Unit,
     state: TooltipState,
@@ -263,7 +265,8 @@ fun TooltipBox(
  * Tooltip scope for [TooltipBox] to be used to obtain the [LayoutCoordinates] of the anchor
  * content, and to draw a caret for the tooltip.
  */
-sealed interface TooltipScope {
+@ExperimentalMaterial3Api
+public sealed interface TooltipScope {
     /**
      * [Modifier] that is used to draw the caret for the tooltip. A [LayoutCoordinates] will be
      * provided that can be used to obtain the bounds of the anchor content, which can be used to
@@ -271,13 +274,13 @@ sealed interface TooltipScope {
      * for their caret.
      */
     @Deprecated("Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
-    fun Modifier.drawCaret(draw: CacheDrawScope.(LayoutCoordinates?) -> DrawResult): Modifier
+    public fun Modifier.drawCaret(draw: CacheDrawScope.(LayoutCoordinates?) -> DrawResult): Modifier
 
     /**
      * Used to obtain the [LayoutCoordinates] of the anchor content. This can be used to help draw
      * the caret pointing to the anchor content.
      */
-    @FrequentlyChangingValue fun obtainAnchorBounds(): LayoutCoordinates?
+    @FrequentlyChangingValue public fun obtainAnchorBounds(): LayoutCoordinates?
 
     /**
      * Used to obtain the [LayoutCoordinates] of the anchor content. This can be used to help draw
@@ -288,13 +291,13 @@ sealed interface TooltipScope {
         ReplaceWith("obtainAnchorBounds()"),
         level = DeprecationLevel.HIDDEN,
     )
-    fun MeasureScope.obtainAnchorBounds(): LayoutCoordinates?
+    public fun MeasureScope.obtainAnchorBounds(): LayoutCoordinates?
 
     /**
      * Used to obtain the [PopupPositionProvider] used. This can be used to help draw the caret
      * pointing to the anchor content.
      */
-    fun obtainPositionProvider(): PopupPositionProvider
+    public fun obtainPositionProvider(): PopupPositionProvider
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -338,7 +341,8 @@ internal class TooltipScopeImpl(
  * @param content the composable that will be used to populate the tooltip's content.
  */
 @Composable
-fun TooltipScope.PlainTooltip(
+@ExperimentalMaterial3Api
+public fun TooltipScope.PlainTooltip(
     modifier: Modifier = Modifier,
     caretShape: (Shape)? = null,
     maxWidth: Dp = TooltipDefaults.plainTooltipMaxWidth,
@@ -353,13 +357,10 @@ fun TooltipScope.PlainTooltip(
     val tooltipModifier: Modifier
     if (caretShape != null) {
         val transformationMatrix = remember { mutableStateOf(Matrix()) }
-        val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
-        val windowContainerSize = LocalWindowInfo.current.containerSize
         tooltipModifier =
             Modifier.layoutCaret(
                     transformationMatrix,
-                    windowContainerSize,
                     { obtainAnchorBounds() },
                     obtainPositionProvider(),
                     layoutDirection,
@@ -390,7 +391,7 @@ fun TooltipScope.PlainTooltip(
                     )
                     .padding(PlainTooltipContentPadding)
         ) {
-            val textStyle = PlainTooltipTokens.SupportingTextFont.value
+            val textStyle = PlainTooltipTokens.SupportingTextType.value
 
             CompositionLocalProvider(
                 LocalContentColor provides contentColor,
@@ -421,7 +422,8 @@ fun TooltipScope.PlainTooltip(
  * @param text the composable that will be used to populate the rich tooltip's text.
  */
 @Composable
-fun TooltipScope.RichTooltip(
+@ExperimentalMaterial3Api
+public fun TooltipScope.RichTooltip(
     modifier: Modifier = Modifier,
     title: (@Composable () -> Unit)? = null,
     action: (@Composable () -> Unit)? = null,
@@ -437,13 +439,10 @@ fun TooltipScope.RichTooltip(
     val tooltipModifier: Modifier
     if (caretShape != null) {
         val transformationMatrix = remember { mutableStateOf(Matrix()) }
-        val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
-        val windowContainerSize = LocalWindowInfo.current.containerSize
         tooltipModifier =
             Modifier.layoutCaret(
                     transformationMatrix,
-                    windowContainerSize,
                     { obtainAnchorBounds() },
                     obtainPositionProvider(),
                     layoutDirection,
@@ -509,55 +508,58 @@ fun TooltipScope.RichTooltip(
 }
 
 /** Tooltip defaults that contain default values for both [PlainTooltip] and [RichTooltip] */
-object TooltipDefaults {
+@ExperimentalMaterial3Api
+public object TooltipDefaults {
     /** The default [Shape] for a [PlainTooltip]'s container. */
-    val plainTooltipContainerShape: Shape
+    public val plainTooltipContainerShape: Shape
         @Composable get() = PlainTooltipTokens.ContainerShape.value
 
     /** The default [Color] for a [PlainTooltip]'s container. */
-    val plainTooltipContainerColor: Color
+    public val plainTooltipContainerColor: Color
         @Composable get() = PlainTooltipTokens.ContainerColor.value
 
     /** The default [Color] for the content within the [PlainTooltip]. */
-    val plainTooltipContentColor: Color
+    public val plainTooltipContentColor: Color
         @Composable get() = PlainTooltipTokens.SupportingTextColor.value
 
     /** The default [Shape] for a [RichTooltip]'s container. */
-    val richTooltipContainerShape: Shape
+    public val richTooltipContainerShape: Shape
         @Composable get() = RichTooltipTokens.ContainerShape.value
 
     /** The default [DpSize] for tooltip carets. */
-    val caretSize: DpSize = DpSize(16.dp, 8.dp)
+    public val caretSize: DpSize = DpSize(16.dp, 8.dp)
 
     /** The default maximum width for plain tooltips. */
-    val plainTooltipMaxWidth: Dp = 200.dp
+    public val plainTooltipMaxWidth: Dp = 200.dp
 
     /** The default maximum width for rich tooltips. */
-    val richTooltipMaxWidth: Dp = 320.dp
+    public val richTooltipMaxWidth: Dp = 320.dp
 
     /** The default caret shape used for tooltips and is [caretSize] dimensions. */
-    fun caretShape() = DefaultCaretShape
+    public fun caretShape(): DefaultTooltipCaretShape = DefaultCaretShape
 
     /**
      * The caret shape used for tooltips.
      *
      * @param caretSize [DpSize] used to draw the caret shape
      */
-    fun caretShape(caretSize: DpSize = TooltipDefaults.caretSize): Shape =
+    public fun caretShape(caretSize: DpSize = TooltipDefaults.caretSize): Shape =
         DefaultTooltipCaretShape(caretSize)
 
     /**
      * Method to create a [RichTooltipColors] for [RichTooltip] using [RichTooltipTokens] to obtain
      * the default colors.
      */
-    @Composable fun richTooltipColors() = MaterialTheme.colorScheme.defaultRichTooltipColors
+    @Composable
+    public fun richTooltipColors(): RichTooltipColors =
+        MaterialTheme.colorScheme.defaultRichTooltipColors
 
     /**
      * Method to create a [RichTooltipColors] for [RichTooltip] using [RichTooltipTokens] to obtain
      * the default colors.
      */
     @Composable
-    fun richTooltipColors(
+    public fun richTooltipColors(
         containerColor: Color = Color.Unspecified,
         contentColor: Color = Color.Unspecified,
         titleContentColor: Color = Color.Unspecified,
@@ -595,7 +597,7 @@ object TooltipDefaults {
         level = DeprecationLevel.WARNING,
     )
     @Composable
-    fun rememberPlainTooltipPositionProvider(
+    public fun rememberPlainTooltipPositionProvider(
         spacingBetweenTooltipAndAnchor: Dp = SpacingBetweenTooltipAndAnchor
     ): PopupPositionProvider {
         val tooltipAnchorSpacing =
@@ -634,7 +636,7 @@ object TooltipDefaults {
         level = DeprecationLevel.WARNING,
     )
     @Composable
-    fun rememberRichTooltipPositionProvider(
+    public fun rememberRichTooltipPositionProvider(
         spacingBetweenTooltipAndAnchor: Dp = SpacingBetweenTooltipAndAnchor
     ): PopupPositionProvider {
         val tooltipAnchorSpacing =
@@ -687,7 +689,7 @@ object TooltipDefaults {
         level = DeprecationLevel.WARNING,
     )
     @Composable
-    fun rememberTooltipPositionProvider(
+    public fun rememberTooltipPositionProvider(
         spacingBetweenTooltipAndAnchor: Dp = SpacingBetweenTooltipAndAnchor
     ): PopupPositionProvider {
         val tooltipAnchorSpacing =
@@ -736,7 +738,7 @@ object TooltipDefaults {
      * @param spacingBetweenTooltipAndAnchor the spacing between the tooltip and the anchor content.
      */
     @Composable
-    fun rememberTooltipPositionProvider(
+    public fun rememberTooltipPositionProvider(
         positioning: TooltipAnchorPosition,
         spacingBetweenTooltipAndAnchor: Dp = SpacingBetweenTooltipAndAnchor,
     ): PopupPositionProvider {
@@ -753,22 +755,23 @@ object TooltipDefaults {
 
 @Stable
 @Immutable
-class RichTooltipColors(
-    val containerColor: Color,
-    val contentColor: Color,
-    val titleContentColor: Color,
-    val actionContentColor: Color,
+@ExperimentalMaterial3Api
+public class RichTooltipColors(
+    public val containerColor: Color,
+    public val contentColor: Color,
+    public val titleContentColor: Color,
+    public val actionContentColor: Color,
 ) {
     /**
      * Returns a copy of this RichTooltipColors, optionally overriding some of the values. This uses
      * the Color.Unspecified to mean “use the value from the source”
      */
-    fun copy(
+    public fun copy(
         containerColor: Color = this.containerColor,
         contentColor: Color = this.contentColor,
         titleContentColor: Color = this.titleContentColor,
         actionContentColor: Color = this.actionContentColor,
-    ) =
+    ): RichTooltipColors =
         RichTooltipColors(
             containerColor.takeOrElse { this.containerColor },
             contentColor.takeOrElse { this.contentColor },
@@ -776,7 +779,7 @@ class RichTooltipColors(
             actionContentColor.takeOrElse { this.actionContentColor },
         )
 
-    override fun equals(other: Any?): Boolean {
+    public override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is RichTooltipColors) return false
 
@@ -788,7 +791,7 @@ class RichTooltipColors(
         return true
     }
 
-    override fun hashCode(): Int {
+    public override fun hashCode(): Int {
         var result = containerColor.hashCode()
         result = 31 * result + contentColor.hashCode()
         result = 31 * result + titleContentColor.hashCode()
@@ -798,8 +801,9 @@ class RichTooltipColors(
 }
 
 @JvmInline
-value class TooltipAnchorPosition private constructor(private val value: Int) {
-    override fun toString(): String {
+@ExperimentalMaterial3Api
+public value class TooltipAnchorPosition private constructor(private val value: Int) {
+    public override fun toString(): String {
         return when (this) {
             Above -> "Above"
             Below -> "Below"
@@ -811,24 +815,30 @@ value class TooltipAnchorPosition private constructor(private val value: Int) {
         }
     }
 
-    companion object {
+    public companion object {
         /** Places the tooltip above the anchor */
-        val Above = TooltipAnchorPosition(1)
+        public val Above: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(1)
 
         /** Places the tooltip below the anchor */
-        val Below = TooltipAnchorPosition(2)
+        public val Below: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(2)
 
         /** Places the tooltip on the left of the anchor */
-        val Left = TooltipAnchorPosition(3)
+        public val Left: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(3)
 
         /** Places the tooltip on the right of the anchor */
-        val Right = TooltipAnchorPosition(4)
+        public val Right: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(4)
 
         /** Places the tooltip at the start of the anchor */
-        val Start = TooltipAnchorPosition(5)
+        public val Start: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(5)
 
         /** Places the tooltip at the end of the anchor */
-        val End = TooltipAnchorPosition(6)
+        public val End: TooltipAnchorPosition
+            get() = TooltipAnchorPosition(6)
     }
 }
 
@@ -845,12 +855,17 @@ value class TooltipAnchorPosition private constructor(private val value: Int) {
  *   the mutator mutex, only one will be shown on the screen at any time.
  */
 @Composable
-fun rememberTooltipState(
+@ExperimentalMaterial3Api
+public fun rememberTooltipState(
     initialIsVisible: Boolean = false,
     isPersistent: Boolean = false,
     mutatorMutex: MutatorMutex = BasicTooltipDefaults.GlobalMutatorMutex,
 ): TooltipState =
-    remember(isPersistent, mutatorMutex) {
+    rememberSaveable(
+        isPersistent,
+        mutatorMutex,
+        saver = TooltipStateImpl.Saver(isPersistent = isPersistent, mutatorMutex = mutatorMutex),
+    ) {
         TooltipStateImpl(
             initialIsVisible = initialIsVisible,
             isPersistent = isPersistent,
@@ -870,7 +885,8 @@ fun rememberTooltipState(
  * @param mutatorMutex [MutatorMutex] used to ensure that for all of the tooltips associated with
  *   the mutator mutex, only one will be shown on the screen at any time.
  */
-fun TooltipState(
+@ExperimentalMaterial3Api
+public fun TooltipState(
     initialIsVisible: Boolean = false,
     isPersistent: Boolean = true,
     mutatorMutex: MutatorMutex = BasicTooltipDefaults.GlobalMutatorMutex,
@@ -929,15 +945,13 @@ private class TooltipPositionProviderImpl(
         if (x < 0) {
             // Flip the tooltip to be on the right if
             // it collides with the left side of the screen
-            val xCorrection =
-                (anchorBounds.right + tooltipAnchorSpacing + popupContentSize.width -
-                        windowSize.width)
-                    .coerceAtLeast(0)
-            x = anchorBounds.right + tooltipAnchorSpacing - xCorrection
+            x = anchorBounds.right + tooltipAnchorSpacing
         }
+        x = x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
 
         // We vertically center the tooltip with the anchor
         var y = (anchorBounds.top + anchorBounds.bottom - popupContentSize.height) / 2
+        y = y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height))
         return IntOffset(x, y)
     }
 
@@ -955,14 +969,13 @@ private class TooltipPositionProviderImpl(
         if (x + popupContentSize.width > windowSize.width) {
             // Flip the tooltip to be on the left if
             // it collides with the right side of the screen
-            x =
-                (anchorBounds.left - (popupContentSize.width + tooltipAnchorSpacing)).coerceAtLeast(
-                    0
-                )
+            x = anchorBounds.left - (popupContentSize.width + tooltipAnchorSpacing)
         }
+        x = x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
 
         // We vertically center the tooltip with the anchor
         var y = (anchorBounds.top + anchorBounds.bottom - popupContentSize.height) / 2
+        y = y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height))
         return IntOffset(x, y)
     }
 
@@ -977,23 +990,14 @@ private class TooltipPositionProviderImpl(
         // Tooltip prefers to be center aligned horizontally.
         var x = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
 
-        if (x < 0) {
-            // Make tooltip start aligned if colliding with the
-            // left side of the screen
-            val xCorrection =
-                (anchorBounds.left + popupContentSize.width - windowSize.width).coerceAtLeast(0)
-            x = anchorBounds.left - xCorrection
-        } else if (x + popupContentSize.width > windowSize.width) {
-            // Make tooltip end aligned if colliding with the
-            // right side of the screen
-            x = (anchorBounds.right - popupContentSize.width).coerceAtLeast(0)
-        }
+        x = x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
 
         // Tooltip prefers to be above the anchor,
         // but if this causes the tooltip to overlap with the anchor
         // then we place it below the anchor
         var y = anchorBounds.top - popupContentSize.height - tooltipAnchorSpacing
         if (y < 0) y = anchorBounds.bottom + tooltipAnchorSpacing
+        y = y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height))
         return IntOffset(x, y)
     }
 
@@ -1008,17 +1012,7 @@ private class TooltipPositionProviderImpl(
         // Tooltip prefers to be center aligned horizontally.
         var x = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
 
-        if (x < 0) {
-            // Make tooltip start aligned if colliding with the
-            // left side of the screen
-            val xCorrection =
-                (anchorBounds.left + popupContentSize.width - windowSize.width).coerceAtLeast(0)
-            x = anchorBounds.left - xCorrection
-        } else if (x + popupContentSize.width > windowSize.width) {
-            // Make tooltip end aligned if colliding with the
-            // right side of the screen
-            x = (anchorBounds.right - popupContentSize.width).coerceAtLeast(0)
-        }
+        x = x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
 
         // Tooltip prefers to be below the anchor,
         // but if this causes the tooltip to overlap with the anchor
@@ -1027,6 +1021,7 @@ private class TooltipPositionProviderImpl(
         if (y + popupContentSize.height > windowSize.height) {
             y = anchorBounds.top - popupContentSize.height - tooltipAnchorSpacing
         }
+        y = y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height))
         return IntOffset(x, y)
     }
 
@@ -1059,7 +1054,7 @@ private class TooltipPositionProviderImpl(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Stable
-private class TooltipStateImpl(
+internal class TooltipStateImpl(
     initialIsVisible: Boolean,
     override val isPersistent: Boolean,
     private val mutatorMutex: MutatorMutex,
@@ -1073,6 +1068,14 @@ private class TooltipStateImpl(
     /** continuation used to clean up */
     private var job: (CancellableContinuation<Unit>)? = null
 
+    private var pendingShowOnRestore: Boolean = false
+
+    internal fun consumePendingRestore(): Boolean {
+        val pending = pendingShowOnRestore
+        pendingShowOnRestore = false
+        return pending
+    }
+
     /**
      * Show the tooltip associated with the current [TooltipState]. When this method is called, all
      * of the other tooltips associated with [mutatorMutex] will be dismissed.
@@ -1080,6 +1083,7 @@ private class TooltipStateImpl(
      * @param mutatePriority [MutatePriority] to be used with [mutatorMutex].
      */
     override suspend fun show(mutatePriority: MutatePriority) {
+        pendingShowOnRestore = false
         val cancellableShow: suspend () -> Unit = {
             suspendCancellableCoroutine { continuation ->
                 transition.targetState = true
@@ -1107,6 +1111,7 @@ private class TooltipStateImpl(
 
     /** Dismiss the tooltip associated with this [TooltipState] if it's currently being shown. */
     override fun dismiss() {
+        pendingShowOnRestore = false
         transition.targetState = false
         if (isPersistent) {
             job?.cancel()
@@ -1117,21 +1122,41 @@ private class TooltipStateImpl(
     override fun onDispose() {
         job?.cancel()
     }
+
+    companion object {
+        /** The default [Saver] implementation for [TooltipStateImpl]. */
+        fun Saver(
+            isPersistent: Boolean,
+            mutatorMutex: MutatorMutex,
+        ): Saver<TooltipStateImpl, Boolean> =
+            Saver(
+                save = { it.isPersistent && it.transition.targetState },
+                restore = {
+                    TooltipStateImpl(
+                            initialIsVisible = false,
+                            isPersistent = isPersistent,
+                            mutatorMutex = mutatorMutex,
+                        )
+                        .apply { pendingShowOnRestore = it }
+                },
+            )
+    }
 }
 
 /**
  * The state that is associated with a [TooltipBox]. Each instance of [TooltipBox] should have its
  * own [TooltipState].
  */
-interface TooltipState {
+@ExperimentalMaterial3Api
+public interface TooltipState {
     /**
      * The current transition state of the tooltip. Used to start the transition of the tooltip when
      * fading in and out.
      */
-    val transition: MutableTransitionState<Boolean>
+    public val transition: MutableTransitionState<Boolean>
 
     /** [Boolean] that indicates if the tooltip is currently being shown or not. */
-    val isVisible: Boolean
+    public val isVisible: Boolean
 
     /**
      * [Boolean] that determines if the tooltip associated with this will be persistent or not. If
@@ -1140,7 +1165,7 @@ interface TooltipState {
      * will dismiss after a short duration. Ideally, this should be set to true when there is
      * actionable content being displayed within a tooltip.
      */
-    val isPersistent: Boolean
+    public val isPersistent: Boolean
 
     /**
      * Show the tooltip associated with the current [TooltipState]. When this method is called all
@@ -1148,13 +1173,13 @@ interface TooltipState {
      *
      * @param mutatePriority [MutatePriority] to be used.
      */
-    suspend fun show(mutatePriority: MutatePriority = MutatePriority.Default)
+    public suspend fun show(mutatePriority: MutatePriority = MutatePriority.Default)
 
     /** Dismiss the tooltip associated with this [TooltipState] if it's currently being shown. */
-    fun dismiss()
+    public fun dismiss()
 
     /** Clean up when the this state leaves Composition. */
-    fun onDispose()
+    public fun onDispose()
 }
 
 @Stable
@@ -1167,43 +1192,19 @@ internal fun Modifier.textVerticalPadding(subheadExists: Boolean, actionExists: 
     }
 }
 
-internal fun caretX(tooltipWidth: Float, screenWidthPx: Int, anchorBounds: Rect): Float {
-    val anchorLeft = anchorBounds.left
-    val anchorRight = anchorBounds.right
-    val anchorMid = (anchorLeft + anchorRight) / 2
-    return if (tooltipWidth >= screenWidthPx) {
-        // Tooltip is greater than or equal to the width of the screen
-        // The horizontal placement just needs to be in the center of the anchor
-        anchorMid
-    } else if (anchorMid - tooltipWidth / 2 < 0) {
-        // The tooltip needs to be start aligned if it would
-        // collide with the left side of screen when attempting to center.
-        // We have a horizontal correction for the caret if the tooltip will
-        // also collide with the right edge of the screen when start aligned
-        val horizontalCorrection = maxOf(tooltipWidth - screenWidthPx, -anchorLeft)
-        anchorMid + horizontalCorrection
-    } else if (anchorMid + tooltipWidth / 2 > screenWidthPx) {
-        // The tooltip needs to be end aligned if it would
-        // collide with the right side of the screen when attempting to center.
-        // We have a horizontal correction for the caret if the tooltip will
-        // also collide with the left edge of the screen when end aligned
-        val horizontalCorrection = minOf(tooltipWidth - anchorRight, 0f)
-        anchorMid + horizontalCorrection
-    } else {
-        // Tooltip can centered neatly without colliding with screen edge
-        tooltipWidth / 2
-    }
+internal fun caretX(tooltipWidth: Float, anchorBounds: Rect, tooltipLeft: Float): Float {
+    val anchorMid = (anchorBounds.left + anchorBounds.right) / 2
+    return (anchorMid - tooltipLeft).coerceIn(0f, tooltipWidth)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 private fun Modifier.layoutCaret(
     transformationMatrix: MutableState<Matrix>,
-    windowContainerSize: IntSize,
     getAnchorLayoutCoordinates: () -> LayoutCoordinates?,
     positionProvider: PopupPositionProvider,
     layoutDirection: LayoutDirection,
 ): Modifier =
-    this.onLayoutRectChanged(throttleMillis = 64) { bounds ->
+    this.onLayoutRectChanged(throttleMillis = 0, debounceMillis = 0) { bounds ->
         val anchorCoordinates = getAnchorLayoutCoordinates()
         if (anchorCoordinates != null && anchorCoordinates.isAttached) {
             val tooltipScreenPos = bounds.boundsInScreen
@@ -1212,9 +1213,6 @@ private fun Modifier.layoutCaret(
             val tooltipHeight = bounds.height.toFloat()
             val anchorSize = anchorCoordinates.size
             val anchorBounds = Rect(anchorScreenPos, anchorSize.toSize())
-
-            val windowContainerWidthInPx = windowContainerSize.width
-            val screenWidthPx = windowContainerWidthInPx
 
             val isBelow = tooltipScreenPos.top > anchorScreenPos.y
             val isToTheRight = tooltipScreenPos.left > anchorScreenPos.x
@@ -1267,13 +1265,26 @@ private fun Modifier.layoutCaret(
                         }
                         else -> {
                             Offset(
-                                x = caretX(tooltipWidth, screenWidthPx, anchorBounds),
+                                x =
+                                    caretX(
+                                        tooltipWidth = tooltipWidth,
+                                        anchorBounds = anchorBounds,
+                                        tooltipLeft = tooltipScreenPos.left.toFloat(),
+                                    ),
                                 y = caretY,
                             )
                         }
                     }
                 } else {
-                    Offset(x = caretX(tooltipWidth, screenWidthPx, anchorBounds), y = caretY)
+                    Offset(
+                        x =
+                            caretX(
+                                tooltipWidth = tooltipWidth,
+                                anchorBounds = anchorBounds,
+                                tooltipLeft = tooltipScreenPos.left.toFloat(),
+                            ),
+                        y = caretY,
+                    )
                 }
 
             val matrix = Matrix()
@@ -1345,7 +1356,9 @@ private fun Modifier.layoutCaret(
  *
  * @param caretSize the size of the caret used
  */
-class DefaultTooltipCaretShape(val caretSize: DpSize = TooltipDefaults.caretSize) : Shape {
+@ExperimentalMaterial3Api
+public class DefaultTooltipCaretShape(public val caretSize: DpSize = TooltipDefaults.caretSize) :
+    Shape {
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
@@ -1407,6 +1420,66 @@ private class TooltipCaretShape(
 
         caretPath.transform(transformationMatrix.value)
 
+        if (tooltipOutline is Outline.Rounded) {
+            val roundRect = tooltipOutline.roundRect
+            val caretBounds = caretPath.getBounds()
+            var dx = 0f
+            var dy = 0f
+            if (caretBounds.width < size.width) {
+                if (caretBounds.top >= size.height - 1f) {
+                    // Caret is on the bottom edge
+                    val minX = roundRect.bottomLeftCornerRadius.x
+                    val maxX = size.width - roundRect.bottomRightCornerRadius.x
+                    if (maxX - minX >= caretBounds.width) {
+                        if (caretBounds.left < minX) {
+                            dx = minX - caretBounds.left
+                        } else if (caretBounds.right > maxX) {
+                            dx = maxX - caretBounds.right
+                        }
+                    }
+                } else if (caretBounds.bottom <= 1f) {
+                    // Caret is on the top edge
+                    val minX = roundRect.topLeftCornerRadius.x
+                    val maxX = size.width - roundRect.topRightCornerRadius.x
+                    if (maxX - minX >= caretBounds.width) {
+                        if (caretBounds.left < minX) {
+                            dx = minX - caretBounds.left
+                        } else if (caretBounds.right > maxX) {
+                            dx = maxX - caretBounds.right
+                        }
+                    }
+                }
+            }
+            if (caretBounds.height < size.height) {
+                if (caretBounds.left >= size.width - 1f) {
+                    // Caret is on the right edge
+                    val minY = roundRect.topRightCornerRadius.y
+                    val maxY = size.height - roundRect.bottomRightCornerRadius.y
+                    if (maxY - minY >= caretBounds.height) {
+                        if (caretBounds.top < minY) {
+                            dy = minY - caretBounds.top
+                        } else if (caretBounds.bottom > maxY) {
+                            dy = maxY - caretBounds.bottom
+                        }
+                    }
+                } else if (caretBounds.right <= 1f) {
+                    // Caret is on the left edge
+                    val minY = roundRect.topLeftCornerRadius.y
+                    val maxY = size.height - roundRect.bottomLeftCornerRadius.y
+                    if (maxY - minY >= caretBounds.height) {
+                        if (caretBounds.top < minY) {
+                            dy = minY - caretBounds.top
+                        } else if (caretBounds.bottom > maxY) {
+                            dy = maxY - caretBounds.bottom
+                        }
+                    }
+                }
+            }
+            if (dx != 0f || dy != 0f) {
+                caretPath.translate(Offset(dx, dy))
+            }
+        }
+
         combinedPath.op(path1 = tooltipPath, path2 = caretPath, operation = PathOperation.Union)
 
         return Outline.Generic(combinedPath)
@@ -1418,6 +1491,7 @@ private class TooltipCaretShape(
  *   screen readers is resolved.
  */
 @Composable
+@ExperimentalMaterial3Api
 internal fun TooltipScope.PlainTooltipInternal(
     tooltipText: String,
     modifier: Modifier = Modifier,
@@ -1448,16 +1522,27 @@ internal fun TooltipScope.PlainTooltipInternal(
     )
 }
 
-internal val SpacingBetweenTooltipAndAnchor = 4.dp
-internal val TooltipMinHeight = 24.dp
-internal val TooltipMinWidth = 40.dp
-private val PlainTooltipVerticalPadding = 4.dp
-private val PlainTooltipHorizontalPadding = 8.dp
+internal val SpacingBetweenTooltipAndAnchor
+    get() = 4.dp
+internal val TooltipMinHeight
+    get() = 24.dp
+internal val TooltipMinWidth
+    get() = 40.dp
+private val PlainTooltipVerticalPadding
+    get() = 4.dp
+private val PlainTooltipHorizontalPadding
+    get() = 8.dp
 internal val PlainTooltipContentPadding =
     PaddingValues(PlainTooltipHorizontalPadding, PlainTooltipVerticalPadding)
-internal val RichTooltipHorizontalPadding = 16.dp
-internal val HeightToSubheadFirstLine = 28.dp
-private val HeightFromSubheadToTextFirstLine = 24.dp
-private val TextBottomPadding = 16.dp
-internal val ActionLabelMinHeight = 36.dp
-internal val ActionLabelBottomPadding = 8.dp
+internal val RichTooltipHorizontalPadding
+    get() = 16.dp
+internal val HeightToSubheadFirstLine
+    get() = 28.dp
+private val HeightFromSubheadToTextFirstLine
+    get() = 24.dp
+private val TextBottomPadding
+    get() = 16.dp
+internal val ActionLabelMinHeight
+    get() = 36.dp
+internal val ActionLabelBottomPadding
+    get() = 8.dp

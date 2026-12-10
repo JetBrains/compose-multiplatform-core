@@ -32,13 +32,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,11 +55,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.kruth.assertThat
+import androidx.navigation3.BlueBox
+import androidx.navigation3.GreenBox
+import androidx.navigation3.RedBox
+import androidx.navigation3.first
+import androidx.navigation3.fourth
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.metadata
 import androidx.navigation3.scene.usecases.ListDetailScene
 import androidx.navigation3.scene.usecases.rememberListDetailSceneStrategy
+import androidx.navigation3.second
+import androidx.navigation3.third
 import androidx.navigation3.ui.CardStackSceneStrategy.Companion.CARD_KEY
 import androidx.navigationevent.NavigationEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -70,7 +74,6 @@ import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
 import kotlin.test.Test
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.runner.RunWith
 
@@ -78,7 +81,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class NavDisplayScreenshotTest {
-    @get:Rule val composeTestRule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val composeTestRule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule("navigation3/navigation3-ui")
 
@@ -164,13 +167,8 @@ class NavDisplayScreenshotTest {
                 modifier = Modifier.testTag(navHostTag),
             ) {
                 when (it) {
-                    first -> NavEntry(first) { Text(first) }
-                    second ->
-                        NavEntry(second) {
-                            Box(Modifier.fillMaxSize().background(Color.Blue)) {
-                                Text(second, Modifier.size(50.dp))
-                            }
-                        }
+                    first -> NavEntry(first) { RedBox(first) }
+                    second -> NavEntry(second) { BlueBox(second) }
                     else -> error("Invalid key passed")
                 }
             }
@@ -224,7 +222,7 @@ class NavDisplayScreenshotTest {
                 modifier = Modifier.testTag(navHostTag),
             ) {
                 when (it) {
-                    first -> NavEntry(first) { Text(first) }
+                    first -> NavEntry(first) { RedBox(first) }
                     second ->
                         NavEntry(
                             second,
@@ -241,9 +239,7 @@ class NavDisplayScreenshotTest {
                                     }
                                 },
                         ) {
-                            Box(Modifier.fillMaxSize().background(Color.Blue)) {
-                                Text(second, Modifier.size(50.dp))
-                            }
+                            BlueBox(second)
                         }
                     else -> error("Invalid key passed")
                 }
@@ -360,7 +356,7 @@ class NavDisplayScreenshotTest {
         composeTestRule.mainClock.autoAdvance = false
         backPressedDispatcher.onBackPressed()
 
-        composeTestRule.mainClock.advanceTimeBy((duration / 2).toLong())
+        composeTestRule.mainClock.advanceTimeBy((duration / 20).toLong())
         // make sure popped entry is not blank screen
         composeTestRule
             .onNodeWithTag(navHostTag)
@@ -707,7 +703,7 @@ class NavDisplayScreenshotTest {
                     first -> NavEntry(first) {}
                     second -> NavEntry(second) {}
                     third -> NavEntry(third) { RedBox(third) }
-                    forth -> NavEntry(forth) { BlueBox(forth) }
+                    fourth -> NavEntry(fourth) { BlueBox(fourth) }
                     else -> error("Invalid key passed")
                 }
             }
@@ -716,9 +712,9 @@ class NavDisplayScreenshotTest {
         composeTestRule.waitForIdle()
         assertThat(composeTestRule.onNodeWithText(third).isDisplayed()).isTrue()
 
-        composeTestRule.runOnIdle { backStack.add(forth) }
-        assertThat(composeTestRule.onNodeWithText(forth).isDisplayed()).isTrue()
-        assertThat(backStack).containsExactly(first, second, third, forth).inOrder()
+        composeTestRule.runOnIdle { backStack.add(fourth) }
+        assertThat(composeTestRule.onNodeWithText(fourth).isDisplayed()).isTrue()
+        assertThat(backStack).containsExactly(first, second, third, fourth).inOrder()
 
         composeTestRule.mainClock.autoAdvance = false
         composeTestRule.runOnIdle {
@@ -773,13 +769,13 @@ class NavDisplayScreenshotTest {
                                 BasicText(third, Modifier.size(50.dp))
                             }
                         }
-                    forth ->
-                        NavEntry(forth) {
+                    fourth ->
+                        NavEntry(fourth) {
                             Box(
                                 Modifier.fillMaxSize().background(Color.Green),
                                 contentAlignment = Alignment.TopEnd,
                             ) {
-                                BasicText(forth, Modifier.size(50.dp))
+                                BasicText(fourth, Modifier.size(50.dp))
                             }
                         }
                     else -> error("Invalid key passed")
@@ -794,14 +790,14 @@ class NavDisplayScreenshotTest {
         composeTestRule.runOnIdle {
             backStack.removeAt(2)
             backStack.removeAt(1)
-            backStack.add(forth)
+            backStack.add(fourth)
         }
 
         composeTestRule.mainClock.advanceTimeByFrame()
         composeTestRule.mainClock.advanceTimeByFrame()
-        assertThat(composeTestRule.onNodeWithText(forth).isDisplayed()).isTrue()
+        assertThat(composeTestRule.onNodeWithText(fourth).isDisplayed()).isTrue()
 
-        // forth screen should be on top with "forth" text visible
+        // fourth screen should be on top with "fourth" text visible
         composeTestRule
             .onNodeWithTag(navHostTag)
             .captureToImage()
@@ -1275,39 +1271,54 @@ class NavDisplayScreenshotTest {
                 "testNavDisplayPredictiveBackSharedElementListDetail",
             )
     }
-}
 
-@Composable
-fun BlueBox(text: String) {
-    Box(
-        Modifier.fillMaxSize().background(Color(0.2f, 0.2f, 1.0f, 1.0f)).border(10.dp, Color.Blue),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(text, Modifier.size(50.dp))
+    @Test
+    fun testSharedElementInterruptedPopByPush() {
+        lateinit var backStack: MutableList<Any>
+        val testDuration = DEFAULT_TRANSITION_DURATION_MILLISECOND.toLong()
+        composeTestRule.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(1280.dp, 800.dp))
+            ) {
+                backStack = remember { mutableStateListOf(first, second) }
+                SharedTransitionLayout {
+                    NavDisplay(
+                        backStack = backStack,
+                        onBack = { backStack.removeAt(backStack.lastIndex) },
+                        sharedTransitionScope = this,
+                        sceneStrategies = listOf(rememberListDetailSceneStrategy()),
+                        entryProvider =
+                            entryProvider {
+                                entry(first, metadata = ListDetailScene.listPane()) {
+                                    RedBox("first")
+                                }
+                                entry(second, metadata = ListDetailScene.detailPane()) {
+                                    BlueBox("second")
+                                }
+                            },
+                        modifier = Modifier.testTag(navHostTag),
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+
+        // Pop to single-pane [first], then interrupt halfway by re-pushing [second]
+        composeTestRule.runOnIdle { backStack.removeLastOrNull() }
+        composeTestRule.mainClock.advanceTimeBy(testDuration / 2)
+        composeTestRule.runOnIdle { backStack.add(second) }
+
+        composeTestRule.mainClock.advanceTimeBy(testDuration / 2)
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithTag(navHostTag)
+            .captureToImage()
+            .assertAgainstGolden(
+                screenshotRule,
+                "testSharedElementInterruptedPopByPush",
+            )
     }
 }
-
-@Composable
-fun RedBox(text: String) {
-    Box(
-        Modifier.fillMaxSize().background(Color(1.0f, 0.3f, 0.3f, 1.0f)).border(10.dp, Color.Red),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(text, Modifier.size(50.dp))
-    }
-}
-
-@Composable
-fun GreenBox(text: String) {
-    Box(
-        Modifier.fillMaxSize().background(Color(0.2f, 0.9f, 0.7f, 1.0f)).border(10.dp, Color.Green),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(text, Modifier.size(50.dp))
-    }
-}
-
-private const val first = "first"
-private const val second = "second"
-private const val third = "third"
-private const val forth = "forth"

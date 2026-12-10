@@ -19,6 +19,7 @@ package androidx.camera.video;
 import static androidx.camera.core.CameraEffect.VIDEO_CAPTURE;
 import static androidx.camera.core.impl.ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE;
 import static androidx.camera.core.impl.ImageInputConfig.OPTION_INPUT_DYNAMIC_RANGE;
+import static androidx.camera.core.impl.ImageInputConfig.OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES;
 import static androidx.camera.core.impl.ImageOutputConfig.OPTION_CUSTOM_ORDERED_RESOLUTIONS;
 import static androidx.camera.core.impl.ImageOutputConfig.OPTION_DEFAULT_RESOLUTION;
 import static androidx.camera.core.impl.ImageOutputConfig.OPTION_MAX_RESOLUTION;
@@ -33,6 +34,7 @@ import static androidx.camera.core.impl.UseCaseConfig.OPTION_CAPTURE_CONFIG_UNPA
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_CAPTURE_TYPE;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_DEFAULT_CAPTURE_CONFIG;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_DEFAULT_SESSION_CONFIG;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_FORCE_ENABLE_SURFACE_PROCESSING;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_HIGH_RESOLUTION_DISABLED;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_IS_VIDEO_QUALITY_SELECTOR_DEFAULT;
 import static androidx.camera.core.impl.UseCaseConfig.OPTION_RESOLUTION_TO_MAX_FRAME_RATES;
@@ -52,12 +54,9 @@ import static androidx.camera.core.internal.compat.quirk.SurfaceProcessingQuirk.
 import static androidx.camera.core.internal.utils.SizeUtil.getArea;
 import static androidx.camera.video.QualitySelector.getQualityToResolutionMap;
 import static androidx.camera.video.StreamInfo.STREAM_ID_ERROR;
-import static androidx.camera.video.impl.VideoCaptureConfig.OPTION_FORCE_ENABLE_SURFACE_PROCESSING;
-import static androidx.camera.video.impl.VideoCaptureConfig.OPTION_VIDEO_ENCODER_INFO_FINDER;
 import static androidx.camera.video.impl.VideoCaptureConfig.OPTION_VIDEO_OUTPUT;
 import static androidx.camera.video.internal.utils.DynamicRangeUtil.isHdrSettingsMatched;
-import static androidx.camera.video.internal.utils.DynamicRangeUtil.videoProfileBitDepthToDynamicRangeBitDepth;
-import static androidx.camera.video.internal.utils.DynamicRangeUtil.videoProfileHdrFormatsToDynamicRangeEncoding;
+import static androidx.camera.video.internal.utils.DynamicRangeUtil.videoProfileToDynamicRange;
 import static androidx.core.util.Preconditions.checkArgument;
 import static androidx.core.util.Preconditions.checkState;
 
@@ -101,6 +100,7 @@ import androidx.camera.core.impl.CaptureConfig;
 import androidx.camera.core.impl.Config;
 import androidx.camera.core.impl.ConfigProvider;
 import androidx.camera.core.impl.DeferrableSurface;
+import androidx.camera.core.impl.DynamicRanges;
 import androidx.camera.core.impl.EncoderProfilesProxy;
 import androidx.camera.core.impl.ImageInputConfig;
 import androidx.camera.core.impl.ImageOutputConfig;
@@ -133,16 +133,13 @@ import androidx.camera.video.featuregroup.RecordingQualityFeature;
 import androidx.camera.video.impl.VideoCaptureConfig;
 import androidx.camera.video.internal.VideoValidatedEncoderProfilesProxy;
 import androidx.camera.video.internal.compat.quirk.DeviceQuirks;
-import androidx.camera.video.internal.compat.quirk.HdrRepeatingRequestFailureQuirk;
 import androidx.camera.video.internal.compat.quirk.SizeCannotEncodeVideoQuirk;
 import androidx.camera.video.internal.config.MediaConfigUtil;
 import androidx.camera.video.internal.config.MediaInfo;
 import androidx.camera.video.internal.config.VideoMimeInfo;
 import androidx.camera.video.internal.encoder.SwappedVideoEncoderInfo;
 import androidx.camera.video.internal.encoder.VideoEncoderInfo;
-import androidx.camera.video.internal.encoder.VideoEncoderInfoImpl;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
-import androidx.core.util.Preconditions;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -152,6 +149,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -216,7 +214,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
      */
     public static <T extends VideoOutput> @NonNull VideoCapture<T> withOutput(
             @NonNull T videoOutput) {
-        return new VideoCapture.Builder<>(Preconditions.checkNotNull(videoOutput)).build();
+        return new VideoCapture.Builder<>(requireNonNull(videoOutput)).build();
     }
 
     /**
@@ -320,6 +318,30 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     public void setTargetRotation(@RotationValue int rotation) {
         if (setTargetRotationInternal(rotation)) {
             sendTransformationInfoIfReady();
+        }
+    }
+
+    /**
+     * Sets the mirror mode.
+     *
+     * <p>Valid values include: {@link MirrorMode#MIRROR_MODE_OFF},
+     * {@link MirrorMode#MIRROR_MODE_ON} and {@link MirrorMode#MIRROR_MODE_ON_FRONT_ONLY}.
+     * If not set, it defaults to {@link MirrorMode#MIRROR_MODE_OFF}.
+     *
+     * @param mirrorMode The mirror mode.
+     */
+    public void setMirrorMode(@MirrorMode.Mirror int mirrorMode) {
+        if (setMirrorModeInternal(mirrorMode)) {
+            if (!isInSession()) {
+                return;
+            }
+            CameraInternal camera = requireNonNull(getCamera());
+            // When attached to VirtualCamera (e.g. under StreamSharing), avoid tearing down
+            // VideoCapture's internal surface pipeline and rely on StreamSharing pipeline reset.
+            if (camera.getHasTransform()) {
+                updateConfigAndOutput(requireNonNull(getAttachedStreamSpec()));
+            }
+            notifyReset();
         }
     }
 
@@ -427,7 +449,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         return mirrorMode;
     }
 
-    @SuppressWarnings("unchecked")
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Override
     protected @NonNull StreamSpec onSuggestedStreamSpecUpdated(
@@ -438,7 +459,23 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
 
         mResolvedMediaInfo = resolveMediaInfo(primaryStreamSpec);
 
+        StreamSpec oldStreamSpec = getAttachedStreamSpec();
+        if (isInSession() && shouldUpdateConfigAndOutput(oldStreamSpec, primaryStreamSpec)) {
+            updateConfigAndOutput(primaryStreamSpec);
+        }
+
         return primaryStreamSpec;
+    }
+
+    private static boolean shouldUpdateConfigAndOutput(@Nullable StreamSpec oldStreamSpec,
+            @NonNull StreamSpec newStreamSpec) {
+        if (oldStreamSpec == null) {
+            return false;
+        }
+        return !Objects.equals(oldStreamSpec.getResolution(), newStreamSpec.getResolution())
+                || !Objects.equals(
+                        oldStreamSpec.getDynamicRange(),
+                        newStreamSpec.getDynamicRange());
     }
 
     @RestrictTo(Scope.LIBRARY_GROUP)
@@ -484,7 +521,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     /**
      * {@inheritDoc}
      */
-    @SuppressWarnings("unchecked")
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Override
     @MainThread
@@ -498,14 +534,10 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         if (getAttachedStreamSpec() == null || mSurfaceRequest != null) {
             return;
         }
-        StreamSpec attachedStreamSpec = Preconditions.checkNotNull(getAttachedStreamSpec());
+        StreamSpec attachedStreamSpec = requireNonNull(getAttachedStreamSpec());
         mStreamInfo = fetchObservableValue(getOutput().getStreamInfo(),
                 StreamInfo.STREAM_INFO_ANY_INACTIVE);
-        mSessionConfigBuilder = createPipeline(
-                (VideoCaptureConfig<T>) getCurrentConfig(), attachedStreamSpec);
-        applyStreamInfoAndStreamSpecToSessionConfigBuilder(mSessionConfigBuilder, mStreamInfo,
-                attachedStreamSpec);
-        updateSessionConfig(List.of(mSessionConfigBuilder.build()));
+        updateConfigAndOutput(attachedStreamSpec);
         // VideoCapture has to be active to apply SessionConfig's template type.
         notifyActive();
         getOutput().getStreamInfo().addObserver(CameraXExecutors.mainThreadExecutor(),
@@ -564,6 +596,8 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         // Clear the pipeline to close the surface, which releases the codec so that it's
         // available for other applications.
         clearPipeline();
+
+        mStreamInfo = StreamInfo.STREAM_INFO_ANY_INACTIVE;
     }
 
     /**
@@ -606,6 +640,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     /**
      * {@inheritDoc}
      */
+    @SuppressWarnings("unchecked") // Cast to VideoCaptureConfig<T>
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Override
     protected @NonNull UseCaseConfig<?> onMergeConfig(@NonNull CameraInfoInternal cameraInfo,
@@ -613,9 +648,40 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
 
         getOutput().onValidateConfig();
 
-        updateCustomOrderedResolutionsByQuality(cameraInfo, builder);
+        VideoCaptureConfig<T> config = (VideoCaptureConfig<T>) builder.getUseCaseConfig();
+        VideoCapabilities videoCapabilities = getVideoCapabilities(cameraInfo,
+                getSessionType(config));
+        // Validates the requested dynamic range before any early return below, e.g. when custom
+        // ordered resolutions or a ResolutionSelector is set.
+        DynamicRange requestedDynamicRange = getRequestedDynamicRangeOrThrow(config,
+                videoCapabilities);
+
+        updateCustomOrderedResolutionsByQuality(cameraInfo, builder, videoCapabilities,
+                requestedDynamicRange);
+
+        updateSupportedDynamicRanges(builder, videoCapabilities);
 
         return builder.getUseCaseConfig();
+    }
+
+    /**
+     * Sets {@link ImageInputConfig#OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES} to the dynamic ranges
+     * supported by the {@link VideoOutput}.
+     *
+     * <p>This ensures a dynamic range that is not fully specified, such as
+     * {@link DynamicRange#HDR_UNSPECIFIED_10_BIT}, is resolved to a dynamic range supported by the
+     * {@link VideoOutput}. Unlike the custom ordered resolutions, this is also needed when custom
+     * ordered resolutions or a ResolutionSelector is set. Nothing is set if the
+     * {@link VideoOutput} doesn't report any supported dynamic range, which means unknown.
+     */
+    private static void updateSupportedDynamicRanges(
+            UseCaseConfig.@NonNull Builder<?, ?, ?> builder,
+            @NonNull VideoCapabilities videoCapabilities) {
+        Set<DynamicRange> supportedDynamicRanges = videoCapabilities.getSupportedDynamicRanges();
+        if (!supportedDynamicRanges.isEmpty()) {
+            builder.getMutableConfig().insertOption(OPTION_INPUT_SUPPORTED_DYNAMIC_RANGES,
+                    Collections.unmodifiableSet(new HashSet<>(supportedDynamicRanges)));
+        }
     }
 
     /**
@@ -636,13 +702,14 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         }
     }
 
-    private @NonNull Rect adjustCropRectWithInProgressTransformation(@NonNull Rect cropRect,
+    private @NonNull Rect adjustCropRectWithInProgressTransformation(
+            @NonNull CameraInternal camera,
+            @NonNull Rect cropRect,
             int rotationDegrees) {
         Rect adjustedCropRect = cropRect;
-        if (shouldCompensateTransformation()) {
+        if (shouldCompensateTransformation(camera)) {
             adjustedCropRect = TransformUtils.sizeToRect(TransformUtils.getRotatedSize(
-                    Preconditions.checkNotNull(
-                            mStreamInfo.getInProgressTransformationInfo()).getCropRect(),
+                    requireNonNull(mStreamInfo.getInProgressTransformationInfo()).getCropRect(),
                     rotationDegrees));
         }
         return adjustedCropRect;
@@ -657,7 +724,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     private int getCompensatedRotation(@NonNull CameraInternal cameraInternal) {
         boolean isMirroringRequired = isMirroringRequired(cameraInternal);
         int rotationDegrees = getRelativeRotation(cameraInternal, isMirroringRequired);
-        if (shouldCompensateTransformation()) {
+        if (shouldCompensateTransformation(cameraInternal)) {
             TransformationInfo transformationInfo =
                     requireNonNull(mStreamInfo.getInProgressTransformationInfo());
             int inProgressDegrees = transformationInfo.getRotationDegrees();
@@ -671,10 +738,13 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         return rotationDegrees;
     }
 
-    private @NonNull Size adjustResolutionWithInProgressTransformation(@NonNull Size resolution,
-            @NonNull Rect originalCropRect, @NonNull Rect targetCropRect) {
+    private @NonNull Size adjustResolutionWithInProgressTransformation(
+            @NonNull CameraInternal camera,
+            @NonNull Size resolution,
+            @NonNull Rect originalCropRect,
+            @NonNull Rect targetCropRect) {
         Size nodeResolution = resolution;
-        if (shouldCompensateTransformation() && !targetCropRect.equals(originalCropRect)) {
+        if (shouldCompensateTransformation(camera) && !targetCropRect.equals(originalCropRect)) {
             float targetRatio = ((float) targetCropRect.height()) / originalCropRect.height();
             nodeResolution = new Size((int) Math.ceil(resolution.getWidth() * targetRatio),
                     (int) Math.ceil(resolution.getHeight() * targetRatio));
@@ -719,9 +789,10 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             @NonNull VideoCaptureConfig<T> config,
             @NonNull StreamSpec streamSpec) {
         Threads.checkMainThread();
-        CameraInternal camera = Preconditions.checkNotNull(getCamera());
-        Size resolution = streamSpec.getResolution();
+        clearPipeline();
 
+        CameraInternal camera = requireNonNull(getCamera());
+        Size resolution = streamSpec.getResolution();
         // Currently, VideoCapture uses StreamInfo to handle requests for surface, so
         // handleInvalidate() is not used. But if a different approach is asked in the future,
         // handleInvalidate() can be used as an alternative.
@@ -731,16 +802,17 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         DynamicRange dynamicRange = streamSpec.getDynamicRange();
         MediaInfo mediaInfo = requireNonNull(mResolvedMediaInfo);
         VideoEncoderInfo videoEncoderInfo = resolveVideoEncoderInfo(
-                config.getVideoEncoderInfoFinder(), mediaInfo.getVideoMimeInfo());
+                getOutput().getVideoEncoderInfoFinder(), mediaInfo.getVideoMimeInfo());
         mRotationDegrees = getCompensatedRotation(camera);
         Rect originalCropRect = calculateCropRect(resolution, videoEncoderInfo);
-        mCropRect = adjustCropRectWithInProgressTransformation(originalCropRect, mRotationDegrees);
-        Size nodeResolution = adjustResolutionWithInProgressTransformation(resolution,
+        mCropRect = adjustCropRectWithInProgressTransformation(camera, originalCropRect,
+                mRotationDegrees);
+        Size nodeResolution = adjustResolutionWithInProgressTransformation(camera, resolution,
                 originalCropRect, mCropRect);
         boolean isBufferRotationRequired =
                 mRotationDegrees != 0 && !MediaConfigUtil.canWriteOrientationMetadata(
                         mediaInfo.getContainerInfo().getOutputFormat());
-        if (shouldCompensateTransformation()) {
+        if (shouldCompensateTransformation(camera)) {
             // If this pipeline is created with in-progress transformation, we need to reset the
             // pipeline when the transformation becomes invalid.
             mHasCompensatingTransformation = true;
@@ -749,7 +821,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
                 mCropRect,
                 mRotationDegrees,
                 isCreateNodeNeeded(camera, config, sessionType, mCropRect, resolution,
-                        dynamicRange, isBufferRotationRequired),
+                        isBufferRotationRequired),
                 videoEncoderInfo
         );
         mNode = createNodeIfNeeded(camera, config, sessionType, mCropRect, resolution,
@@ -764,6 +836,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
                 + ", isBufferRotationRequired = " + isBufferRotationRequired
                 + ", mHasCompensatingTransformation = " + mHasCompensatingTransformation
                 + ", camera timebase = " + camera.getCameraInfoInternal().getTimebase()
+                + ", hasGlProcessing = " + hasGlProcessing
                 + ", processing timebase = " + timebase
         );
         // Update the StreamSpec with new frame rate range and resolution.
@@ -828,7 +901,14 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             mCloseableErrorListener.close();
         }
         mCloseableErrorListener = new SessionConfig.CloseableErrorListener(
-                (sessionConfig, error) -> resetPipeline());
+                (sessionConfig, error) -> {
+                    if (!isInSession()) {
+                        return;
+                    }
+                    Logger.w(TAG, "SessionConfig onError: error = " + error);
+                    updateConfigAndOutput(requireNonNull(getAttachedStreamSpec()));
+                    notifyReset();
+                });
         sessionConfigBuilder.setErrorListener(mCloseableErrorListener);
         if (streamSpec.getImplementationOptions() != null) {
             sessionConfigBuilder.addImplementationOptions(streamSpec.getImplementationOptions());
@@ -840,7 +920,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     private void onAppEdgeInvalidated(@NonNull SurfaceEdge appEdge, @NonNull CameraInternal camera,
             @NonNull VideoCaptureConfig<T> config, @NonNull Timebase timebase,
             boolean hasGlProcessing) {
-        if (camera == getCamera()) {
+        if (camera == getCamera() && isInSession()) {
             mSurfaceRequest = appEdge.createSurfaceRequest(camera);
             config.getVideoOutput().onSurfaceRequested(mSurfaceRequest, timebase, hasGlProcessing);
             sendTransformationInfoIfReady();
@@ -874,27 +954,24 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         }
         mCropRect = null;
         mSurfaceRequest = null;
-        mStreamInfo = StreamInfo.STREAM_INFO_ANY_INACTIVE;
         mRotationDegrees = 0;
         mHasCompensatingTransformation = false;
     }
 
     @MainThread
-    @SuppressWarnings({"WeakerAccess", "unchecked"}) /* synthetic accessor */
-    void resetPipeline() {
-        // Do nothing when the use case has been unbound.
-        if (getCamera() == null) {
-            return;
-        }
-
-        clearPipeline();
+    @SuppressWarnings("unchecked")
+    private void updateConfigAndOutput(@NonNull StreamSpec streamSpec) {
+        setSourceState(VideoOutput.SourceState.CONFIGURING);
         mSessionConfigBuilder = createPipeline(
-                (VideoCaptureConfig<T>) getCurrentConfig(),
-                Preconditions.checkNotNull(getAttachedStreamSpec()));
+                (VideoCaptureConfig<T>) getCurrentConfig(), streamSpec);
+        applyStreamInfoAndUpdateSessionConfig(streamSpec);
+    }
+
+    @MainThread
+    private void applyStreamInfoAndUpdateSessionConfig(@NonNull StreamSpec streamSpec) {
         applyStreamInfoAndStreamSpecToSessionConfigBuilder(mSessionConfigBuilder, mStreamInfo,
-                getAttachedStreamSpec());
+                streamSpec);
         updateSessionConfig(List.of(mSessionConfigBuilder.build()));
-        notifyReset();
     }
 
     /**
@@ -920,9 +997,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
                 SurfaceRequest::willNotProvideSurface;
         private static final VideoCaptureConfig<?> DEFAULT_CONFIG;
 
-        private static final VideoEncoderInfo.Finder
-                DEFAULT_VIDEO_ENCODER_INFO_FINDER = VideoEncoderInfoImpl.FINDER;
-
         static final Range<Integer> DEFAULT_FPS_RANGE = new Range<>(30, 30);
         static final Range<Integer> DEFAULT_HIGH_SPEED_FPS_RANGE = new Range<>(120, 120);
 
@@ -936,7 +1010,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             Builder<?> builder = new Builder<>(DEFAULT_VIDEO_OUTPUT)
                     .setSurfaceOccupancyPriority(DEFAULT_SURFACE_OCCUPANCY_PRIORITY)
                     .setStreamUseCase(DEFAULT_STREAM_USE_CASE)
-                    .setVideoEncoderInfoFinder(DEFAULT_VIDEO_ENCODER_INFO_FINDER)
                     .setDynamicRange(DEFAULT_DYNAMIC_RANGE);
 
             DEFAULT_CONFIG = builder.getUseCaseConfig();
@@ -972,15 +1045,13 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         return getOutput().getEncoderProfilesResolver(cameraInfo, sessionType);
     }
 
-    private final Observer<StreamInfo> mStreamInfoObserver = new Observer<StreamInfo>() {
-        @SuppressWarnings("unchecked")
+    private final Observer<StreamInfo> mStreamInfoObserver = new Observer<>() {
         @Override
         public void onNewData(@Nullable StreamInfo streamInfo) {
             if (streamInfo == null) {
                 throw new IllegalArgumentException("StreamInfo can't be null");
             }
-            if (mSourceState == VideoOutput.SourceState.INACTIVE) {
-                // VideoCapture is unbound.
+            if (!isInSession()) {
                 return;
             }
             Logger.d(TAG, "Stream info update: old: " + mStreamInfo + " new: " + streamInfo);
@@ -988,34 +1059,26 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             StreamInfo currentStreamInfo = mStreamInfo;
             mStreamInfo = streamInfo;
 
-            // Doing resetPipeline() includes notifyReset/notifyUpdated(). Doing NotifyReset()
-            // includes notifyUpdated(). So we just take actions on higher order item for
-            // optimization.
-            StreamSpec attachedStreamSpec = Preconditions.checkNotNull(getAttachedStreamSpec());
+            StreamSpec attachedStreamSpec = requireNonNull(getAttachedStreamSpec());
             if (isStreamIdChanged(currentStreamInfo.getId(), streamInfo.getId())
                     || shouldResetCompensatingTransformation(currentStreamInfo, streamInfo)) {
-                // Reset pipeline if it's one of the following cases:
+                // Call updateConfigAndOutput if it's one of the following cases:
                 // 1. The stream ids are different, which means there's a new surface ready to be
                 // requested.
                 // 2. The in-progress transformation info becomes null, which means a recording
                 // has been finalized, and there's an existing compensating transformation.
-                resetPipeline();
+                updateConfigAndOutput(attachedStreamSpec);
+                notifyReset();
             } else if ((currentStreamInfo.getId() != STREAM_ID_ERROR
                     && streamInfo.getId() == STREAM_ID_ERROR)
                     || (currentStreamInfo.getId() == STREAM_ID_ERROR
                     && streamInfo.getId() != STREAM_ID_ERROR)) {
-                // If id switch to STREAM_ID_ERROR, it means VideoOutput is failed to setup video
+                // If id switch to STREAM_ID_ERROR, it means VideoOutput is failed to set up video
                 // stream. The surface should be removed from camera. Vice versa.
-                applyStreamInfoAndStreamSpecToSessionConfigBuilder(mSessionConfigBuilder,
-                        streamInfo,
-                        attachedStreamSpec);
-                updateSessionConfig(List.of(mSessionConfigBuilder.build()));
+                applyStreamInfoAndUpdateSessionConfig(attachedStreamSpec);
                 notifyReset();
             } else if (currentStreamInfo.getStreamState() != streamInfo.getStreamState()) {
-                applyStreamInfoAndStreamSpecToSessionConfigBuilder(mSessionConfigBuilder,
-                        streamInfo,
-                        attachedStreamSpec);
-                updateSessionConfig(List.of(mSessionConfigBuilder.build()));
+                applyStreamInfoAndUpdateSessionConfig(attachedStreamSpec);
                 notifyUpdated();
             }
         }
@@ -1111,10 +1174,11 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             if (isStreamActive) {
                 sessionConfigBuilder.addSurface(mDeferrableSurface,
                         dynamicRange,
-                        null,
+                        getPhysicalCameraId(),
                         MirrorMode.MIRROR_MODE_UNSPECIFIED);
             } else {
-                sessionConfigBuilder.addNonRepeatingSurface(mDeferrableSurface, dynamicRange);
+                sessionConfigBuilder.addNonRepeatingSurface(
+                        mDeferrableSurface, dynamicRange, getPhysicalCameraId());
             }
         } // Don't attach surface when stream is invalid.
 
@@ -1126,7 +1190,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             int sessionType,
             @NonNull Rect cropRect,
             @NonNull Size resolution,
-            @NonNull DynamicRange dynamicRange,
             boolean shouldRotateBuffer
     ) {
         if (sessionType == SESSION_TYPE_HIGH_SPEED) {
@@ -1138,10 +1201,9 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
                 || shouldRotateBuffer
                 || shouldEnableSurfaceProcessingByConfig(camera, config)
                 || shouldEnableSurfaceProcessingByQuirk(camera)
-                || shouldEnableSurfaceProcessingBasedOnDynamicRangeByQuirk(camera, dynamicRange)
                 || shouldCrop(cropRect, resolution)
                 || shouldMirror(camera)
-                || shouldCompensateTransformation();
+                || shouldCompensateTransformation(camera);
     }
 
     private @Nullable SurfaceProcessorNode createNodeIfNeeded(@NonNull CameraInternal camera,
@@ -1151,7 +1213,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             @NonNull Size resolution,
             @NonNull DynamicRange dynamicRange,
             boolean shouldRotateBuffer) {
-        if (isCreateNodeNeeded(camera, config, sessionType, cropRect, resolution, dynamicRange,
+        if (isCreateNodeNeeded(camera, config, sessionType, cropRect, resolution,
                 shouldRotateBuffer)) {
             Logger.d(TAG, "Surface processing is enabled.");
             return new SurfaceProcessorNode(requireNonNull(getCamera()),
@@ -1251,12 +1313,8 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         Logger.d(TAG, "candidatesList = " + candidatesList);
 
         // Find the smallest change in dimensions.
-        //noinspection ComparatorCombinators - Suggestion by Comparator.comparingInt is for API24+
-        Collections.sort(candidatesList,
-                (s1, s2) -> (Math.abs(s1.getWidth() - cropRect.width()) + Math.abs(
-                        s1.getHeight() - cropRect.height()))
-                        - (Math.abs(s2.getWidth() - cropRect.width()) + Math.abs(
-                        s2.getHeight() - cropRect.height())));
+        candidatesList.sort(Comparator.comparingInt(s -> Math.abs(s.getWidth() - cropRect.width())
+                + Math.abs(s.getHeight() - cropRect.height())));
         Logger.d(TAG, "sorted candidatesList = " + candidatesList);
         Size newSize = candidatesList.get(0);
         int newWidth = newSize.getWidth();
@@ -1304,15 +1362,29 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         }
         try {
             Range<Integer> supportedHeights = videoEncoderInfo.getSupportedHeightsFor(width);
-            candidates.add(new Size(width, supportedHeights.clamp(height)));
+            addIfWithinResolution(candidates, new Size(width, supportedHeights.clamp(height)),
+                    resolution);
         } catch (IllegalArgumentException e) {
             Logger.w(TAG, "No supportedHeights for width: " + width, e);
         }
         try {
             Range<Integer> supportedWidths = videoEncoderInfo.getSupportedWidthsFor(height);
-            candidates.add(new Size(supportedWidths.clamp(width), height));
+            addIfWithinResolution(candidates, new Size(supportedWidths.clamp(width), height),
+                    resolution);
         } catch (IllegalArgumentException e) {
             Logger.w(TAG, "No supportedWidths for height: " + height, e);
+        }
+    }
+
+    private static void addIfWithinResolution(@NonNull Set<Size> candidates, @NonNull Size size,
+            @NonNull Size resolution) {
+        // Clamping to the supported range can enlarge a dimension beyond the surface resolution,
+        // which can't be cropped from the surface.
+        if (size.getWidth() <= resolution.getWidth()
+                && size.getHeight() <= resolution.getHeight()) {
+            candidates.add(size);
+        } else {
+            Logger.d(TAG, "Skip candidate " + size + " exceeding resolution " + resolution);
         }
     }
 
@@ -1337,8 +1409,10 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         return camera.getHasTransform() && isMirroringRequired(camera);
     }
 
-    private boolean shouldCompensateTransformation() {
-        return mStreamInfo.getInProgressTransformationInfo() != null;
+    private boolean shouldCompensateTransformation(@NonNull CameraInternal camera) {
+        // If there has been a buffer copy, it means the surface processing is already enabled on
+        // input stream. Otherwise, compensate transformation as needed.
+        return camera.getHasTransform() && mStreamInfo.getInProgressTransformationInfo() != null;
     }
 
     private static boolean shouldCrop(@NonNull Rect cropRect, @NonNull Size resolution) {
@@ -1358,16 +1432,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         // input stream. Otherwise, enable it as needed.
         return camera.getHasTransform() && (workaroundBySurfaceProcessing(DeviceQuirks.getAll())
                 || workaroundBySurfaceProcessing(camera.getCameraInfoInternal().getCameraQuirks()));
-    }
-
-    private static boolean shouldEnableSurfaceProcessingBasedOnDynamicRangeByQuirk(
-            @NonNull CameraInternal camera, @NonNull DynamicRange dynamicRange) {
-        HdrRepeatingRequestFailureQuirk quirk = DeviceQuirks.get(
-                HdrRepeatingRequestFailureQuirk.class);
-        // If there has been a buffer copy, it means the surface processing is already enabled on
-        // input stream. Otherwise, enable it as needed.
-        return camera.getHasTransform() && quirk != null
-                && quirk.workaroundBySurfaceProcessing(dynamicRange);
     }
 
     private static int alignDown(int length, int alignment,
@@ -1397,13 +1461,13 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
 
     private static @NonNull Timebase resolveTimebase(@NonNull CameraInternal camera,
             @Nullable SurfaceProcessorNode node) {
-        // Choose Timebase based on the whether the buffer is copied.
+        // Choose Timebase based on whether the buffer is copied.
         Timebase timebase;
         if (node != null || !camera.getHasTransform()) {
             timebase = camera.getCameraInfoInternal().getTimebase();
         } else {
             // When camera buffers from a REALTIME device are passed directly to a video encoder
-            // from the camera, automatic compensation is done to account for differing timebases
+            // from the camera, automatic compensation is done to account for differing timebase
             // of the audio and camera subsystems. See the document of
             // CameraMetadata#SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME. So the timebase is always
             // UPTIME when encoder surface is directly sent to camera.
@@ -1500,7 +1564,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
                     return String.format("%s[0x%x]", SURFACE_UPDATE_KEY, completer.hashCode());
                 });
 
-        Futures.addCallback(surfaceUpdateFuture, new FutureCallback<Void>() {
+        Futures.addCallback(surfaceUpdateFuture, new FutureCallback<>() {
             @Override
             public void onSuccess(@Nullable Void result) {
                 // If there is a new surface update request, we will wait to update the video
@@ -1532,30 +1596,36 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
      */
     @SuppressWarnings("unchecked") // Cast to VideoCaptureConfig<T>
     private void updateCustomOrderedResolutionsByQuality(@NonNull CameraInfoInternal cameraInfo,
-            UseCaseConfig.@NonNull Builder<?, ?, ?> builder) throws IllegalArgumentException {
+            UseCaseConfig.@NonNull Builder<?, ?, ?> builder,
+            @NonNull VideoCapabilities videoCapabilities,
+            @NonNull DynamicRange requestedDynamicRange) throws IllegalArgumentException {
         MediaSpec mediaSpec = getMediaSpecOrThrow();
 
         QualitySelector qualitySelector = getQualitySelector(mediaSpec);
-
-        VideoCaptureConfig<T> config = (VideoCaptureConfig<T>) builder.getUseCaseConfig();
-        if (config.containsOption(OPTION_CUSTOM_ORDERED_RESOLUTIONS)) {
-            checkArgument(getOutput().isQualitySelectorDefault(),
-                    "Custom ordered resolutions and QualitySelector can't both be set");
-
-            checkArgument(getFeatureGroupQualitySelector() == null,
-                    "Can't set both custom ordered resolutions and QualitySelector  through"
-                            + " a groupable feature (e.g. GroupableFeatures.UHD_RECORDING)");
-
-            // If custom ordered resolutions is set and QualitySelector is not set by user or
-            // feature groups, the default QualitySelector is skipped to avoid overwriting the
-            // custom ordered resolutions.
+        if (qualitySelector == QualitySelector.NONE) {
             return;
         }
 
-        DynamicRange requestedDynamicRange = config.getDynamicRange();
+        VideoCaptureConfig<T> config = (VideoCaptureConfig<T>) builder.getUseCaseConfig();
+        if (config.containsOption(OPTION_CUSTOM_ORDERED_RESOLUTIONS)
+                || config.containsOption(OPTION_RESOLUTION_SELECTOR)) {
+            checkArgument(getOutput().isQualitySelectorDefault(),
+                    "Custom ordered resolutions or ResolutionSelector and QualitySelector can't "
+                            + "both be set");
+
+            checkArgument(getFeatureGroupQualitySelector() == null,
+                    "Can't set both custom ordered resolutions or ResolutionSelector and "
+                            + "QualitySelector through a groupable feature (e.g. "
+                            + "GroupableFeatures.UHD_RECORDING)");
+
+            // If custom ordered resolutions or ResolutionSelector is set and QualitySelector is
+            // not set by user or feature groups, the default QualitySelector is skipped to avoid
+            // overwriting the resolution settings.
+            return;
+        }
+
         int sessionType = getSessionType(config);
         Range<Integer> targetFrameRate = getTargetFrameRate(config);
-        VideoCapabilities videoCapabilities = getVideoCapabilities(cameraInfo, sessionType);
         EncoderProfilesResolver profilesResolver = getEncoderProfilesResolver(cameraInfo,
                 sessionType);
         Logger.d(TAG, "Update custom order resolutions: "
@@ -1586,7 +1656,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         LinkedHashMap<Quality, List<Size>> supportedQualityToSizeMap =
                 createOrderedQualityToSizesMap(cameraInfo, mediaSpec, requestedDynamicRange,
                         videoCapabilities, profilesResolver, sessionType, targetFrameRate,
-                        config.getVideoEncoderInfoFinder(), selectedQualities);
+                        getOutput().getVideoEncoderInfoFinder(), selectedQualities);
 
         if (sessionType == SESSION_TYPE_HIGH_SPEED) {
             // Sets custom maximum frame rates for high-speed sessions to match the
@@ -1628,6 +1698,31 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         }
 
         return qualities.isEmpty() ? null : QualitySelector.fromOrderedList(qualities);
+    }
+
+    /**
+     * Gets the requested dynamic range from the config.
+     *
+     * <p>The check is skipped if the {@link VideoOutput} doesn't report any supported dynamic
+     * range, e.g. a custom {@link VideoOutput} that doesn't provide {@link VideoCapabilities}.
+     *
+     * @throws IllegalArgumentException if the requested dynamic range is not supported by the
+     *                                  {@link VideoOutput}.
+     */
+    @NonNull
+    private DynamicRange getRequestedDynamicRangeOrThrow(
+            @NonNull VideoCaptureConfig<T> config,
+            @NonNull VideoCapabilities videoCapabilities
+    ) throws IllegalArgumentException {
+        DynamicRange requestedDynamicRange = config.getDynamicRange();
+        Set<DynamicRange> supportedDynamicRanges = videoCapabilities.getSupportedDynamicRanges();
+        if (!supportedDynamicRanges.isEmpty()
+                && !DynamicRanges.canResolve(requestedDynamicRange, supportedDynamicRanges)) {
+            throw new IllegalArgumentException("Dynamic range " + requestedDynamicRange
+                    + " is not supported by the VideoOutput. Supported dynamic ranges: "
+                    + supportedDynamicRanges);
+        }
+        return requestedDynamicRange;
     }
 
     @NonNull
@@ -1829,9 +1924,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         for (EncoderProfilesProxy.VideoProfileProxy videoProfile :
                 encoderProfiles.getVideoProfiles()) {
             if (isHdrSettingsMatched(videoProfile, dynamicRange)) {
-                DynamicRange profileDynamicRange = new DynamicRange(
-                        videoProfileHdrFormatsToDynamicRangeEncoding(videoProfile.getHdrFormat()),
-                        videoProfileBitDepthToDynamicRangeBitDepth(videoProfile.getBitDepth()));
+                DynamicRange profileDynamicRange = videoProfileToDynamicRange(videoProfile);
                 MediaInfo mediaInfo = MediaConfigUtil.resolveMediaInfo(mediaSpec,
                         profileDynamicRange, encoderProfiles);
                 VideoEncoderInfo videoEncoderInfo = resolveVideoEncoderInfo(videoEncoderInfoFinder,
@@ -1854,7 +1947,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     /**
      * Finds the Quality with the size closest to the target size based on area.
      *
-     * @param sizeMap The map of Quality to a list of Size`s.
+     * @param sizeMap The map of Quality to a list of Size.
      * @param targetSize The target size to compare against.
      * @return The Quality with the closest size, or `null` if no match is found.
      */
@@ -1898,7 +1991,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         try {
             return future.get();
         } catch (ExecutionException | InterruptedException e) {
-            // Should not happened
+            // Should not happen
             throw new IllegalStateException(e);
         }
     }
@@ -1968,6 +2061,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
     @SuppressWarnings({"ObjectToString", "HiddenSuperclass"})
     public static final class Builder<T extends VideoOutput> implements
             UseCaseConfig.Builder<VideoCapture<T>, VideoCaptureConfig<T>, Builder<T>>,
+            UseCase.InteropConfigurable<Builder<T>>,
             ImageOutputConfig.Builder<Builder<T>>, ImageInputConfig.Builder<Builder<T>>,
             ThreadConfig.Builder<Builder<T>> {
         private final MutableOptionsBundle mMutableConfig;
@@ -2034,6 +2128,12 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
             return mMutableConfig;
         }
 
+        @RestrictTo(Scope.LIBRARY_GROUP)
+        @Override
+        public @NonNull MutableConfig getInteropMutableConfig() {
+            return mMutableConfig;
+        }
+
         /**
          * {@inheritDoc}
          */
@@ -2041,20 +2141,6 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
         @Override
         public @NonNull VideoCaptureConfig<T> getUseCaseConfig() {
             return new VideoCaptureConfig<>(OptionsBundle.from(mMutableConfig));
-        }
-
-        /** Sets the associated {@link VideoOutput}. */
-        @RestrictTo(Scope.LIBRARY_GROUP)
-        public @NonNull Builder<T> setVideoOutput(@NonNull VideoOutput videoOutput) {
-            getMutableConfig().insertOption(OPTION_VIDEO_OUTPUT, videoOutput);
-            return this;
-        }
-
-        @NonNull Builder<T> setVideoEncoderInfoFinder(
-                VideoEncoderInfo.@NonNull Finder videoEncoderInfoFinder) {
-            getMutableConfig().insertOption(OPTION_VIDEO_ENCODER_INFO_FINDER,
-                    videoEncoderInfoFinder);
-            return this;
         }
 
         /**
@@ -2089,7 +2175,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
          * <p>The name should be a value that can uniquely identify an instance of the object being
          * configured.
          *
-         * <p>If not set, the target name will default to an unique name automatically generated
+         * <p>If not set, the target name will default to a unique name automatically generated
          * with the class canonical name and random UUID.
          *
          * @param targetName A unique string identifier for the instance of the class being
@@ -2240,6 +2326,9 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
          * the {@link androidx.camera.video.VideoCapabilities} returned by
          * {@link Recorder#getVideoCapabilities(CameraInfo)} via
          * {@link androidx.camera.video.VideoCapabilities#getSupportedDynamicRanges()}.
+         *
+         * <p>If the dynamic range is not supported by the {@link VideoOutput}, binding the use
+         * case will throw an {@link IllegalArgumentException}.
          *
          * <p>It is possible to choose a high dynamic range (HDR) with unspecified encoding by
          * providing {@link DynamicRange#HDR_UNSPECIFIED_10_BIT}.
@@ -2394,7 +2483,7 @@ public final class VideoCapture<T extends VideoOutput> extends UseCase {
          * stabilized</td>  </tr>
          * </table><br>
          *
-         * @param enabled True if enable, otherwise false.
+         * @param enabled True if enabled, otherwise false.
          * @return the current Builder.
          *
          * @see VideoCapabilities#isStabilizationSupported()

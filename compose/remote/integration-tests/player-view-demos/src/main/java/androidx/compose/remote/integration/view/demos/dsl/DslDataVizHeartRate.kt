@@ -16,15 +16,14 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcStrokeCap
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.arraySpline
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
@@ -70,11 +69,10 @@ public fun dslDemoHeartRateTimeline(): ByteArray {
         )
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 500),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 400),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Heart Rate Timeline"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(500),
+        RcHeaderTag.docHeight(400),
+        RcHeaderTag.contentDescription("Heart Rate Timeline"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF1A1A2E.toInt())) {
             val w = componentWidth()
@@ -129,7 +127,7 @@ public fun dslDemoHeartRateTimeline(): ByteArray {
                 strokeWidth((density * 2.5f).toFloat())
                 strokeCap(RcStrokeCap.Round)
             }
-            drawPath(linePath.getPath())
+            drawPath(linePath.toPath())
 
             // Hour labels (host-side loop over [0, 6, 12, 18]).
             paint {
@@ -139,7 +137,7 @@ public fun dslDemoHeartRateTimeline(): ByteArray {
             }
             for (hr in intArrayOf(0, 6, 12, 18)) {
                 val x = gLeft + gW * hr.rf / 23f
-                drawTextAnchored(remoteText("${hr}h"), x, gBottom + density * 12f, 0f.rf, 0f.rf, 0)
+                drawTextAnchored(remoteText("${hr}h"), x, gBottom + density * 12f, 0f.rf, 0f.rf)
             }
 
             // Current BPM with pulsing effect.
@@ -148,7 +146,7 @@ public fun dslDemoHeartRateTimeline(): ByteArray {
             paint {
                 color(0xFFFF3B30.toInt())
                 textSize(bpmSize.toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val bpmText =
                 createTextFromFloat(
@@ -157,20 +155,20 @@ public fun dslDemoHeartRateTimeline(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            drawTextAnchored(bpmText, w * 0.75f, h * 0.12f, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(bpmText, w * 0.75f, h * 0.12f, 0f.rf, 0f.rf)
             paint {
                 textSize((density * 14f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
                 color(0xAAFFFFFF.toInt())
             }
-            drawTextAnchored(remoteText("BPM"), w * 0.75f, h * 0.12f, 0f.rf, 3f.rf, 0)
+            drawTextAnchored(remoteText("BPM"), w * 0.75f, h * 0.12f, 0f.rf, 3f.rf)
 
             // Heart icon.
             paint {
                 color(0xFFFF3B30.toInt())
                 textSize((density * 20f * pulse).toFloat())
             }
-            drawTextAnchored(remoteText("♥"), w * 0.75f, h * 0.12f, 4f.rf, 0f.rf, 0)
+            drawTextAnchored(remoteText("♥"), w * 0.75f, h * 0.12f, 4f.rf, 0f.rf)
         }
     }
 }

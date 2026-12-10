@@ -17,6 +17,11 @@
 package androidx.camera.camera2.pipe
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -24,65 +29,53 @@ import org.junit.runners.JUnit4
 @RunWith(JUnit4::class)
 internal class MemoryEstimatorTest {
     @Test
-    fun noOpEstimator_maintainsDefaultState() {
-        val estimator = MemoryEstimator.noop
+    fun unboundedEstimator_canAlwaysAllocate() {
+        val estimator = MemoryEstimator.create()
 
-        // Initial state
-        assertThat(estimator.capacity.value).isEqualTo(0L)
-        assertThat(estimator.evictable.value).isEqualTo(0L)
-
-        // Actions should not mutate state
-        estimator.incrementUsage(100L)
-        assertThat(estimator.capacity.value).isEqualTo(0L)
-
-        estimator.decrementUsage(50L)
-        assertThat(estimator.capacity.value).isEqualTo(0L)
-
-        estimator.updateEvictable(20L)
-        assertThat(estimator.evictable.value).isEqualTo(0L)
+        assertThat(estimator.canAllocateNow(10L)).isTrue()
+        assertThat(estimator.canAllocateNow(Long.MAX_VALUE)).isTrue()
     }
 
     @Test
-    fun noOpEstimator_canAlwaysAllocate() {
-        val estimator = MemoryEstimator.noop
-
-        assertThat(estimator.canAllocate(10L)).isTrue()
-        assertThat(estimator.canAllocate(Long.MAX_VALUE)).isTrue()
-    }
-
-    @Test
-    fun impl_initialStateIsCorrect() {
+    fun impl_initialStateIsCorrect() = runTest {
         val estimator = MemoryEstimator.create(initialCapacity = 1000L)
 
-        assertThat(estimator.capacity.value).isEqualTo(1000L)
-        assertThat(estimator.evictable.value).isEqualTo(0L)
+        assertThat(estimator.memoryUsage.value).isEqualTo(0L)
+        assertThat(estimator.capacityFlow.first()).isEqualTo(1000L)
+        assertThat(estimator.evictableMemory.value).isEqualTo(0L)
     }
 
     @Test
-    fun impl_incrementUsageReducesCapacity() {
+    fun impl_incrementUsageUpdatesCapacityAndUsage() = runTest {
         val estimator = MemoryEstimator.create(initialCapacity = 1000L)
 
         estimator.incrementUsage(300L)
-        assertThat(estimator.capacity.value).isEqualTo(700L)
+
+        assertThat(estimator.memoryUsage.value).isEqualTo(300L)
+        assertThat(estimator.capacityFlow.first()).isEqualTo(700L)
     }
 
     @Test
-    fun impl_incrementUsageAllowsNegativeCapacity() {
+    fun impl_incrementUsageAllowsNegativeCapacity() = runTest {
         val estimator = MemoryEstimator.create(1000L)
 
         estimator.incrementUsage(1200L)
-        assertThat(estimator.capacity.value).isEqualTo(-200L)
+
+        assertThat(estimator.memoryUsage.value).isEqualTo(1200L)
+        assertThat(estimator.capacityFlow.first()).isEqualTo(-200L)
     }
 
     @Test
-    fun impl_decrementUsageIncreasesCapacity() {
+    fun impl_decrementUsageUpdatesCapacityAndUsage() = runTest {
         val estimator = MemoryEstimator.create(1000L)
 
         estimator.incrementUsage(500L)
-        assertThat(estimator.capacity.value).isEqualTo(500L)
+        assertThat(estimator.memoryUsage.value).isEqualTo(500L)
+        assertThat(estimator.capacityFlow.first()).isEqualTo(500L)
 
         estimator.decrementUsage(200L)
-        assertThat(estimator.capacity.value).isEqualTo(700L)
+        assertThat(estimator.memoryUsage.value).isEqualTo(300L)
+        assertThat(estimator.capacityFlow.first()).isEqualTo(700L)
     }
 
     @Test
@@ -90,26 +83,75 @@ internal class MemoryEstimatorTest {
         val estimator = MemoryEstimator.create(1000L)
 
         // Add to evictable
-        estimator.updateEvictable(200L)
-        assertThat(estimator.evictable.value).isEqualTo(200L)
+        estimator.markEvictable(200L)
+        assertThat(estimator.evictableMemory.value).isEqualTo(200L)
 
         // Subtract from evictable (resource going from evictable to non-evictable)
-        estimator.updateEvictable(-50L)
-        assertThat(estimator.evictable.value).isEqualTo(150L)
+        estimator.markNonEvictable(50L)
+        assertThat(estimator.evictableMemory.value).isEqualTo(150L)
     }
 
     @Test
-    fun impl_canAllocateReflectsAvailableCapacity() {
+    fun impl_canAllocateNowReflectsAvailableCapacity() {
         val estimator = MemoryEstimator.create(1000L)
 
         // Can allocate exact capacity
-        assertThat(estimator.canAllocate(1000L)).isTrue()
+        assertThat(estimator.canAllocateNow(1000L)).isTrue()
         // Cannot allocate more than capacity
-        assertThat(estimator.canAllocate(1001L)).isFalse()
+        assertThat(estimator.canAllocateNow(1001L)).isFalse()
 
         estimator.incrementUsage(600L)
 
-        assertThat(estimator.canAllocate(400L)).isTrue()
-        assertThat(estimator.canAllocate(401L)).isFalse()
+        assertThat(estimator.canAllocateNow(400L)).isTrue()
+        assertThat(estimator.canAllocateNow(401L)).isFalse()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun impl_evictableUsageTransitions_doNotEmitOnAvailableMemoryFlow() = runTest {
+        val estimator = MemoryEstimator.create(initialCapacity = 1000L)
+        val observedAvailableMemory = mutableListOf<Long>()
+        val collectJob =
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                estimator.availableMemoryFlow.collect { observedAvailableMemory.add(it) }
+            }
+
+        estimator.incrementUsage(400L, evictable = true)
+        assertThat(estimator.memoryUsage.value).isEqualTo(400L)
+        assertThat(estimator.evictableMemory.value).isEqualTo(400L)
+        assertThat(estimator.availableMemory).isEqualTo(1000L)
+
+        estimator.decrementUsage(400L, evictable = true)
+        assertThat(estimator.memoryUsage.value).isEqualTo(0L)
+        assertThat(estimator.evictableMemory.value).isEqualTo(0L)
+        assertThat(observedAvailableMemory).containsExactly(1000L)
+
+        estimator.incrementUsage(300L)
+        assertThat(estimator.availableMemory).isEqualTo(700L)
+        estimator.markEvictable(100L)
+        assertThat(estimator.availableMemory).isEqualTo(800L)
+        estimator.markNonEvictable(100L)
+        assertThat(estimator.availableMemory).isEqualTo(700L)
+        estimator.decrementUsage(300L)
+        assertThat(estimator.availableMemory).isEqualTo(1000L)
+
+        assertThat(observedAvailableMemory)
+            .containsExactly(1000L, 700L, 800L, 700L, 1000L)
+            .inOrder()
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun impl_availableMemory_clampsAtMaxCapacityWhenEvictableExceedsUsage() = runTest {
+        val boundedEstimator = MemoryEstimator.create(initialCapacity = 1000L)
+        boundedEstimator.markEvictable(200L)
+        assertThat(boundedEstimator.availableMemory).isEqualTo(1000L)
+        assertThat(boundedEstimator.availableMemoryFlow.first()).isEqualTo(1000L)
+
+        val unboundedEstimator = MemoryEstimator.create()
+        unboundedEstimator.markEvictable(200L)
+        assertThat(unboundedEstimator.availableMemory).isEqualTo(Long.MAX_VALUE)
+        assertThat(unboundedEstimator.availableMemoryFlow.first()).isEqualTo(Long.MAX_VALUE)
     }
 }

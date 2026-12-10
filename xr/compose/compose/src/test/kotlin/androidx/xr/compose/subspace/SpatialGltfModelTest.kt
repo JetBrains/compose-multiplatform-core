@@ -15,6 +15,10 @@
  */
 
 @file:Suppress("DEPRECATION")
+@file:kotlin.OptIn(
+    ExperimentalSpatialGltfAnimationApi::class,
+    ExperimentalSpatialGltfModelApi::class,
+)
 
 package androidx.xr.compose.subspace
 
@@ -25,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.xr.compose.spatial.Subspace
@@ -32,9 +37,11 @@ import androidx.xr.compose.subspace.SpatialGltfModelStatus.Failed
 import androidx.xr.compose.subspace.SpatialGltfModelStatus.Loaded
 import androidx.xr.compose.subspace.SpatialGltfModelStatus.Loading
 import androidx.xr.compose.subspace.draw.alpha
+import androidx.xr.compose.subspace.draw.scale
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.fillMaxSize
 import androidx.xr.compose.subspace.layout.offset
+import androidx.xr.compose.subspace.layout.requiredSizeIn
 import androidx.xr.compose.subspace.layout.size
 import androidx.xr.compose.subspace.layout.sizeIn
 import androidx.xr.compose.subspace.semantics.testTag
@@ -54,6 +61,7 @@ import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.GltfModelEntity
 import androidx.xr.scenecore.runtime.Entity
+import androidx.xr.scenecore.runtime.GltfAnimationFeature
 import androidx.xr.scenecore.runtime.GltfEntity
 import androidx.xr.scenecore.runtime.GltfModelResource
 import androidx.xr.scenecore.runtime.RenderingRuntime
@@ -63,7 +71,8 @@ import androidx.xr.scenecore.testing.FakeGltfEntity
 import androidx.xr.scenecore.testing.FakeGltfModelNodeFeature
 import com.google.common.truth.Truth.assertThat
 import java.nio.file.Paths
-import kotlin.test.assertFailsWith
+import java.util.concurrent.Executor
+import java.util.function.Consumer
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -455,7 +464,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialGltfModel(
                     state =
                         rememberSpatialGltfModelState(
@@ -506,7 +522,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialGltfModel(
                     state =
                         rememberSpatialGltfModelState(
@@ -561,7 +584,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialGltfModel(
                     state =
                         rememberSpatialGltfModelState(
@@ -582,6 +612,158 @@ class SpatialGltfModelTest {
         // meter) into the 200.dp space.
         assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
             .isEqualTo(0.1f)
+    }
+
+    @Test
+    fun spatialModel_withExplicitSizeAndScaleModifier_combinesScaleToFitAndUserScale() {
+        // Apply both `SubspaceModifier.size(200.dp)` and `.scale(2f)` to `SpatialGltfModel`.
+        // Verify that the entity's final scale (`super.scale`) is the product of the uniform fit
+        // scale (`0.1f`) and the explicit user scale (`2f`), resulting in `0.2f`.
+        configureFakeSessionWithModelBoundingBox()
+
+        composeTestRule.setContent {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
+                SpatialGltfModel(
+                    state =
+                        rememberSpatialGltfModelState(
+                            source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb"))
+                        ),
+                    modifier = SubspaceModifier.testTag("model").size(200.dp).scale(2f),
+                )
+            }
+        }
+
+        composeTestRule
+            .onSubspaceNodeWithTag("model")
+            .assertWidthIsEqualTo(200.dp)
+            .assertHeightIsEqualTo(200.dp)
+            .assertDepthIsEqualTo(200.dp)
+
+        // gltfUniformScale = 0.1f, userScale = 2f, so uses scale = 0.2f
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isEqualTo(0.2f)
+    }
+
+    @Test
+    fun spatialModel_withExplicitSizeModifier_maintainsScaleOnRecomposition() {
+        // Verify that when a `SpatialGltfModel` undergoes recomposition, the computed fit scale
+        // (`0.1f`) is preserved and does not reset or blow up when modifiers are re-applied.
+        var recomposeTrigger by mutableStateOf(0)
+
+        configureFakeSessionWithModelBoundingBox()
+
+        composeTestRule.setContent {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
+                SpatialGltfModel(
+                    state =
+                        rememberSpatialGltfModelState(
+                            source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb"))
+                        ),
+                    modifier = SubspaceModifier.testTag("model").size(200.dp),
+                )
+            }
+        }
+
+        // Initial check: scale is 0.1f
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isEqualTo(0.1f)
+
+        // Trigger recomposition
+        recomposeTrigger++
+        composeTestRule.waitForIdle()
+
+        // Verify scale remains 0.1f after recomposition
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isEqualTo(0.1f)
+    }
+
+    @Test
+    fun spatialModel_whenScaleModifierChanges_updatesScaleWithoutResettingFitScale() {
+        // Verify that dynamically updating the explicit scale modifier on a SpatialGltfModel across
+        // recompositions correctly updates the combined scale while preserving the underlying fit
+        // scale (`0.1f`).
+        var dynamicScale: Float? by mutableStateOf(null)
+
+        configureFakeSessionWithModelBoundingBox()
+
+        composeTestRule.setContent {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
+                SpatialGltfModel(
+                    state =
+                        rememberSpatialGltfModelState(
+                            source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb"))
+                        ),
+                    modifier =
+                        dynamicScale?.let {
+                            SubspaceModifier.testTag("model").size(200.dp).scale(it)
+                        } ?: SubspaceModifier.testTag("model").size(200.dp),
+                )
+            }
+        }
+
+        // Initial check: gltfUniformScale = 0.1f, userScale = null -> uses = 0.1f
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isEqualTo(0.1f)
+
+        // Update the scale modifier dynamically across recomposition to 3f
+        dynamicScale = 3f
+        composeTestRule.waitForIdle()
+
+        // Verify scale updates to 0.3f (gltfUniformScale 0.1f * userScale 3f)
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isWithin(0.001f)
+            .of(0.3f)
+
+        // Remove the scale modifier dynamically across recomposition
+        dynamicScale = null
+        composeTestRule.waitForIdle()
+
+        // Verify scale resets back to gltfUniformScale (0.1f)
+        assertThat(composeTestRule.onSubspaceNodeWithTag("model").fetchSemanticsNode().scale)
+            .isEqualTo(0.1f)
+    }
+
+    private fun configureFakeSessionWithModelBoundingBox(
+        boundingBox: BoundingBox = BoundingBox.fromMinMax(Vector3.Zero, Vector3.One)
+    ) {
+        composeTestRule.configureFakeSession(
+            defaultDpPerMeter = pixelsPerMeter,
+            renderingRuntime = {
+                object : RenderingRuntime by it {
+                    override fun createGltfEntity(
+                        pose: Pose,
+                        loadedGltf: GltfModelResource,
+                        parentEntity: Entity?,
+                    ): GltfEntity {
+                        val entity = it.createGltfEntity(pose, loadedGltf, parentEntity)
+                        return object : GltfEntity by entity {
+                            override val gltfModelBoundingBox: BoundingBox = boundingBox
+                        }
+                    }
+                }
+            },
+        )
     }
 
     @Test
@@ -609,7 +791,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialBox(SubspaceModifier.size(200.dp)) {
                     SpatialGltfModel(
                         state =
@@ -662,7 +851,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialGltfModel(
                     state =
                         rememberSpatialGltfModelState(
@@ -724,7 +920,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 // Parent provides the constraints
                 SpatialBox(SubspaceModifier.size(2000.dp)) {
                     SpatialGltfModel(
@@ -784,7 +987,14 @@ class SpatialGltfModelTest {
         )
 
         composeTestRule.setContent {
-            Subspace(allowUnboundedSubspace = true) {
+            Subspace(
+                modifier =
+                    SubspaceModifier.requiredSizeIn(
+                        maxWidth = Dp.Infinity,
+                        maxHeight = Dp.Infinity,
+                        maxDepth = Dp.Infinity,
+                    )
+            ) {
                 SpatialGltfModel(
                     state =
                         rememberSpatialGltfModelState(
@@ -958,15 +1168,29 @@ class SpatialGltfModelTest {
         assertIs<Loading>(state.status)
     }
 
-    @Test
-    fun state_startAnimation_updatesIsAnimatingState() {
-        // Call `state.startAnimation()` and assert that `isAnimating.value` becomes `true` and then
-        // returns to `false` after the animation completes.
+    private class TrackingGltfAnimationFeature(
+        val delegate: FakeGltfAnimationFeature = FakeGltfAnimationFeature()
+    ) : GltfAnimationFeature by delegate {
+        var addedListeners = 0
+            private set
 
-        val state =
-            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var testEntity: GltfEntity? = null
+        var removedListeners = 0
+            private set
 
+        override fun addAnimationStateListener(executor: Executor, listener: Consumer<Int>) {
+            addedListeners++
+            delegate.addAnimationStateListener(executor, listener)
+        }
+
+        override fun removeAnimationStateListener(listener: Consumer<Int>) {
+            removedListeners++
+            delegate.removeAnimationStateListener(listener)
+        }
+    }
+
+    private fun configureFakeSessionWithAnimations(
+        vararg animations: GltfAnimationFeature = arrayOf(FakeGltfAnimationFeature())
+    ) {
         composeTestRule.configureFakeSession(
             renderingRuntime = {
                 object : RenderingRuntime by it {
@@ -975,14 +1199,23 @@ class SpatialGltfModelTest {
                         loadedGltf: GltfModelResource,
                         parentEntity: Entity?,
                     ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).also { entity ->
-                            testEntity = entity
-                            (entity as FakeGltfEntity).addAnimation(FakeGltfAnimationFeature())
+                        val entity = it.createGltfEntity(pose, loadedGltf, parentEntity)
+                        return object : GltfEntity by entity {
+                            override val animations: List<GltfAnimationFeature> =
+                                animations.toList()
                         }
                     }
                 }
             }
         )
+    }
+
+    @Test
+    fun animation_start_updatesAnimationState() {
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val fakeAnimation = FakeGltfAnimationFeature()
+        configureFakeSessionWithAnimations(fakeAnimation)
 
         composeTestRule.setContent {
             Subspace {
@@ -996,42 +1229,61 @@ class SpatialGltfModelTest {
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
 
         animation.start()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(fakeAnimation.isLooping).isFalse()
 
-        // simulate the animation stopping on its own
-        testEntity?.animations?.get(0)?.stopAnimation()
+        // Simulate the animation stopping on its own.
+        fakeAnimation.stopAnimation()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
     }
 
     @Test
-    fun state_loopAnimation_isAnimatingRemainsTrue() {
-        // Call `state.loopAnimation()` and assert that `isAnimating.value` becomes `true` and stays
-        // `true`.
-
+    fun animation_loop_setsLoopingAndPlays() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val fakeAnimation = FakeGltfAnimationFeature()
+        configureFakeSessionWithAnimations(fakeAnimation)
 
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).also { entity ->
-                            (entity as FakeGltfEntity).addAnimation(FakeGltfAnimationFeature())
-                        }
-                    }
-                }
+        composeTestRule.setContent {
+            Subspace {
+                SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
             }
-        )
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        val animation = state.animations[0]
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+        assertThat(fakeAnimation.isLooping).isFalse()
+
+        animation.loop()
+        composeTestRule.waitForIdle()
+
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(fakeAnimation.isLooping).isTrue()
+
+        // Calling start() while looping restarts playback without looping.
+        animation.start()
+        composeTestRule.waitForIdle()
+
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(fakeAnimation.isLooping).isFalse()
+    }
+
+    @Test
+    fun animation_stop_stopsLoopingAnimation() {
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val fakeAnimation = FakeGltfAnimationFeature()
+        configureFakeSessionWithAnimations(fakeAnimation)
 
         composeTestRule.setContent {
             Subspace {
@@ -1045,89 +1297,29 @@ class SpatialGltfModelTest {
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
 
         animation.loop()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
-
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
-    }
-
-    @Test
-    fun state_stopAllAnimations_stopsLoopingAnimation() {
-        // Start a looping animation and then call `state.stopAllAnimations()`. Assert that
-        // `isAnimating.value` becomes `false`.
-
-        val state =
-            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).also { entity ->
-                            (entity as FakeGltfEntity).addAnimation(FakeGltfAnimationFeature())
-                        }
-                    }
-                }
-            }
-        )
-
-        composeTestRule.setContent {
-            Subspace {
-                SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
-            }
-        }
-
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        val animation = state.animations[0]
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
-
-        animation.loop()
-
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(fakeAnimation.isLooping).isTrue()
 
         animation.stop()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+        assertThat(fakeAnimation.isLooping).isFalse()
     }
 
     @Test
-    fun state_startAnimationByName_playsCorrectAnimation() {
-        // For a model with multiple named animations, call `state.startAnimation("name")` and
-        // verify that the specific animation is played.
-
+    fun animation_findByName_playsCorrectAnimation() {
+        // For a model with multiple named animations, find an animation by name and verify that
+        // starting it plays the specific animation.
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeGltfEntity: FakeGltfEntity? = null
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            fakeGltfEntity = this as FakeGltfEntity
-                            fakeGltfEntity.addAnimation(FakeGltfAnimationFeature())
-                        }
-                    }
-                }
-            }
-        )
+        val idleAnimation = FakeGltfAnimationFeature(animationName = "Idle", animationIndex = 0)
+        val walkAnimation = FakeGltfAnimationFeature(animationName = "Walk", animationIndex = 1)
+        configureFakeSessionWithAnimations(idleAnimation, walkAnimation)
 
         composeTestRule.setContent {
             Subspace {
@@ -1136,39 +1328,22 @@ class SpatialGltfModelTest {
         }
 
         composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        val animation = state.animations[0]
+        val animation = checkNotNull(state.animations.find { it.name == "Walk" })
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
 
         animation.start()
+        composeTestRule.waitForIdle()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        assertThat(fakeGltfEntity?.animations?.get(0)?.animationState)
-            .isEqualTo(GltfEntity.AnimationState.PLAYING)
+        assertThat(idleAnimation.animationState).isEqualTo(GltfEntity.AnimationState.STOPPED)
+        assertThat(walkAnimation.animationState).isEqualTo(GltfEntity.AnimationState.PLAYING)
     }
 
     @Test
     fun animation_onPauseAndResume_updatesState() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeGltfEntity: FakeGltfEntity?
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            fakeGltfEntity = this as FakeGltfEntity
-                            fakeGltfEntity.addAnimation(FakeGltfAnimationFeature())
-                        }
-                    }
-                }
-            }
-        )
+        configureFakeSessionWithAnimations()
 
         composeTestRule.setContent {
             Subspace {
@@ -1178,46 +1353,33 @@ class SpatialGltfModelTest {
 
         composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         val animation = state.animations[0]
-        animation.start()
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        animation.start()
+        composeTestRule.waitForIdle()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
 
         animation.pause()
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        composeTestRule.waitForIdle()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Paused)
 
-        animation.start()
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        animation.resume()
+        composeTestRule.waitForIdle()
         assertThat(animation.animationState)
             .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
     }
 
     @Test
-    fun animation_seekTo_updatesStartTime() {
+    fun animation_properties_reflectUnderlyingAnimation() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeGltfEntity: FakeGltfEntity?
-        var fakeAnimation: FakeGltfAnimationFeature? = null
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            fakeGltfEntity = this as FakeGltfEntity
-                            fakeAnimation = FakeGltfAnimationFeature()
-                            fakeGltfEntity.addAnimation(fakeAnimation)
-                        }
-                    }
-                }
-            }
+        configureFakeSessionWithAnimations(
+            FakeGltfAnimationFeature(
+                animationName = "Walk",
+                animationIndex = 0,
+                animationDuration = 2.0f,
+            )
         )
 
         composeTestRule.setContent {
@@ -1228,98 +1390,16 @@ class SpatialGltfModelTest {
 
         composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         val animation = state.animations[0]
-
-        // Seek while stopped sets the start time
-        animation.seekTo(5.seconds)
-        animation.start()
-        assertThat(fakeAnimation?.seekStartTimeSeconds).isEqualTo(5.0f)
-
-        // Seek while playing updates the animation time
-        animation.seekTo(10.seconds)
-        assertThat(fakeAnimation?.seekStartTimeSeconds).isEqualTo(10.0f)
-    }
-
-    @Test
-    fun animation_seekTo_retainsStartSeekTimeAcrossPlayingStateChanges() {
-        val state =
-            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeGltfEntity: FakeGltfEntity?
-        var fakeAnimation: FakeGltfAnimationFeature? = null
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            fakeGltfEntity = this as FakeGltfEntity
-                            fakeAnimation = FakeGltfAnimationFeature()
-                            fakeGltfEntity.addAnimation(fakeAnimation)
-                        }
-                    }
-                }
-            }
-        )
-
-        composeTestRule.setContent {
-            Subspace {
-                SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
-            }
-        }
-
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        val animation = state.animations[0]
-
-        // Seek to a specific time while stopped.
-        animation.seekTo(7.seconds)
-
-        // Start the animation and verify it starts from the seek position, not 0.
-        animation.start()
-
-        composeTestRule.waitForIdle()
-        assertThat(fakeAnimation?.seekStartTimeSeconds).isEqualTo(7.0f)
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
-
-        animation.stop()
-        composeTestRule.waitForIdle()
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
-
-        // Start the animation and verify it starts from the seek position, not 0.
-        animation.start()
-        composeTestRule.waitForIdle()
-        assertThat(fakeAnimation?.seekStartTimeSeconds).isEqualTo(7.0f)
-        assertThat(animation.animationState)
-            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(animation.name).isEqualTo("Walk")
+        assertThat(animation.duration).isEqualTo(2.seconds)
     }
 
     @Test
     fun animation_playbackSpeed_updatesAnimationSpeed() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeAnimation: FakeGltfAnimationFeature? = null
-
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            val animation = FakeGltfAnimationFeature()
-                            fakeAnimation = animation
-                            (this as FakeGltfEntity).addAnimation(animation)
-                        }
-                    }
-                }
-            }
-        )
+        val fakeAnimation = FakeGltfAnimationFeature()
+        configureFakeSessionWithAnimations(fakeAnimation)
 
         composeTestRule.setContent {
             Subspace {
@@ -1329,35 +1409,135 @@ class SpatialGltfModelTest {
 
         composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         val animation = state.animations[0]
+        assertThat(animation.playbackSpeed).isEqualTo(1.0f)
 
         // When the animation is stopped, setting the speed property does not update the speed
         // of the underlying scene core animation.
         animation.playbackSpeed = 2.0f
-        assertThat(fakeAnimation?.speed).isEqualTo(1.0f)
+        assertThat(fakeAnimation.speed).isEqualTo(1.0f)
 
         // When the animation is started, the speed is correctly applied.
         animation.start()
-        assertThat(fakeAnimation?.speed).isEqualTo(2.0f)
+        assertThat(fakeAnimation.speed).isEqualTo(2.0f)
 
         // When the animation is playing, setting the speed property updates the speed of
         // the underlying scene core animation immediately.
         animation.playbackSpeed = 3.0f
-        assertThat(fakeAnimation?.speed).isEqualTo(3.0f)
+        assertThat(fakeAnimation.speed).isEqualTo(3.0f)
+
+        // When the animation is paused, setting the speed property updates the speed of
+        // the underlying scene core animation immediately.
+        animation.pause()
+        composeTestRule.waitForIdle()
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Paused)
+        animation.playbackSpeed = 0.5f
+        assertThat(animation.playbackSpeed).isEqualTo(0.5f)
+        assertThat(fakeAnimation.speed).isEqualTo(0.5f)
 
         animation.stop()
         animation.playbackSpeed = 4.0f
-        assertThat(fakeAnimation?.speed).isEqualTo(3.0f) // Still at its previous value.
+        assertThat(fakeAnimation.speed).isEqualTo(0.5f) // Still at its previous value.
 
         // When the animation is looping, the speed is correctly applied.
         animation.loop()
-        assertThat(fakeAnimation?.speed).isEqualTo(4.0f)
+        assertThat(fakeAnimation.speed).isEqualTo(4.0f)
     }
 
     @Test
-    fun animation_playbackSpeed_compositionUpdate() {
+    fun state_close_clearsAnimationsAndRemovesListeners() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
-        var fakeAnimation: FakeGltfAnimationFeature? = null
+        val trackingAnimation = TrackingGltfAnimationFeature()
+        configureFakeSessionWithAnimations(trackingAnimation)
+
+        composeTestRule.setContent {
+            Subspace {
+                SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
+            }
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        assertThat(state.animations).hasSize(1)
+        val animation = state.animations[0]
+        assertThat(trackingAnimation.addedListeners).isEqualTo(1)
+        assertThat(trackingAnimation.removedListeners).isEqualTo(0)
+
+        state.close()
+
+        assertThat(state.animations).isEmpty()
+        assertThat(trackingAnimation.removedListeners).isEqualTo(1)
+
+        // Calling close() again is a no-op once animations are cleared.
+        state.close()
+        assertThat(trackingAnimation.removedListeners).isEqualTo(1)
+
+        // Subsequent underlying animation state changes do not update the closed wrapper.
+        trackingAnimation.delegate.startAnimation(
+            loop = false,
+            speed = 1.0f,
+            seekStartTimeSeconds = 0.0f,
+        )
+        composeTestRule.waitForIdle()
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+    }
+
+    @Test
+    fun spatialModel_onLeaveComposition_clearsAnimationsAndRemovesListeners() {
+        val trackingAnimation = TrackingGltfAnimationFeature()
+        configureFakeSessionWithAnimations(trackingAnimation)
+
+        var isInComposition by mutableStateOf(true)
+        lateinit var state: SpatialGltfModelState
+
+        composeTestRule.setContent {
+            Subspace {
+                if (isInComposition) {
+                    state =
+                        rememberSpatialGltfModelState(
+                            source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb"))
+                        )
+                    SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
+                }
+            }
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        assertThat(state.animations).hasSize(1)
+        val animation = state.animations[0]
+        assertThat(trackingAnimation.addedListeners).isEqualTo(1)
+        assertThat(trackingAnimation.removedListeners).isEqualTo(0)
+
+        isInComposition = false
+        composeTestRule.onSubspaceNodeWithTag("model").assertDoesNotExist()
+
+        assertThat(state.animations).isEmpty()
+        assertThat(trackingAnimation.removedListeners).isEqualTo(1)
+
+        trackingAnimation.delegate.startAnimation(
+            loop = false,
+            speed = 1.0f,
+            seekStartTimeSeconds = 0.0f,
+        )
+        composeTestRule.waitForIdle()
+        assertThat(animation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+    }
+
+    @Test
+    fun state_reload_detachesPreviousAnimationListeners() {
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val firstTracking =
+            TrackingGltfAnimationFeature(
+                FakeGltfAnimationFeature(animationName = "First", animationIndex = 0)
+            )
+        val secondTracking =
+            TrackingGltfAnimationFeature(
+                FakeGltfAnimationFeature(animationName = "Second", animationIndex = 0)
+            )
+        var createCount = 0
 
         composeTestRule.configureFakeSession(
             renderingRuntime = {
@@ -1367,72 +1547,248 @@ class SpatialGltfModelTest {
                         loadedGltf: GltfModelResource,
                         parentEntity: Entity?,
                     ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            val animation = FakeGltfAnimationFeature()
-                            fakeAnimation = animation
-                            (this as FakeGltfEntity).addAnimation(animation)
+                        val entity = it.createGltfEntity(pose, loadedGltf, parentEntity)
+                        val tracking = if (createCount++ == 0) firstTracking else secondTracking
+                        return object : GltfEntity by entity {
+                            override val animations: List<GltfAnimationFeature> = listOf(tracking)
                         }
                     }
                 }
             }
         )
 
-        var speed by mutableStateOf(2.0f)
+        var showModel by mutableStateOf(true)
+        composeTestRule.setContent {
+            Subspace {
+                if (showModel) {
+                    SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
+                }
+            }
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        val firstAnimation = state.animations[0]
+        assertThat(firstAnimation.name).isEqualTo("First")
+        assertThat(firstTracking.addedListeners).isEqualTo(1)
+        assertThat(firstTracking.removedListeners).isEqualTo(0)
+
+        // Leave and re-enter composition with the same hoisted state to trigger a reload.
+        showModel = false
+        composeTestRule.onSubspaceNodeWithTag("model").assertDoesNotExist()
+        showModel = true
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+
+        assertThat(firstTracking.removedListeners).isEqualTo(1)
+        assertThat(secondTracking.addedListeners).isEqualTo(1)
+        assertThat(secondTracking.removedListeners).isEqualTo(0)
+        assertThat(state.animations).hasSize(1)
+        assertThat(state.animations[0].name).isEqualTo("Second")
+
+        firstTracking.delegate.startAnimation(
+            loop = false,
+            speed = 1.0f,
+            seekStartTimeSeconds = 0.0f,
+        )
+        composeTestRule.waitForIdle()
+        assertThat(firstAnimation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+    }
+
+    @Test
+    fun state_reloadFailure_clearsAnimationsAndDetachesListeners() {
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val trackingAnimation = TrackingGltfAnimationFeature()
+        var reloadDeferred: CompletableDeferred<GltfModelResource>? = null
+
+        composeTestRule.configureFakeSession(
+            renderingRuntime = {
+                object : RenderingRuntime by it {
+                    override suspend fun loadGltfByAssetName(assetName: String): GltfModelResource {
+                        return reloadDeferred?.await() ?: it.loadGltfByAssetName(assetName)
+                    }
+
+                    override fun createGltfEntity(
+                        pose: Pose,
+                        loadedGltf: GltfModelResource,
+                        parentEntity: Entity?,
+                    ): GltfEntity {
+                        val entity = it.createGltfEntity(pose, loadedGltf, parentEntity)
+                        return object : GltfEntity by entity {
+                            override val animations: List<GltfAnimationFeature> =
+                                listOf(trackingAnimation)
+                        }
+                    }
+                }
+            }
+        )
+
+        var showModel by mutableStateOf(true)
+        composeTestRule.setContent {
+            Subspace {
+                if (showModel) {
+                    SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
+                }
+            }
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        assertIs<Loaded>(state.status)
+        val firstAnimation = state.animations[0]
+        assertThat(trackingAnimation.addedListeners).isEqualTo(1)
+        assertThat(trackingAnimation.removedListeners).isEqualTo(0)
+
+        val deferred = CompletableDeferred<GltfModelResource>()
+        reloadDeferred = deferred
+        showModel = false
+        composeTestRule.onSubspaceNodeWithTag("model").assertDoesNotExist()
+        showModel = true
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+
+        // Entering Loading already clears previous animations and detaches listeners.
+        assertIs<Loading>(state.status)
+        assertThat(state.animations).isEmpty()
+        assertThat(trackingAnimation.removedListeners).isEqualTo(1)
+
+        deferred.completeExceptionally(IllegalStateException("Reload failed"))
+        composeTestRule.onSubspaceNodeWithTag("model").assertDoesNotExist()
+
+        assertIs<Failed>(state.status)
+        assertThat(state.animations).isEmpty()
+        assertThat(trackingAnimation.removedListeners).isEqualTo(1)
+
+        trackingAnimation.delegate.startAnimation(
+            loop = false,
+            speed = 1.0f,
+            seekStartTimeSeconds = 0.0f,
+        )
+        composeTestRule.waitForIdle()
+        assertThat(firstAnimation.animationState)
+            .isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+    }
+
+    @Test
+    fun state_closeDuringLoad_doesNotRegisterListeners() {
+        val completableDeferred = CompletableDeferred<GltfModelResource>()
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val trackingAnimation = TrackingGltfAnimationFeature()
+
+        composeTestRule.configureFakeSession(
+            renderingRuntime = {
+                object : RenderingRuntime by it {
+                    override suspend fun loadGltfByAssetName(assetName: String): GltfModelResource =
+                        completableDeferred.await()
+
+                    override fun createGltfEntity(
+                        pose: Pose,
+                        loadedGltf: GltfModelResource,
+                        parentEntity: Entity?,
+                    ): GltfEntity {
+                        val entity = it.createGltfEntity(pose, loadedGltf, parentEntity)
+                        return object : GltfEntity by entity {
+                            override val animations: List<GltfAnimationFeature> =
+                                listOf(trackingAnimation)
+                        }
+                    }
+                }
+            }
+        )
 
         composeTestRule.setContent {
             Subspace {
                 SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
             }
-
-            if (state.status is Loaded) {
-                state.animations[0].playbackSpeed = speed
-            }
         }
 
-        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
-        val animation = state.animations[0]
-        animation.start()
-        assertThat(fakeAnimation?.speed).isEqualTo(2.0f)
+        composeTestRule.waitForIdle()
+        assertIs<Loading>(state.status)
+        assertThat(trackingAnimation.addedListeners).isEqualTo(0)
 
-        // Update the speed state
-        speed = 3.0f
+        state.close()
+        completableDeferred.complete(object : GltfModelResource {})
         composeTestRule.waitForIdle()
 
-        assertThat(animation.playbackSpeed).isEqualTo(3.0f)
-        assertThat(fakeAnimation?.speed).isEqualTo(3.0f)
+        assertThat(state.animations).isEmpty()
+        assertThat(trackingAnimation.addedListeners).isEqualTo(0)
     }
 
     @Test
-    fun animation_seekToNegativeValue_throwsException() {
+    fun animation_playbackSpeed_triggersRecompositionOnUpdate() {
         val state =
             SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        val fakeAnimation = FakeGltfAnimationFeature()
+        configureFakeSessionWithAnimations(fakeAnimation)
 
-        composeTestRule.configureFakeSession(
-            renderingRuntime = {
-                object : RenderingRuntime by it {
-                    override fun createGltfEntity(
-                        pose: Pose,
-                        loadedGltf: GltfModelResource,
-                        parentEntity: Entity?,
-                    ): GltfEntity {
-                        return it.createGltfEntity(pose, loadedGltf, parentEntity).apply {
-                            (this as FakeGltfEntity).addAnimation(FakeGltfAnimationFeature())
-                        }
-                    }
-                }
-            }
-        )
+        var observedSpeed = -1f
+        var recompositionCount = 0
 
         composeTestRule.setContent {
             Subspace {
                 SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
             }
+
+            val animation = state.animations.firstOrNull()
+            if (animation != null) {
+                observedSpeed = animation.playbackSpeed
+                recompositionCount++
+            }
         }
 
         composeTestRule.onSubspaceNodeWithTag("model").assertExists()
         val animation = state.animations[0]
+        assertThat(observedSpeed).isEqualTo(1.0f)
+        val initialRecompositions = recompositionCount
 
-        assertFailsWith<IllegalArgumentException> { animation.seekTo((-1).seconds) }
+        animation.start()
+        animation.playbackSpeed = 2.5f
+        composeTestRule.waitForIdle()
+
+        assertThat(observedSpeed).isEqualTo(2.5f)
+        assertThat(fakeAnimation.speed).isEqualTo(2.5f)
+        assertThat(recompositionCount).isEqualTo(initialRecompositions + 1)
+    }
+
+    @Test
+    fun animation_animationState_triggersRecompositionOnStateChange() {
+        val state =
+            SpatialGltfModelState(source = SpatialGltfModelSource.fromPath(Paths.get("asset.glb")))
+        configureFakeSessionWithAnimations()
+
+        var observedState: SpatialGltfModelAnimation.AnimationState? = null
+        var recompositionCount = 0
+
+        composeTestRule.setContent {
+            Subspace {
+                SpatialGltfModel(state = state, modifier = SubspaceModifier.testTag("model"))
+            }
+
+            val animation = state.animations.firstOrNull()
+            if (animation != null) {
+                observedState = animation.animationState
+                recompositionCount++
+            }
+        }
+
+        composeTestRule.onSubspaceNodeWithTag("model").assertExists()
+        val animation = state.animations[0]
+        assertThat(observedState).isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+        val countAfterLoad = recompositionCount
+
+        animation.start()
+        composeTestRule.waitForIdle()
+        assertThat(observedState).isEqualTo(SpatialGltfModelAnimation.AnimationState.Playing)
+        assertThat(recompositionCount).isEqualTo(countAfterLoad + 1)
+
+        animation.pause()
+        composeTestRule.waitForIdle()
+        assertThat(observedState).isEqualTo(SpatialGltfModelAnimation.AnimationState.Paused)
+        assertThat(recompositionCount).isEqualTo(countAfterLoad + 2)
+
+        animation.stop()
+        composeTestRule.waitForIdle()
+        assertThat(observedState).isEqualTo(SpatialGltfModelAnimation.AnimationState.Stopped)
+        assertThat(recompositionCount).isEqualTo(countAfterLoad + 3)
     }
 
     // 4. Composition and Lifecycle

@@ -25,6 +25,7 @@ import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.wear.compose.remote.material3.util.ComponentContainer
 import androidx.wear.compose.remote.material3.util.SCREENSHOT_GOLDEN_DIRECTORY
+import androidx.wear.compose.remote.material3.util.TestProfiles
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,10 +54,20 @@ class RemoteButtonGroupSampleTest {
     @Test
     fun remoteButtonGroupThreeButtonSampleTest() {
         remoteComposeTestRule.runScreenshotTest(
-            profile = RcPlatformProfiles.WEAR_WIDGETS,
+            profile = TestProfiles.wearWidgets,
             remoteCreationDisplayInfo = creationDisplayInfo,
         ) {
             ComponentContainer { RemoteButtonGroupThreeButtonSample() }
+        }
+    }
+
+    @Test
+    fun remoteButtonGroupAnimatedSampleTest() {
+        remoteComposeTestRule.runScreenshotTest(
+            profile = RcPlatformProfiles.ANDROIDX,
+            remoteCreationDisplayInfo = creationDisplayInfo,
+        ) {
+            ComponentContainer { RemoteButtonGroupAnimatedSample() }
         }
     }
 }

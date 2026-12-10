@@ -16,8 +16,11 @@
 
 package androidx.compose.foundation.text.modifiers
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
+import androidx.compose.foundation.text.TEST_LOCALE_LIST
 import androidx.compose.foundation.text.toIntPx
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.Paragraph
@@ -45,6 +48,7 @@ class ParagraphLayoutCacheTest {
     private val density = Density(density = 1f)
     private val context = InstrumentationRegistry.getInstrumentation().context
     private val fontFamilyResolver = createFontFamilyResolver(context)
+    private val defaultLocaleList = TEST_LOCALE_LIST
 
     @Test
     fun minIntrinsicWidth_getter() {
@@ -56,6 +60,7 @@ class ParagraphLayoutCacheTest {
                         text = text,
                         style = createTextStyle(fontSize = fontSize),
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
                     )
                     .also { it.density = this }
 
@@ -74,6 +79,7 @@ class ParagraphLayoutCacheTest {
                         text = text,
                         style = createTextStyle(fontSize = fontSize),
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
                     )
                     .also { it.density = this }
 
@@ -92,6 +98,7 @@ class ParagraphLayoutCacheTest {
                         text = text,
                         style = createTextStyle(fontSize = fontSize),
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
                         minLines = 1,
                     )
                     .also { it.density = this }
@@ -100,6 +107,7 @@ class ParagraphLayoutCacheTest {
                         text = text,
                         style = createTextStyle(fontSize = fontSize),
                         fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
                         minLines = 3,
                     )
                     .also { it.density = this }
@@ -117,6 +125,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World",
                     style = TextStyle.Default.copy(fontFamily = fontFamily),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                 )
                 .also { it.density = density }
         val width = 200
@@ -150,6 +159,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World",
                     style = TextStyle.Default.copy(fontFamily = fontFamily),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                 )
                 .also { it.density = density }
 
@@ -183,6 +193,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World",
                     style = TextStyle.Default.copy(fontFamily = fontFamily),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                 )
                 .also { it.density = density }
 
@@ -208,6 +219,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World",
                     style = TextStyle.Default.copy(fontFamily = fontFamily),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                 )
                 .also { it.density = density }
         val width = 200
@@ -233,6 +245,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World! Hello World! Hello World! Hello World!",
                     style = createTextStyle(fontSize = fontSize.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -257,6 +270,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World! Hello World! Hello World! Hello World!",
                     style = createTextStyle(fontSize = fontSize.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     softWrap = false,
                     overflow = TextOverflow.StartEllipsis,
                 )
@@ -281,6 +295,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World! Hello World! Hello World! Hello World!",
                     style = createTextStyle(fontSize = fontSize.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     softWrap = false,
                     overflow = TextOverflow.MiddleEllipsis,
                 )
@@ -306,6 +321,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World! Hello World! Hello World! Hello World!",
                     style = createTextStyle(fontSize = fontSize.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     overflow = TextOverflow.Ellipsis,
                 )
                 .also { it.density = density }
@@ -331,6 +347,7 @@ class ParagraphLayoutCacheTest {
                     text = "Hello World",
                     style = createTextStyle(fontSize = fontSize.sp, letterSpacing = 0.5.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     overflow = TextOverflow.Ellipsis,
                 )
                 .also { it.density = density }
@@ -351,6 +368,7 @@ class ParagraphLayoutCacheTest {
                     text = text,
                     style = createTextStyle(fontSize = 1.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 5,
                 )
@@ -365,6 +383,7 @@ class ParagraphLayoutCacheTest {
                 Constraints(),
                 density,
                 fontFamilyResolver,
+                defaultLocaleList,
                 emptyList(),
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
@@ -377,7 +396,9 @@ class ParagraphLayoutCacheTest {
         val text = "hello"
         val style = createTextStyle(fontSize = 1.sp)
         val subject =
-            ParagraphLayoutCache(text, style, fontFamilyResolver).also { it.density = density }
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
 
         assertThat(subject.slowCreateTextLayoutResultOrNull(style = style)).isNull()
     }
@@ -387,7 +408,9 @@ class ParagraphLayoutCacheTest {
         val text = "hello"
         val style = createTextStyle(fontSize = 1.sp)
         val subject =
-            ParagraphLayoutCache(text, style, fontFamilyResolver).also { it.density = density }
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
 
         subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
         assertThat(subject.slowCreateTextLayoutResultOrNull(style = style)).isNotNull()
@@ -398,10 +421,52 @@ class ParagraphLayoutCacheTest {
         val text = "hello"
         val style = createTextStyle(fontSize = 1.sp)
         val subject =
-            ParagraphLayoutCache(text, style, fontFamilyResolver).also { it.density = density }
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
 
-        subject.layoutWithConstraints(Constraints(minWidth = 5, minHeight = 5), LayoutDirection.Ltr)
-        assertThat(subject.slowCreateTextLayoutResultOrNull(style = style)).isNotNull()
+        val constraints = Constraints(minWidth = 5, minHeight = 5)
+        subject.layoutWithConstraints(constraints, LayoutDirection.Ltr)
+        val result = subject.slowCreateTextLayoutResultOrNull(style = style)
+        assertThat(result).isNotNull()
+        assertThat(result!!.layoutInput.constraints).isEqualTo(constraints)
+    }
+
+    @Test
+    fun slowCreate_boundedWidthGreaterThanText_doesNotReportOverflow() {
+        val text = "hello"
+        val style = createTextStyle(fontSize = 10.sp)
+        val subject =
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
+
+        subject.layoutWithConstraints(Constraints(maxWidth = 200), LayoutDirection.Ltr)
+        val result = subject.slowCreateTextLayoutResultOrNull(style = style)!!
+        assertThat(result.didOverflowWidth).isFalse()
+        assertThat(result.hasVisualOverflow).isFalse()
+        assertThat(result.multiParagraph.width).isEqualTo(result.size.width.toFloat())
+    }
+
+    @Test
+    fun slowCreate_unwrappedEllipsis_clampsMaxLinesToOne() {
+        val text = "hello\nworld"
+        val style = createTextStyle(fontSize = 10.sp)
+        val subject =
+            ParagraphLayoutCache(
+                    text = text,
+                    style = style,
+                    fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    maxLines = 2,
+                )
+                .also { it.density = density }
+
+        subject.layoutWithConstraints(Constraints(maxWidth = 200), LayoutDirection.Ltr)
+        val result = subject.slowCreateTextLayoutResultOrNull(style = style)!!
+        assertThat(result.multiParagraph.maxLines).isEqualTo(1)
     }
 
     @Test
@@ -409,7 +474,9 @@ class ParagraphLayoutCacheTest {
         val text = "A".repeat(100_000)
         val style = createTextStyle(fontSize = 100.sp)
         val subject =
-            ParagraphLayoutCache(text, style, fontFamilyResolver).also { it.density = density }
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
         subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
     }
 
@@ -421,6 +488,7 @@ class ParagraphLayoutCacheTest {
                     text = text,
                     style = TextStyle(fontSize = 100.sp),
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                 )
                 .also { it.density = density }
 
@@ -429,6 +497,7 @@ class ParagraphLayoutCacheTest {
             text = "Hello again, World",
             style = TextStyle(fontSize = 100.sp),
             fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = defaultLocaleList,
             overflow = TextOverflow.Clip,
             softWrap = true,
             maxLines = Int.MAX_VALUE,
@@ -438,6 +507,98 @@ class ParagraphLayoutCacheTest {
         subject.density = Density(2f, 3f)
 
         assertThat(subject.historyFlag).isEqualTo(0b011101101)
+    }
+
+    @Test
+    fun minIntrinsicWidth_doesNotClearParagraph_afterLayout() {
+        val text = "hello"
+        val style = createTextStyle(fontSize = 1.sp)
+        val subject =
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
+
+        subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
+        assertThat(subject.paragraph).isNotNull()
+
+        subject.minIntrinsicWidth(LayoutDirection.Ltr)
+        assertThat(subject.paragraph).isNotNull()
+    }
+
+    @Test
+    fun minIntrinsicWidth_withDifferentLayoutDirection_doesNotClearParagraph_afterLayout() {
+        val text = "hello"
+        val style = createTextStyle(fontSize = 1.sp)
+        val subject =
+            ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                it.density = density
+            }
+
+        subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
+        val firstParagraph = subject.paragraph
+        assertThat(firstParagraph).isNotNull()
+
+        // Query intrinsic with different layout direction
+        subject.minIntrinsicWidth(LayoutDirection.Rtl)
+
+        // Paragraph should still not be null/cleared
+        assertThat(subject.paragraph).isNotNull()
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun layoutWithConstraints_afterIntrinsicWithDifferentLayoutDirection_updatesParagraph_whenFlagEnabled() {
+        val previous = ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled
+        ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled = true
+        try {
+            val text = "(212) 555-0143"
+            val style = createTextStyle(fontSize = 10.sp)
+            val subject =
+                ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                    it.density = density
+                }
+
+            subject.layoutWithConstraints(Constraints(), LayoutDirection.Rtl)
+            val rtlParagraph = subject.paragraph!!
+
+            // Intrinsics query for Ltr updates intrinsicsLayoutDirection before
+            // layoutWithConstraints
+            subject.maxIntrinsicWidth(LayoutDirection.Ltr)
+            val didChange = subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
+
+            assertThat(didChange).isTrue()
+            assertThat(subject.paragraph).isNotSameInstanceAs(rtlParagraph)
+        } finally {
+            ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled = previous
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Test
+    fun layoutWithConstraints_afterIntrinsicWithDifferentLayoutDirection_keepsParagraph_whenFlagDisabled() {
+        val previous = ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled
+        ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled = false
+        try {
+            val text = "(212) 555-0143"
+            val style = createTextStyle(fontSize = 10.sp)
+            val subject =
+                ParagraphLayoutCache(text, style, fontFamilyResolver, defaultLocaleList).also {
+                    it.density = density
+                }
+
+            subject.layoutWithConstraints(Constraints(), LayoutDirection.Rtl)
+            val rtlParagraph = subject.paragraph!!
+
+            // Intrinsics query for Ltr updates intrinsicsLayoutDirection before
+            // layoutWithConstraints
+            subject.maxIntrinsicWidth(LayoutDirection.Ltr)
+            val didChange = subject.layoutWithConstraints(Constraints(), LayoutDirection.Ltr)
+
+            assertThat(didChange).isFalse()
+            assertThat(subject.paragraph).isSameInstanceAs(rtlParagraph)
+        } finally {
+            ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled = previous
+        }
     }
 
     private fun createTextStyle(

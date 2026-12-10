@@ -13,17 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:SuppressLint("AutoBoxing")
+
 package androidx.compose.remote.player.compose.context
 
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import androidx.compose.remote.core.RemoteClock
 import androidx.compose.remote.core.RemoteContext
 import androidx.compose.remote.core.VariableSupport
+import androidx.compose.remote.core.operations.BitmapData
 import androidx.compose.remote.core.operations.FloatExpression
 import androidx.compose.remote.core.operations.ShaderData
 import androidx.compose.remote.core.operations.utilities.ArrayAccess
 import androidx.compose.remote.core.operations.utilities.DataMap
 import androidx.compose.remote.core.types.LongConstant
+import androidx.compose.remote.player.compose.embedded.resources.isIntrinsicPlaceholder
+import androidx.compose.remote.player.compose.embedded.resources.setDimensions
 import androidx.compose.remote.player.core.platform.BitmapLoader
+import androidx.compose.remote.player.core.platform.RemoteBitmapDecoder
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
@@ -32,8 +42,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
  * [androidx.compose.remote.player.compose.impl.RemoteComposePlayer].
  */
 internal class ComposeRemoteContext(clock: RemoteClock) : RemoteContext(clock) {
-    private lateinit var haptic: HapticFeedback
+    private var haptic: HapticFeedback? = null
     private var varNameHashMap: HashMap<String, VarName?> = HashMap<String, VarName?>()
+
+    override fun clearVariables() {
+        varNameHashMap.clear()
+    }
+
+    public val documentRevision = mutableIntStateOf(0)
+    public val animationFrame = mutableLongStateOf(0L)
 
     public var a11yAnimationEnabled = true
 
@@ -96,6 +113,9 @@ internal class ComposeRemoteContext(clock: RemoteClock) : RemoteContext(clock) {
     }
 
     fun overrideData(id: Int, value: Any?) {
+        if (value is Bitmap) {
+            (mRemoteComposeState.getObject(id) as? BitmapData)?.setDimensions(value)
+        }
         mRemoteComposeState.overrideData(id, value!!)
     }
 
@@ -199,7 +219,15 @@ internal class ComposeRemoteContext(clock: RemoteClock) : RemoteContext(clock) {
     }
 
     override fun hapticEffect(type: Int) {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptic?.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    override fun loadSound(soundId: Int, data: ByteArray) {
+        mDocument.loadSound(soundId, data)
+    }
+
+    override fun playSound(soundId: Int) {
+        mDocument.playSound(soundId)
     }
 
     override fun loadBitmap(
@@ -211,17 +239,21 @@ internal class ComposeRemoteContext(clock: RemoteClock) : RemoteContext(clock) {
         bitmap: ByteArray,
     ) {
         if (!mRemoteComposeState.containsId(imageId)) {
+            val decodeAsIntrinsic = isIntrinsicPlaceholder(width, height, encoding)
             val image =
-                androidx.compose.remote.player.core.platform.RemoteBitmapDecoder.decodeBitmap(
+                RemoteBitmapDecoder.decodeBitmap(
                     imageId,
                     encoding,
                     type,
-                    width,
-                    height,
+                    if (decodeAsIntrinsic) 0 else width,
+                    if (decodeAsIntrinsic) 0 else height,
                     bitmap,
                     bitmapLoader,
                 )
             if (image != null) {
+                if (decodeAsIntrinsic) {
+                    (mRemoteComposeState.getObject(imageId) as? BitmapData)?.setDimensions(image)
+                }
                 mRemoteComposeState.cacheData(imageId, image)
             }
         }
@@ -239,8 +271,10 @@ internal class ComposeRemoteContext(clock: RemoteClock) : RemoteContext(clock) {
         return mRemoteComposeState.getFromId(id) as? String
     }
 
+    @SuppressLint("AutoboxingStateValueProperty")
     override fun loadFloat(id: Int, value: Float) {
         mRemoteComposeState.updateFloat(id, value)
+        documentRevision.value++
     }
 
     override fun overrideFloat(id: Int, value: Float) {

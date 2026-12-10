@@ -739,7 +739,7 @@ public class NotificationCompat {
     public static final String EXTRA_AUDIO_CONTENTS_URI = "android.audioContents";
 
     /**
-     * {@link #extras} key: an arraylist of {@link android.app.Notification.ProgressStyle.Segment}
+     * {@link Notification#extras} key: an arraylist of {@link android.app.Notification.ProgressStyle.Segment}
      * bundles provided by a
      * {@link android.app.Notification.ProgressStyle} notification as supplied to
      * {@link ProgressStyle#setProgressSegments}
@@ -750,7 +750,7 @@ public class NotificationCompat {
     public static final String EXTRA_PROGRESS_SEGMENTS = "android.progressSegments";
 
     /**
-     * {@link #extras} key: an arraylist of {@link ProgressStyle.Point}
+     * {@link Notification#extras} key: an arraylist of {@link ProgressStyle.Point}
      * bundles provided by a
      * {@link android.app.Notification.ProgressStyle} notification as supplied to
      * {@link ProgressStyle#setProgressPoints}
@@ -761,7 +761,7 @@ public class NotificationCompat {
     public static final String EXTRA_PROGRESS_POINTS = "android.progressPoints";
 
     /**
-     * {@link #extras} key: whether the progress bar should be styled by its progress as
+     * {@link Notification#extras} key: whether the progress bar should be styled by its progress as
      * supplied to {@link ProgressStyle#setStyledByProgress}.
      * This extra is a boolean.
      */
@@ -769,7 +769,7 @@ public class NotificationCompat {
     public static final String EXTRA_STYLED_BY_PROGRESS = "android.styledByProgress";
 
     /**
-     * {@link #extras} key: this is an {@link IconCompat} of an image to be
+     * {@link Notification#extras} key: this is an {@link IconCompat} of an image to be
      * shown as progress bar progress tracker icon in {@link ProgressStyle}, supplied to
      *{@link ProgressStyle#setProgressTrackerIcon(IconCompat)}.
      */
@@ -777,7 +777,7 @@ public class NotificationCompat {
     public static final String EXTRA_PROGRESS_TRACKER_ICON = "android.progressTrackerIcon";
 
     /**
-     * {@link #extras} key: this is an {@link IconCompat} of an image to be
+     * {@link Notification#extras} key: this is an {@link IconCompat} of an image to be
      * shown at the beginning of the progress bar in {@link ProgressStyle}, supplied to
      *{@link ProgressStyle#setProgressStartIcon(IconCompat)}.
      */
@@ -785,7 +785,7 @@ public class NotificationCompat {
     public static final String EXTRA_PROGRESS_START_ICON = "android.progressStartIcon";
 
     /**
-     * {@link #extras} key: this is an {@link IconCompat} of an image to be
+     * {@link Notification#extras} key: this is an {@link IconCompat} of an image to be
      * shown at the end of the progress bar in {@link ProgressStyle}, supplied to
      *{@link ProgressStyle#setProgressEndIcon(IconCompat)}.
      */
@@ -793,8 +793,8 @@ public class NotificationCompat {
     public static final String EXTRA_PROGRESS_END_ICON = "android.progressEndIcon";
 
     /**
-     * {@link #extras} key: requests that the notification card show the
-     * {@link #getSmallIcon() small icon} instead of the launcher app icon.
+     * {@link Notification#extras} key: requests that the notification card show the
+     * {@link Notification#getSmallIcon() small icon} instead of the launcher app icon.
      */
     @SuppressLint("ActionValue")
     public static final String EXTRA_PREFER_SMALL_ICON = "android.app.preferSmallIcon";
@@ -829,7 +829,7 @@ public class NotificationCompat {
     /**
      * Notification visibility: Show this notification in its entirety on all lockscreens.
      *
-     * {@see android.app.Notification#visibility}
+     * @see android.app.Notification#visibility
      */
     public static final int VISIBILITY_PUBLIC = Notification.VISIBILITY_PUBLIC;
 
@@ -837,14 +837,14 @@ public class NotificationCompat {
      * Notification visibility: Show this notification on all lockscreens, but conceal sensitive or
      * private information on secure lockscreens.
      *
-     * {@see android.app.Notification#visibility}
+     * @see android.app.Notification#visibility
      */
     public static final int VISIBILITY_PRIVATE = Notification.VISIBILITY_PRIVATE;
 
     /**
      * Notification visibility: Do not reveal any part of this notification on a secure lockscreen.
      *
-     * {@see android.app.Notification#visibility}
+     * @see android.app.Notification#visibility
      */
     public static final int VISIBILITY_SECRET = Notification.VISIBILITY_SECRET;
 
@@ -1248,6 +1248,10 @@ public class NotificationCompat {
          * Creates a NotificationCompat.Builder which can be used to build a notification that is
          * equivalent to the given one, such that updates can be made to an existing notification
          * with the NotificationCompat.Builder API.
+         *
+         * @param context A {@link Context} that will be used to construct the
+         *      RemoteViews. The Context will not be held past the lifetime of this
+         *      Builder object.
          */
         @SuppressWarnings("deprecation")
         public Builder(@NonNull Context context,
@@ -4364,7 +4368,7 @@ public class NotificationCompat {
 
             /**
              * Get the the Uri pointing to the content of the message. Can be null, in which case
-             * {@see #getText()} is used.
+             * {@link #getText()} is used.
              */
             public @Nullable Uri getDataUri() {
                 return mDataUri;
@@ -6153,6 +6157,8 @@ public class NotificationCompat {
             /**
              * Creates a {@link FixedInt} instance with the specified integer value, and no unit
              * text.
+             *
+             * @param value integer value
              */
             public FixedInt(int value) {
                 this(value, /* unit= */ null);
@@ -6243,6 +6249,8 @@ public class NotificationCompat {
             /**
              * Creates a {@link FixedFloat} instance with no unit and 0 minimum and 3 maximum
              * fractional digits.
+             *
+             * @param value numeric value
              */
             public FixedFloat(float value) {
                 this(value, /* unit= */ null);
@@ -6376,6 +6384,8 @@ public class NotificationCompat {
 
             /**
              * Creates a {@link FixedText} instance with the specified text.
+             *
+             * @param value text value
              */
             public FixedText(@NonNull CharSequence value) {
                 this(value, null);
@@ -7925,6 +7935,10 @@ public class NotificationCompat {
 
         private boolean mAuthenticationRequired;
 
+        /**
+         * @param icon Small icon representing the action.
+         * @param title Title of the action.
+         */
         public Action(int icon, @Nullable CharSequence title, @Nullable PendingIntent intent) {
             this(icon == 0 ? null : IconCompat.createWithResource(null, "", icon), title, intent);
         }
@@ -7932,6 +7946,9 @@ public class NotificationCompat {
         /**
          * <strong>Note:</strong> For devices running an Android version strictly lower than API
          * level 23 this constructor only supports resource-ID based IconCompat objects.
+         *
+         * @param icon Small icon representing the action.
+         * @param title Title of the action.
          */
         public Action(@Nullable IconCompat icon, @Nullable CharSequence title,
                 @Nullable PendingIntent intent) {
@@ -10431,8 +10448,8 @@ public class NotificationCompat {
      * <p>To create a notification with Projected extensions:
      * <ol>
      * <li>Create a {@link NotificationCompat.Builder} for the notification.
-     * <li>Create an {@code ProjectedExtender}.
-     * <li>Set projection-specific properties using the {@code set} methods on the
+     * <li>Create a {@code ProjectedExtender}.
+     * <li>Set projection-specific properties using the {@code add} and {@code set} methods on the
      * {@code ProjectedExtender}.
      * <li>Call {@link NotificationCompat.Builder#extend} to apply the extensions to
      * the notification.
@@ -10445,17 +10462,32 @@ public class NotificationCompat {
      *     .setSmallIcon(R.drawable.ic_notification);
      *
      * ProjectedExtender projectedExtender = new ProjectedExtender()
-     *     .setContentIntent(projectedTapIntent);
+     *     .setContentIntent(projectedTapIntent)
+     *     .addAction(projectedAction);
      *
      * builder.extend(projectedExtender);
      * notificationManager.notify(NOTIFICATION_ID, builder.build());
+     * </pre>
+     *
+     * <p>Projected extensions can be accessed on an existing notification by using the
+     * {@code ProjectedExtender(Notification)} constructor, and then using the {@code get} methods
+     * to access values.
+     *
+     * <pre class="prettyprint">
+     * NotificationCompat.ProjectedExtender projectedExtender =
+     *     new NotificationCompat.ProjectedExtender(notification);
+     * List&lt;NotificationCompat.Action&gt; actions = projectedExtender.getActions();
      * </pre>
      */
     public static final class ProjectedExtender implements Extender {
         static final String EXTRA_PROJECTED_EXTENDER = "android.projected.EXTENSIONS";
         static final String KEY_CONTENT_INTENT = "content_intent";
+        static final String KEY_ACTIONS = "actions";
+        static final String KEY_SHOULD_USE_EXTENDER_ACTIONS = "should_use_extender_actions";
 
         private PendingIntent mContentIntent;
+        private final ArrayList<Action> mActions = new ArrayList<>();
+        private boolean mShouldUseExtenderActions = false;
 
         /**
          * Create a {@link ProjectedExtender} with default options.
@@ -10476,6 +10508,17 @@ public class NotificationCompat {
             if (projectedBundle != null) {
                 mContentIntent = BundleCompat.getParcelable(projectedBundle, KEY_CONTENT_INTENT,
                         PendingIntent.class);
+                mShouldUseExtenderActions = projectedBundle.getBoolean(
+                        KEY_SHOULD_USE_EXTENDER_ACTIONS, false);
+                ArrayList<Notification.Action> actions = BundleCompat.getParcelableArrayList(
+                        projectedBundle, KEY_ACTIONS, Notification.Action.class);
+                if (actions != null) {
+                    for (Notification.Action action : actions) {
+                        if (action != null) {
+                            mActions.add(getActionCompatFromAction(action));
+                        }
+                    }
+                }
             }
         }
 
@@ -10505,7 +10548,111 @@ public class NotificationCompat {
         }
 
         /**
-         * Applies the Project extensions to the notification builder. This method is
+         * Add an action to this notification on projected devices.
+         *
+         * <p>When projected actions are added using this method, they are displayed instead of the
+         * main notification actions (added via {@link NotificationCompat.Builder#addAction}) when
+         * the notification is presented on a projected device. If no projected actions are set
+         * (or after {@link #clearActions()} is called), the projected device may display compatible
+         * actions from the main notification by default.
+         *
+         * @param action The action to add.
+         * @return This {@code ProjectedExtender} object for chaining.
+         * @see NotificationCompat.Action
+         */
+        public @NonNull ProjectedExtender addAction(@NonNull Action action) {
+            mShouldUseExtenderActions = true;
+            mActions.add(action);
+            return this;
+        }
+
+        /**
+         * Adds multiple actions to this notification on projected devices.
+         *
+         * <p>When projected actions are added using this method, they are displayed instead of the
+         * main notification actions (added via {@link NotificationCompat.Builder#addAction}) when
+         * the notification is presented on a projected device. If no projected actions are set
+         * (or after {@link #clearActions()} is called), the projected device may display compatible
+         * actions from the main notification by default.
+         *
+         * <p>Passing an empty list marks {@link #shouldUseExtenderActions()} as {@code true}
+         * without adding any actions. On an extender with no previously added actions, this
+         * prevents any actions from being displayed on a projected device. Because this method
+         * appends to existing projected actions, if actions were previously added, call
+         * {@code clearActions().addActions(Collections.emptyList())} to display no actions
+         * (calling {@link #clearActions()} alone reverts to displaying compatible actions from
+         * the main notification).
+         *
+         * @param actions The list of actions to add.
+         * @return This {@code ProjectedExtender} object for chaining.
+         * @see NotificationCompat.Action
+         */
+        public @NonNull ProjectedExtender addActions(@NonNull List<Action> actions) {
+            mShouldUseExtenderActions = true;
+            mActions.addAll(actions);
+            return this;
+        }
+
+        /**
+         * Clear all projected actions from this extender and reset
+         * {@link #shouldUseExtenderActions()} to {@code false}.
+         *
+         * <p>Calling this method reverts the extender to its default state so the projected device
+         * may display compatible actions from the main notification (matching
+         * {@link WearableExtender#clearActions()}). To explicitly display no actions on a projected
+         * device, call {@link #addActions(List)} with an empty list (or
+         * {@code clearActions().addActions(Collections.emptyList())} if projected actions were
+         * previously added).
+         *
+         * @return This {@code ProjectedExtender} object for chaining.
+         * @see #addAction
+         * @see #addActions
+         * @see #shouldUseExtenderActions
+         */
+        public @NonNull ProjectedExtender clearActions() {
+            mShouldUseExtenderActions = false;
+            mActions.clear();
+            return this;
+        }
+
+        /**
+         * Returns whether the notifications shown on the projected device should use the actions
+         * from this extender (configured via {@link #addAction} or {@link #addActions}) instead of
+         * the main notification actions.
+         *
+         * <p>If this returns {@code false} (the default, or after calling {@link #clearActions()}),
+         * no projected actions have been configured and the projected device may display compatible
+         * actions from the main notification by default. If this returns {@code true}, the
+         * projected device should display the actions returned by {@link #getActions()} instead of
+         * the main notification actions (or display no actions if {@link #getActions()} is empty,
+         * such as after calling {@link #addActions(List)} with an empty list).
+         *
+         * @return {@code true} if the extender's actions should be used instead of the main
+         *         notification actions, {@code false} otherwise.
+         */
+        public boolean shouldUseExtenderActions() {
+            return mShouldUseExtenderActions;
+        }
+
+        /**
+         * Get the projected actions present on this notification.
+         *
+         * <p>If {@link #shouldUseExtenderActions()} returns {@code false} (the default, or after
+         * calling {@link #clearActions()}), this returns an empty list and the projected device may
+         * display compatible actions from the main notification by default. If
+         * {@link #shouldUseExtenderActions()} returns {@code true} and this returns an empty list
+         * (for example, after calling {@link #addActions(List)} with an empty list), no actions are
+         * displayed on the projected device.
+         *
+         * @return List of projected actions, or an empty list if none are present.
+         * @see #shouldUseExtenderActions()
+         */
+        public @NonNull List<Action> getActions() {
+            return mActions;
+        }
+
+        /**
+         * Applies the Projected extensions to the notification builder. This method is
          * called by the {@link NotificationCompat.Builder#extend} method and should not
          * be called directly.
          *
@@ -10518,6 +10665,20 @@ public class NotificationCompat {
             Bundle projectedBundle = new Bundle();
             if (mContentIntent != null) {
                 projectedBundle.putParcelable(KEY_CONTENT_INTENT, mContentIntent);
+            }
+            if (mShouldUseExtenderActions) {
+                projectedBundle.putBoolean(
+                        KEY_SHOULD_USE_EXTENDER_ACTIONS, mShouldUseExtenderActions);
+            }
+            if (!mActions.isEmpty()) {
+                ArrayList<Parcelable> parcelables = new ArrayList<>(mActions.size());
+                for (Action action : mActions) {
+                    if (action != null) {
+                        parcelables.add(
+                                NotificationCompatBuilder.getActionFromActionCompat(action));
+                    }
+                }
+                projectedBundle.putParcelableArrayList(KEY_ACTIONS, parcelables);
             }
             builder.getExtras().putBundle(EXTRA_PROJECTED_EXTENDER, projectedBundle);
             return builder;
@@ -10594,7 +10755,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return the pending intent used to populate the floating window for this bubble, or
+         * Returns the pending intent used to populate the floating window for this bubble, or
          * null if this bubble is created via {@link Builder#Builder(String)}.
          */
         @SuppressLint("InvalidNullConversion")
@@ -10603,7 +10764,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return the shortcut id used for this bubble if created via
+         * Returns the shortcut id used for this bubble if created via
          * {@link Builder#Builder(String)} or null if created via
          * {@link Builder#Builder(PendingIntent, IconCompat)}.
          */
@@ -10612,14 +10773,14 @@ public class NotificationCompat {
         }
 
         /**
-         * @return the pending intent to send when the bubble is dismissed by a user, if one exists.
+         * Returns the pending intent to send when the bubble is dismissed by a user, if one exists.
          */
         public @Nullable PendingIntent getDeleteIntent() {
             return mDeleteIntent;
         }
 
         /**
-         * @return the icon that will be displayed for this bubble when it is collapsed, or null
+         * Returns the icon that will be displayed for this bubble when it is collapsed, or null
          * if the bubble is created via {@link Builder#Builder(String)}.
          */
         @SuppressLint("InvalidNullConversion")
@@ -10628,7 +10789,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return the ideal height, in DPs, for the floating window that app content defined by
+         * Returns the ideal height, in DPs, for the floating window that app content defined by
          * {@link #getIntent()} for this bubble. A value of 0 indicates a desired height has not
          * been set.
          */
@@ -10638,7 +10799,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return the resId of ideal height for the floating window that app content defined by
+         * Returns the resId of ideal height for the floating window that app content defined by
          * {@link #getIntent()} for this bubble. A value of 0 indicates a res value has not
          * been provided for the desired height.
          */
@@ -10648,7 +10809,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return whether this bubble should auto expand when it is posted.
+         * Returns whether this bubble should auto expand when it is posted.
          *
          * @see BubbleMetadata.Builder#setAutoExpandBubble(boolean)
          */
@@ -10657,7 +10818,7 @@ public class NotificationCompat {
         }
 
         /**
-         * @return whether this bubble should suppress the notification when it is posted.
+         * Returns whether this bubble should suppress the notification when it is posted.
          *
          * @see BubbleMetadata.Builder#setSuppressNotification(boolean)
          */

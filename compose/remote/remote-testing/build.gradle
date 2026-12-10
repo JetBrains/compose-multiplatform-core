@@ -29,39 +29,43 @@ androidx {
     description = "Provides testing utilities for RemoteCompose"
     enableRobolectric()
     addGoldenImageAssets()
+    samples(project(":compose:remote:remote-testing-samples"))
 }
 
 android {
     namespace = "androidx.compose.remote.testing"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         minSdk { version = release(26) }
     }
 }
 
 dependencies {
+    def composeVersion = "1.13.0"
+
+    api("androidx.compose.runtime:runtime:$composeVersion")
+    api("androidx.compose.ui:ui:$composeVersion")
+    api(project(":compose:remote:remote-creation-compose"))
+    api(libs.kotlinCoroutinesTest)
+
     implementation(libs.junit)
-    implementation(libs.testRunner)
-    implementation("androidx.compose.runtime:runtime:1.11.0-rc01")
-    implementation("androidx.compose.foundation:foundation:1.11.0-rc01")
-    implementation("androidx.compose.ui:ui:1.11.0-rc01")
-    implementation("androidx.compose.ui:ui-test-junit4:1.11.0-rc01")
-    implementation("androidx.compose.ui:ui-test:1.11.0-rc01")
+    implementation("androidx.test:runner:1.7.0")
+    implementation("androidx.test.espresso:espresso-core:3.7.0")
+    implementation("androidx.compose.foundation:foundation:$composeVersion")
+    implementation("androidx.compose.ui:ui-test-junit4:$composeVersion")
+    implementation("androidx.compose.ui:ui-test:$composeVersion")
     implementation(project(":compose:remote:remote-core"))
     implementation(project(":compose:remote:remote-creation"))
     implementation(project(":compose:remote:remote-creation-core"))
-    implementation(project(":compose:remote:remote-creation-compose"))
     implementation(project(":compose:remote:remote-player-core"))
     implementation(project(":compose:remote:remote-player-view"))
     implementation(project(":compose:remote:remote-player-compose"))
 
     testImplementation(libs.truth)
+    testImplementation(libs.kotlinTest)
     testImplementation(libs.testCoreKtx)
-    testImplementation(libs.kotlinCoroutinesTest)
-    testImplementation(libs.robolectric)
     testImplementation(project(":test:screenshot:screenshot"))
 
-    androidTestImplementation(libs.kotlinCoroutinesTest)
     androidTestImplementation(libs.testExtJunit)
     androidTestImplementation(libs.testRules)
     androidTestImplementation(libs.junit)

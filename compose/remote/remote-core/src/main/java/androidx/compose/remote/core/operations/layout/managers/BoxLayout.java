@@ -118,8 +118,22 @@ public class BoxLayout extends LayoutManager {
             boolean verticalWrap,
             @NonNull MeasurePass measure,
             @NonNull Size size) {
+        if (mChildrenComponents.isEmpty()) {
+            return;
+        }
         ComponentMeasure parent = measure.get(this);
+        boolean compositional = context.getMeasureVersion() >= COMPOSITIONAL_MEASURE;
         for (Component c : mChildrenComponents) {
+            if (compositional) {
+                int vis = c.getMeasureVisibility(context.getContext());
+                if (Visibility.isGone(vis)) {
+                    ComponentMeasure gm = measure.get(c);
+                    gm.setVisibility(vis);
+                    gm.setW(0f);
+                    gm.setH(0f);
+                    continue;
+                }
+            }
             c.measure(context, 0f, maxWidth, 0f, maxHeight, measure);
             ComponentMeasure m = measure.get(c);
             if (c.hasComputedLayout()) {
@@ -142,8 +156,22 @@ public class BoxLayout extends LayoutManager {
             float minHeight,
             float maxHeight,
             @NonNull MeasurePass measure) {
+        if (mChildrenComponents.isEmpty()) {
+            return;
+        }
         ComponentMeasure parent = measure.get(this);
+        boolean compositional = context.getMeasureVersion() >= COMPOSITIONAL_MEASURE;
         for (Component child : mChildrenComponents) {
+            if (compositional) {
+                int vis = child.getMeasureVisibility(context.getContext());
+                if (Visibility.isGone(vis)) {
+                    ComponentMeasure gm = measure.get(child);
+                    gm.setVisibility(vis);
+                    gm.setW(0f);
+                    gm.setH(0f);
+                    continue;
+                }
+            }
             child.measure(context, minWidth, maxWidth, minHeight, maxHeight, measure);
             if (child.hasComputedLayout()) {
                 ComponentMeasure m = measure.get(child);
@@ -155,12 +183,38 @@ public class BoxLayout extends LayoutManager {
     }
 
     @Override
+    public void placeChildrenCompositional(
+            @NonNull PaintContext context,
+            @NonNull MeasurePass measure,
+            float innerWidth,
+            float innerHeight) {
+        placeChildren(context, measure, innerWidth, innerHeight, /* skipGone= */ true);
+    }
+
+    @Override
     public void internalLayoutMeasure(@NonNull PaintContext context, @NonNull MeasurePass measure) {
         ComponentMeasure selfMeasure = measure.get(this);
         float selfWidth = selfMeasure.getW() - mPaddingLeft - mPaddingRight;
         float selfHeight = selfMeasure.getH() - mPaddingTop - mPaddingBottom;
-        for (Component child : mChildrenComponents) {
+        placeChildren(context, measure, selfWidth, selfHeight, /* skipGone= */ false);
+    }
+
+    private void placeChildren(
+            @NonNull PaintContext context,
+            @NonNull MeasurePass measure,
+            float selfWidth,
+            float selfHeight,
+            boolean skipGone) {
+        if (mChildrenComponents.isEmpty()) {
+            return;
+        }
+        ComponentMeasure selfMeasure = measure.get(this);
+        for (int i = 0; i < mChildrenComponents.size(); i++) {
+            Component child = mChildrenComponents.get(i);
             ComponentMeasure m = measure.get(child);
+            if (skipGone && m.isGone()) {
+                continue;
+            }
             float tx = 0f;
             float ty = 0f;
             switch (mVerticalPositioning) {
@@ -315,5 +369,15 @@ public class BoxLayout extends LayoutManager {
             default:
                 return "NONE";
         }
+    }
+
+    /** Returns {@code mHorizontalPositioning}. */
+    public int getHorizontalPositioning() {
+        return mHorizontalPositioning;
+    }
+
+    /** Returns {@code mVerticalPositioning}. */
+    public int getVerticalPositioning() {
+        return mVerticalPositioning;
     }
 }

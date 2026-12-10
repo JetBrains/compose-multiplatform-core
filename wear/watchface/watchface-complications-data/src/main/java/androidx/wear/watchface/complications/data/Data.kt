@@ -213,7 +213,7 @@ constructor(
         cachedWearSdkComplicationData?.let {
             return it
         }
-        var input = this
+        val input = this
         fun WearSdkComplicationData.Builder.setTimeRange() {
             input.validTimeRange.let {
                 if (it.startDateTimeMillis > Instant.MIN) {
@@ -225,7 +225,7 @@ constructor(
             }
         }
 
-        var builder =
+        val builder =
             when (input) {
                 is NoDataComplicationData ->
                     WearSdkComplicationData.Builder(
@@ -251,6 +251,7 @@ constructor(
                             setShortTitle(input.title?.asWearSdkComplicationText())
                             setIcon(input.monochromaticImage?.image)
                             setBurnInProtectionIcon(input.monochromaticImage?.ambientImage)
+                            input.smallImage?.addToWearSdkComplicationData(this)
                             setContentDescription(
                                 input.contentDescription?.asWearSdkComplicationText()
                             )
@@ -266,6 +267,7 @@ constructor(
                             setLongTitle(input.title?.asWearSdkComplicationText())
                             setIcon(input.monochromaticImage?.image)
                             setBurnInProtectionIcon(input.monochromaticImage?.ambientImage)
+                            input.smallImage?.addToWearSdkComplicationData(this)
                             setContentDescription(
                                 input.contentDescription?.asWearSdkComplicationText()
                             )
@@ -345,6 +347,7 @@ constructor(
                             setShortTitle(input.title?.asWearSdkComplicationText())
                             setIcon(input.monochromaticImage?.image)
                             setBurnInProtectionIcon(input.monochromaticImage?.ambientImage)
+                            input.smallImage?.addToWearSdkComplicationData(this)
                         }
                 is GoalProgressComplicationData ->
                     WearSdkComplicationData.Builder(
@@ -381,8 +384,8 @@ constructor(
                                 setElementColors(IntArray(0))
                                 setElementWeights(FloatArray(0))
                             } else {
-                                var weights = ArrayList<Float>()
-                                var colors = ArrayList<Int>()
+                                val weights = ArrayList<Float>()
+                                val colors = ArrayList<Int>()
                                 input.elements.forEach {
                                     weights.add(it.weight)
                                     colors.add(it.color)
@@ -580,6 +583,12 @@ internal constructor(
      * Constructs a NoDataComplicationData with a [placeholder] [ComplicationData] which is allowed
      * to contain placeholder fields (see [hasPlaceholderFields]) which must be drawn to look like
      * placeholders. E.g. with grey boxes / arcs.
+     *
+     * @param placeholder An optional [ComplicationData] which may contain placeholder fields (see
+     *   [hasPlaceholderFields]). The type of the placeholder must match the type of the
+     *   ComplicationData that would have otherwise been sent. The placeholder is expected to be
+     *   rendered if the watch face has been built with a compatible library, older libraries which
+     *   don't support placeholders will ignore this field.
      */
     public constructor(
         placeholder: ComplicationData
@@ -2914,7 +2923,7 @@ private fun WireComplicationData.toApiComplicationData(
             "WireComplicationData.toApiComplicationData failed for " + toStringNoRedaction(),
             e,
         )
-        throw e
+        return NoDataComplicationData()
     }
 }
 
@@ -2933,14 +2942,13 @@ private fun WireComplicationData.parseTimeRange() =
         )
     }
 
-private fun WireComplicationData.parseIcon(placeholderAware: Boolean = false) =
-    icon?.let {
-        if (placeholderAware && it.isPlaceholder()) {
-            MonochromaticImage.PLACEHOLDER
-        } else {
-            MonochromaticImage.Builder(it).apply { setAmbientImage(burnInProtectionIcon) }.build()
-        }
+private fun WireComplicationData.parseIcon(placeholderAware: Boolean = false) = icon?.let {
+    if (placeholderAware && it.isPlaceholder()) {
+        MonochromaticImage.PLACEHOLDER
+    } else {
+        MonochromaticImage.Builder(it).apply { setAmbientImage(burnInProtectionIcon) }.build()
     }
+}
 
 private fun WireComplicationData.parseSmallImage(placeholderAware: Boolean = false) =
     smallImage?.let {

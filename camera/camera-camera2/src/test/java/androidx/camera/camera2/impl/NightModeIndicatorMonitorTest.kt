@@ -22,14 +22,15 @@ import android.os.Looper.getMainLooper
 import androidx.camera.camera2.adapter.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.adapter.awaitUntil
 import androidx.camera.camera2.config.CameraConfig
-import androidx.camera.camera2.pipe.CameraId
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeFrameInfo
 import androidx.camera.camera2.pipe.testing.FakeFrameMetadata
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.testing.FakeCameraProperties
 import androidx.camera.camera2.testing.FakeUseCaseCameraRequestControl
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.CameraId
 import androidx.camera.core.NightModeIndicator
 import androidx.lifecycle.Observer
 import com.google.common.truth.Truth
@@ -64,7 +65,11 @@ class NightModeIndicatorMonitorTest {
         }
     }
 
-    private val metadata = FakeCameraMetadata(resultKeys = setOf(EXTENSION_NIGHT_MODE_INDICATOR))
+    private val metadata =
+        FakeCameraMetadata.fromTemplate(
+            template = HighEndDeviceTemplate,
+            resultKeysOverrides = setOf(EXTENSION_NIGHT_MODE_INDICATOR),
+        )
 
     private val fakeCameraProperties =
         CameraPipeCameraProperties(CameraConfig(CameraId(DEFAULT_CAMERA_ID)), metadata)
@@ -114,6 +119,31 @@ class NightModeIndicatorMonitorTest {
             .isEqualTo(NightModeIndicator.UNKNOWN)
     }
 
+    @Test
+    fun backgroundFrameBeforeMainThreadSessionInactive_doesNotOverwriteUnknownState() {
+        nightModeIndicatorMonitor.requestControl = FakeUseCaseCameraRequestControl()
+        val observer = Observer<Int> {}
+        try {
+            nightModeIndicatorMonitor.nightModeIndicatorLiveData.observeForever(observer)
+            // Simulate a capture result arriving on a background callback thread while the main
+            // looper has not yet run the posted runnable
+            val backgroundThread = Thread {
+                simulateNightModeIndicatorUpdate(EXTENSION_NIGHT_MODE_INDICATOR_ON)
+            }
+            backgroundThread.start()
+            backgroundThread.join()
+
+            // Main thread deactivates the control before the queued main-looper runnable executes
+            nightModeIndicatorMonitor.requestControl = null
+            shadowOf(getMainLooper()).idle()
+
+            Truth.assertThat(nightModeIndicatorMonitor.nightModeIndicatorLiveData.value)
+                .isEqualTo(NightModeIndicator.UNKNOWN)
+        } finally {
+            nightModeIndicatorMonitor.nightModeIndicatorLiveData.removeObserver(observer)
+        }
+    }
+
     private fun simulateAndMonitorIndicator(camera2Indicator: Int): Unit = runBlocking {
         val deferred: CompletableDeferred<Int> = CompletableDeferred()
         val observer = Observer<Int> { indicator -> deferred.complete(indicator) }
@@ -132,7 +162,7 @@ class NightModeIndicatorMonitorTest {
     private fun simulateNightModeIndicatorUpdate(state: Int) =
         comboRequestListener.onTotalCaptureResult(
             FakeRequestMetadata(),
-            FrameNumber(0L),
+            CameraFrameNumber(0L),
             FakeFrameInfo(FakeFrameMetadata(mapOf(EXTENSION_NIGHT_MODE_INDICATOR to state))),
         )
 }

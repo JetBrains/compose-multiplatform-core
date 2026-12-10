@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_11_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -21,15 +21,41 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object ButtonMediumTokens {
-    val ContainerHeight = 56.0.dp
-    val ContainerShapeRound = ShapeKeyTokens.CornerFull
-    val ContainerShapeSquare = ShapeKeyTokens.CornerLarge
-    val IconLabelSpace = 8.0.dp
-    val IconSize = 24.0.dp
-    val LeadingSpace = 24.0.dp
-    val OutlinedOutlineWidth = 1.0.dp
-    val PressedContainerShape = ShapeKeyTokens.CornerMedium
-    val SelectedContainerShapeRound = ShapeKeyTokens.CornerFull
-    val SelectedContainerShapeSquare = ShapeKeyTokens.CornerLarge
-    val TrailingSpace = 24.0.dp
+    // References
+    inline val ContainerShapeRound: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    inline val ContainerShapeSquare: ShapeToken
+        get() = ShapeKeyTokens.CornerLarge
+
+    inline val LabelText: TypographyToken
+        get() = TypographyKeyTokens.TitleMedium
+
+    inline val PressedContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerMedium
+
+    inline val SelectedContainerShapeRound: ShapeToken
+        get() = ShapeKeyTokens.CornerLarge
+
+    inline val SelectedContainerShapeSquare: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    // Values
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 56.0.dp
+
+    inline val IconLabelSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space100
+
+    inline val IconSize: androidx.compose.ui.unit.Dp
+        get() = 24.0.dp
+
+    inline val LeadingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
+
+    inline val OutlinedOutlineWidth: androidx.compose.ui.unit.Dp
+        get() = 1.0.dp
+
+    inline val TrailingSpace: androidx.compose.ui.unit.Dp
+        get() = MeasurementTokens.Space300
 }

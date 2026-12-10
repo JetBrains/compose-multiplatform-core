@@ -59,8 +59,18 @@ public class OffsetModifierOperation extends DecoratorModifierOperation implemen
         return mXValue;
     }
 
+    /** Returns the raw x source value, preserving NaN-encoded variable IDs. */
+    public float getRawX() {
+        return mX;
+    }
+
     public float getY() {
         return mYValue;
+    }
+
+    /** Returns the raw y source value, preserving NaN-encoded variable IDs. */
+    public float getRawY() {
+        return mY;
     }
 
     public void setX(float x) {
@@ -93,6 +103,24 @@ public class OffsetModifierOperation extends DecoratorModifierOperation implemen
     @Override
     public String deepToString(@NonNull String indent) {
         return (indent != null ? indent : "") + toString();
+    }
+
+    /** Returns the resolved horizontal offset in pixels for {@code context}. */
+    public float getResolvedX(@NonNull RemoteContext context) {
+        float x = mXValue;
+        if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP) {
+            x *= context.getDensity();
+        }
+        return x;
+    }
+
+    /** Returns the resolved vertical offset in pixels for {@code context}. */
+    public float getResolvedY(@NonNull RemoteContext context) {
+        float y = mYValue;
+        if (context.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP) {
+            y *= context.getDensity();
+        }
+        return y;
     }
 
     @Override

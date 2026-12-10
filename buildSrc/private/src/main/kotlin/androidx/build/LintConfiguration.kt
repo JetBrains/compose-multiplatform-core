@@ -26,7 +26,6 @@ import com.android.build.gradle.api.KotlinMultiplatformAndroidPlugin
 import java.io.File
 import org.gradle.api.GradleException
 import org.gradle.api.Project
-import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.plugin.KotlinBasePlugin
@@ -49,16 +48,10 @@ fun Project.configureLint() {
                 if (project.multiplatformExtension == null) {
                     configureNonAndroidProjectForLint()
                 }
-            // Only configure non-Android multiplatform projects via KotlinBasePlugin.
-            // Multiplatform projects targeting Android (e.g. `id("com.android.library")`) are
-            // configured via AppPlugin or LibraryPlugin.
+            // Configure lint for the JVM target of multiplatform projects. Lint for the android
+            // target is configured through KotlinMultiplatformAndroidPlugin above
             is KotlinBasePlugin ->
-                if (
-                    project.multiplatformExtension != null &&
-                        !project.plugins.hasPlugin(AppPlugin::class.java) &&
-                        !project.plugins.hasPlugin(LibraryPlugin::class.java) &&
-                        !project.plugins.hasPlugin(KotlinMultiplatformAndroidPlugin::class.java)
-                ) {
+                if (project.multiplatformExtension != null) {
                     configureNonAndroidProjectForLint()
                 }
         }
@@ -112,11 +105,17 @@ private fun Project.configureLint(lint: Lint, isLibrary: Boolean) {
     val extension = project.androidXExtension
     val type = extension.type.get()
     val lintChecksProject = findLintProject(":lint-checks") ?: return
-    project.dependencies.add("lintChecks", lintChecksProject)
+    project.dependencies.add(
+        "lintChecks",
+        dependencyFactory.createProjectDependency(lintChecksProject.path),
+    )
 
     if (type in setOf(SoftwareType.GRADLE_PLUGIN, SoftwareType.INTERNAL_GRADLE_PLUGIN)) {
         project.rootProject.findProject(":lint:lint-gradle")?.let {
-            project.dependencies.add("lintChecks", it)
+            project.dependencies.add(
+                "lintChecks",
+                dependencyFactory.createProjectDependency(it.path),
+            )
         }
     }
 
@@ -209,7 +208,8 @@ private fun Project.configureLint(lint: Lint, isLibrary: Boolean) {
             disable.add("SyntheticAccessor")
 
             // Only check for missing translations in finalized (beta and later) modules.
-            if (extension.mavenVersion?.isFinalApi() == true) {
+            // TODO(b/594183477): Wire this lazily once AGP provides a lazy Lint API.
+            if (extension.mavenVersion.orNull?.isFinalApi() == true) {
                 fatal.add("MissingTranslation")
             } else {
                 disable.add("MissingTranslation")
@@ -237,13 +237,7 @@ private fun Project.configureLint(lint: Lint, isLibrary: Boolean) {
             disable.add("IllegalExperimentalApiUsage")
         }
 
-        // Run the JSpecifyNullness check unless opted-out (for projects that haven't migrated yet).
-        if (extension.optOutJSpecify) {
-            disable.add("JSpecifyNullness")
-        } else {
-            fatal.add("JSpecifyNullness")
-        }
-
+        fatal.add("JSpecifyNullness") // Require JSpecify annotations to be used
         fatal.add("UastImplementation") // go/hide-uast-impl
         fatal.add("KotlincFE10") // b/239982263
 
@@ -297,7 +291,6 @@ private fun Project.configureLint(lint: Lint, isLibrary: Boolean) {
         // suppress warnings more specifically than issue-wide severity (regexes)
         // Currently suppresses warnings from baseline files working as intended
         lintConfig = File(project.getSupportRootFolder(), lintXmlPath)
-        baseline = lintBaseline.get().asFile
     }
     project.buildOnServerDependsOnLint()
 }
@@ -307,6 +300,3 @@ private fun Project.buildOnServerDependsOnLint() {
         project.addToBuildOnServer("lint")
     }
 }
-
-private val Project.lintBaseline: RegularFileProperty
-    get() = project.objects.fileProperty().fileValue(File(projectDir, "lint-baseline.xml"))

@@ -71,11 +71,16 @@ dependencies {
 
 }
 
-android {
-    defaultConfig {
-        minSdk { version = release(24) }
-        compileSdk { version = release(36) }
+dependencies {
+    constraints {
+        implementation(libs.guavaAndroid) {
+            because("upgrading to fix vulns")
+        }
     }
+}
+
+android {
+    compileSdk { version = release(36) }
     namespace = "androidx.xr.scenecore.spatial.core"
 }
 

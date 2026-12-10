@@ -50,7 +50,7 @@ public object SavedStateSerializer : KSerializer<SavedState> {
     override fun serialize(encoder: Encoder, value: SavedState) {
         if (encoder is SavedStateEncoder) {
             // Optimization: Direct Bundle manipulation
-            if (encoder.key == "") {
+            if (encoder.isRoot) {
                 encoder.savedState.write { putAll(value) }
             } else {
                 encoder.savedState.write { putSavedState(encoder.key, value) }
@@ -66,7 +66,7 @@ public object SavedStateSerializer : KSerializer<SavedState> {
     override fun deserialize(decoder: Decoder): SavedState {
         if (decoder is SavedStateDecoder) {
             // Optimization: Direct Bundle manipulation
-            return if (decoder.key == "") {
+            return if (decoder.isRoot) {
                 decoder.savedState
             } else {
                 decoder.savedState.read { getSavedState(decoder.key) }
@@ -80,7 +80,8 @@ public object SavedStateSerializer : KSerializer<SavedState> {
     }
 }
 
-private val FALLBACK_SERIALIZER = MapSerializer(String.serializer(), SerializableValue.serializer())
+private val FALLBACK_SERIALIZER: KSerializer<Map<String, SerializableValue>> =
+    MapSerializer(String.serializer(), SerializableValue.serializer())
 
 /**
  * Handles the mapping between loosely typed `Any?` (from Bundles) and strictly typed

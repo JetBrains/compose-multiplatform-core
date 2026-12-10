@@ -93,7 +93,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 @ExperimentalMaterial3Api
-fun ModalBottomSheet(
+public fun ModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberBottomSheetState(initialValue = Hidden),
@@ -173,7 +173,17 @@ fun ModalBottomSheet(
         }
     }
     if (sheetState.hasExpandedState) {
-        LaunchedEffect(sheetState) { sheetState.show() }
+        LaunchedEffect(sheetState) {
+            val shouldShow =
+                if (ComposeMaterial3Flags.isModalBottomSheetStateRestorationFixEnabled) {
+                    sheetState.targetValue == Hidden
+                } else {
+                    true
+                }
+            if (shouldShow) {
+                sheetState.show()
+            }
+        }
     }
 }
 
@@ -187,21 +197,26 @@ fun ModalBottomSheet(
  */
 @Immutable
 @ExperimentalMaterial3Api
-expect class ModalBottomSheetProperties(
+public expect class ModalBottomSheetProperties(
     shouldDismissOnBackPress: Boolean = true,
     shouldDismissOnClickOutside: Boolean = true,
 ) {
-    val shouldDismissOnBackPress: Boolean
-    val shouldDismissOnClickOutside: Boolean
+    /**
+     * Whether the modal bottom sheet can be dismissed by pressing the back button. If true,
+     * pressing the back button will call onDismissRequest.
+     */
+    public val shouldDismissOnBackPress: Boolean
+    /** Whether the modal bottom sheet can be dismissed by clicking on the scrim. */
+    public val shouldDismissOnClickOutside: Boolean
 }
 
 /** Default values for [ModalBottomSheet] */
 @Immutable
 @ExperimentalMaterial3Api
-expect object ModalBottomSheetDefaults {
+public expect object ModalBottomSheetDefaults {
 
     /** Properties used to customize the behavior of a [ModalBottomSheet]. */
-    val properties: ModalBottomSheetProperties
+    public val properties: ModalBottomSheetProperties
 }
 
 /**
@@ -228,10 +243,10 @@ expect object ModalBottomSheetDefaults {
 )
 @Composable
 @ExperimentalMaterial3Api
-fun rememberModalBottomSheetState(
+public fun rememberModalBottomSheetState(
     skipPartiallyExpanded: Boolean = false,
     confirmValueChange: (SheetValue) -> Boolean = { true },
-) =
+): SheetState =
     rememberSheetState(
         initialValue = Hidden,
         enabledValues =

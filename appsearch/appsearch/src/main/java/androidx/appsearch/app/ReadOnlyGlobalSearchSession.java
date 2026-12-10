@@ -19,10 +19,20 @@ package androidx.appsearch.app;
 import android.annotation.SuppressLint;
 
 import androidx.annotation.RequiresFeature;
+import androidx.annotation.RestrictTo;
+import androidx.appsearch.exceptions.AppSearchException;
+import androidx.appsearch.flags.FlaggedApi;
+import androidx.appsearch.flags.Flags;
+import androidx.appsearch.observer.DocumentChangeResponse;
+import androidx.appsearch.observer.ObserverCallback;
+import androidx.appsearch.observer.ObserverSpec;
+import androidx.appsearch.observer.OfflineObserverPaginationToken;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
 import org.jspecify.annotations.NonNull;
+
+import java.util.concurrent.Executor;
 
 /**
  * Provides a connection to query over all AppSearch databases that the calling application has been
@@ -117,4 +127,131 @@ public interface ReadOnlyGlobalSearchSession {
      */
     @NonNull
     Features getFeatures();
+
+    /**
+     * Adds an {@link ObserverCallback} to monitor changes within the databases owned by
+     * {@code targetPackageName} if they match the given
+     * {@link androidx.appsearch.observer.ObserverSpec}.
+     *
+     * <p>The observer callback is only triggered for data that changes after it is registered. No
+     * notification about existing data is sent as a result of registering an observer. To find out
+     * about existing data, you must use the {@link GlobalSearchSession#search} API.
+     *
+     * <p>If the data owned by {@code targetPackageName} is not visible to you, the registration
+     * call will succeed but no notifications will be dispatched. Notifications could start flowing
+     * later if {@code targetPackageName} changes its schema visibility settings.
+     *
+     * <p>If no package matching {@code targetPackageName} exists on the system, the registration
+     * call will succeed but no notifications will be dispatched. Notifications could start flowing
+     * later if {@code targetPackageName} is installed and starts indexing data.
+     *
+     * <p>This feature may not be available in all implementations. Check
+     * {@link Features#GLOBAL_SEARCH_SESSION_REGISTER_OBSERVER_CALLBACK} before calling this method.
+     *
+     * @param targetPackageName Package whose changes to monitor
+     * @param spec            Specification of what types of changes to listen for
+     * @param executor        Executor on which to call the {@code observer} callback methods.
+     * @param observer        Callback to trigger when a schema or document changes
+     * @throws AppSearchException            if an error occurs trying to register the observer
+     * @throws UnsupportedOperationException if this feature is not available on this
+     *                                       AppSearch implementation.
+     */
+    @RequiresFeature(
+            enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+            name = Features.GLOBAL_SEARCH_SESSION_REGISTER_OBSERVER_CALLBACK)
+    void registerObserverCallback(
+            @NonNull String targetPackageName,
+            @NonNull ObserverSpec spec,
+            @NonNull Executor executor,
+            @NonNull ObserverCallback observer) throws AppSearchException;
+
+    /**
+     * Removes previously registered {@link ObserverCallback} instances from the system.
+     *
+     * <p>All instances of {@link ObserverCallback} which are registered to observe
+     * {@code targetPackageName} and compare equal to the provided callback using the provided
+     * argument's {@link ObserverCallback#equals} will be removed.
+     *
+     * <p>If no matching observers have been registered, this method has no effect. If multiple
+     * matching observers have been registered, all will be removed.
+     *
+     * <p>This feature may not be available in all implementations. Check
+     * {@link Features#GLOBAL_SEARCH_SESSION_REGISTER_OBSERVER_CALLBACK} before calling this method.
+     *
+     * @param targetPackageName Package which the observers to be removed are listening to.
+     * @param observer          Callback to unregister.
+     * @throws AppSearchException            if an error occurs trying to remove the observer, such
+     *                                       as a failure to communicate with the system service
+     *                                       in the platform backend. Note that no
+     *                                       error will be thrown if the provided observer
+     *                                       doesn't match any registered observer.
+     * @throws UnsupportedOperationException if this feature is not available on this
+     *                                       AppSearch implementation.
+     */
+    @RequiresFeature(
+            enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+            name = Features.GLOBAL_SEARCH_SESSION_REGISTER_OBSERVER_CALLBACK)
+    void unregisterObserverCallback(
+            @NonNull String targetPackageName, @NonNull ObserverCallback observer)
+            throws AppSearchException;
+
+    /**
+     * Retrieves the documents owned by {@code targetPackageName} that were added, updated or
+     * removed after the point in time described by {@code paginationToken}, and that match the
+     * given {@link ObserverSpec}.
+     *
+     * <p>Only changes to documents whose schema types are visible to the caller are returned. If
+     * the data owned by {@code targetPackageName} is not visible to the caller, or no package
+     * matching {@code targetPackageName} exists, an empty {@link DocumentChangeResponse} is
+     * returned.
+     *
+     * <p>If {@link ObserverSpec#getFilterSchemas} is empty, changes to documents of all schema
+     * types visible to the caller are returned. Otherwise, only changes to documents whose schema
+     * type is in {@link ObserverSpec#getFilterSchemas} are returned.
+     *
+     * <p>A {@link androidx.appsearch.observer.DocumentChangeRecord} does not convey what kind of change
+     * occurred, nor the old or new values of the document. It is up to the caller to use the
+     * returned document IDs to look up what has changed.
+     *
+     * <p>Results are paginated. To start retrieving changes, pass an
+     * {@link OfflineObserverPaginationToken} constructed with the time from which changes are
+     * wanted. If {@link DocumentChangeResponse#hasMoreChanges} is {@code true}, call this
+     * method again with {@link DocumentChangeResponse#getNextPaginationToken} to retrieve the next
+     * page of changes. Retrieving changes is idempotent, so callers should be prepared to process
+     * the same change more than once.
+     *
+     * <p>Removed documents are only retained for a limited time, so changes for documents that
+     * were removed a long time ago may be missing.
+     *
+     * <p>Changes to documents whose schema type no longer exists are not returned, because the
+     * caller's visibility to that schema type can no longer be checked. For example, if a schema
+     * type is removed, or {@code targetPackageName} is uninstalled, its documents are deleted but
+     * no removals are reported for them. Callers that keep a copy of this data won't be told
+     * that those documents are gone.
+     *
+     * <p>This feature may not be available in all implementations. Check
+     * {@link Features#GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES} before calling this method.
+     *
+     * @param targetPackageName the package whose document changes to retrieve.
+     * @param spec              specification of what types of changes to retrieve.
+     * @param paginationToken   the token describing from which point in time to retrieve changes.
+     * @return a {@link ListenableFuture} which resolves to a {@link DocumentChangeResponse}.
+     * @throws UnsupportedOperationException if this feature is not available on this
+     *                                       AppSearch implementation.
+     */
+    // TODO(b/568469783): unhide the API once offline observers are ready.
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RequiresFeature(
+            enforcement = "androidx.appsearch.app.Features#isFeatureSupported",
+            name = Features.GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES)
+    @FlaggedApi(Flags.FLAG_ENABLE_OFFLINE_OBSERVERS)
+    @ExperimentalAppSearchApi
+    default @NonNull ListenableFuture<DocumentChangeResponse> getDocumentChangesAsync(
+            @NonNull String targetPackageName,
+            @NonNull ObserverSpec spec,
+            @NonNull OfflineObserverPaginationToken paginationToken) {
+        throw new UnsupportedOperationException(
+                Features.GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES
+                        + " is not available on this AppSearch implementation.");
+    }
 }

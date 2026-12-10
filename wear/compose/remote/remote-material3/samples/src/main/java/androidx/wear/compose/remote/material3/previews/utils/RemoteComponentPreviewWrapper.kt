@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-@file:Suppress("RestrictedApiAndroidX")
-
 package androidx.wear.compose.remote.material3.previews.utils
 
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
@@ -33,7 +31,7 @@ class RemoteComponentPreviewWrapper : PreviewWrapperProvider {
             RemoteBox(
                 RemoteModifier.fillMaxSize(),
                 contentAlignment = RemoteAlignment.Center,
-                content = content,
+                content = { content() },
             )
         }
     }

@@ -38,8 +38,11 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 /**
- * Verifies that the text of the [projectPathProvider] can be found in the [tipOfTreeBuildFile] to
- * enforce that projects enable docs generation.
+ * If [requiresDocs] is true, verifies that the text of the [projectPathProvider] can be found in
+ * the [tipOfTreeBuildFile] to enforce that projects enable docs generation.
+ *
+ * If [requiresDocs] is false, verifies that the text of the [projectPathProvider] is not in the
+ * [tipOfTreeBuildFile].
  */
 @CacheableTask
 abstract class CheckTipOfTreeDocsTask : DefaultTask() {
@@ -54,17 +57,24 @@ abstract class CheckTipOfTreeDocsTask : DefaultTask() {
 
     @TaskAction
     fun exec() {
-        if (!requiresDocs.get()) return
         val projectPath = projectPathProvider.get()
         // Make sure not to allow a partial project path match, e.g. ":activity:activity" shouldn't
         // match ":activity:activity-ktx", both need to be listed separately.
         val projectDependency = "project(\"$projectPath\")"
 
+        val fileContents = tipOfTreeBuildFile.asFile.get().readText()
+
+        if (requiresDocs.get()) {
+            requireDocs(projectPath, projectDependency, fileContents)
+        } else {
+            requireNoDocs(projectPath, projectDependency, fileContents)
+        }
+    }
+
+    fun requireDocs(projectPath: String, projectDependency: String, fileContents: String) {
         val prefix = type.get().prefix
         // Check that projects are listed with the right configuration type (docs, kmpDocs, samples)
         val fullExpectedText = "$prefix($projectDependency)"
-
-        val fileContents = tipOfTreeBuildFile.asFile.get().readText()
         val foundExpectedText = fileContents.contains(fullExpectedText)
 
         if (!foundExpectedText) {
@@ -90,6 +100,18 @@ abstract class CheckTipOfTreeDocsTask : DefaultTask() {
         }
     }
 
+    fun requireNoDocs(projectPath: String, projectDependency: String, fileContents: String) {
+        if (fileContents.contains(projectDependency)) {
+            throw GradleException(
+                "Project $projectPath is not configured for refdocs generation but is present in " +
+                    "docs-tip-of-tree/build.gradle.\n\n" +
+                    "If this project should have refdocs, check that the library type listed in " +
+                    "its build.gradle file is accurate and that it is not opting out of refdocs " +
+                    "generation with 'doNotDocumentReason' in the 'androidx' configuration section."
+            )
+        }
+    }
+
     companion object {
         fun Project.setUpCheckDocsTask(extension: AndroidXExtension) {
             val docsTypeProvider =
@@ -97,6 +119,8 @@ abstract class CheckTipOfTreeDocsTask : DefaultTask() {
                     val kmpExtension = multiplatformExtension
                     if (softwareType == SoftwareType.SAMPLES) {
                         DocsType.SAMPLES
+                    } else if (softwareType == SoftwareType.STUBS) {
+                        DocsType.STUBS
                     } else if (kmpExtension != null) {
                         if (!kmpExtension.hasJvmTarget() && !kmpExtension.hasAndroidTarget()) {
                             DocsType.KMP_WITHOUT_API_SINCE
@@ -130,13 +154,16 @@ abstract class CheckTipOfTreeDocsTask : DefaultTask() {
             KMP("kmpDocs"),
             KMP_WITHOUT_API_SINCE("kmpDocsWithoutApiSince"),
             SAMPLES("samples"),
+            STUBS("stubs"),
         }
 
         /**
-         * Whether the project should have public docs. True for API-tracked projects and samples,
-         * unless opted-out with [AndroidXExtension.doNotDocumentReason]
+         * Whether the project should be included in docs-tip-of-tree/build.gradle and
+         * docs-public/build.gradle (used by this task and in library build info for Jetpad). True
+         * for API-tracked projects, samples, and stubs, unless opted-out with
+         * [AndroidXExtension.doNotDocumentReason].
          */
         fun AndroidXExtension.requiresDocs() =
-            shouldConfigureApiTasks().map { it && doNotDocumentReason == null }
+            shouldConfigureApiTasks().map { it && !doNotDocumentReason.isPresent }
     }
 }

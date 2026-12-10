@@ -20,8 +20,8 @@ import android.graphics.Matrix
 import android.graphics.Path
 import androidx.annotation.AnyThread
 import androidx.annotation.UiThread
-import androidx.ink.authoring.ExperimentalCustomShapeWorkflowApi
-import androidx.ink.authoring.ExperimentalLatencyDataApi
+import androidx.annotation.VisibleForTesting
+import androidx.ink.authoring.ExperimentalInkLatencyDataApi
 import androidx.ink.authoring.InProgressShape
 import androidx.ink.authoring.latency.LatencyData
 import androidx.ink.geometry.MutableBox
@@ -43,7 +43,7 @@ import androidx.ink.geometry.MutableBox
  * - Stroke cohort: A group of strokes that are in progress at the same time, which means that they
  *   need to be handed off to HWUI rendering at the same time.
  */
-@OptIn(ExperimentalLatencyDataApi::class, ExperimentalCustomShapeWorkflowApi::class)
+@OptIn(ExperimentalInkLatencyDataApi::class)
 internal abstract class InProgressStrokesRenderHelper<
     ShapeSpecT : Any,
     InProgressShapeT : InProgressShape<ShapeSpecT, CompletedShapeT>,
@@ -99,7 +99,7 @@ internal abstract class InProgressStrokesRenderHelper<
      * This is not synchronous, the [runnable] should not be executed immediately even if the render
      * thread is the same as the UI thread.
      */
-    @UiThread abstract fun executeOnRenderThread(runnable: Runnable)
+    @VisibleForTesting @UiThread abstract fun executeOnRenderThread(runnable: Runnable)
 
     /**
      * Called by [InProgressStrokesManager] when new content must be drawn. Will lead to
@@ -115,11 +115,16 @@ internal abstract class InProgressStrokesRenderHelper<
 
         /**
          * Called on the render thread to prompt [InProgressStrokesManager] to start making draw
-         * calls coordinate the overall logic for making draw calls to the renderer. An
+         * calls and coordinate the overall logic for making draw calls to the renderer. An
          * implementation of [InProgressStrokesRenderHelper] may save some context state before
          * calling this and reset it afterwards.
+         *
+         * @param drawTimeNanos The timestamp in nanoseconds (in the [System.nanoTime] time base)
+         *   associated with this draw, used to update time-based shape effects. View-hierarchy
+         *   render helpers provide the frame's drawing timestamp, while front-buffered render
+         *   helpers provide the draw's current system timestamp.
          */
-        fun onDraw()
+        fun onDraw(drawTimeNanos: Long)
 
         /**
          * Called on the render thread to allow [InProgressStrokesManager] to perform some cleanup

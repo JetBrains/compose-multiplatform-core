@@ -35,10 +35,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
@@ -59,8 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.testutils.assertPixels
 import androidx.compose.testutils.assertShape
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,6 +83,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -88,6 +93,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
@@ -110,8 +116,6 @@ import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.roundToInt
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.StandardTestDispatcher
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -126,7 +130,7 @@ class OutlinedTextFieldTest {
     private val IconPadding = 12.dp
     private val TextFieldTag = "textField"
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
     fun testOutlinedTextField_setSmallWidth() {
@@ -461,7 +465,6 @@ class OutlinedTextFieldTest {
     @Test
     fun testOutlinedTextField_labelPosition_whenFocused_inside() {
         val labelPosition = Ref<Offset>()
-        val labelSize = MinFocusedLabelLineHeight
 
         rule.setMaterialContent(lightColorScheme()) {
             OutlinedTextField(
@@ -1365,6 +1368,74 @@ class OutlinedTextFieldTest {
     }
 
     @Test
+    fun testOutlinedTextField_prefixAndSuffixAndPlaceholderInitiallyNull_becomeDisplayed() {
+        val prefix = mutableStateOf<String?>(null)
+        val suffix = mutableStateOf<String?>(null)
+        val placeholder = mutableStateOf<String?>(null)
+        rule.setMaterialContent(lightColorScheme()) {
+            OutlinedTextField(
+                state = rememberTextFieldState(),
+                prefix = prefix.value?.let { { Text(it, modifier = Modifier.testTag("Prefix")) } },
+                suffix = suffix.value?.let { { Text(it, modifier = Modifier.testTag("Suffix")) } },
+                placeholder =
+                    placeholder.value?.let {
+                        { Text(it, modifier = Modifier.testTag("Placeholder")) }
+                    },
+            )
+        }
+
+        rule.onNodeWithTag("Prefix", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("Placeholder", useUnmergedTree = true).assertDoesNotExist()
+
+        prefix.value = "$"
+        suffix.value = "-10%"
+        placeholder.value = "Hint"
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Prefix", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("Placeholder", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun testOutlinedTextField_suffixToggledNullAndBack_respectsVisibilityState() {
+        val hasSuffix = mutableStateOf(true)
+        val state = TextFieldState()
+        rule.setMaterialContent(lightColorScheme()) {
+            OutlinedTextField(
+                state = state,
+                label = { Text("Label") },
+                suffix =
+                    if (hasSuffix.value) {
+                        { Text("-10%", modifier = Modifier.testTag("Suffix")) }
+                    } else null,
+            )
+        }
+
+        // Empty + unfocused + expandable label -> affix is hidden.
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+
+        // Remove suffix, make text non-empty, then re-add suffix -> should become displayed.
+        hasSuffix.value = false
+        rule.waitForIdle()
+        rule.runOnIdle { state.setTextAndPlaceCursorAtEnd("ABC") }
+        hasSuffix.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertIsDisplayed()
+
+        // Remove suffix, clear text so label expands again, then re-add suffix -> should be hidden.
+        hasSuffix.value = false
+        rule.waitForIdle()
+        rule.runOnIdle { state.clearText() }
+        hasSuffix.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun testOutlinedTextField_prefixAndSuffixPosition_withLabel() {
         val textFieldWidth = 300.dp
         val prefixPosition = Ref<Offset>()
@@ -1838,7 +1909,6 @@ class OutlinedTextFieldTest {
         }
     }
 
-    @OptIn(ExperimentalComposeUiApi::class)
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun testOutlinedTextField_imeActionAndKeyboardTypePropagatedDownstream() {
@@ -1856,7 +1926,10 @@ class OutlinedTextFieldTest {
                     modifier = Modifier.testTag(TextFieldTag),
                     state = rememberTextFieldState(),
                     keyboardOptions =
-                        KeyboardOptions(imeAction = ImeAction.Go, keyboardType = KeyboardType.Email),
+                        KeyboardOptions(
+                            imeAction = ImeAction.Go,
+                            keyboardType = KeyboardType.Email,
+                        ),
                 )
             }
         }
@@ -1981,7 +2054,6 @@ class OutlinedTextFieldTest {
 
     @Test
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
-    @Ignore("Enabled after b/484131458")
     fun testOutlinedTextField_appliesContainerColor() {
         rule.setMaterialContent(lightColorScheme()) {
             OutlinedTextField(
@@ -2360,6 +2432,7 @@ class OutlinedTextFieldTest {
         // Nothing to assert; just make sure it doesn't crash
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun outlinedTextField_stringOverload_doesNotCallOnValueChange_whenCompositionUpdatesOnly() {
         var callbackCounter = 0
@@ -2400,6 +2473,46 @@ class OutlinedTextFieldTest {
                 OutlinedTextField(state = rememberTextFieldState(), leadingIcon = { Text("Icon") })
             }
         }
+    }
+
+    @Test
+    fun testOutlinedTextField_prefixAndSuffix_semantics() {
+        rule.setMaterialContent(lightColorScheme()) {
+            OutlinedTextField(
+                state = rememberTextFieldState("google"),
+                prefix = { Text("www.") },
+                suffix = { Text(".com") },
+                modifier = Modifier.testTag("TextField"),
+            )
+        }
+
+        val rootNode = rule.onNodeWithTag("TextField", useUnmergedTree = false).fetchSemanticsNode()
+        val textList = rootNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text }
+        assertThat(textList).containsExactly("www.", "google", ".com").inOrder()
+    }
+
+    @Test
+    fun testOutlinedTextField_contentTypeAndHintText_appliedToEditableNode() {
+        rule.setMaterialContent(lightColorScheme()) {
+            OutlinedTextField(
+                state = rememberTextFieldState(),
+                label = { Text("Label") },
+                modifier =
+                    Modifier.contentType(ContentType.EmailAddress).semantics { hintText = "Hint" },
+            )
+        }
+
+        // Autofill and accessibility services read these properties from the editable node itself,
+        // so they must not end up on a wrapper or child node.
+        rule
+            .onNode(hasSetTextAction(), useUnmergedTree = true)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentType,
+                    ContentType.EmailAddress,
+                )
+            )
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.HintText, "Hint"))
     }
 
     private fun getLabelPosition(labelHeight: Int): Int {

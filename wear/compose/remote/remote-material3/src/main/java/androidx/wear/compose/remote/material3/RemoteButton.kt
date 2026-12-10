@@ -16,12 +16,14 @@
 
 package androidx.wear.compose.remote.material3
 
-import androidx.compose.remote.creation.compose.action.Action
+import androidx.compose.remote.creation.compose.action.RemoteAction
+import androidx.compose.remote.creation.compose.capture.currentProfileSupportsPathClip
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
+import androidx.compose.remote.creation.compose.layout.RemoteContentScale
 import androidx.compose.remote.creation.compose.layout.RemoteDrawScope
 import androidx.compose.remote.creation.compose.layout.RemoteOffset
 import androidx.compose.remote.creation.compose.layout.RemotePaddingValues
@@ -29,12 +31,13 @@ import androidx.compose.remote.creation.compose.layout.RemoteRow
 import androidx.compose.remote.creation.compose.layout.RemoteRowScope
 import androidx.compose.remote.creation.compose.layout.RemoteSize
 import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.RemoteRole
 import androidx.compose.remote.creation.compose.modifier.clickable
 import androidx.compose.remote.creation.compose.modifier.clip
+import androidx.compose.remote.creation.compose.modifier.defaultMinSize
 import androidx.compose.remote.creation.compose.modifier.drawWithContent
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.height
-import androidx.compose.remote.creation.compose.modifier.heightIn
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.modifier.role
 import androidx.compose.remote.creation.compose.modifier.semantics
@@ -45,31 +48,29 @@ import androidx.compose.remote.creation.compose.modifier.wrapContentSize
 import androidx.compose.remote.creation.compose.painter.RemotePainter
 import androidx.compose.remote.creation.compose.shaders.RemoteBrush
 import androidx.compose.remote.creation.compose.shaders.linearGradient
+import androidx.compose.remote.creation.compose.shapes.RemoteCornerBasedShape
 import androidx.compose.remote.creation.compose.shapes.RemoteRoundedCornerShape
 import androidx.compose.remote.creation.compose.shapes.RemoteShape
+import androidx.compose.remote.creation.compose.shapes.clipOutline
+import androidx.compose.remote.creation.compose.shapes.drawOutline
 import androidx.compose.remote.creation.compose.state.RemoteBoolean
 import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteDp
 import androidx.compose.remote.creation.compose.state.RemoteFloat
+import androidx.compose.remote.creation.compose.state.RemoteImageBitmap
 import androidx.compose.remote.creation.compose.state.RemotePaint
+import androidx.compose.remote.creation.compose.state.RemotePaintingStyle
 import androidx.compose.remote.creation.compose.state.rb
-import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
 import androidx.compose.remote.creation.compose.state.rf
+import androidx.compose.remote.creation.compose.text.RemoteTextAlign
+import androidx.compose.remote.creation.compose.text.RemoteTextOverflow
 import androidx.compose.remote.creation.compose.text.RemoteTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
-import androidx.compose.ui.graphics.DefaultAlpha
-import androidx.compose.ui.graphics.PaintingStyle
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.ButtonDefaults.scrimGradientEndColor
-import androidx.wear.compose.material3.ButtonDefaults.scrimGradientStartColor
-import androidx.wear.compose.material3.CompactButton
-import androidx.wear.compose.material3.TextConfiguration
+import androidx.wear.compose.remote.material3.RemoteButtonDefaults.buttonColors
+import androidx.wear.compose.remote.material3.RemoteButtonDefaults.defaultButtonWithContainerPainterColors
 
 /**
  * Base level Wear Material3 [RemoteButton] that offers a single slot to take any content. Used as
@@ -80,7 +81,9 @@ import androidx.wear.compose.material3.TextConfiguration
  * colored background, contrasting content color and no border. This is a high-emphasis button for
  * the primary, most important or most common action on a screen.
  *
- * Button can be enabled or disabled. A disabled button will not respond to click events.
+ * [RemoteButton] can be enabled or disabled. A disabled button will not respond to click events.
+ *
+ * Example of a single-slot [RemoteButton] updating tap count on click:
  *
  * @sample androidx.wear.compose.remote.material3.samples.RemoteButtonSimpleSample
  * @param onClick Will be called when the user clicks the button
@@ -91,34 +94,30 @@ import androidx.wear.compose.material3.TextConfiguration
  *   shape is a key characteristic of the Wear Material3 Theme
  * @param colors [RemoteButtonColors] that will be used to resolve the background and content color
  *   for this button in different states. See [RemoteButtonDefaults.buttonColors].
- * @param border Optional [RemoteDp] that will be used to resolve the border for this button in
- *   different states.
- * @param borderColor Optional [RemoteColor] that will be used to resolve the border color for this
- *   button in different states.
+ * @param border Optional [RemoteBorderStroke] that will be used to resolve the border for this
+ *   button in different states, or `null` for no border.
  * @param contentPadding The spacing values to apply internally between the container and the
  *   content
- * @param content Slot for composable body content displayed on the Button
+ * @param content Slot for composable body content displayed on the [RemoteButton]
  */
 @Composable
 @RemoteComposable
 public fun RemoteButton(
-    onClick: Action,
+    onClick: RemoteAction,
     modifier: RemoteModifier = RemoteModifier,
     enabled: RemoteBoolean = true.rb,
-    colors: RemoteButtonColors = RemoteButtonDefaults.buttonColors(),
     shape: RemoteShape = RemoteButtonDefaults.shape,
+    colors: RemoteButtonColors = RemoteButtonDefaults.buttonColors(),
+    border: RemoteBorderStroke? = null,
     contentPadding: RemotePaddingValues = RemoteButtonDefaults.ContentPadding,
-    border: RemoteDp? = null,
-    borderColor: RemoteColor? = null,
     content: @Composable @RemoteComposable RemoteRowScope.() -> Unit,
 ) {
     RemoteButtonImpl(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.buttonSizeModifier(),
         colors = colors,
         enabled = enabled,
         border = border,
-        borderColor = borderColor,
         shape = shape,
         contentPadding = contentPadding,
         labelFont = RemoteMaterialTheme.typography.labelMedium,
@@ -137,6 +136,9 @@ public fun RemoteButton(
  *
  * [RemoteButton] can be enabled or disabled. A disabled button will not respond to click events.
  *
+ * Example of a [RemoteButton] with a [RemoteButtonDefaults.containerPainter] image background:
+ *
+ * @sample androidx.wear.compose.remote.material3.samples.RemoteButtonWithContainerPainterSample
  * @param onClick Will be called when the user clicks the button
  * @param containerPainter The background image of this [RemoteButton] when enabled
  * @param modifier Modifier to be applied to the button
@@ -147,34 +149,31 @@ public fun RemoteButton(
  *   shape is a key characteristic of the Wear Material3 Theme
  * @param colors [RemoteButtonColors] that will be used to resolve the background and content color
  *   for this button in different states. See [RemoteButtonDefaults.buttonColors].
- * @param border Optional [RemoteDp] that will be used to resolve the border for this button in
- *   different states.
- * @param borderColor Optional [RemoteColor] that will be used to resolve the border color for this
- *   button in different states.
+ * @param border Optional [RemoteBorderStroke] that will be used to resolve the border for this
+ *   button in different states, or `null` for no border.
  * @param contentPadding The spacing values to apply internally between the container and the
  *   content
- * @param content Slot for composable body content displayed on the Button
+ * @param content Slot for composable body content displayed on the [RemoteButton]
  */
 @Composable
 @RemoteComposable
 public fun RemoteButton(
-    onClick: Action,
+    onClick: RemoteAction,
     containerPainter: RemotePainter,
     modifier: RemoteModifier = RemoteModifier,
     enabled: RemoteBoolean = true.rb,
     disabledContainerPainter: RemotePainter =
         RemoteButtonDefaults.disabledContainerPainter(containerPainter),
+    shape: RemoteShape = RemoteButtonDefaults.shape,
     colors: RemoteButtonColors =
         RemoteButtonDefaults.buttonWithNullableContainerPainterColors(containerPainter),
-    border: RemoteDp? = null,
-    borderColor: RemoteColor? = null,
-    shape: RemoteShape = RemoteButtonDefaults.shape,
+    border: RemoteBorderStroke? = null,
     contentPadding: RemotePaddingValues = RemoteButtonDefaults.ContentPadding,
     content: @Composable @RemoteComposable RemoteRowScope.() -> Unit,
 ) {
     RemoteButtonImpl(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.buttonSizeModifier(),
         enabled = enabled,
         containerPainter = containerPainter,
         disabledContainerPainter = disabledContainerPainter,
@@ -182,12 +181,12 @@ public fun RemoteButton(
         shape = shape,
         contentPadding = contentPadding,
         border = border,
-        borderColor = borderColor,
         labelFont = RemoteMaterialTheme.typography.labelMedium,
         content = content,
     )
 }
 
+// TODO(b/261838497) Add Material3 UX guidance links
 /**
  * Wear Material3 [RemoteButton] that offers parameters for optional container image backgrounds,
  * with three slots and a specific layout for an icon, label and secondaryLabel. The icon and
@@ -212,68 +211,68 @@ public fun RemoteButton(
  *
  * [RemoteButton] can be enabled or disabled. A disabled button will not respond to click events.
  *
- * Example of a [RemoteButton] with an image background, an icon and a secondary label:
+ * Example of a [RemoteButton] with an icon and a secondary label:
  *
+ * @sample androidx.wear.compose.remote.material3.samples.RemoteButtonWithIconAndSecondaryLabelSample
  * @param onClick Will be called when the user clicks the button
  * @param modifier Modifier to be applied to the button
- * @param secondaryLabel A slot for providing the button's secondary label. The contents are
- *   expected to be text which is "start" aligned if there is an icon preset and "start" or "center"
- *   aligned if not. label and secondaryLabel contents should be consistently aligned.
- * @param icon A slot for providing the button's icon. The contents are expected to be a
- *   horizontally and vertically aligned icon of size [RemoteButtonDefaults.IconSize] or
- *   [RemoteButtonDefaults.LargeIconSize].
+ * @param secondaryLabel A slot for providing the button's secondary label, or `null` if there is no
+ *   secondary label. The contents are expected to be text which is "start" aligned if there is an
+ *   icon present and "start" or "center" aligned if not. label and secondaryLabel contents should
+ *   be consistently aligned.
+ * @param icon A slot for providing the button's icon, or `null` if there is no icon. The contents
+ *   are expected to be a horizontally and vertically aligned icon of size
+ *   [RemoteButtonDefaults.IconSize] or [RemoteButtonDefaults.LargeIconSize].
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be
  *   clickable
  * @param containerPainter The [RemotePainter] to use to draw the container image of the
- *   [RemoteButton], such as returned by [RemoteButtonDefaults.containerPainter].
+ *   [RemoteButton], such as returned by [RemoteButtonDefaults.containerPainter], or `null` to use a
+ *   solid container color from [colors].
  * @param disabledContainerPainter [RemotePainter] to use to draw the container of the
  *   [RemoteButton] when not enabled, such as returned by
- *   [RemoteButtonDefaults.disabledContainerPainter].
+ *   [RemoteButtonDefaults.disabledContainerPainter], or `null` to use a solid disabled container
+ *   color from [colors].
  * @param shape Defines the button's shape. It is strongly recommended to use the default as this
  *   shape is a key characteristic of the Wear Material3 Theme
  * @param colors [RemoteButtonColors] that will be used to resolve the background and content color
  *   for this button in different states (the containerColor and disabledContainerColor are
  *   overridden by containerPainter and disabledContainerPainter respectively). See
  *   [RemoteButtonDefaults.buttonWithContainerPainterColors].
- * @param border Optional [RemoteDp] that will be used to resolve the border for this button in
- *   different states.
- * @param borderColor Optional [RemoteColor] that will be used to resolve the border color for this
- *   button in different states.
+ * @param border Optional [RemoteBorderStroke] that will be used to resolve the border for this
+ *   button in different states, or `null` for no border.
  * @param contentPadding The spacing values to apply internally between the container and the
  *   content
  * @param label A slot for providing the button's main label. The contents are expected to be text
- *   which is "start" aligned if there is an icon preset and "start" or "center" aligned if not.
+ *   which is "start" aligned if there is an icon present and "start" or "center" aligned if not.
  */
-// TODO(b/261838497) Add Material3 UX guidance links
 @Composable
 @RemoteComposable
 public fun RemoteButton(
-    onClick: Action,
+    onClick: RemoteAction,
     modifier: RemoteModifier = RemoteModifier,
     secondaryLabel: @Composable @RemoteComposable (RemoteRowScope.() -> Unit)? = null,
-    icon: (@Composable () -> Unit)? = null,
+    icon: (@Composable @RemoteComposable () -> Unit)? = null,
     enabled: RemoteBoolean = true.rb,
     containerPainter: RemotePainter? = null,
     disabledContainerPainter: RemotePainter? = null,
+    shape: RemoteShape = RemoteButtonDefaults.shape,
     colors: RemoteButtonColors =
         RemoteButtonDefaults.buttonWithNullableContainerPainterColors(containerPainter),
-    border: RemoteDp? = null,
-    borderColor: RemoteColor? = null,
-    shape: RemoteShape = RemoteButtonDefaults.shape,
+    border: RemoteBorderStroke? = null,
     contentPadding: RemotePaddingValues = RemoteButtonDefaults.ContentPadding,
     label: @Composable @RemoteComposable RemoteRowScope.() -> Unit,
-): Unit =
+) {
     RemoteButtonImpl(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.buttonSizeModifier(),
         secondaryLabelContent =
             provideNullableScopeContent(
                 contentColor = colors.secondaryContentColor(enabled),
                 textStyle = RemoteMaterialTheme.typography.labelSmall,
                 textConfiguration =
-                    TextConfiguration(
-                        textAlign = TextAlign.Start,
-                        overflow = TextOverflow.Ellipsis,
+                    RemoteTextConfiguration(
+                        textAlign = RemoteTextAlign.Start,
+                        overflow = RemoteTextOverflow.Ellipsis,
                         maxLines = 2,
                     ),
                 content = secondaryLabel,
@@ -286,23 +285,23 @@ public fun RemoteButton(
         disabledContainerPainter = disabledContainerPainter,
         colors = colors,
         border = border,
-        borderColor = borderColor,
         contentPadding = contentPadding,
         labelContent =
             provideScopeContent(
                 contentColor = colors.contentColor(enabled),
                 textStyle = RemoteMaterialTheme.typography.labelMedium,
                 textConfiguration =
-                    TextConfiguration(
+                    RemoteTextConfiguration(
                         textAlign =
-                            if (icon != null || secondaryLabel != null) TextAlign.Start
-                            else TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis,
+                            if (icon != null || secondaryLabel != null) RemoteTextAlign.Start
+                            else RemoteTextAlign.Center,
+                        overflow = RemoteTextOverflow.Ellipsis,
                         maxLines = 3,
                     ),
                 content = label,
             ),
     )
+}
 
 /**
  * A Wear Material3 [RemoteCompactButton] that offers two slots and a specific layout for an icon
@@ -310,10 +309,10 @@ public fun RemoteButton(
  * provided.
  *
  * The [RemoteCompactButton] is Stadium shaped and has a max height designed to take no more than
- * one line of text and/or one icon. The default max height is [ButtonDefaults.CompactButtonHeight].
- * This includes a visible button height of 32.dp and 8.dp of padding above and below the button in
- * order to meet accessibility guidelines that request a minimum of 48.dp height and width of
- * tappable area.
+ * one line of text and/or one icon. The default max height is
+ * [RemoteButtonDefaults.CompactButtonHeight]. This includes a visible button height of 32.dp and
+ * 8.dp of padding above and below the button in order to meet accessibility guidelines that request
+ * a minimum of 48.dp height and width of tappable area.
  *
  * If an icon is provided then the labels should be "start" aligned, e.g. left aligned in
  * left-to-right mode so that the text starts next to the icon.
@@ -326,8 +325,8 @@ public fun RemoteButton(
  *    default height of [RemoteButtonDefaults.CompactButtonHeight] and the default width of
  *    [RemoteButtonDefaults.IconOnlyCompactButtonWidth]
  *
- * If neither icon nor label is provided then the button will displayed like an icon only button but
- * with no contents or background color.
+ * If neither icon nor label is provided then the button will be displayed like an icon only button
+ * but with no contents or background color.
  *
  * [RemoteCompactButton] takes the [RemoteButtonDefaults.buttonColors] color scheme by default, with
  * colored background, contrasting content color and no border. This is a high-emphasis button for
@@ -336,106 +335,124 @@ public fun RemoteButton(
  * [RemoteCompactButton] can be enabled or disabled. A disabled button will not respond to click
  * events.
  *
+ * Example of a [RemoteCompactButton] with an icon and label:
+ *
  * @sample androidx.wear.compose.remote.material3.samples.RemoteCompactButtonSimpleSample
  * @param onClick Will be called when the user clicks the button
  * @param modifier Modifier to be applied to the button
+ * @param icon A slot for providing the button's icon, or `null` if there is no icon. The contents
+ *   are expected to be a horizontally and vertically aligned icon of size
+ *   [RemoteButtonDefaults.ExtraSmallIconSize] when used with a label or
+ *   [RemoteButtonDefaults.SmallIconSize] when used as the only content in the button.
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be
  *   clickable. It must be a constant value.
- * @param icon A slot for providing the button's icon. The contents are expected to be a
- *   horizontally and vertically aligned icon of size [RemoteButtonDefaults.ExtraSmallIconSize] when
- *   used with a label or [RemoteButtonDefaults.SmallIconSize] when used as the only content in the
- *   button.
  * @param shape Defines the button's shape. It is strongly recommended to use the default as this
  *   shape is a key characteristic of the Wear Material3 Theme
  * @param colors [RemoteButtonColors] that will be used to resolve the background and content color
  *   for this button in different states. See [RemoteButtonDefaults.buttonColors].
- * @param border Optional [RemoteDp] that will be used to resolve the border for this button in
- *   different states.
- * @param borderColor Optional [RemoteColor] that will be used to resolve the border color for this
- *   button in different states.
+ * @param border Optional [RemoteBorderStroke] that will be used to resolve the border for this
+ *   button in different states, or `null` for no border.
  * @param contentPadding The spacing values to apply internally between the container and the
  *   content
- * @param label Slot for composable body content displayed on the Button
+ * @param label Slot for composable body content displayed on the [RemoteCompactButton], or `null`
+ *   for an icon-only compact button.
  */
 @Composable
 @RemoteComposable
 public fun RemoteCompactButton(
-    onClick: Action,
+    onClick: RemoteAction,
     modifier: RemoteModifier = RemoteModifier,
-    icon: (@Composable () -> Unit)? = null,
+    icon: (@Composable @RemoteComposable () -> Unit)? = null,
     enabled: RemoteBoolean = true.rb,
     shape: RemoteShape = RemoteButtonDefaults.compactButtonShape,
     colors: RemoteButtonColors = RemoteButtonDefaults.buttonColors(),
-    border: RemoteDp? = null,
-    borderColor: RemoteColor? = null,
+    border: RemoteBorderStroke? = null,
     contentPadding: RemotePaddingValues = RemoteButtonDefaults.CompactButtonContentPadding,
-    label: @Composable @RemoteComposable (RemoteRowScope.() -> Unit)?,
+    label: @Composable @RemoteComposable (RemoteRowScope.() -> Unit)? = null,
 ) {
     val tapPadding = RemoteButtonDefaults.CompactButtonTapTargetPadding
 
     RemoteBox(
         modifier =
             modifier
-                .semantics(mergeDescendants = true) { role = Role.Button }
+                .semantics(mergeDescendants = true) { role = RemoteRole.Button }
                 .compactButtonModifier()
                 .padding(tapPadding)
                 .clip(shape = shape)
-                .clickable(onClick, enabled = enabled.constantValueOrNull ?: false),
+                .clickable(
+                    onClick,
+                    enabled = if (onClick != RemoteAction.None) enabled else false.rb,
+                ),
         contentAlignment = RemoteAlignment.Center,
     ) {
         if (label != null) {
             RemoteButtonImpl(
-                onClick = Action.Empty,
-                modifier = RemoteModifier.height(RemoteButtonDefaults.CompactButtonVisibleHeight),
-                secondaryLabelContent = null,
-                icon = icon,
+                onClick = RemoteAction.None,
+                modifier =
+                    RemoteModifier.height(RemoteButtonDefaults.CompactButtonVisibleHeight)
+                        .widthIn(min = RemoteButtonDefaults.CompactButtonVisibleHeight),
+                colors = colors,
+                border = border,
+                contentPadding = contentPadding,
                 enabled = enabled,
                 shape = shape,
                 labelFont = RemoteMaterialTheme.typography.labelSmall,
                 containerPainter = null,
                 disabledContainerPainter = null,
-                colors = colors,
-                border = border,
-                borderColor = borderColor,
-                contentPadding = contentPadding,
-                labelContent =
-                    provideScopeContent(
-                        contentColor = colors.contentColor(enabled),
-                        textStyle = RemoteMaterialTheme.typography.labelSmall,
-                        textConfiguration =
-                            TextConfiguration(
-                                textAlign = TextAlign.Start,
-                                overflow = TextOverflow.Ellipsis,
-                                maxLines = 3,
-                            ),
-                        content = label,
-                    ),
-            )
+                horizontalArrangement =
+                    if (icon != null) RemoteArrangement.Start else RemoteArrangement.Center,
+                role = null,
+            ) {
+                if (icon != null) {
+                    RemoteBox(
+                        modifier = RemoteModifier.wrapContentSize(),
+                        contentAlignment = RemoteAlignment.Center,
+                        content = {
+                            provideScopeContent(colors.iconColor(enabled = enabled), icon)()
+                        },
+                    )
+                    RemoteBox(RemoteModifier.size(RemoteButtonDefaults.CompactButtonIconSpacing))
+                }
+                RemoteRow(
+                    content =
+                        provideScopeContent(
+                            contentColor = colors.contentColor(enabled),
+                            textStyle = RemoteMaterialTheme.typography.labelSmall,
+                            textConfiguration =
+                                RemoteTextConfiguration(
+                                    textAlign =
+                                        if (icon != null) RemoteTextAlign.Start
+                                        else RemoteTextAlign.Center,
+                                    overflow = RemoteTextOverflow.Ellipsis,
+                                    maxLines = 1,
+                                ),
+                            content = label,
+                        )
+                )
+            }
         } else {
-            // Icon only compact buttons have their own layout with a specific width and center
-            // aligned
-            // content. We use the base simple single slot Button under the covers.
             RemoteButtonImpl(
-                onClick = Action.Empty,
+                onClick = RemoteAction.None,
                 modifier =
                     RemoteModifier.height(RemoteButtonDefaults.CompactButtonVisibleHeight)
                         .width(RemoteButtonDefaults.IconOnlyCompactButtonWidth),
+                colors = colors,
+                border = border,
+                contentPadding = contentPadding,
                 enabled = enabled,
                 shape = shape,
                 labelFont = RemoteMaterialTheme.typography.labelSmall,
                 containerPainter = null,
                 disabledContainerPainter = null,
-                colors = colors,
-                border = border,
-                borderColor = borderColor,
-                contentPadding = contentPadding,
+                horizontalArrangement = RemoteArrangement.Center,
+                role = null,
             ) {
                 RemoteBox(
                     modifier = RemoteModifier.fillMaxSize().wrapContentSize(),
                     contentAlignment = RemoteAlignment.Center,
                 ) {
                     if (icon != null) {
-                        icon()
+                        provideScopeContent(colors.iconColor(enabled = enabled), icon)()
                     }
                 }
             }
@@ -450,43 +467,61 @@ public fun RemoteCompactButton(
 @Composable
 @RemoteComposable
 private fun RemoteButtonImpl(
-    onClick: Action,
+    onClick: RemoteAction,
     modifier: RemoteModifier = RemoteModifier,
     colors: RemoteButtonColors,
     containerPainter: RemotePainter?,
     disabledContainerPainter: RemotePainter?,
     enabled: RemoteBoolean,
-    border: RemoteDp?,
-    borderColor: RemoteColor?,
+    border: RemoteBorderStroke?,
     shape: RemoteShape,
     contentPadding: RemotePaddingValues,
     labelFont: RemoteTextStyle,
+    horizontalArrangement: RemoteArrangement.Horizontal = RemoteArrangement.Center,
+    role: RemoteRole? = RemoteRole.Button,
     content: @Composable @RemoteComposable RemoteRowScope.() -> Unit,
 ) {
     val containerModifier =
         RemoteModifier.clip(shape = shape)
             .clickable(
-                action = onClick,
-                enabled = enabled.constantValueOrNull ?: false && onClick != Action.Empty,
+                onClick = onClick,
+                enabled = if (onClick != RemoteAction.None) enabled else false.rb,
             )
             .padding(contentPadding)
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .let {
+                if (role != null) {
+                    it.semantics(mergeDescendants = true) { this.role = role }
+                } else {
+                    it
+                }
+            }
+
+    // When supported, clip the background to the shape's path so that container painters (e.g.
+    // background images) and non-rounded shapes are clipped, rather than relying on the
+    // rectangle and rounded rectangle clips supported by RemoteModifier.clip.
+    val clipBackgroundToShape = currentProfileSupportsPathClip()
 
     RemoteRow(
         verticalAlignment = RemoteAlignment.CenterVertically,
-        horizontalArrangement = RemoteArrangement.Center,
+        horizontalArrangement = horizontalArrangement,
         modifier =
             modifier
                 .drawWithContent {
-                    drawShapedBackground(
-                        shape = shape,
-                        color = colors.containerColor(enabled),
-                        enabled = enabled,
-                        containerPainter = containerPainter,
-                        disabledContainerPainter = disabledContainerPainter,
-                        borderColor = borderColor,
-                        borderStrokeWidth = border?.value,
-                    )
+                    val drawBackground: RemoteDrawScope.() -> Unit = {
+                        drawShapedBackground(
+                            shape = shape,
+                            color = colors.containerColor(enabled),
+                            enabled = enabled,
+                            containerPainter = containerPainter,
+                            disabledContainerPainter = disabledContainerPainter,
+                            border = border,
+                        )
+                    }
+                    if (clipBackgroundToShape) {
+                        clipToShape(shape, drawBackground)
+                    } else {
+                        drawBackground()
+                    }
                     drawContent()
                 }
                 .then(containerModifier),
@@ -501,7 +536,7 @@ private fun RemoteButtonImpl(
 @Composable
 @RemoteComposable
 private fun RemoteButtonImpl(
-    onClick: Action,
+    onClick: RemoteAction,
     modifier: RemoteModifier = RemoteModifier,
     secondaryLabelContent: (@Composable @RemoteComposable RemoteRowScope.() -> Unit)?,
     icon: (@Composable @RemoteComposable () -> Unit)?,
@@ -509,13 +544,16 @@ private fun RemoteButtonImpl(
     containerPainter: RemotePainter?,
     disabledContainerPainter: RemotePainter?,
     enabled: RemoteBoolean,
-    border: RemoteDp?,
-    borderColor: RemoteColor?,
+    border: RemoteBorderStroke?,
     shape: RemoteShape,
     contentPadding: RemotePaddingValues,
     labelFont: RemoteTextStyle,
+    iconSpacing: RemoteDp = RemoteButtonDefaults.IconSpacing,
     labelContent: @Composable @RemoteComposable RemoteRowScope.() -> Unit,
 ) {
+    val hasIconOrSecondary = icon != null || secondaryLabelContent != null
+    val arrangement = if (hasIconOrSecondary) RemoteArrangement.Start else RemoteArrangement.Center
+
     RemoteButtonImpl(
         onClick = onClick,
         modifier = modifier,
@@ -526,23 +564,27 @@ private fun RemoteButtonImpl(
         disabledContainerPainter = disabledContainerPainter,
         colors = colors,
         border = border,
-        borderColor = borderColor,
         contentPadding = contentPadding,
+        horizontalArrangement = arrangement,
     ) {
         if (icon != null) {
             RemoteBox(
                 modifier = RemoteModifier.wrapContentSize(),
                 contentAlignment = RemoteAlignment.Center,
-                content = icon,
+                content = { provideScopeContent(colors.iconColor(enabled = enabled), icon)() },
             )
-            RemoteBox(RemoteModifier.size(RemoteButtonDefaults.IconSpacing))
+            RemoteBox(RemoteModifier.size(iconSpacing))
         }
-        RemoteColumn(modifier = RemoteModifier) {
-            RemoteRow(content = labelContent)
-            if (secondaryLabelContent != null) {
-                RemoteBox(RemoteModifier.size(1.rdp))
-                RemoteRow(content = secondaryLabelContent)
+        if (hasIconOrSecondary) {
+            RemoteColumn {
+                RemoteRow(content = labelContent)
+                if (secondaryLabelContent != null) {
+                    RemoteBox(RemoteModifier.size(1.rdp))
+                    RemoteRow(content = secondaryLabelContent)
+                }
             }
+        } else {
+            RemoteRow(content = labelContent)
         }
     }
 }
@@ -550,18 +592,19 @@ private fun RemoteButtonImpl(
 /** Contains the default values used by [RemoteButton] */
 public object RemoteButtonDefaults {
     /** Recommended [RemoteRoundedCornerShape] for [RemoteButton]. */
-    public val shape: RemoteRoundedCornerShape
-        get() = RemoteRoundedCornerShape(16.rdp)
+    public val shape: RemoteRoundedCornerShape = RemoteRoundedCornerShape(26.rdp)
 
     /** Recommended [RemoteRoundedCornerShape] for [RemoteCompactButton]. */
-    public val compactButtonShape: RemoteRoundedCornerShape
-        get() = RemoteRoundedCornerShape(18.rdp)
+    public val compactButtonShape: RemoteRoundedCornerShape = RemoteRoundedCornerShape(18.rdp)
 
     /**
      * Creates a [RemoteButtonColors] that represents the default background and content colors used
      * in a [RemoteButton].
+     *
+     * @return a [RemoteButtonColors] with the default colors for a filled [RemoteButton]
      */
     @Composable
+    @RemoteComposable
     public fun buttonColors(): RemoteButtonColors =
         RemoteMaterialTheme.colorScheme.defaultButtonColors
 
@@ -569,17 +612,26 @@ public object RemoteButtonDefaults {
      * Creates a [RemoteButtonColors] that represents the default background and content colors used
      * in a [RemoteButton].
      *
-     * @param containerColor The background color of this [RemoteButton] when enabled
-     * @param contentColor The content color of this [RemoteButton] when enabled
-     * @param secondaryContentColor The content color of this [RemoteButton] when enabled
-     * @param iconColor The content color of this [RemoteButton] when enabled
-     * @param disabledContainerColor The background color of this [RemoteButton] when not enabled
-     * @param disabledContentColor The content color of this [RemoteButton] when not enabled
-     * @param disabledSecondaryContentColor The content color of this [RemoteButton] when not
-     *   enabled
-     * @param disabledIconColor The content color of this [RemoteButton] when not enabled
+     * @param containerColor The background color of this [RemoteButton] when enabled, or `null` to
+     *   use the theme default.
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContainerColor The background color of this [RemoteButton] when not enabled,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for a filled [RemoteButton]
      */
     @Composable
+    @RemoteComposable
     public fun buttonColors(
         containerColor: RemoteColor? = null,
         contentColor: RemoteColor? = null,
@@ -596,7 +648,233 @@ public object RemoteButtonDefaults {
             contentColor = contentColor ?: default.contentColor,
             secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
             iconColor = iconColor ?: default.iconColor,
+            disabledContainerColor =
+                disabledContainerColor
+                    ?: if (
+                        containerColor?.constantValueOrNull == RemoteColor.Transparent.constantValue
+                    ) {
+                        RemoteColor.Transparent
+                    } else {
+                        default.disabledContainerColor
+                    },
+            disabledContentColor = disabledContentColor ?: default.disabledContentColor,
+            disabledSecondaryContentColor =
+                disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor ?: default.disabledIconColor,
+        )
+    }
+
+    /**
+     * Creates a [RemoteButtonColors] with a muted background and contrasting content color, the
+     * defaults for medium emphasis buttons.
+     *
+     * @return a [RemoteButtonColors] with the default colors for a filled tonal [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun filledTonalButtonColors(): RemoteButtonColors =
+        RemoteMaterialTheme.colorScheme.defaultFilledTonalButtonColors
+
+    /**
+     * Creates a [RemoteButtonColors] with a muted background and contrasting content color, the
+     * defaults for medium emphasis buttons.
+     *
+     * @param containerColor The background color of this [RemoteButton] when enabled, or `null` to
+     *   use the theme default.
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContainerColor The background color of this [RemoteButton] when not enabled,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for a filled tonal [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun filledTonalButtonColors(
+        containerColor: RemoteColor? = null,
+        contentColor: RemoteColor? = null,
+        secondaryContentColor: RemoteColor? = null,
+        iconColor: RemoteColor? = null,
+        disabledContainerColor: RemoteColor? = null,
+        disabledContentColor: RemoteColor? = null,
+        disabledSecondaryContentColor: RemoteColor? = null,
+        disabledIconColor: RemoteColor? = null,
+    ): RemoteButtonColors {
+        val default = RemoteMaterialTheme.colorScheme.defaultFilledTonalButtonColors
+        return default.copy(
+            containerColor = containerColor ?: default.containerColor,
+            contentColor = contentColor ?: default.contentColor,
+            secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
+            iconColor = iconColor ?: default.iconColor,
             disabledContainerColor = disabledContainerColor ?: default.disabledContainerColor,
+            disabledContentColor = disabledContentColor ?: default.disabledContentColor,
+            disabledSecondaryContentColor =
+                disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor ?: default.disabledIconColor,
+        )
+    }
+
+    /**
+     * Creates a [RemoteButtonColors] with higher chroma container colors.
+     *
+     * @return a [RemoteButtonColors] with the default colors for a filled variant [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun filledVariantButtonColors(): RemoteButtonColors =
+        RemoteMaterialTheme.colorScheme.defaultFilledVariantButtonColors
+
+    /**
+     * Creates a [RemoteButtonColors] with higher chroma container colors.
+     *
+     * @param containerColor The background color of this [RemoteButton] when enabled, or `null` to
+     *   use the theme default.
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContainerColor The background color of this [RemoteButton] when not enabled,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for a filled variant [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun filledVariantButtonColors(
+        containerColor: RemoteColor? = null,
+        contentColor: RemoteColor? = null,
+        secondaryContentColor: RemoteColor? = null,
+        iconColor: RemoteColor? = null,
+        disabledContainerColor: RemoteColor? = null,
+        disabledContentColor: RemoteColor? = null,
+        disabledSecondaryContentColor: RemoteColor? = null,
+        disabledIconColor: RemoteColor? = null,
+    ): RemoteButtonColors {
+        val default = RemoteMaterialTheme.colorScheme.defaultFilledVariantButtonColors
+        return default.copy(
+            containerColor = containerColor ?: default.containerColor,
+            contentColor = contentColor ?: default.contentColor,
+            secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
+            iconColor = iconColor ?: default.iconColor,
+            disabledContainerColor = disabledContainerColor ?: default.disabledContainerColor,
+            disabledContentColor = disabledContentColor ?: default.disabledContentColor,
+            disabledSecondaryContentColor =
+                disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor ?: default.disabledIconColor,
+        )
+    }
+
+    /**
+     * Creates a [RemoteButtonColors] with a transparent background for outlined buttons.
+     *
+     * @return a [RemoteButtonColors] with the default colors for an outlined [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun outlinedButtonColors(): RemoteButtonColors =
+        RemoteMaterialTheme.colorScheme.defaultOutlinedButtonColors
+
+    /**
+     * Creates a [RemoteButtonColors] with a transparent background for outlined buttons.
+     *
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for an outlined [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun outlinedButtonColors(
+        contentColor: RemoteColor? = null,
+        secondaryContentColor: RemoteColor? = null,
+        iconColor: RemoteColor? = null,
+        disabledContentColor: RemoteColor? = null,
+        disabledSecondaryContentColor: RemoteColor? = null,
+        disabledIconColor: RemoteColor? = null,
+    ): RemoteButtonColors {
+        val default = RemoteMaterialTheme.colorScheme.defaultOutlinedButtonColors
+        return default.copy(
+            contentColor = contentColor ?: default.contentColor,
+            secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
+            iconColor = iconColor ?: default.iconColor,
+            disabledContentColor = disabledContentColor ?: default.disabledContentColor,
+            disabledSecondaryContentColor =
+                disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor ?: default.disabledIconColor,
+        )
+    }
+
+    /**
+     * Creates a [RemoteButtonColors] with transparent background, the defaults for low emphasis
+     * buttons. Use [childButtonColors] for optional or supplementary actions with the least amount
+     * of prominence.
+     *
+     * @return a [RemoteButtonColors] with the default colors for a child [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun childButtonColors(): RemoteButtonColors =
+        RemoteMaterialTheme.colorScheme.defaultChildButtonColors
+
+    /**
+     * Creates a [RemoteButtonColors] with transparent background, the defaults for low emphasis
+     * buttons. Use [childButtonColors] for optional or supplementary actions with the least amount
+     * of prominence.
+     *
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for a child [RemoteButton]
+     */
+    @Composable
+    @RemoteComposable
+    public fun childButtonColors(
+        contentColor: RemoteColor? = null,
+        secondaryContentColor: RemoteColor? = null,
+        iconColor: RemoteColor? = null,
+        disabledContentColor: RemoteColor? = null,
+        disabledSecondaryContentColor: RemoteColor? = null,
+        disabledIconColor: RemoteColor? = null,
+    ): RemoteButtonColors {
+        val default = RemoteMaterialTheme.colorScheme.defaultChildButtonColors
+        return default.copy(
+            contentColor = contentColor ?: default.contentColor,
+            secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
+            iconColor = iconColor ?: default.iconColor,
             disabledContentColor = disabledContentColor ?: default.disabledContentColor,
             disabledSecondaryContentColor =
                 disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
@@ -607,16 +885,64 @@ public object RemoteButtonDefaults {
     /**
      * Creates a [RemoteButtonColors] for the content in a [RemoteButton] with an image container
      * painter.
+     *
+     * @return a [RemoteButtonColors] with the default colors for a [RemoteButton] with a container
+     *   painter
      */
     @Composable
+    @RemoteComposable
     public fun buttonWithContainerPainterColors(): RemoteButtonColors =
         RemoteMaterialTheme.colorScheme.defaultButtonWithContainerPainterColors
 
     /**
-     * Creates a [RemoteButtonColors] for the content in a [RemoteButton], returns default
-     * [buttonColors] if painter is null, else return [defaultButtonWithContainerPainterColors]
+     * Creates a [RemoteButtonColors] for the content in a [RemoteButton] with an image container
+     * painter.
+     *
+     * @param contentColor The content color of this [RemoteButton] when enabled, or `null` to use
+     *   the theme default.
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled,
+     *   used for secondaryLabel content, or `null` to use the theme default.
+     * @param iconColor The icon color of this [RemoteButton] when enabled, used for icon content,
+     *   or `null` to use the theme default.
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled, or
+     *   `null` to use the theme default.
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled, or `null` to use the theme default.
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled, or `null` to
+     *   use the theme default.
+     * @return a [RemoteButtonColors] with the configured colors for a [RemoteButton] with a
+     *   container painter
      */
     @Composable
+    @RemoteComposable
+    public fun buttonWithContainerPainterColors(
+        contentColor: RemoteColor? = null,
+        secondaryContentColor: RemoteColor? = null,
+        iconColor: RemoteColor? = null,
+        disabledContentColor: RemoteColor? = null,
+        disabledSecondaryContentColor: RemoteColor? = null,
+        disabledIconColor: RemoteColor? = null,
+    ): RemoteButtonColors {
+        val default = RemoteMaterialTheme.colorScheme.defaultButtonWithContainerPainterColors
+        return default.copy(
+            contentColor = contentColor ?: default.contentColor,
+            secondaryContentColor = secondaryContentColor ?: default.secondaryContentColor,
+            iconColor = iconColor ?: default.iconColor,
+            disabledContentColor = disabledContentColor ?: default.disabledContentColor,
+            disabledSecondaryContentColor =
+                disabledSecondaryContentColor ?: default.disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor ?: default.disabledIconColor,
+        )
+    }
+
+    /**
+     * Creates a [RemoteButtonColors] for the content in a [RemoteButton], returns default
+     * [buttonColors] if painter is null, else return [defaultButtonWithContainerPainterColors]
+     *
+     * @return a [RemoteButtonColors] for a [RemoteButton] with an optional [containerPainter]
+     */
+    @Composable
+    @RemoteComposable
     internal fun buttonWithNullableContainerPainterColors(
         containerPainter: RemotePainter?
     ): RemoteButtonColors =
@@ -639,11 +965,19 @@ public object RemoteButtonDefaults {
     public val IconSpacing: RemoteDp = 6.rdp
 
     /**
+     * The default size of the spacing between an icon and a text when they are used inside a
+     * [RemoteCompactButton].
+     */
+    public val CompactButtonIconSpacing: RemoteDp = 4.rdp
+
+    /**
      * The recommended icon size when used in [RemoteCompactButton]s containing both icon and text.
      */
     public val ExtraSmallIconSize: RemoteDp = 20.rdp
 
-    /** The recommended icon size when used in [CompactButton]s containing icon-only content. */
+    /**
+     * The recommended icon size when used in [RemoteCompactButton]s containing icon-only content.
+     */
     public val SmallIconSize: RemoteDp = 24.rdp
 
     /** The recommended default size for icons when used inside a [RemoteButton]. */
@@ -678,20 +1012,20 @@ public object RemoteButtonDefaults {
      * tappable area meets minimum UX guidance.
      */
     internal val CompactButtonTapTargetPadding: RemotePaddingValues =
-        RemotePaddingValues(topPadding = 8.rdp, bottomPadding = 8.rdp)
+        RemotePaddingValues(top = 8.rdp, bottom = 8.rdp)
 
     internal val IconOnlyCompactButtonWidth = 52.rdp
 
     internal val CompactButtonHorizontalPadding: RemoteDp = 12.rdp
     internal val CompactButtonVerticalPadding: RemoteDp = 0.rdp
 
-    /** The default content padding used by [CompactButton] */
+    /** The default content padding used by [RemoteCompactButton] */
     public val CompactButtonContentPadding: RemotePaddingValues =
         RemotePaddingValues(
-            leftPadding = CompactButtonHorizontalPadding,
-            topPadding = CompactButtonVerticalPadding,
-            rightPadding = CompactButtonHorizontalPadding,
-            bottomPadding = CompactButtonVerticalPadding,
+            start = CompactButtonHorizontalPadding,
+            top = CompactButtonVerticalPadding,
+            end = CompactButtonHorizontalPadding,
+            bottom = CompactButtonVerticalPadding,
         )
 
     /** The default alpha applied to the container when the button is disabled. */
@@ -699,6 +1033,7 @@ public object RemoteButtonDefaults {
 
     private val RemoteColorScheme.defaultButtonColors: RemoteButtonColors
         @Composable
+        @RemoteComposable
         get() {
             return RemoteButtonColors(
                 containerColor = primary,
@@ -714,13 +1049,78 @@ public object RemoteButtonDefaults {
 
     private val RemoteColorScheme.defaultButtonWithContainerPainterColors: RemoteButtonColors
         @Composable
+        @RemoteComposable
         get() {
             return RemoteButtonColors(
-                containerColor = primary,
+                containerColor = RemoteColor.Transparent,
                 contentColor = onBackground,
                 secondaryContentColor = onBackground.copy(alpha = 0.8f.rf),
                 iconColor = onBackground,
+                disabledContainerColor = RemoteColor.Transparent,
+                disabledContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledSecondaryContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledIconColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+            )
+        }
+
+    private val RemoteColorScheme.defaultFilledTonalButtonColors: RemoteButtonColors
+        @Composable
+        @RemoteComposable
+        get() {
+            return RemoteButtonColors(
+                containerColor = surfaceContainer,
+                contentColor = onSurface,
+                secondaryContentColor = onSurfaceVariant,
+                iconColor = primary,
                 disabledContainerColor = onSurface.toDisabledColor(disabledAlpha = 0.12f.rf),
+                disabledContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledSecondaryContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledIconColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+            )
+        }
+
+    private val RemoteColorScheme.defaultFilledVariantButtonColors: RemoteButtonColors
+        @Composable
+        @RemoteComposable
+        get() {
+            return RemoteButtonColors(
+                containerColor = primaryContainer,
+                contentColor = onPrimaryContainer,
+                secondaryContentColor = onPrimaryContainer.copy(alpha = 0.8f.rf),
+                iconColor = onPrimaryContainer,
+                disabledContainerColor = onSurface.toDisabledColor(disabledAlpha = 0.12f.rf),
+                disabledContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledSecondaryContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledIconColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+            )
+        }
+
+    private val RemoteColorScheme.defaultOutlinedButtonColors: RemoteButtonColors
+        @Composable
+        @RemoteComposable
+        get() {
+            return RemoteButtonColors(
+                containerColor = RemoteColor.Transparent,
+                contentColor = onSurface,
+                secondaryContentColor = onSurfaceVariant,
+                iconColor = primary,
+                disabledContainerColor = RemoteColor.Transparent,
+                disabledContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledSecondaryContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+                disabledIconColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
+            )
+        }
+
+    private val RemoteColorScheme.defaultChildButtonColors: RemoteButtonColors
+        @Composable
+        @RemoteComposable
+        get() {
+            return RemoteButtonColors(
+                containerColor = RemoteColor.Transparent,
+                contentColor = onSurface,
+                secondaryContentColor = onSurfaceVariant,
+                iconColor = primary,
+                disabledContainerColor = RemoteColor.Transparent,
                 disabledContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
                 disabledSecondaryContentColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
                 disabledIconColor = onSurface.toDisabledColor(disabledAlpha = 0.38f.rf),
@@ -735,19 +1135,28 @@ public object RemoteButtonDefaults {
      * An Image background is a means to reinforce the meaning of information in a Button. Buttons
      * should have a content color that contrasts with the background image and scrim.
      *
-     * @param image The [RemotePainter] to use to draw the container background of the
+     * @param image The [RemoteImageBitmap] to use to draw the container background of the
      *   [RemoteButton].
      * @param scrim The [RemoteBrush] to use to paint a scrim over the container image to ensure
-     *   that any text drawn over the image is legible.
-     * @param alpha Opacity of the container image painter and scrim.
+     *   that any text drawn over the image is legible, or `null` if no scrim should be drawn over
+     *   the image.
+     * @param alpha Opacity of the container image painter and scrim, from 0.0 (completely
+     *   transparent) to 1.0 (completely opaque).
+     * @param shape Define the container shape.
+     * @param contentScale the rule to apply to scale the image when its size does not match the
+     *   layout
+     * @return a [RemotePainter] that draws [image] with the optional [scrim] for a [RemoteButton]
      */
     @Composable
+    @RemoteComposable
     public fun containerPainter(
-        image: RemotePainter,
-        scrim: RemoteBrush? = image.intrinsicSize?.let { scrimBrush(it) },
-        alpha: RemoteFloat = DefaultAlpha.rf,
+        image: RemoteImageBitmap,
+        scrim: RemoteBrush? = scrimBrush(),
+        alpha: RemoteFloat = 1f.rf,
+        shape: RemoteShape = this.shape,
+        contentScale: RemoteContentScale = RemoteContentScale.Crop,
     ): RemotePainter {
-        return remoteContainerPainter(image, scrim, alpha)
+        return remoteContainerPainter(image, alpha, shape, contentScale, scrim)
     }
 
     /**
@@ -759,8 +1168,10 @@ public object RemoteButtonDefaults {
      *
      * @param containerPainter The [RemotePainter] to use to draw the container background of the
      *   [RemoteButton].
+     * @return a [RemotePainter] that draws [containerPainter] with disabled alpha applied
      */
     @Composable
+    @RemoteComposable
     public fun disabledContainerPainter(containerPainter: RemotePainter): RemotePainter {
         return disabledRemoteContainerPainter(
             painter = containerPainter,
@@ -771,16 +1182,35 @@ public object RemoteButtonDefaults {
     /**
      * Creates a [RemoteBrush] for the recommended scrim drawn on top of image container
      * backgrounds.
+     *
+     * @return a [RemoteBrush] for drawing a scrim over an image container background
      */
     @Composable
-    public fun scrimBrush(size: RemoteSize): RemoteBrush {
-        val startColor = scrimGradientStartColor.rc
-        val endColor = scrimGradientEndColor.rc
-        return RemoteBrush.linearGradient(
-            colors = listOf(startColor, endColor),
+    @RemoteComposable
+    public fun scrimBrush(): RemoteBrush = RemoteBrush.linearGradient(colors = scrimColors())
+
+    /**
+     * Creates a [RemoteBrush] for the recommended scrim drawn on top of image container
+     * backgrounds.
+     *
+     * @param size The size of the scrim brush gradient.
+     * @return a [RemoteBrush] for drawing a scrim of the given [size] over an image container
+     *   background
+     */
+    @Composable
+    @RemoteComposable
+    public fun scrimBrush(size: RemoteSize): RemoteBrush =
+        RemoteBrush.linearGradient(
+            colors = scrimColors(),
             RemoteOffset.Zero,
             RemoteOffset(size.width, size.height),
         )
+
+    @Composable
+    @RemoteComposable
+    private fun scrimColors(): List<RemoteColor> {
+        val surfaceContainer = RemoteMaterialTheme.colorScheme.surfaceContainer
+        return listOf(surfaceContainer.copy(alpha = 1f.rf), surfaceContainer.copy(alpha = 0f.rf))
     }
 }
 
@@ -790,13 +1220,14 @@ public object RemoteButtonDefaults {
  * @param containerColor The background color of this [RemoteButton] when enabled (overridden by the
  *   containerPainter parameter on Buttons with image backgrounds).
  * @param contentColor The content color of this [RemoteButton] when enabled.
- * @param secondaryContentColor The content color of this [RemoteButton] when enabled.
- * @param iconColor The content color of this [RemoteButton] when enabled.
+ * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled.
+ * @param iconColor The icon color of this [RemoteButton] when enabled.
  * @param disabledContainerColor The background color of this [RemoteButton] when not enabled
  *   (overridden by the disabledContainerPainter parameter on Buttons with image backgrounds)
  * @param disabledContentColor The content color of this [RemoteButton] when not enabled.
- * @param disabledSecondaryContentColor The content color of this [RemoteButton] when not enabled.
- * @param disabledIconColor The content color of this [RemoteButton] when not enabled.
+ * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when not
+ *   enabled.
+ * @param disabledIconColor The icon color of this [RemoteButton] when not enabled.
  */
 @Immutable
 public class RemoteButtonColors(
@@ -827,43 +1258,56 @@ public class RemoteButtonColors(
         )
     }
 
-    /** Returns a copy of this RemoteButtonColors optionally overriding some of the values. */
+    @Stable
+    internal fun iconColor(enabled: RemoteBoolean = true.rb): RemoteColor {
+        return enabled.select(ifTrue = iconColor, ifFalse = disabledIconColor)
+    }
+
+    /**
+     * Returns a copy of this [RemoteButtonColors], optionally overriding some of the values.
+     *
+     * @param containerColor The background color of this [RemoteButton] when enabled
+     * @param contentColor The content color of this [RemoteButton] when enabled
+     * @param secondaryContentColor The secondary content color of this [RemoteButton] when enabled
+     * @param iconColor The icon color of this [RemoteButton] when enabled
+     * @param disabledContainerColor The background color of this [RemoteButton] when not enabled
+     * @param disabledContentColor The content color of this [RemoteButton] when not enabled
+     * @param disabledSecondaryContentColor The secondary content color of this [RemoteButton] when
+     *   not enabled
+     * @param disabledIconColor The icon color of this [RemoteButton] when not enabled
+     * @return a copy of this [RemoteButtonColors] with the specified values overridden
+     */
     public fun copy(
-        containerColor: RemoteColor? = this.containerColor,
-        contentColor: RemoteColor? = this.contentColor,
-        secondaryContentColor: RemoteColor? = this.secondaryContentColor,
-        iconColor: RemoteColor? = this.iconColor,
-        disabledContainerColor: RemoteColor? = this.disabledContainerColor,
-        disabledContentColor: RemoteColor? = this.disabledContentColor,
-        disabledSecondaryContentColor: RemoteColor? = this.disabledSecondaryContentColor,
-        disabledIconColor: RemoteColor? = this.disabledIconColor,
+        containerColor: RemoteColor = this.containerColor,
+        contentColor: RemoteColor = this.contentColor,
+        secondaryContentColor: RemoteColor = this.secondaryContentColor,
+        iconColor: RemoteColor = this.iconColor,
+        disabledContainerColor: RemoteColor = this.disabledContainerColor,
+        disabledContentColor: RemoteColor = this.disabledContentColor,
+        disabledSecondaryContentColor: RemoteColor = this.disabledSecondaryContentColor,
+        disabledIconColor: RemoteColor = this.disabledIconColor,
     ): RemoteButtonColors =
         RemoteButtonColors(
-            containerColor = containerColor ?: this.containerColor,
-            contentColor = contentColor ?: this.contentColor,
-            secondaryContentColor = secondaryContentColor ?: this.secondaryContentColor,
-            iconColor = iconColor ?: this.iconColor,
-            disabledContainerColor = disabledContainerColor ?: this.disabledContainerColor,
-            disabledContentColor = disabledContentColor ?: this.disabledContentColor,
-            disabledSecondaryContentColor =
-                disabledSecondaryContentColor ?: this.disabledSecondaryContentColor,
-            disabledIconColor = disabledIconColor ?: this.disabledIconColor,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            secondaryContentColor = secondaryContentColor,
+            iconColor = iconColor,
+            disabledContainerColor = disabledContainerColor,
+            disabledContentColor = disabledContentColor,
+            disabledSecondaryContentColor = disabledSecondaryContentColor,
+            disabledIconColor = disabledIconColor,
         )
 }
 
-/** Draws a colored and shaped background with when clipping is not supported. */
+/** Draws a colored and shaped background when clipping is not supported. */
 internal fun RemoteDrawScope.drawShapedBackground(
     shape: RemoteShape,
     color: RemoteColor,
     enabled: RemoteBoolean,
     containerPainter: RemotePainter?,
     disabledContainerPainter: RemotePainter?,
-    borderColor: RemoteColor?,
-    borderStrokeWidth: RemoteFloat?,
+    border: RemoteBorderStroke? = null,
 ) {
-    val w = width
-    val h = height
-
     if (!enabled.hasConstantValue) {
         TODO("Dynamic clickable enabled value is not supported.")
     }
@@ -871,63 +1315,87 @@ internal fun RemoteDrawScope.drawShapedBackground(
     val backgroundImagePainter =
         if (enabled.constantValue) containerPainter else disabledContainerPainter
 
-    if (backgroundImagePainter != null) {
-        // Draws solid shape as destination
-        drawSolidColorShape(shape, w, h)
-
-        // TODO: Fix BlendMode.SRC_IN so it draws an shaped image
-        with(backgroundImagePainter) { draw() }
-    } else {
-        // Draws solid color shape
-        drawSolidColorShape(shape, w, h, color)
-    }
+    backgroundImagePainter?.let { with(it) { draw() } } ?: drawSolidColorShape(shape, color)
 
     // Draw border if specified
-    if (borderColor != null && borderStrokeWidth != null) {
-        drawBorder(borderColor, borderStrokeWidth, shape, w, h)
+    if (border != null) {
+        drawBorder(border, shape)
     }
 }
 
 private fun RemoteDrawScope.drawBorder(
-    borderColor: RemoteColor,
-    borderStrokeWidth: RemoteFloat,
+    border: RemoteBorderStroke,
     shape: RemoteShape,
-    w: RemoteFloat,
-    h: RemoteFloat,
 ) {
-    with(shape.createOutline(RemoteSize(w, h), remoteDensity, layoutDirection)) {
-        drawOutline(
-            RemotePaint {
-                color = borderColor
-                strokeWidth = borderStrokeWidth
-                style = PaintingStyle.Stroke
+    val strokeWidthPx = border.width.toPx()
+    val outline =
+        when (shape) {
+            is RemoteCornerBasedShape -> {
+                shape.createOutline(
+                    size = RemoteSize(width, height),
+                    layoutDirection = layoutDirection,
+                    density = density,
+                    strokeWidth = strokeWidthPx,
+                )
             }
-        )
+            is RemoteEdgeButtonShape -> {
+                shape.createOutline(
+                    size = RemoteSize(width, height),
+                    layoutDirection = layoutDirection,
+                    density = density,
+                    strokeWidth = strokeWidthPx,
+                )
+            }
+            else -> {
+                shape.createOutline(
+                    size = RemoteSize(width, height),
+                    layoutDirection = layoutDirection,
+                    density = density,
+                )
+            }
+        }
+    val paint = RemotePaint {
+        strokeWidth = strokeWidthPx
+        style = RemotePaintingStyle.Stroke
     }
+    border.brush.applyTo(paint, RemoteSize(width, height))
+    drawOutline(outline, paint)
 }
 
-private fun RemoteDrawScope.drawSolidColorShape(
-    shape: RemoteShape,
-    w: RemoteFloat,
-    h: RemoteFloat,
-    color: RemoteColor? = null,
-) {
-    with(shape.createOutline(RemoteSize(w, h), remoteDensity, layoutDirection)) {
-        drawOutline(
-            RemotePaint {
-                style = PaintingStyle.Fill
-                color?.let { this.color = it }
-            }
-        )
-    }
-}
+/**
+ * Clips [block] to the outline of [shape]. Callers must check [currentProfileSupportsPathClip]
+ * first.
+ */
+internal fun RemoteDrawScope.clipToShape(shape: RemoteShape, block: RemoteDrawScope.() -> Unit) =
+    clipOutline(
+        shape.createOutline(RemoteSize(width, height), layoutDirection, density),
+        block,
+    )
+
+private fun RemoteDrawScope.drawSolidColorShape(shape: RemoteShape, color: RemoteColor? = null) =
+    drawOutline(
+        shape.createOutline(
+            size = RemoteSize(width, height),
+            layoutDirection = layoutDirection,
+            density = density,
+        ),
+        RemotePaint {
+            style = RemotePaintingStyle.Fill
+            color?.let { this.color = it }
+        },
+    )
 
 /**
  * Modifier to be applied to a [RemoteButton] to ensure that its size meets the recommended
  * minimums.
+ *
+ * @return a [RemoteModifier] that enforces the minimum recommended button size
  */
-public fun RemoteModifier.buttonSizeModifier(): RemoteModifier =
-    this.heightIn(min = RemoteButtonDefaults.Height).widthIn(min = RemoteButtonDefaults.Width)
+internal fun RemoteModifier.buttonSizeModifier(): RemoteModifier =
+    this.defaultMinSize(
+        minWidth = RemoteButtonDefaults.Width,
+        minHeight = RemoteButtonDefaults.Height,
+    )
 
 private fun RemoteModifier.compactButtonModifier(): RemoteModifier {
     return this.height(RemoteButtonDefaults.CompactButtonHeight)

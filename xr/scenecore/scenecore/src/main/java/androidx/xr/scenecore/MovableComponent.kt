@@ -20,10 +20,6 @@ package androidx.xr.scenecore
 
 import androidx.annotation.RestrictTo
 import androidx.xr.arcore.AnchorCreateSuccess
-import androidx.xr.arcore.AugmentedObject
-import androidx.xr.arcore.Eye
-import androidx.xr.arcore.Hand
-import androidx.xr.arcore.HandJointType
 import androidx.xr.arcore.Plane
 import androidx.xr.arcore.Trackable
 import androidx.xr.arcore.TrackingState
@@ -38,7 +34,6 @@ import androidx.xr.scenecore.runtime.MovableComponent as RtMovableComponent
 import androidx.xr.scenecore.runtime.MoveEventListener as RtMoveEventListener
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
-import java.util.function.Function
 import kotlin.math.max
 import kotlinx.coroutines.flow.StateFlow
 
@@ -53,11 +48,11 @@ import kotlinx.coroutines.flow.StateFlow
  * [MovableComponent.createSystemMovable] will create the Component and move the attached Entity
  * when the user drags it to a position recommended by the system.
  * [MovableComponent.createAnchorable] will create the Component, move the attached Entity when the
- * user drags it, and also potentially reparent the Entity to a new [AnchorEntity]. This will occur
+ * user drags it, and also potentially reparent the Entity to a new [AnchorSpace]. This will occur
  * if the user lets go of the Entity near a perception plane that matches the settings in the
  * provided [AnchorPlacement].
  *
- * This component cannot be attached to an [AnchorEntity] or to the [ActivitySpace]. Calling
+ * This component cannot be attached to an [AnchorSpace] or to the [ActivitySpace]. Calling
  * [Entity.addComponent] to an Entity with these types will return false.
  */
 public class MovableComponent
@@ -76,7 +71,7 @@ private constructor(
 
     private val sceneRuntime = session.sceneRuntime
     private val anchorable = !anchorPlacement.isEmpty()
-    private var createdAnchorEntity: AnchorEntity? = null
+    private var createdAnchorSpace: AnchorSpace? = null
 
     @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public val rtMovableComponent: RtMovableComponent by lazy {
@@ -93,15 +88,23 @@ private constructor(
     private val moveListenersMap = ConcurrentHashMap<EntityMoveListener, Executor>()
 
     private val rtMoveEventListener: RtMoveEventListener = RtMoveEventListener { rtMoveEvent ->
-        val moveEvent = rtMoveEvent.toMoveEvent(entityRegistry)
+        // The converted move event can be null if the move event cannot be constructed and we
+        // return early.
+        val moveEvent = rtMoveEvent.toMoveEvent(entityRegistry) ?: return@RtMoveEventListener
         var updatedReformEventInfo: UpdatedReformEventInfo? = null
         if (anchorable) {
             updatedReformEventInfo = getUpdatedReformEventPoseAndParent(moveEvent)
         } else if (systemMovable && (entity is GltfModelEntity || entity is MeshEntity)) {
             entity?.apply {
-                // TODO(b/495925250): Add SceneCore unit tests for movable glTFs
-                setPose(moveEvent.currentPose)
-                setScale(moveEvent.currentScale)
+                if (
+                    moveEvent.moveState != MoveEvent.MOVE_STATE_END ||
+                        moveEvent.currentPose != moveEvent.previousPose
+                ) {
+                    setPose(moveEvent.currentPose)
+                }
+                if (scaleInZ) {
+                    setScale(moveEvent.currentScale)
+                }
             }
         }
         moveListenersMap.forEach { (entityMoveListener, executor) ->
@@ -184,7 +187,7 @@ private constructor(
         }
 
     override fun onAttach(entity: Entity): Boolean {
-        if (entity is AnchorEntity || entity is ActivitySpace) {
+        if (entity is AnchorSpace || entity is ActivitySpace) {
             return false
         }
         if (this.entity != null) {
@@ -306,14 +309,14 @@ private constructor(
                 val anchorResult = anchorablePlane.createAnchor(Pose.Identity)
                 if (anchorResult is AnchorCreateSuccess) {
                     updatedPose = poseToAnchor
-                    updatedParent = AnchorEntity.create(session, anchorResult.anchor)
-                    createdAnchorEntity = updatedParent
+                    updatedParent = AnchorSpace.create(session, anchorResult.anchor)
+                    createdAnchorSpace = updatedParent
                 }
             }
         } else {
             entity?.let { entity ->
                 if (
-                    entity.parent == createdAnchorEntity &&
+                    entity.parent == createdAnchorSpace &&
                         moveEvent.moveState == MoveEvent.MOVE_STATE_END
                 ) {
                     updatedParent = session.scene.activitySpace
@@ -329,7 +332,7 @@ private constructor(
 
         // If the parent of the entity is changing, update its scale to reflect the ratio of the
         // scale of the initial parent to the scale of the updated parent. This preserves activity
-        // space scaling when anchoring to an AnchorEntity, and removes it when anchoring back to
+        // space scaling when anchoring to an AnchorSpace, and removes it when anchoring back to
         // the activity space.
         if (updatedParent != null && updatedParent != initialParent) {
             entity?.let {
@@ -346,12 +349,12 @@ private constructor(
                 entity.parent = updatedParent
                 if (
                     prevParent != null &&
-                        prevParent == createdAnchorEntity &&
+                        prevParent == createdAnchorSpace &&
                         disposeParentOnReAnchor &&
                         prevParent.children.isEmpty()
                 ) {
                     prevParent?.disposeInternal()
-                    createdAnchorEntity = null
+                    createdAnchorSpace = null
                 }
             }
             entity.setPose(updatedPose)
@@ -438,7 +441,7 @@ private constructor(
          * When created with this function the MovableComponent will not move or rescale the Entity,
          * but it could be done using the [EntityMoveListener.onMoveUpdate] callback.
          *
-         * This component cannot be attached to an [AnchorEntity] or to the [ActivitySpace]. Calling
+         * This component cannot be attached to an [AnchorSpace] or to the [ActivitySpace]. Calling
          * [Entity.addComponent] to an Entity with these types will return false.
          *
          * @param session The [Session] instance.
@@ -479,7 +482,7 @@ private constructor(
          * [EntityMoveListener] can be attached to received callbacks when the Entity is being
          * moved.
          *
-         * This component cannot be attached to an [AnchorEntity] or to the [ActivitySpace]. Calling
+         * This component cannot be attached to an [AnchorSpace] or to the [ActivitySpace]. Calling
          * [Entity.addComponent] to an Entity with these types will return false.
          *
          * @param session The [Session] instance.
@@ -502,88 +505,18 @@ private constructor(
             )
 
         /**
-         * Creates a [MovableComponent] that allows an entity's pose to be driven by an external
-         * ARCore [Trackable].
-         *
-         * This factory is designed for scenarios where an entity needs to continuously track a pose
-         * provided by an ARCore data source, such as the user's hand joint from [Hand].
-         *
-         * Once this component is created and attached to an entity, it will automatically start
-         * collecting pose updates. The collection operation is internally managed and tied to the
-         * component's attachment lifecycle. The provided `poseExtractor` function is invoked on the
-         * main thread during the frame update loop whenever the underlying [Trackable] emits a new
-         * state. This invocation begins when the component is attached to an [Entity] and stops
-         * when it is detached.
-         *
-         * If the `poseExtractor` returns `null` (e.g., if a valid pose cannot be extracted from the
-         * current state), the system silently does nothing and the entity's pose remains unchanged.
-         * Note that any exceptions thrown by the `poseExtractor` are not caught by the runtime and
-         * will propagate, potentially crashing the application.
-         *
-         * The default implementation of `poseExtractor` extracts a pose from the following states:
-         * [AugmentedObject.State] (using `centerPose`), [Eye.State] (using `pose`), [Plane.State]
-         * (using `centerPose`), and [Hand.State] (using the pose of the [HandJointType.PALM]
-         * joint). For any other state types, the default implementation returns null, resulting in
-         * no pose updates. You must provide a custom `poseExtractor` for unlisted types.
-         *
-         * @param T The type of the state emitted by the source [Trackable].
-         * @param session The active [Session] instance.
-         * @param trackable A [Trackable] that provides a continuous stream of state updates.
-         * @param poseExtractor A [Function] that extracts a nullable [Pose] from the given source
-         *   state `T`.
-         * @return A new instance of [MovableComponent] configured for automatic, perception-driven
-         *   movement.
-         */
-        @JvmOverloads
-        @JvmStatic
-        public fun <T : Trackable.State> createTrackingMovable(
-            session: Session,
-            trackable: Trackable<T>,
-            poseExtractor: Function<T, Pose?> = Function { state ->
-                when (state) {
-                    is AugmentedObject.State -> {
-                        state.centerPose
-                    }
-                    is Eye.State -> {
-                        state.pose
-                    }
-                    is Hand.State -> {
-                        state.handJoints[HandJointType.PALM]
-                    }
-                    is Plane.State -> {
-                        state.centerPose
-                    }
-                    else -> {
-                        null
-                    }
-                }
-            },
-        ): MovableComponent =
-            create(
-                session = session,
-                entityRegistry = session.scene.entityRegistry,
-                trackable = trackable,
-                // Suppressing UNCHECKED_CAST due to runtime type erasure.
-                // This cast is safe because the ARCore Trackable interface contract strictly
-                // guarantees that the `trackable.state` Flow will only emit objects of type `T`.
-                poseExtractor = { state ->
-                    @Suppress("UNCHECKED_CAST") poseExtractor.apply(state as T)
-                },
-            )
-
-        /**
          * Public factory function for creating a MovableComponent.
          *
          * This [Component] can be attached to a single instance of an [Entity]. When attached, this
          * Component will enable the user to translate the Entity by pointing and dragging on it.
          *
          * When created with this function the MovableComponent will move and potentially Anchor the
-         * Entity. When anchored a new [AnchorEntity] will be created and set as the parent of the
-         * Entity. If the entity is moved off of a created [AnchorEntity] it will be reparented to
+         * Entity. When anchored a new [AnchorSpace] will be created and set as the parent of the
+         * Entity. If the entity is moved off of a created [AnchorSpace] it will be reparented to
          * the [ActivitySpace]. An [EntityMoveListener] can be attached to receive callbacks when
-         * the Entity is being moved and to see if it was reparented to an AnchorEntity.
+         * the Entity is being moved and to see if it was reparented to an AnchorSpace.
          *
-         * This component cannot be attached to an AnchorEntity or to the ActivitySpace. Calling
+         * This component cannot be attached to an AnchorSpace or to the ActivitySpace. Calling
          * [Entity.addComponent] to an Entity with these types will return false.
          *
          * This functionality requires [Session] to be called with
@@ -596,9 +529,9 @@ private constructor(
          * @param anchorPlacement A Set containing different [AnchorPlacement] for how to anchor the
          *   Entity with a MovableComponent. When empty this Entity will not be anchored.
          * @param disposeParentOnReAnchor A Boolean, which if set to true, when an Entity is moved
-         *   off of an [AnchorEntity] that was created by the underlying MovableComponent, and the
-         *   AnchorEntity has no other children, the AnchorEntity will be disposed, and the
-         *   underlying Anchor will be detached.
+         *   off of an [AnchorSpace] that was created by the underlying MovableComponent, and the
+         *   AnchorSpace has no other children, the AnchorSpace will be disposed, and the underlying
+         *   Anchor will be detached.
          * @return MovableComponent instance.
          * @throws IllegalArgumentException if created with an Empty Set of for anchorPlacement
          */

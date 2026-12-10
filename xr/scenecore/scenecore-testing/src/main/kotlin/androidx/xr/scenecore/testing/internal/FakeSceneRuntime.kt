@@ -34,7 +34,6 @@ import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.Entity
 import androidx.xr.scenecore.runtime.GltfFeature
 import androidx.xr.scenecore.runtime.InputEventListener
-import androidx.xr.scenecore.runtime.LoggingEntity
 import androidx.xr.scenecore.runtime.MeshEntity
 import androidx.xr.scenecore.runtime.MeshFeature
 import androidx.xr.scenecore.runtime.NodeHolder
@@ -142,7 +141,7 @@ internal class FakeSceneRuntime(val executor: Executor? = null) :
     override val mediaPlayerExtensionsWrapper: FakeMediaPlayerExtensionsWrapper =
         FakeMediaPlayerExtensionsWrapper()
 
-    override val mainPanelEntity: PanelEntity = FakePanelEntity()
+    override val mainPanelEntity: PanelEntity = FakePanelEntity().apply { parent = activitySpace }
 
     override var keyEntity: Entity? = null
 
@@ -259,14 +258,6 @@ internal class FakeSceneRuntime(val executor: Executor? = null) :
 
         return entity
     }
-
-    @Deprecated("Use createEntity instead.")
-    override fun createGroupEntity(pose: Pose, name: String, parent: Entity?): Entity {
-        return createEntity(pose, name, parent)
-    }
-
-    override fun createLoggingEntity(pose: Pose): LoggingEntity =
-        object : LoggingEntity, FakeEntity() {}
 
     override fun createSubspaceNodeEntity(
         nodeHolder: NodeHolder<*>,
@@ -462,6 +453,8 @@ internal class FakeSceneRuntime(val executor: Executor? = null) :
             FakeResizableComponent(minimumSize = minimumSize, maximumSize = maximumSize)
         return resizableComponent
     }
+
+    override fun createRotatableComponent(): FakeRotatableComponent = FakeRotatableComponent()
 
     @Suppress("ExecutorRegistration")
     override fun createPointerCaptureComponent(

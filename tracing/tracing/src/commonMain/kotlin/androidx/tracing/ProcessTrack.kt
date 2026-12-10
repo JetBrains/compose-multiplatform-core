@@ -33,7 +33,9 @@ public open class ProcessTrack(
     public val id: Int,
     /** The name of the process. */
     public val name: String,
-) : SliceTrack(context = context, uuid = monotonicId()) {
+    /** The initial packet array pool size for this track. */
+    initialPoolSize: Int = PROCESS_TRACK_POOL_SIZE,
+) : SliceTrack(context = context, uuid = monotonicId(), initialPoolSize = initialPoolSize) {
 
     public val threads: MutableLongObjectMap<ThreadTrack> = mutableLongObjectMapOf()
     internal val counters: MutableScatterMap<String, CounterTrack> = mutableScatterMapOf()
@@ -43,7 +45,7 @@ public open class ProcessTrack(
 
     init {
         if (context.isGloballyEnabled) {
-            synchronized(traceEventScope) {
+            synchronized(lock) {
                 val event = obtainTraceEvent()
                 if (event != null) {
                     event.setPreamble(
@@ -72,9 +74,23 @@ public open class ProcessTrack(
      * @return A [ThreadTrack] for a given [ProcessTrack] using the unique thread [id] and a thread
      *   [name].
      */
-    public open fun getOrCreateThreadTrack(id: Long, name: String): ThreadTrack {
+    public open fun getOrCreateThreadTrack(
+        id: Long,
+        kernelTaskId: Long,
+        name: String,
+    ): ThreadTrack {
         return synchronized(threads) {
-            threads.getOrPut(key = id) { ThreadTrack(id = id, name = name, process = this) }
+            threads.getOrPut(key = id) {
+                ThreadTrack(id = id, kernelTaskId = kernelTaskId, name = name, process = this)
+            }
+        }
+    }
+
+    @PublishedApi
+    internal open fun getOrCreateCurrentThreadTrack(id: Long, name: String): ThreadTrack {
+        return synchronized(threads) {
+            threads[id]
+                ?: getOrCreateThreadTrack(id = id, kernelTaskId = currentTaskId(), name = name)
         }
     }
 
@@ -101,7 +117,7 @@ public open class ProcessTrack(
             l1 != null && l1.id == id -> l1
             l2 != null && l2.id == id -> l2
             else -> {
-                val track = getOrCreateThreadTrack(id = id, name = current.name)
+                val track = getOrCreateCurrentThreadTrack(id = id, name = current.name)
                 l2ThreadTrack = l1ThreadTrack
                 l1ThreadTrack = track
                 track
@@ -120,7 +136,11 @@ internal class EmptyProcessTrack(context: EmptyTraceContext) :
 
     private val emptyContext: EmptyTraceContext = context
 
-    override fun getOrCreateThreadTrack(id: Long, name: String): ThreadTrack = emptyContext.thread
+    override fun getOrCreateThreadTrack(id: Long, kernelTaskId: Long, name: String): ThreadTrack =
+        emptyContext.thread
+
+    override fun getOrCreateCurrentThreadTrack(id: Long, name: String): ThreadTrack =
+        emptyContext.thread
 
     override fun getOrCreateCounterTrack(name: String): CounterTrack = emptyContext.counter
 }

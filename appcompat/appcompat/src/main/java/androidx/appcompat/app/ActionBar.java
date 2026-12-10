@@ -55,13 +55,13 @@ import java.lang.annotation.RetentionPolicy;
  * You may otherwise add the action bar by calling {@link
  * AppCompatDelegate#requestWindowFeature(int)  requestFeature(FEATURE_SUPPORT_ACTION_BAR)} or by
  * declaring it in a custom theme with the
- * {@link R.styleable#AppCompatTheme_windowActionBar windowActionBar} property.</p>
+ * {@link R.attr#windowActionBar windowActionBar} property.</p>
  *
  * <p>The action bar may be represented by any Toolbar widget within the application layout.
  * The application may signal to the Activity which Toolbar should be treated as the Activity's
  * action bar. Activities that use this feature should use one of the supplied
  * <code>.NoActionBar</code> themes, set the
- * {@link R.styleable#AppCompatTheme_windowActionBar windowActionBar} attribute to
+ * {@link R.attr#windowActionBar windowActionBar} attribute to
  * <code>false</code> or otherwise not request the window feature.</p>
  *
  * <p>If your activity has an options menu, you can make select items accessible directly from the
@@ -539,7 +539,7 @@ public abstract class ActionBar {
     public void setSplitBackgroundDrawable(Drawable d) { }
 
     /**
-     * @return The current custom view.
+     * Returns the current custom view.
      */
     public abstract View getCustomView();
 
@@ -597,7 +597,7 @@ public abstract class ActionBar {
     public abstract void setNavigationMode(@NavigationMode int mode);
 
     /**
-     * @return The current set of display options.
+     * Returns the current set of display options.
      */
     @DisplayOptions
     public abstract int getDisplayOptions();
@@ -807,7 +807,7 @@ public abstract class ActionBar {
     public abstract void hide();
 
     /**
-     * @return <code>true</code> if the ActionBar is showing, <code>false</code> otherwise.
+     * Returns <code>true</code> if the ActionBar is showing, <code>false</code> otherwise.
      */
     public abstract boolean isShowing();
 
@@ -1348,12 +1348,16 @@ public abstract class ActionBar {
      */
     public static class LayoutParams extends ViewGroup.MarginLayoutParams {
         /**
-         * Gravity for the view associated with these LayoutParams.
+         * Gravity for the view associated with these {@link LayoutParams}.
          *
          * @see android.view.Gravity
          */
         public int gravity = Gravity.NO_GRAVITY;
 
+        /**
+         * @param c the application environment
+         * @param attrs the set of attributes from which to extract the layout parameters' values
+         */
         public LayoutParams(@NonNull Context c, AttributeSet attrs) {
             super(c, attrs);
 
@@ -1362,26 +1366,48 @@ public abstract class ActionBar {
             a.recycle();
         }
 
+        /**
+         * @param width the width, either {@link ViewGroup.LayoutParams#WRAP_CONTENT},
+         *              {@link ViewGroup.LayoutParams#MATCH_PARENT}, or a fixed size in pixels
+         * @param height the height, either {@link  ViewGroup.LayoutParams#WRAP_CONTENT},
+         *               {@link ViewGroup.LayoutParams#MATCH_PARENT}, or a fixed size in pixels
+         */
         public LayoutParams(int width, int height) {
             super(width, height);
             this.gravity = Gravity.CENTER_VERTICAL | GravityCompat.START;
         }
 
+        /**
+         * @param width the width, either {@link ViewGroup.LayoutParams#WRAP_CONTENT},
+         *              {@link ViewGroup.LayoutParams#MATCH_PARENT}, or a fixed size in pixels
+         * @param height the height, either {@link  ViewGroup.LayoutParams#WRAP_CONTENT},
+         *               {@link ViewGroup.LayoutParams#MATCH_PARENT}, or a fixed size in pixels
+         * @param gravity Gravity for the view associated with these {@link LayoutParams}.
+         */
         public LayoutParams(int width, int height, int gravity) {
             super(width, height);
             this.gravity = gravity;
         }
 
+        /**
+         * @param gravity Gravity for the view associated with these {@link LayoutParams}.
+         */
         public LayoutParams(int gravity) {
             this(WRAP_CONTENT, MATCH_PARENT, gravity);
         }
 
+        /**
+         * @param source the {@link LayoutParams} to copy values from
+         */
         public LayoutParams(LayoutParams source) {
             super(source);
 
             this.gravity = source.gravity;
         }
 
+        /**
+         * @param source the {@link ViewGroup.LayoutParams} to copy values from
+         */
         public LayoutParams(ViewGroup.LayoutParams source) {
             super(source);
         }

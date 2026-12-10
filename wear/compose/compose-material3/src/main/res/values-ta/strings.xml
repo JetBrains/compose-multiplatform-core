@@ -34,10 +34,28 @@
     </plurals>
     <string name="wear_m3c_time_picker_period" msgid="5567285614451063120">"கால இடைவெளி"</string>
     <string name="wear_m3c_time_picker_heading" msgid="1741225633698384262">"நேரத்தை அமைக்க ஸ்க்ரோல் செய்யவும்"</string>
+    <string name="wear_m3c_duration_picker_hours" msgid="4288300928880452564">"மணிநேரம்"</string>
+    <string name="wear_m3c_duration_picker_minutes" msgid="6759764208576885024">"நிமிடம்"</string>
+    <string name="wear_m3c_duration_picker_seconds" msgid="5624751791165971941">"வினாடி"</string>
+    <plurals name="wear_m3c_duration_picker_hours_content_description" formatted="false" msgid="2486089619879985882">
+      <item quantity="other">%d மணிநேரம்</item>
+      <item quantity="one">%d மணிநேரம்</item>
+    </plurals>
+    <plurals name="wear_m3c_duration_picker_minutes_content_description" formatted="false" msgid="2507197697775462986">
+      <item quantity="other">%d நிமிடங்கள்</item>
+      <item quantity="one">%d நிமிடம்</item>
+    </plurals>
+    <plurals name="wear_m3c_duration_picker_seconds_content_description" formatted="false" msgid="6578662344009900525">
+      <item quantity="other">%d வினாடிகள்</item>
+      <item quantity="one">%d வினாடி</item>
+    </plurals>
+    <string name="wear_m3c_duration_picker_heading" msgid="6793820977433803332">"கால அளவை அமைக்க ஸ்க்ரோல் செய்யுங்கள்"</string>
+    <string name="wear_m3c_duration_picker_disabled_range_description" msgid="2362628454721917282">"கால அளவு %1$s முதல் %2$s வரை இருக்க வேண்டும்."</string>
     <string name="wear_m3c_date_picker_day" msgid="8932770593644830235">"நாள்"</string>
     <string name="wear_m3c_date_picker_month" msgid="5962969526377479136">"மாதம்"</string>
     <string name="wear_m3c_date_picker_year" msgid="4697690064312147449">"ஆண்டு"</string>
     <string name="wear_m3c_date_picker_heading" msgid="1824308273028674826">"தேதியை அமைக்க ஸ்க்ரோல் செய்யவும்"</string>
+    <string name="wear_m3c_date_picker_content_description" msgid="3105311900321115237">"%1$s, %2$d"</string>
     <string name="wear_m3c_picker_click_to_adjust_hint" msgid="167976024035966099">"மதிப்பைச் சரிசெய்யுங்கள்"</string>
     <string name="wear_m3c_picker_click_to_select_hint" msgid="7994498880084699884">"மதிப்பைத் தேர்ந்தெடுங்கள்"</string>
     <string name="wear_m3c_picker_confirm_button_content_description" msgid="8440144719909288057">"உறுதிசெய்யும்"</string>
@@ -52,4 +70,10 @@
     <string name="wear_m3c_capital_off_state_description" msgid="7254055052192966171">"ஆஃப்"</string>
     <string name="wear_m3c_checked_state_description" msgid="2263865163063929072">"தேர்வுசெய்யப்பட்டுள்ளது"</string>
     <string name="wear_m3c_not_checked_state_description" msgid="1264979459616838816">"தேர்வுசெய்யப்படவில்லை"</string>
+    <string name="one_handed_gesture_primary_action_accessibility_text" msgid="2122419773237007989">"இருமுறை பின்ச் செய்தல் சைகை மூலம் %s"</string>
+    <string name="one_handed_gesture_dismiss_action_accessibility_text" msgid="8288713291513299429">"மணிக்கட்டைத் திருப்புதல் சைகை மூலம் %s"</string>
+    <string name="one_handed_gesture_accessibility_text" msgid="7256898346546654150">"%2$s செய்ய %1$s சைகை செய்யவும்"</string>
+    <string name="one_handed_gesture_alert_dialog_dismiss_action_accessibility_text" msgid="7126315562625092176">"மூடும்"</string>
+    <string name="one_handed_gesture_alert_dialog_primary_action_confirm_accessibility_text" msgid="8406889962733668861">"உறுதிப்படுத்தும்"</string>
+    <string name="one_handed_gesture_alert_dialog_primary_action_scroll_accessibility_text" msgid="372111398123161696">"கீழே செல்லும்"</string>
 </resources>

@@ -22,6 +22,7 @@ import androidx.camera.camera2.pipe.OutputStatus.Companion.UNAVAILABLE
 import androidx.camera.camera2.pipe.core.AutoCloseables
 import androidx.camera.camera2.pipe.core.AutoCloseables.useEachIndexedAsync
 import androidx.camera.camera2.pipe.media.OutputImage
+import androidx.camera.common.CameraFrameNumber
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 
@@ -57,8 +58,8 @@ import kotlinx.coroutines.Deferred
  *     var frameMetadata: FrameMetadata? = null
  *
  *     frame.use {
- *         jpegImage = frame[jpegStreamId].await()
- *         frameInfo = frame.frameInfo.await()?.metadata
+ *         jpegImage = frame.awaitImage(jpegStreamId)
+ *         frameMetadata = frame.awaitFrameInfo()?.metadata
  *     } // `frame` is closed here. jpegImage is not.
  *
  *
@@ -176,7 +177,7 @@ public interface Frame : FrameReference, AutoCloseable {
          * @param frameNumber is the camera-provided identifier for this Frame.
          * @param frameTimestamp is the primary camera-provided timestamp for this Frame.
          */
-        public fun onFrameStarted(frameNumber: FrameNumber, frameTimestamp: CameraTimestamp)
+        public fun onFrameStarted(frameNumber: CameraFrameNumber, frameTimestamp: CameraTimestamp)
 
         /** Invoked after [FrameInfo] is available, or has failed to be produced. */
         public fun onFrameInfoAvailable()
@@ -184,7 +185,7 @@ public interface Frame : FrameReference, AutoCloseable {
         /**
          * Invoked after the output for a given [StreamId] has been produced.
          *
-         * TODO: b/474658963 - Deprecate this API once the new await/get image APIs are implemented.
+         * TODO(b/474658963): Deprecate this API once the new await/get image APIs are implemented.
          */
         public fun onImageAvailable(streamId: StreamId) {}
 
@@ -289,17 +290,17 @@ public value class OutputStatus internal constructor(public val value: Int) {
  *
  * Closing this FrameCapture will *not* cancel or abort the [Request].
  *
- * **Warning**: This object *must* must be closed or it will result in resource leaks and/or camera
+ * **Warning**: This object *must* be closed or it will result in resource leaks and/or camera
  * stalls!
  *
  * Example:
  * ```
  * /** Capture, process, and save a jpeg from the camera.  */
- * suspend fun captureFrame(cameraGraphSession: CameraGraph.Session): Boolean {
+ * suspend fun captureFrame(frameGraphSession: FrameGraph.Session): Boolean {
  *     // Issue the request to the camera and return a deferred capture.
- *     val frameCapture = cameraGraphSession.capture(
+ *     val frameCapture = frameGraphSession.capture(
  *         Request(
- *             streams = listOf(viewfinderStream, jpegStream)
+ *             streams = listOf(viewfinderStreamId, jpegStreamId)
  *         )
  *     )
  *
@@ -334,8 +335,8 @@ public interface FrameCapture : AutoCloseable {
     public suspend fun awaitFrame(): Frame?
 
     /**
-     * Get the [Frame] that will was produced by the camera for this [request] or null if the
-     * request failed, was aborted, or if this [FrameCapture] was closed.
+     * Get the [Frame] that was produced by the camera for this [request] or null if the request
+     * failed, was aborted, or if this [FrameCapture] was closed.
      *
      * Invoking this multiple times will produce distinct Frame instances that will need to be
      * individually closed.
@@ -451,8 +452,8 @@ public interface FrameReference {
      */
     public val frameId: FrameId
 
-    /** The original camera provided [FrameNumber] from this [Frame] */
-    public val frameNumber: FrameNumber
+    /** The original camera provided [CameraFrameNumber] from this [Frame] */
+    public val frameNumber: CameraFrameNumber
 
     /** The original camera provided [CameraTimestamp] from this [Frame] */
     public val frameTimestamp: CameraTimestamp

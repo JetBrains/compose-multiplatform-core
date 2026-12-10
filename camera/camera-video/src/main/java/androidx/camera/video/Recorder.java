@@ -61,6 +61,7 @@ import static java.util.Arrays.asList;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.location.Location;
@@ -104,27 +105,35 @@ import androidx.camera.core.internal.utils.RingBuffer;
 import androidx.camera.video.StreamInfo.StreamState;
 import androidx.camera.video.internal.OutputStorage;
 import androidx.camera.video.internal.OutputStorageImpl;
+import androidx.camera.video.internal.PauseResumeDataProcessor;
 import androidx.camera.video.internal.VideoValidatedEncoderProfilesProxy;
 import androidx.camera.video.internal.audio.AudioSettings;
 import androidx.camera.video.internal.audio.AudioSource;
 import androidx.camera.video.internal.audio.AudioSourceAccessException;
+import androidx.camera.video.internal.audio.AudioStreamFactory;
+import androidx.camera.video.internal.audio.AudioStreamImpl;
 import androidx.camera.video.internal.config.AudioMimeInfo;
 import androidx.camera.video.internal.config.MediaConfigUtil;
 import androidx.camera.video.internal.config.MediaInfo;
 import androidx.camera.video.internal.config.VideoMimeInfo;
 import androidx.camera.video.internal.encoder.AudioEncoderConfig;
+import androidx.camera.video.internal.encoder.AudioEncoderFactory;
+import androidx.camera.video.internal.encoder.AudioEncoderInfo;
 import androidx.camera.video.internal.encoder.BufferCopiedEncodedData;
+import androidx.camera.video.internal.encoder.DefaultAudioEncoderFactory;
+import androidx.camera.video.internal.encoder.DefaultVideoEncoderFactory;
 import androidx.camera.video.internal.encoder.EncodeException;
 import androidx.camera.video.internal.encoder.EncodedData;
 import androidx.camera.video.internal.encoder.Encoder;
 import androidx.camera.video.internal.encoder.EncoderCallback;
-import androidx.camera.video.internal.encoder.EncoderFactory;
 import androidx.camera.video.internal.encoder.EncoderImpl;
 import androidx.camera.video.internal.encoder.InvalidConfigException;
 import androidx.camera.video.internal.encoder.OutputConfig;
+import androidx.camera.video.internal.encoder.SystemTimeProvider;
+import androidx.camera.video.internal.encoder.TimeProvider;
 import androidx.camera.video.internal.encoder.VideoEncoderConfig;
+import androidx.camera.video.internal.encoder.VideoEncoderFactory;
 import androidx.camera.video.internal.encoder.VideoEncoderInfo;
-import androidx.camera.video.internal.encoder.VideoEncoderInfoImpl;
 import androidx.camera.video.internal.muxer.Media3MuxerImpl;
 import androidx.camera.video.internal.muxer.MediaMuxerImpl;
 import androidx.camera.video.internal.muxer.Muxer;
@@ -417,10 +426,13 @@ public final class Recorder implements VideoOutput {
     private static final int AUDIO_CACHE_SIZE = 60;
     private static final int RETRY_SETUP_VIDEO_MAX_COUNT = 3;
     private static final long RETRY_SETUP_VIDEO_DELAY_MS = 1000L;
-    @VisibleForTesting
-    static final EncoderFactory DEFAULT_ENCODER_FACTORY = EncoderImpl::new;
+    private static final VideoEncoderFactory DEFAULT_VIDEO_ENCODER_FACTORY =
+            DefaultVideoEncoderFactory.DEFAULT;
+    private static final AudioEncoderFactory DEFAULT_AUDIO_ENCODER_FACTORY =
+            DefaultAudioEncoderFactory.DEFAULT;
     private static final VideoEncoderInfo.Finder DEFAULT_VIDEO_ENCODER_INFO_FINDER =
-            VideoEncoderInfoImpl.FINDER;
+            DefaultVideoEncoderFactory.DEFAULT_FINDER;
+    private static final AudioStreamFactory DEFAULT_AUDIO_STREAM_FACTORY = AudioStreamImpl::new;
     private static final MuxerFactory DEFAULT_MUXER_FACTORY = outputFormat -> {
         switch (outputFormat) {
             case Muxer.MUXER_FORMAT_MPEG_4:
@@ -436,7 +448,7 @@ public final class Recorder implements VideoOutput {
     };
     private static final OutputStorage.Factory OUTPUT_STORAGE_FACTORY_DEFAULT =
             OutputStorageImpl::new;
-    private static final Executor AUDIO_EXECUTOR =
+    static final Executor AUDIO_EXECUTOR =
             CameraXExecutors.newSequentialExecutor(CameraXExecutors.ioExecutor());
     private static final long REQUIRED_FREE_STORAGE_UNSET = -1L;
     private static final long REQUIRED_FREE_STORAGE_DEFAULT_BYTES =
@@ -461,19 +473,20 @@ public final class Recorder implements VideoOutput {
     private final Executor mExecutor;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     final Executor mSequentialExecutor;
-    private final EncoderFactory mVideoEncoderFactory;
-    private final EncoderFactory mAudioEncoderFactory;
+    private final VideoEncoderFactory mVideoEncoderFactory;
+    private final VideoEncoderInfo.Finder mVideoEncoderInfoFinder;
+    private final AudioEncoderFactory mAudioEncoderFactory;
     private final MuxerFactory mMuxerFactory;
     private final OutputStorage.Factory mOutputStorageFactory;
+    private final AudioStreamFactory mAudioStreamFactory;
     private final Object mLock = new Object();
     private final @VideoCapabilitiesSource int mVideoCapabilitiesSource;
     private final long mRequiredFreeStorageBytes;
     private final MutableStateObservable<Range<Integer>> mVideoEncoderBitrateRange =
             MutableStateObservable.withInitialState(null);
+    private final TimeProvider mTimeProvider = new SystemTimeProvider();
 
-    ////////////////////////////////////////////////////////////////////////////////////////////////
     //                          Members only accessed when holding mLock                          //
-    ////////////////////////////////////////////////////////////////////////////////////////////////
     @GuardedBy("mLock")
     private State mState = State.CONFIGURING;
     // Tracks the underlying state when in a PENDING_* state. When not in a PENDING_* state, this
@@ -495,18 +508,21 @@ public final class Recorder implements VideoOutput {
     private long mLastGeneratedRecordingId = 0L;
     //--------------------------------------------------------------------------------------------//
 
-    ////////////////////////////////////////////////////////////////////////////////////////////////
     //                      Members only accessed on mSequentialExecutor                          //
-    ////////////////////////////////////////////////////////////////////////////////////////////////
+    // Volatile since it is also read under mLock on other threads, e.g. to publish StreamInfo.
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
-    RecordingRecord mInProgressRecording = null;
+    volatile RecordingRecord mInProgressRecording = null;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     boolean mInProgressRecordingStopping = false;
-    private SurfaceRequest.@Nullable TransformationInfo mInProgressTransformationInfo = null;
     private SurfaceRequest.@Nullable TransformationInfo mSourceTransformationInfo = null;
     private @Nullable MediaInfo mResolvedMediaInfo = null;
-    @SuppressWarnings("WeakerAccess") /* synthetic accessor */
-    final List<ListenableFuture<Void>> mEncodingFutures = new ArrayList<>();
+    private @Nullable ListenableFuture<Void> mVideoEncodingFuture = null;
+    private @Nullable ListenableFuture<Void> mAudioEncodingFuture = null;
+    private CallbackToFutureAdapter.@Nullable Completer<Void> mVideoEncoderCompleter = null;
+    // The video encoder that the in-progress recording's video encoding future is waiting on. It
+    // differs from mVideoEncoder when the encoder of a retained recording has been released and a
+    // new one is configured but not attached to the recording, e.g. the recording is stopping.
+    private @Nullable Encoder mInProgressVideoEncoder = null;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     Integer mAudioTrackIndex = null;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
@@ -581,26 +597,38 @@ public final class Recorder implements VideoOutput {
     ScheduledFuture<?> mSourceNonStreamingTimeout = null;
     // The Recorder has to be reset first before being configured again.
     private boolean mNeedsResetBeforeNextStart = false;
+    private boolean mRetainRecordingOnReconfiguring = false;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     @NonNull VideoEncoderSession mVideoEncoderSession;
     private @Nullable VideoEncoderConfig mVideoEncoderConfig = null;
+    private @Nullable AudioEncoderConfig mAudioEncoderConfig = null;
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     @Nullable VideoEncoderSession mVideoEncoderSessionToRelease = null;
     double mAudioAmplitude = 0;
     private boolean mShouldSendResumeEvent = false;
+    // Tracks the currently in-flight SetupVideoTask, or null when no setup is in progress.
+    // Must remain non-null only while a setup is active: SetupVideoTask clears this field on every
+    // terminal path (cancel, ignore, success, or final failure), and configureInternal() replaces
+    // it when starting a new task. onResetVideo() relies on this invariant to avoid restarting an
+    // in-flight setup for the same SurfaceRequest.
     private @Nullable SetupVideoTask mSetupVideoTask = null;
     private @Nullable OutputStorage mOutputStorage = null;
     private long mAvailableBytesAboveRequired = Long.MAX_VALUE;
     private boolean mHasGlProcessing = false;
+    @OptIn(markerClass = ExperimentalAudioApi.class)
+    final List<AudioProcessor> mAudioProcessors;
     //--------------------------------------------------------------------------------------------//
 
+    @OptIn(markerClass = ExperimentalAudioApi.class)
     Recorder(@Nullable Executor executor, @NonNull MediaSpec mediaSpec,
             @VideoCapabilitiesSource int videoCapabilitiesSource,
-            @NonNull EncoderFactory videoEncoderFactory,
-            @NonNull EncoderFactory audioEncoderFactory,
+            @NonNull VideoEncoderFactory videoEncoderFactory,
+            @NonNull AudioEncoderFactory audioEncoderFactory,
             @NonNull MuxerFactory muxerFactory,
             OutputStorage.@NonNull Factory outputStorageFactory,
-            long requiredFreeStorageBytes) {
+            @NonNull AudioStreamFactory audioStreamFactory,
+            long requiredFreeStorageBytes,
+            @NonNull List<AudioProcessor> audioProcessors) {
         mUserProvidedExecutor = executor;
         mExecutor = executor != null ? executor : CameraXExecutors.ioExecutor();
         mSequentialExecutor = CameraXExecutors.newSequentialExecutor(mExecutor);
@@ -611,14 +639,17 @@ public final class Recorder implements VideoOutput {
                 StreamInfo.of(mStreamId, internalStateToStreamState(mState)));
         mIsRecording = MutableStateObservable.withInitialState(false);
         mVideoEncoderFactory = videoEncoderFactory;
+        mVideoEncoderInfoFinder = VideoEncoderInfo.Finder.from(videoEncoderFactory);
         mAudioEncoderFactory = audioEncoderFactory;
         mMuxerFactory = muxerFactory;
         mOutputStorageFactory = outputStorageFactory;
+        mAudioStreamFactory = audioStreamFactory;
         mVideoEncoderSession =
                 new VideoEncoderSession(mVideoEncoderFactory, mSequentialExecutor, mExecutor);
         mRequiredFreeStorageBytes =
                 requiredFreeStorageBytes != REQUIRED_FREE_STORAGE_UNSET
                         ? requiredFreeStorageBytes : REQUIRED_FREE_STORAGE_DEFAULT_BYTES;
+        mAudioProcessors = audioProcessors;
 
         Logger.d(TAG, "mediaSpec = " + mediaSpec);
         Logger.d(TAG, "mRequiredFreeStorageBytes = " + formatSize(mRequiredFreeStorageBytes));
@@ -707,7 +738,13 @@ public final class Recorder implements VideoOutput {
         String videoMimeType = getObservableData(mMediaSpec).getVideoSpec().getMimeType();
 
         return getVideoCapabilitiesInternal(videoCaptureType, cameraInfo, mVideoCapabilitiesSource,
-                videoMimeType);
+                videoMimeType, mVideoEncoderInfoFinder);
+    }
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY)
+    @Override
+    public VideoEncoderInfo.@NonNull Finder getVideoEncoderInfoFinder() {
+        return mVideoEncoderInfoFinder;
     }
 
     /**
@@ -844,6 +881,14 @@ public final class Recorder implements VideoOutput {
         return getObservableData(mMediaSpec).getVideoSpec().getQualitySelector();
     }
 
+    /**
+     * Gets the muxer factory of this Recorder.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public @NonNull MuxerFactory getMuxerFactory() {
+        return mMuxerFactory;
+    }
+
     @Override
     @RestrictTo(RestrictTo.Scope.LIBRARY)
     public boolean isQualitySelectorDefault() {
@@ -910,7 +955,8 @@ public final class Recorder implements VideoOutput {
     }
 
     /**
-     * Returns the target audio channel count of this Recorder.
+     * Returns the target audio channel count of this Recorder, before any audio processing is
+     * applied.
      *
      * @return the value provided to {@link Builder#setTargetAudioChannelCount(int)} on the
      * builder used to create this recorder. Returns 0 if
@@ -920,6 +966,34 @@ public final class Recorder implements VideoOutput {
     public int getTargetAudioChannelCount() {
         int channelCount = getObservableData(mMediaSpec).getAudioSpec().getChannelCount();
         return channelCount == AudioSpec.CHANNEL_COUNT_UNSPECIFIED ? 0 : channelCount;
+    }
+
+    /**
+     * Returns the target audio sample rate of this Recorder, before any audio processing is
+     * applied.
+     *
+     * @return the value provided to {@link Builder#setTargetAudioSampleRate(int)} on the
+     * builder used to create this recorder. Returns 0 if
+     * {@link Builder#setTargetAudioSampleRate(int)} is not called.
+     */
+    @IntRange(from = 0)
+    public int getTargetAudioSampleRate() {
+        int sampleRate = getObservableData(mMediaSpec).getAudioSpec().getSampleRate();
+        return sampleRate == AudioSpec.SAMPLE_RATE_UNSPECIFIED ? 0 : sampleRate;
+    }
+
+    /**
+     * Returns an unmodifiable list of {@link AudioProcessor}s configured on this {@link Recorder}.
+     *
+     * <p>If no processors were configured via {@link Builder#setAudioProcessors(List)}, returns
+     * an empty list.
+     *
+     * @return unmodifiable list of audio processors in processing order
+     * @see Builder#setAudioProcessors(List)
+     */
+    @ExperimentalAudioApi
+    public @NonNull List<@NonNull AudioProcessor> getAudioProcessors() {
+        return mAudioProcessors;
     }
 
     /** Gets an {@link Observable} of the video encoder's supported bitrate range. */
@@ -1033,17 +1107,18 @@ public final class Recorder implements VideoOutput {
                     // Fall-through
                 case IDLING:
                     if (mState == State.IDLING) {
-                        Preconditions.checkState(
-                                mActiveRecordingRecord == null
-                                        && mPendingRecordingRecord == null,
-                                "Expected recorder to be idle but a recording is either "
-                                        + "pending or in progress.");
+                        // The active recording may still be finalizing if the Recorder was reset
+                        // and reconfigured before it was finalized. In that case, the new pending
+                        // recording will be serviced in onRecordingFinalized().
+                        Preconditions.checkState(mPendingRecordingRecord == null,
+                                "Expected recorder to be idle but a recording is pending.");
                     }
                     try {
                         RecordingRecord recordingRecord = RecordingRecord.from(pendingRecording,
                                 recordingId);
                         recordingRecord.initializeRecording(
-                                pendingRecording.getApplicationContext(), mMuxerFactory);
+                                pendingRecording.getApplicationContext(), mMuxerFactory,
+                                mAudioStreamFactory);
                         mPendingRecordingRecord = recordingRecord;
                         if (mState == State.IDLING) {
                             setState(State.PENDING_RECORDING);
@@ -1222,7 +1297,7 @@ public final class Recorder implements VideoOutput {
                     // Fall-through
                 case RECORDING:
                     setState(State.STOPPING);
-                    long explicitlyStopTimeUs = TimeUnit.NANOSECONDS.toMicros(System.nanoTime());
+                    long explicitlyStopTimeUs = mTimeProvider.uptimeUs();
                     RecordingRecord finalActiveRecordingRecord = mActiveRecordingRecord;
                     mSequentialExecutor.execute(() -> stopInternal(finalActiveRecordingRecord,
                             explicitlyStopTimeUs, error, errorCause));
@@ -1285,7 +1360,37 @@ public final class Recorder implements VideoOutput {
             mLatestSurfaceRequest.willNotProvideSurface();
         }
         mHasGlProcessing = hasGlProcessing;
+        stopRecordingIfResolutionChanged(request);
         configureInternal(mLatestSurfaceRequest = request, mVideoSourceTimebase = timebase, true);
+    }
+
+    /**
+     * Stops the in-progress recording if it would be retained with a different video resolution.
+     *
+     * <p>A retained recording continues with a new video encoder for the new
+     * {@link SurfaceRequest}, e.g. when the video source is reconfigured. The muxer's video track
+     * is created with the resolution of the first video encoder and can't change it, so writing
+     * the output of a video encoder with a different resolution corrupts the file. Stop the
+     * recording instead, so the file written so far stays valid.
+     */
+    @ExecutedBy("mSequentialExecutor")
+    private void stopRecordingIfResolutionChanged(@NonNull SurfaceRequest request) {
+        // The recording info is set when the muxer starts. Until then, there's no video track and
+        // the recording can continue with any resolution.
+        RecordingInfo recordingInfo = getInProgressRecordingInfo();
+        if (!shouldRetainRecording() || mInProgressRecordingStopping || recordingInfo == null) {
+            return;
+        }
+        Size videoResolution = recordingInfo.getVideoEncoderConfig().getResolution();
+        if (videoResolution.equals(request.getResolution())) {
+            return;
+        }
+        Logger.w(TAG, "Stop the in-progress recording since the video resolution changes from "
+                + videoResolution + " to " + request.getResolution());
+        mRetainRecordingOnReconfiguring = false;
+        onInProgressRecordingInternalError(checkNotNull(mInProgressRecording),
+                ERROR_SOURCE_INACTIVE, new IllegalStateException(
+                        "The video resolution changed during the recording."));
     }
 
     @ExecutedBy("mSequentialExecutor")
@@ -1299,24 +1404,28 @@ public final class Recorder implements VideoOutput {
             return;
         }
 
-        if (newState == SourceState.INACTIVE) {
+        if (newState == SourceState.CONFIGURING) {
+            if (mInProgressRecording != null) {
+                mRetainRecordingOnReconfiguring = true;
+            }
+        } else if (newState == SourceState.INACTIVE) {
+            // Reset the retain recording flag. If INACTIVE is triggered (e.g. by unbind) during
+            // an active reconfiguration, we must stop retaining the recording to avoid hanging.
+            mRetainRecordingOnReconfiguring = false;
             if (mActiveSurface == null) {
                 if (mSetupVideoTask != null) {
-                    mSetupVideoTask.cancelFailedRetry();
-                    mSetupVideoTask = null;
+                    mSetupVideoTask.cancel();
                 }
                 // If we're inactive and have no active surface, we'll reset the encoder directly.
                 // Otherwise, we'll wait for the active surface's surface request listener to
                 // reset the encoder.
-                requestReset(ERROR_SOURCE_INACTIVE, null, false);
+                requestReset(ERROR_SOURCE_INACTIVE, null, shouldRetainRecording());
             } else {
                 // The source becomes inactive, the incoming new surface request has to be cached
                 // and be serviced after the Recorder is reset when receiving the previous
                 // surface request complete callback.
                 mNeedsResetBeforeNextStart = true;
-                if (mInProgressRecording != null && !mInProgressRecording.isPersistent()) {
-                    // Stop the in progress recording with "source inactive" error if it's not a
-                    // persistent recording.
+                if (mInProgressRecording != null && !shouldRetainRecording()) {
                     onInProgressRecordingInternalError(mInProgressRecording, ERROR_SOURCE_INACTIVE,
                             null);
                 }
@@ -1370,10 +1479,10 @@ public final class Recorder implements VideoOutput {
                         throw new AssertionError("In-progress recording does not match the active"
                                 + " recording. Unable to reset encoder.");
                     }
-                    // If there's an active persistent recording, reset the Recorder directly.
+                    // If the active recording should be retained, reset the Recorder directly.
                     // Otherwise, stop the recording first then release the Recorder at
                     // onRecordingFinalized().
-                    if (isPersistentRecordingInProgress()) {
+                    if (shouldRetainRecording()) {
                         shouldReset = true;
                     } else {
                         shouldStop = true;
@@ -1431,7 +1540,7 @@ public final class Recorder implements VideoOutput {
         mResolvedMediaInfo = resolvedMediaInfo;
 
         if (mSetupVideoTask != null) {
-            mSetupVideoTask.cancelFailedRetry();
+            mSetupVideoTask.cancel();
         }
         mSetupVideoTask = new SetupVideoTask(surfaceRequest, videoSourceTimebase,
                 resolvedMediaInfo, mHasGlProcessing,
@@ -1446,7 +1555,7 @@ public final class Recorder implements VideoOutput {
         private final MediaInfo mMediaInfo;
         private final int mMaxRetryCount;
 
-        private boolean mIsFailedRetryCanceled = false;
+        private boolean mIsCanceled = false;
         private int mRetryCount = 0;
         private @Nullable ScheduledFuture<?> mRetryFuture = null;
 
@@ -1464,15 +1573,31 @@ public final class Recorder implements VideoOutput {
             setupVideo(mSurfaceRequest, mTimebase, mMediaInfo);
         }
 
+        /**
+         * Cancels this task so it drops any pending setup, scheduled retry, and subsequent failure
+         * result, and clears {@code mSetupVideoTask} if it still references this task.
+         *
+         * <p>If a {@link VideoEncoderSession} has already succeeded before cancellation,
+         * {@code onSuccess} still runs to take ownership of that session so it can be released
+         * cleanly.
+         */
         @ExecutedBy("mSequentialExecutor")
-        void cancelFailedRetry() {
-            if (mIsFailedRetryCanceled) {
+        void cancel() {
+            if (mIsCanceled) {
                 return;
             }
-            mIsFailedRetryCanceled = true;
+            mIsCanceled = true;
             if (mRetryFuture != null) {
                 mRetryFuture.cancel(false);
                 mRetryFuture = null;
+            }
+            clearCurrentSetupVideoTask();
+        }
+
+        @ExecutedBy("mSequentialExecutor")
+        private void clearCurrentSetupVideoTask() {
+            if (mSetupVideoTask == this) {
+                mSetupVideoTask = null;
             }
         }
 
@@ -1481,17 +1606,24 @@ public final class Recorder implements VideoOutput {
         private void setupVideo(@NonNull SurfaceRequest request, @NonNull Timebase timebase,
                 @NonNull MediaInfo mediaInfo) {
             safeToCloseVideoEncoder().addListener(() -> {
-                if (request.isServiced()
-                        || (mVideoEncoderSession.isConfiguredSurfaceRequest(request)
-                        && !isPersistentRecordingInProgress())) {
-                    // Ignore the surface request if it's already serviced. Or the video encoder
-                    // session is already configured, unless there's a persistent recording is
-                    // running. Or the task has been completed.
-                    Logger.w(TAG, "Ignore the SurfaceRequest " + request + " isServiced: "
-                            + request.isServiced() + " VideoEncoderSession: " + mVideoEncoderSession
-                            + " has been configured with a persistent in-progress recording.");
+                if (mIsCanceled) {
+                    Logger.d(TAG, "Ignore the SurfaceRequest " + request
+                            + " because the SetupVideoTask is canceled.");
                     return;
                 }
+                if (request.isServiced()
+                        || (mVideoEncoderSession.isConfiguredSurfaceRequest(request)
+                        && !shouldRetainRecording())) {
+                    Logger.w(TAG, "Ignore the SurfaceRequest " + request + " isServiced: "
+                            + request.isServiced() + " VideoEncoderSession: " + mVideoEncoderSession
+                            + " is already configured and the active recording does not need to "
+                            + "be retained.");
+                    clearCurrentSetupVideoTask();
+                    return;
+                }
+                // The previous video encoder may have started the muxer after the request was
+                // received, so check the resolution again before continuing the recording.
+                stopRecordingIfResolutionChanged(request);
                 VideoEncoderSession videoEncoderSession =
                         new VideoEncoderSession(mVideoEncoderFactory, mSequentialExecutor,
                                 mExecutor);
@@ -1508,20 +1640,28 @@ public final class Recorder implements VideoOutput {
                         mediaSpec.getVideoSpec(),
                         request.getResolution(),
                         dynamicRange,
-                        request.getExpectedFrameRate());
+                        request.getExpectedFrameRate(),
+                        request.getSessionType() == SESSION_TYPE_HIGH_SPEED);
                 config = workaroundDataSpaceIfRequired(config, mHasGlProcessing);
                 mVideoEncoderConfig = config;
 
                 ListenableFuture<Encoder> configureFuture = videoEncoderSession.configure(request,
                         config);
                 mVideoEncoderSession = videoEncoderSession;
-                Futures.addCallback(configureFuture, new FutureCallback<Encoder>() {
+                Futures.addCallback(configureFuture, new FutureCallback<>() {
                     @Override
                     public void onSuccess(@Nullable Encoder result) {
                         Logger.d(TAG, "VideoEncoder is created. " + result);
+                        clearCurrentSetupVideoTask();
                         if (result == null) {
                             return;
                         }
+                        // Intentionally not gated by mIsCanceled: by the time onSuccess() runs,
+                        // configure() has already provided the surface (request is serviced) and
+                        // mVideoEncoderSession points to this session. onVideoEncoderReady() must
+                        // still take ownership so the ReadyToRelease -> tryReleaseVideoEncoder()
+                        // path can terminate it; otherwise a subsequent SetupVideoTask would wait
+                        // forever on safeToCloseVideoEncoder().
                         Preconditions.checkState(mVideoEncoderSession == videoEncoderSession);
                         Preconditions.checkState(mVideoEncoder == null);
                         onVideoEncoderReady(videoEncoderSession);
@@ -1531,15 +1671,20 @@ public final class Recorder implements VideoOutput {
                     @Override
                     public void onFailure(@NonNull Throwable t) {
                         Logger.w(TAG, "VideoEncoder Setup error: " + t, t);
+                        if (mIsCanceled) {
+                            // Task was canceled; ignore stale error and do not retry.
+                            return;
+                        }
                         if (mRetryCount < mMaxRetryCount) {
                             mRetryCount++;
                             mRetryFuture = scheduleTask(() -> {
-                                if (!mIsFailedRetryCanceled) {
+                                if (!mIsCanceled) {
                                     Logger.d(TAG, "Retry setupVideo #" + mRetryCount);
                                     setupVideo(mSurfaceRequest, mTimebase, mediaInfo);
                                 }
                             }, mSequentialExecutor, sRetrySetupVideoDelayMs, TimeUnit.MILLISECONDS);
                         } else {
+                            clearCurrentSetupVideoTask();
                             onEncoderSetupError(t);
                         }
                     }
@@ -1550,8 +1695,9 @@ public final class Recorder implements VideoOutput {
 
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     @ExecutedBy("mSequentialExecutor")
-    boolean isPersistentRecordingInProgress() {
-        return mInProgressRecording != null && mInProgressRecording.isPersistent();
+    boolean shouldRetainRecording() {
+        return mInProgressRecording != null
+                && (mInProgressRecording.isPersistent() || mRetainRecordingOnReconfiguring);
     }
 
     @ExecutedBy("mSequentialExecutor")
@@ -1567,14 +1713,20 @@ public final class Recorder implements VideoOutput {
         mVideoEncoderBitrateRange.setState(
                 ((VideoEncoderInfo) mVideoEncoder.getEncoderInfo()).getSupportedBitrateRange());
         mFirstRecordingVideoBitrate = mVideoEncoder.getConfiguredBitrate();
-        mActiveSurface = videoEncoderSession.getActiveSurface();
-        setLatestSurface(mActiveSurface);
+        final Surface activeSurface = videoEncoderSession.getActiveSurface();
+        mActiveSurface = activeSurface;
+        setLatestSurface(activeSurface);
 
         Futures.addCallback(videoEncoderSession.getReadyToReleaseFuture(),
-                new FutureCallback<Encoder>() {
+                new FutureCallback<>() {
                     @Override
                     public void onSuccess(@Nullable Encoder result) {
                         Logger.d(TAG, "VideoEncoder can be released: " + result);
+                        // Null out the active surface so a subsequent INACTIVE source state can
+                        // reset the Recorder directly instead of waiting for surface termination.
+                        if (mActiveSurface == activeSurface) {
+                            mActiveSurface = null;
+                        }
                         if (result == null) {
                             return;
                         }
@@ -1586,14 +1738,15 @@ public final class Recorder implements VideoOutput {
 
                         mVideoEncoderSessionToRelease = videoEncoderSession;
                         setLatestSurface(null);
-                        // Only reset video if the in-progress recording is persistent.
-                        requestReset(ERROR_SOURCE_INACTIVE, null,
-                                isPersistentRecordingInProgress());
+                        requestReset(ERROR_SOURCE_INACTIVE, null, shouldRetainRecording());
                     }
 
                     @Override
                     public void onFailure(@NonNull Throwable t) {
                         Logger.d(TAG, "Error in ReadyToReleaseFuture: " + t);
+                        if (mActiveSurface == activeSurface) {
+                            mActiveSurface = null;
+                        }
                     }
                 }, mSequentialExecutor);
     }
@@ -1603,7 +1756,7 @@ public final class Recorder implements VideoOutput {
     void onConfigured() {
         RecordingRecord recordingToStart = null;
         RecordingRecord pendingRecordingToFinalize = null;
-        boolean continuePersistentRecording = false;
+        boolean continueRecording = false;
         @VideoRecordError int error = ERROR_NONE;
         Throwable errorCause = null;
         boolean recordingPaused = false;
@@ -1615,16 +1768,21 @@ public final class Recorder implements VideoOutput {
                     throw new AssertionError(
                             "Incorrectly invoke onConfigured() in state " + mState);
                 case STOPPING:
-                    throw new AssertionError("Unexpectedly invoke onConfigured() in a "
-                            + "STOPPING state when it's not waiting for a new surface.");
+                    // A retained recording, e.g. a persistent recording, can be stopped while a
+                    // new video encoder is being set up after its previous one was released, e.g.
+                    // the camera is rebound. The stopping recording doesn't use the new encoder,
+                    // so keep it for the next recording. The Recorder becomes IDLING once the
+                    // recording is finalized.
+                    Logger.d(TAG, "onConfigured() was invoked while the recording is stopping.");
+                    break;
                 case PAUSED:
                     recordingPaused = true;
                     // Fall-through
                 case RECORDING:
-                    Preconditions.checkState(isPersistentRecordingInProgress(),
-                            "Unexpectedly invoke onConfigured() when there's a non-persistent "
-                                    + "in-progress recording");
-                    continuePersistentRecording = true;
+                    Preconditions.checkState(shouldRetainRecording(),
+                            "Unexpectedly invoke onConfigured() when the active recording "
+                                    + "should not be retained");
+                    continueRecording = true;
                     break;
                 case CONFIGURING:
                     setState(State.IDLING);
@@ -1648,16 +1806,20 @@ public final class Recorder implements VideoOutput {
                         restoreNonPendingState(); // Equivalent to setState(mNonPendingState)
                         error = ERROR_SOURCE_INACTIVE;
                         errorCause = PENDING_RECORDING_ERROR_CAUSE_SOURCE_INACTIVE;
-                    } else {
+                    } else if (isVideoEncoderReadyForNewRecording()) {
                         recordingToStart = makePendingRecordingActiveLocked(mState);
                     }
+                    // Otherwise, a newer SurfaceRequest has arrived and the just configured
+                    // VideoEncoderSession is pending release. The pending recording will be
+                    // serviced when the new VideoEncoderSession is configured.
                     break;
             }
         }
 
-        if (continuePersistentRecording) {
+        if (continueRecording) {
             updateEncoderCallbacks(mInProgressRecording, true);
-            mVideoEncoder.start();
+            long continueTimeUs = mTimeProvider.uptimeUs();
+            mVideoEncoder.start(continueTimeUs);
             if (mShouldSendResumeEvent) {
                 mInProgressRecording.updateVideoRecordEvent(VideoRecordEvent.resume(
                         mInProgressRecording.getOutputOptions(),
@@ -1665,7 +1827,7 @@ public final class Recorder implements VideoOutput {
                 mShouldSendResumeEvent = false;
             }
             if (recordingPaused) {
-                mVideoEncoder.pause();
+                mVideoEncoder.pause(continueTimeUs);
             }
         } else if (recordingToStart != null) {
             // Start new active recording inline on sequential executor (but unlocked).
@@ -1673,6 +1835,29 @@ public final class Recorder implements VideoOutput {
         } else if (pendingRecordingToFinalize != null) {
             finalizePendingRecording(pendingRecordingToFinalize, error, errorCause);
         }
+        mRetainRecordingOnReconfiguring = false;
+    }
+
+    /**
+     * Returns whether the current video encoder can be used to start a new recording.
+     *
+     * <p>The video encoder can't be used if it doesn't exist, or if its
+     * {@link VideoEncoderSession} is not ready, e.g. it is pending release because a new
+     * {@link SurfaceRequest} has arrived. Starting a recording on such an encoder would bind the
+     * recording to a surface that the camera is about to release, which leads to
+     * {@link VideoRecordEvent.Finalize#ERROR_SOURCE_INACTIVE}. In that case, the pending
+     * recording will be started in {@link #onConfigured()} once the new video encoder is
+     * configured.
+     */
+    @ExecutedBy("mSequentialExecutor")
+    private boolean isVideoEncoderReadyForNewRecording() {
+        if (mVideoEncoder != null && mVideoEncoderSession.isReady()) {
+            return true;
+        }
+        Logger.d(TAG, "Defer the pending recording since the video encoder is not ready. "
+                + "VideoEncoder: " + mVideoEncoder + ", VideoEncoderSession: "
+                + mVideoEncoderSession);
+        return false;
     }
 
     private static boolean isSameRecording(@NonNull Recording activeRecording,
@@ -1713,22 +1898,27 @@ public final class Recorder implements VideoOutput {
             expectedSampleRateRatio = null;
         }
 
-        // Select and create the audio source
+        // Select and create the audio source. Query the audio encoder capabilities up front so the
+        // resolved sample rate is supported by both the audio source and the audio encoder.
+        AudioEncoderInfo audioEncoderInfo =
+                mAudioEncoderFactory.getEncoderInfo(audioMimeInfo.getMimeType());
         AudioSettings audioSettings = resolveAudioSettings(mediaSpec.getAudioSpec(),
-                audioMimeInfo.getCompatibleAudioProfile(), expectedSampleRateRatio);
+                audioMimeInfo.getCompatibleAudioProfile(), expectedSampleRateRatio,
+                audioMimeInfo.getMimeType(), audioEncoderInfo);
         if (mAudioSource != null) {
             releaseCurrentAudioSource();
         }
         // TODO: set audioSourceTimebase to AudioSource. Currently AudioSource hard code
         //  AudioTimestamp.TIMEBASE_MONOTONIC.
         mAudioSource = setupAudioSource(recordingToStart, audioSettings);
+        AudioSettings audioSourceOutputSettings = mAudioSource.getOutputAudioSettings();
         Logger.d(TAG, String.format("Set up new audio source: 0x%x", mAudioSource.hashCode()));
 
         // Select and create the audio encoder
         AudioEncoderConfig audioEncoderConfig = resolveAudioEncoderConfig(audioMimeInfo,
-                audioSourceTimebase, audioSettings, mediaSpec.getAudioSpec());
-        mAudioEncoder = mAudioEncoderFactory.createEncoder(mExecutor, audioEncoderConfig,
-                checkNotNull(mLatestSurfaceRequest).getSessionType());
+                audioSourceTimebase, audioSourceOutputSettings, mediaSpec.getAudioSpec());
+        mAudioEncoder = mAudioEncoderFactory.createEncoder(mExecutor, audioEncoderConfig);
+        mAudioEncoderConfig = audioEncoderConfig;
 
         // Connect the audio source to the audio encoder
         Encoder.EncoderInput bufferProvider = mAudioEncoder.getInput();
@@ -1739,10 +1929,11 @@ public final class Recorder implements VideoOutput {
     }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    @OptIn(markerClass = ExperimentalAudioApi.class)
     private @NonNull AudioSource setupAudioSource(@NonNull RecordingRecord recordingToStart,
             @NonNull AudioSettings audioSettings)
             throws AudioSourceAccessException {
-        return recordingToStart.performOneTimeAudioSourceCreation(audioSettings);
+        return recordingToStart.performOneTimeAudioSourceCreation(audioSettings, mAudioProcessors);
     }
 
     private void releaseCurrentAudioSource() {
@@ -1753,7 +1944,7 @@ public final class Recorder implements VideoOutput {
         mAudioSource = null;
         Logger.d(TAG, String.format("Releasing audio source: 0x%x", audioSource.hashCode()));
         // Run callback on direct executor since it is only logging
-        Futures.addCallback(audioSource.release(), new FutureCallback<Void>() {
+        Futures.addCallback(audioSource.release(), new FutureCallback<>() {
             @Override
             public void onSuccess(@Nullable Void result) {
                 Logger.d(TAG, String.format("Released audio source successfully: 0x%x",
@@ -1856,9 +2047,10 @@ public final class Recorder implements VideoOutput {
                 return;
             }
 
+            // A transformation update can arrive asynchronously after start(), e.g. a target
+            // rotation change set right before start(), so read the latest one here.
             SurfaceRequest.TransformationInfo transformationInfo = mSourceTransformationInfo;
             if (transformationInfo != null) {
-                setInProgressTransformationInfo(transformationInfo);
                 try {
                     muxer.setOrientationDegrees(transformationInfo.getRotationDegrees());
                 } catch (IllegalArgumentException e) {
@@ -1914,6 +2106,11 @@ public final class Recorder implements VideoOutput {
 
             // Muxer is successfully initialized, transfer the ownership to Recorder.
             mMuxer = muxer;
+            // The recording info is set once the muxer has started, since the tracks are created
+            // with these configs and the orientation is written above.
+            recordingToStart.setRecordingInfo(RecordingInfo.of(videoEncoderConfig,
+                    isAudioEnabled() ? mAudioEncoderConfig : null, transformationInfo));
+            updateInProgressStreamInfo();
 
             // Write first data to ensure tracks are not empty
             writeVideoData(videoDataToWrite, recordingToStart);
@@ -2000,7 +2197,7 @@ public final class Recorder implements VideoOutput {
                                 "The Recorder doesn't support recording with audio");
                     }
                     try {
-                        if (!mInProgressRecording.isPersistent() || mAudioEncoder == null) {
+                        if (!shouldRetainRecording() || mAudioEncoder == null) {
                             setupAudio(recordingToStart);
                         }
                         setAudioState(AudioState.ENABLED);
@@ -2020,11 +2217,12 @@ public final class Recorder implements VideoOutput {
         }
 
         updateEncoderCallbacks(recordingToStart, false);
+        long startTimeUs = mTimeProvider.uptimeUs();
         if (isAudioEnabled()) {
             mAudioSource.start(recordingToStart.isMuted());
-            mAudioEncoder.start();
+            mAudioEncoder.start(startTimeUs);
         }
-        mVideoEncoder.start();
+        mVideoEncoder.start(startTimeUs);
 
         mInProgressRecording.updateVideoRecordEvent(VideoRecordEvent.start(
                 mInProgressRecording.getOutputOptions(),
@@ -2034,17 +2232,19 @@ public final class Recorder implements VideoOutput {
     @ExecutedBy("mSequentialExecutor")
     private void updateEncoderCallbacks(@NonNull RecordingRecord recordingToStart,
             boolean videoOnly) {
-        // If there are uncompleted futures, cancel them first.
-        if (!mEncodingFutures.isEmpty()) {
-            ListenableFuture<List<Void>> listFuture = Futures.allAsList(mEncodingFutures);
-            if (!listFuture.isDone()) {
-                listFuture.cancel(true);
-            }
-            mEncodingFutures.clear();
+        if (mVideoEncodingFuture != null) {
+            mVideoEncodingFuture.cancel(true);
+            mVideoEncodingFuture = null;
+        }
+        if (!videoOnly && mAudioEncodingFuture != null) {
+            mAudioEncodingFuture.cancel(true);
+            mAudioEncodingFuture = null;
         }
 
-        mEncodingFutures.add(CallbackToFutureAdapter.getFuture(
+        mVideoEncodingFuture = CallbackToFutureAdapter.getFuture(
                 completer -> {
+                    mVideoEncoderCompleter = completer;
+                    mInProgressVideoEncoder = mVideoEncoder;
                     mVideoEncoder.setEncoderCallback(new EncoderCallback() {
                         @ExecutedBy("mSequentialExecutor")
                         @Override
@@ -2055,22 +2255,42 @@ public final class Recorder implements VideoOutput {
                         @ExecutedBy("mSequentialExecutor")
                         @Override
                         public void onEncodeStop() {
+                            if (mVideoEncoderCompleter == completer) {
+                                mVideoEncoderCompleter = null;
+                            }
                             completer.set(null);
                         }
 
                         @ExecutedBy("mSequentialExecutor")
                         @Override
                         public void onEncodeError(@NonNull EncodeException e) {
+                            if (mVideoEncoderCompleter == completer) {
+                                mVideoEncoderCompleter = null;
+                            }
                             completer.setException(e);
                         }
 
                         @ExecutedBy("mSequentialExecutor")
                         @Override
                         public void onEncodedData(@NonNull EncodedData encodedData) {
+                            if (!recordingToStart.getPauseResumeDataProcessor()
+                                    .processEncodedData(encodedData, true)) {
+                                encodedData.close();
+                                return;
+                            }
+
                             // If the muxer doesn't yet exist, we may need to create and
                             // start it. Otherwise we can write the data.
                             if (mMuxer == null) {
-                                if (!mInProgressRecordingStopping) {
+                                if (mVideoEncoder == null) {
+                                    // The video encoder has been released, e.g. the camera is
+                                    // unbound during a persistent recording. Drop its data so
+                                    // that the encoder can be released, and wait for the next
+                                    // video encoder to provide a keyframe.
+                                    Logger.d(TAG, "Drop video data since the video encoder has "
+                                            + "been released.");
+                                    encodedData.close();
+                                } else if (!mInProgressRecordingStopping) {
                                     // Clear any previously pending video data since we now
                                     // have newer data.
                                     boolean cachedDataDropped = false;
@@ -2134,10 +2354,10 @@ public final class Recorder implements VideoOutput {
                         }
                     }, mSequentialExecutor);
                     return "videoEncodingFuture";
-                }));
+                });
 
         if (isAudioEnabled() && !videoOnly) {
-            mEncodingFutures.add(CallbackToFutureAdapter.getFuture(
+            mAudioEncodingFuture = CallbackToFutureAdapter.getFuture(
                     completer -> {
                         Consumer<Throwable> audioErrorConsumer = throwable -> {
                             if (mAudioErrorCause == null) {
@@ -2213,6 +2433,12 @@ public final class Recorder implements VideoOutput {
                                             + "encoded data is being produced.");
                                 }
 
+                                if (!recordingToStart.getPauseResumeDataProcessor()
+                                        .processEncodedData(encodedData, false)) {
+                                    encodedData.close();
+                                    return;
+                                }
+
                                 // If the muxer doesn't yet exist, we may need to create and
                                 // start it. Otherwise we can write the data.
                                 if (mMuxer == null) {
@@ -2254,11 +2480,21 @@ public final class Recorder implements VideoOutput {
                             }
                         }, mSequentialExecutor);
                         return "audioEncodingFuture";
-                    }));
+                    });
         }
 
-        Futures.addCallback(Futures.allAsList(mEncodingFutures),
-                new FutureCallback<List<Void>>() {
+        // Aggregate non-cancellation-propagating views of the futures. Futures.allAsList() cancels
+        // all its inputs once any input is cancelled, so without the wrapping, cancelling a
+        // replaced video future would also cancel the retained audio future through the previous
+        // aggregated future.
+        List<ListenableFuture<Void>> encodingFutures = new ArrayList<>();
+        encodingFutures.add(Futures.nonCancellationPropagating(checkNotNull(mVideoEncodingFuture)));
+        ListenableFuture<Void> audioEncodingFuture = mAudioEncodingFuture;
+        if (audioEncodingFuture != null) {
+            encodingFutures.add(Futures.nonCancellationPropagating(audioEncodingFuture));
+        }
+        Futures.addCallback(Futures.allAsList(encodingFutures),
+                new FutureCallback<>() {
                     @Override
                     public void onSuccess(@Nullable List<Void> result) {
                         Logger.d(TAG, "Encodings end successfully.");
@@ -2269,10 +2505,9 @@ public final class Recorder implements VideoOutput {
                     public void onFailure(@NonNull Throwable t) {
                         Preconditions.checkState(mInProgressRecording != null,
                                 "In-progress recording shouldn't be null");
-                        // If a persistent recording requires reconfiguring the video encoder,
-                        // the previous encoder future has to be canceled without finalizing the
-                        // in-progress recording.
-                        if (!mInProgressRecording.isPersistent()) {
+                        // If the active recording should be retained, the previous encoder future
+                        // has to be canceled without finalizing the recording.
+                        if (!shouldRetainRecording() || mInProgressRecordingStopping) {
                             Logger.d(TAG, "Encodings end with error: " + t);
                             finalizeInProgressRecording(mMuxer == null ? ERROR_NO_VALID_DATA
                                     : ERROR_ENCODING_FAILED, t);
@@ -2290,7 +2525,7 @@ public final class Recorder implements VideoOutput {
             @NonNull RecordingRecord recording) {
         // If the video encoder has been released, we should stop writing data to the muxer.
         // This prevents MuxerExceptions and prevents triggering stopInternal() which would
-        // incorrectly stop a persistent recording. See b/480772922.
+        // incorrectly stop a recording that should be kept. See b/480772922.
         if (mVideoEncoder == null) {
             Logger.d(TAG, "Ignore the video data since the video encoder has been released.");
             return;
@@ -2380,7 +2615,7 @@ public final class Recorder implements VideoOutput {
             @NonNull RecordingRecord recording) {
         // If the audio encoder has been released, we should stop writing data to the muxer.
         // This prevents MuxerExceptions and prevents triggering stopInternal() which would
-        // incorrectly stop a persistent recording. See b/480772922.
+        // incorrectly stop a recording that should be kept. See b/480772922.
         if (mAudioEncoder == null) {
             Logger.d(TAG, "Ignore the audio data since the audio encoder has been released.");
             return;
@@ -2456,10 +2691,12 @@ public final class Recorder implements VideoOutput {
     private void pauseInternal(@NonNull RecordingRecord recordingToPause) {
         // Only pause recording if recording is in-progress and it is not stopping.
         if (mInProgressRecording == recordingToPause && !mInProgressRecordingStopping) {
+            long pauseUptimeUs = mTimeProvider.uptimeUs();
+            recordingToPause.getPauseResumeDataProcessor().pause(pauseUptimeUs);
             if (isAudioEnabled()) {
-                mAudioEncoder.pause();
+                mAudioEncoder.pause(pauseUptimeUs);
             }
-            mVideoEncoder.pause();
+            mVideoEncoder.pause(pauseUptimeUs);
 
             mInProgressRecording.updateVideoRecordEvent(VideoRecordEvent.pause(
                     mInProgressRecording.getOutputOptions(),
@@ -2471,15 +2708,16 @@ public final class Recorder implements VideoOutput {
     private void resumeInternal(@NonNull RecordingRecord recordingToResume) {
         // Only resume recording if recording is in-progress and it is not stopping.
         if (mInProgressRecording == recordingToResume && !mInProgressRecordingStopping) {
+            long resumeUptimeUs = mTimeProvider.uptimeUs();
+            recordingToResume.getPauseResumeDataProcessor().resume(resumeUptimeUs);
             if (isAudioEnabled()) {
-                mAudioEncoder.start();
+                mAudioEncoder.start(resumeUptimeUs);
             }
-            // If a persistent recording is resumed immediately after the VideoCapture is rebound
-            // to a camera, it's possible that the encoder hasn't been created yet. Then the
-            // encoder will be started once it's initialized. So only start the encoder when it's
-            // not null.
+            // If the recording is resumed while the video encoder is being reconfigured,
+            // it's possible that the encoder hasn't been created yet. Then the encoder will
+            // be started once it's initialized. So only start the encoder when it's not null.
             if (mVideoEncoder != null) {
-                mVideoEncoder.start();
+                mVideoEncoder.start(resumeUptimeUs);
                 mInProgressRecording.updateVideoRecordEvent(VideoRecordEvent.resume(
                         mInProgressRecording.getOutputOptions(),
                         getInProgressRecordingStats()));
@@ -2510,30 +2748,39 @@ public final class Recorder implements VideoOutput {
                 mPendingFirstVideoData = null;
             }
 
-            if (mSourceState != SourceState.ACTIVE_NON_STREAMING) {
-                // As b/197047288, if the source is still ACTIVE, we will wait for the source to
-                // become non-streaming before notifying the encoder the source has stopped.
-                // Similarly, if the source is already INACTIVE, we won't know that the source
-                // has stopped until the surface request callback, so we'll wait for that.
-                // In both cases, we set a timeout to ensure the source is always signalled on
-                // devices that require it and to act as a flag that we need to signal the source
-                // stopped.
-                mSourceNonStreamingTimeout = scheduleTask(() ->
-                    Logger.d(TAG, "The source didn't become non-streaming "
-                            + "before timeout. Waited " + SOURCE_NON_STREAMING_TIMEOUT_MS
-                            + "ms"),
-                        mSequentialExecutor, SOURCE_NON_STREAMING_TIMEOUT_MS,
-                        TimeUnit.MILLISECONDS);
-            } else {
-                // Source is already non-streaming. Signal source is stopped right away.
-                notifyEncoderSourceStopped(mVideoEncoder);
-            }
+            // The video encoder may not be attached to the recording if the recording is retained
+            // and its encoder has been released, e.g. a new video encoder is configured before
+            // stopInternal() runs. Stopping that encoder never completes the video encoding future.
+            if (mVideoEncoder != null && mVideoEncoder == mInProgressVideoEncoder) {
+                if (mSourceState != SourceState.ACTIVE_NON_STREAMING) {
+                    // As b/197047288, if the source is still ACTIVE, we will wait for the source
+                    // to become non-streaming before notifying the encoder the source has stopped.
+                    // Similarly, if the source is already INACTIVE, we won't know that the source
+                    // has stopped until the surface request callback, so we'll wait for that.
+                    // In both cases, we set a timeout to ensure the source is always signalled
+                    // on devices that require it and to act as a flag that we need to signal the
+                    // source stopped.
+                    mSourceNonStreamingTimeout = scheduleTask(() ->
+                        Logger.d(TAG, "The source didn't become non-streaming "
+                                + "before timeout. Waited " + SOURCE_NON_STREAMING_TIMEOUT_MS
+                                + "ms"),
+                            mSequentialExecutor, SOURCE_NON_STREAMING_TIMEOUT_MS,
+                            TimeUnit.MILLISECONDS);
+                } else {
+                    // Source is already non-streaming. Signal source is stopped right away.
+                    notifyEncoderSourceStopped(mVideoEncoder);
+                }
 
-            // Stop the encoder. This will tell the encoder to stop encoding new data. We'll notify
-            // the encoder when the source has actually stopped in the FutureCallback.
-            // If the recording is explicitly stopped by the user, pass the stop timestamp to the
-            // encoder so that the encoding can be stop as close as to the actual stop time.
-            mVideoEncoder.stop(explicitlyStopTime);
+                // Stop the encoder. This will tell the encoder to stop encoding new data. We'll
+                // notify the encoder when the source has actually stopped in the FutureCallback.
+                // If the recording is explicitly stopped by the user, pass the stop timestamp to
+                // the encoder so that the encoding can be stop as close as to the actual stop time.
+                mVideoEncoder.stop(explicitlyStopTime);
+            } else if (mVideoEncoderCompleter != null) {
+                CallbackToFutureAdapter.Completer<Void> completer = mVideoEncoderCompleter;
+                mVideoEncoderCompleter = null;
+                completer.set(null);
+            }
         }
     }
 
@@ -2566,10 +2813,12 @@ public final class Recorder implements VideoOutput {
 
     @ExecutedBy("mSequentialExecutor")
     private void reset() {
+        mRetainRecordingOnReconfiguring = false;
         if (mAudioEncoder != null) {
             Logger.d(TAG, "Releasing audio encoder.");
             mAudioEncoder.release();
             mAudioEncoder = null;
+            mAudioEncoderConfig = null;
             mAudioOutputConfig = null;
         }
         if (mAudioSource != null) {
@@ -2588,6 +2837,13 @@ public final class Recorder implements VideoOutput {
                     mVideoEncoderSessionToRelease.getVideoEncoder() == mVideoEncoder);
 
             Logger.d(TAG, "Releasing video encoder: " + mVideoEncoder);
+            // The video encoder waits for its encoded data to be returned before it is released,
+            // so return the cached keyframe of the encoder. A retained recording gets a new
+            // keyframe from the next video encoder.
+            if (mPendingFirstVideoData != null) {
+                mPendingFirstVideoData.close();
+                mPendingFirstVideoData = null;
+            }
             mVideoEncoderSessionToRelease.terminateNow();
             mVideoEncoderSessionToRelease = null;
             mVideoEncoder = null;
@@ -2613,7 +2869,7 @@ public final class Recorder implements VideoOutput {
                 case PAUSED:
                     // Fall-through
                 case RECORDING:
-                    if (isPersistentRecordingInProgress()) {
+                    if (shouldRetainRecording()) {
                         shouldConfigure = false;
                         break;
                     }
@@ -2634,8 +2890,12 @@ public final class Recorder implements VideoOutput {
         mNeedsResetBeforeNextStart = false;
 
         // If the latest surface request hasn't been serviced, use it to re-configure the Recorder.
+        // Skip if an active SetupVideoTask is already configuring this request (e.g. when the new
+        // request arrived before the previous encoder released), so its retry budget is preserved.
         if (shouldConfigure && mLatestSurfaceRequest != null
-                && !mLatestSurfaceRequest.isServiced()) {
+                && !mLatestSurfaceRequest.isServiced()
+                && (mSetupVideoTask == null
+                        || mSetupVideoTask.mSurfaceRequest != mLatestSurfaceRequest)) {
             configureInternal(mLatestSurfaceRequest, mVideoSourceTimebase, false);
         }
     }
@@ -2767,7 +3027,10 @@ public final class Recorder implements VideoOutput {
         mInProgressRecordingStopping = false;
         mAudioTrackIndex = null;
         mVideoTrackIndex = null;
-        mEncodingFutures.clear();
+        mVideoEncodingFuture = null;
+        mAudioEncodingFuture = null;
+        mVideoEncoderCompleter = null;
+        mInProgressVideoEncoder = null;
         mOutputUri = Uri.EMPTY;
         mRecordingBytes = 0L;
         mRecordingAudioBytes = 0L;
@@ -2783,7 +3046,7 @@ public final class Recorder implements VideoOutput {
         mOutputStorage = null;
         mAvailableBytesAboveRequired = Long.MAX_VALUE;
         clearPendingAudioRingBuffer();
-        setInProgressTransformationInfo(null);
+        updateInProgressStreamInfo();
 
         switch (mAudioState) {
             case IDLING:
@@ -2804,6 +3067,16 @@ public final class Recorder implements VideoOutput {
                 // Reset audio state to INITIALIZING if the audio encoder encountered error, so
                 // that it can be setup again when the next recording with audio enabled is started.
                 setAudioState(AudioState.INITIALIZING);
+                // The audio source may have already been started when the error occurred, e.g.
+                // the error was reported by the audio source or encoder callback during
+                // recording. Since stopInternal() doesn't stop the audio encoder once the audio
+                // state is in error, the audio source is still streaming audio data and holding
+                // the microphone. Stop it to avoid leaking these resources into the next
+                // recording. The audio source can be null if the error occurred while creating
+                // it, and stopping an audio source that has never been started is a no-op.
+                if (mAudioSource != null) {
+                    mAudioSource.stop();
+                }
                 break;
         }
 
@@ -2812,6 +3085,7 @@ public final class Recorder implements VideoOutput {
 
     @ExecutedBy("mSequentialExecutor")
     private void onRecordingFinalized(@NonNull RecordingRecord finalizedRecording) {
+        mRetainRecordingOnReconfiguring = false;
         boolean needsReset = false;
         boolean startRecordingPaused = false;
         RecordingRecord recordingToStart = null;
@@ -2837,41 +3111,51 @@ public final class Recorder implements VideoOutput {
                     // likely finalized due to an error.
                     // Fall-through
                 case STOPPING:
-                    setState(State.IDLING);
+                    // A retained recording can be finalized after its video encoder has been
+                    // released, e.g. it is stopped while the camera is unbound. Then wait for a
+                    // new video encoder to be configured.
+                    setState(mVideoEncoder == null ? State.CONFIGURING : State.IDLING);
                     break;
                 case PENDING_PAUSED:
                     startRecordingPaused = true;
                     // Fall-through
                 case PENDING_RECORDING:
+                    if (mNonPendingState == State.RESETTING) {
+                        needsReset = true;
+                    }
                     if (mSourceState == SourceState.INACTIVE) {
                         pendingRecordingToFinalize = mPendingRecordingRecord;
                         mPendingRecordingRecord = null;
                         setState(State.CONFIGURING);
                         error = ERROR_SOURCE_INACTIVE;
                         errorCause = PENDING_RECORDING_ERROR_CAUSE_SOURCE_INACTIVE;
-                    } else if (mVideoEncoder != null) {
-                        // If there's no VideoEncoder, it may need to wait for the new
-                        // VideoEncoder to be configured.
-                        recordingToStart = makePendingRecordingActiveLocked(mState);
+                    } else if (!needsReset) {
+                        if (isVideoEncoderReadyForNewRecording()) {
+                            recordingToStart = makePendingRecordingActiveLocked(mState);
+                        } else {
+                            // If there's no VideoEncoder or the session is not ready, it may need
+                            // to wait for the new VideoEncoder to be configured.
+                            updateNonPendingState(State.CONFIGURING);
+                        }
                     }
                     break;
                 case ERROR:
                     // Error state is non-recoverable. Nothing to do here.
                     break;
                 case CONFIGURING:
-                    // No-op, the Recorder has been reset before the recording is finalized. So
-                    // keep the state in CONFIGURING.
-                    break;
+                    // Fall-through
                 case IDLING:
-                    throw new AssertionError("Unexpected state on finalize of recording: "
-                            + mState);
+                    // No-op, the Recorder has been reset (and possibly reconfigured) before the
+                    // recording is finalized. So keep the current state.
+                    break;
             }
         }
 
         // Perform required actions from state changes inline on sequential executor but unlocked.
         if (needsReset) {
             reset();
-        } else if (recordingToStart != null) {
+        }
+        if (recordingToStart != null) {
             startRecording(recordingToStart, startRecordingPaused);
         } else if (pendingRecordingToFinalize != null) {
             finalizePendingRecording(pendingRecordingToFinalize, error, errorCause);
@@ -2913,8 +3197,15 @@ public final class Recorder implements VideoOutput {
                 case IDLING:
                     // Fall-through
                 case ERROR:
-                    throw new AssertionError("In-progress recording error occurred while in "
-                            + "unexpected state: " + mState);
+                    // The Recorder can be reset (and reconfigured) while the in-progress
+                    // recording is still being finalized, e.g. a recording is started while the
+                    // previous one is stopping, the camera is unbound and the pending recording
+                    // is then stopped. The in-progress recording is normally already stopping,
+                    // so stopInternal() is a no-op and it is finalized once its encoders stop.
+                    Logger.w(TAG, "In-progress recording error " + error + " occurred in state "
+                            + mState + ", stopping: " + mInProgressRecordingStopping);
+                    needsStop = true;
+                    break;
             }
         }
 
@@ -2950,9 +3241,9 @@ public final class Recorder implements VideoOutput {
                         // Active recording is still finalizing or the Recorder is expected to be
                         // reset. Pending recording will be serviced in onRecordingFinalized() or
                         // in onReset().
-                    } else if (mVideoEncoder != null) {
-                        // If there's no VideoEncoder, it may need to wait for the new
-                        // VideoEncoder to be configured.
+                    } else if (isVideoEncoderReadyForNewRecording()) {
+                        // If there's no VideoEncoder or the session is not ready, it may need to
+                        // wait for the new VideoEncoder to be configured.
                         recordingToStart = makePendingRecordingActiveLocked(mState);
                     }
                     break;
@@ -3009,7 +3300,7 @@ public final class Recorder implements VideoOutput {
         // Swap the pending recording to the active recording and start it
         RecordingRecord recordingToStart = mActiveRecordingRecord = mPendingRecordingRecord;
         mActiveRecordingRecord.getRecordingState().addObserver(CameraXExecutors.directExecutor(),
-                new Observable.Observer<Boolean>() {
+                new Observable.Observer<>() {
                     @Override
                     public void onNewData(@Nullable Boolean value) {
                         mIsRecording.setState(value);
@@ -3120,7 +3411,8 @@ public final class Recorder implements VideoOutput {
         if (streamState == null) {
             streamState = internalStateToStreamState(mState);
         }
-        mStreamInfo.setState(StreamInfo.of(mStreamId, streamState, mInProgressTransformationInfo));
+        mStreamInfo.setState(StreamInfo.of(mStreamId, streamState,
+                getInProgressTransformationInfo()));
     }
 
     @ExecutedBy("mSequentialExecutor")
@@ -3143,19 +3435,39 @@ public final class Recorder implements VideoOutput {
         Logger.d(TAG, "Transitioning streamId: " + mStreamId + " --> " + streamId);
         mStreamId = streamId;
         mStreamInfo.setState(StreamInfo.of(streamId, internalStateToStreamState(mState),
-                mInProgressTransformationInfo));
+                getInProgressTransformationInfo()));
     }
 
-    @SuppressWarnings("WeakerAccess") /* synthetic accessor */
+    /**
+     * Publishes the transformation info of the in-progress recording via the {@link StreamInfo}.
+     */
     @ExecutedBy("mSequentialExecutor")
-    void setInProgressTransformationInfo(
-            SurfaceRequest.@Nullable TransformationInfo transformationInfo) {
-        Logger.d(TAG, "Update stream transformation info: " + transformationInfo);
-        mInProgressTransformationInfo = transformationInfo;
+    private void updateInProgressStreamInfo() {
         synchronized (mLock) {
+            SurfaceRequest.TransformationInfo transformationInfo =
+                    getInProgressTransformationInfo();
+            Logger.d(TAG, "Update stream transformation info: " + transformationInfo);
             mStreamInfo.setState(StreamInfo.of(mStreamId, internalStateToStreamState(mState),
                     transformationInfo));
         }
+    }
+
+    /**
+     * Returns the transformation info of the in-progress recording, or null if there's no
+     * in-progress recording, its muxer hasn't started, or the info isn't available.
+     */
+    private SurfaceRequest.@Nullable TransformationInfo getInProgressTransformationInfo() {
+        RecordingInfo recordingInfo = getInProgressRecordingInfo();
+        return recordingInfo != null ? recordingInfo.getTransformationInfo() : null;
+    }
+
+    /**
+     * Returns the info of the in-progress recording, or null if there's no in-progress recording
+     * or its muxer hasn't started.
+     */
+    private @Nullable RecordingInfo getInProgressRecordingInfo() {
+        RecordingRecord inProgressRecording = mInProgressRecording;
+        return inProgressRecording != null ? inProgressRecording.getRecordingInfo() : null;
     }
 
     /**
@@ -3179,7 +3491,7 @@ public final class Recorder implements VideoOutput {
         if (mNonPendingState != state) {
             mNonPendingState = state;
             mStreamInfo.setState(StreamInfo.of(mStreamId, internalStateToStreamState(state),
-                    mInProgressTransformationInfo));
+                    getInProgressTransformationInfo()));
         }
     }
 
@@ -3216,7 +3528,11 @@ public final class Recorder implements VideoOutput {
      * Returns the video MIME types supported by the device that are compatible with Recorder.
      *
      * <p>The returned list contains only those MIME types that are supported by the device's
-     * encoders and are compatible with Recorder. This list is a subset of the formats accepted
+     * hardware-accelerated encoders and are compatible with Recorder. MIME types that are only
+     * supported by software encoders are excluded, since software encoders may not sustain
+     * real-time recording. {@link MediaFormat#MIMETYPE_VIDEO_AVC} is the exception: it is also
+     * included when the device only has a software AVC encoder, since AVC is the codec Recorder
+     * uses by default. This list is a subset of the formats accepted
      * by {@link Builder#setVideoMimeType(String)}.
      *
      * <p>This method should be used to discover available formats at runtime. Once a MIME type is
@@ -3231,8 +3547,21 @@ public final class Recorder implements VideoOutput {
      */
     @ExperimentalMimeTypeApi
     public static @NonNull List<String> getSupportedVideoMimeTypes() {
-        List<String> encoderMimes = CodecUtil.getVideoEncoderMimeTypes();
+        List<String> encoderMimes = CodecUtil.getHardwareVideoEncoderMimeTypes();
         List<String> filteredMimes = new ArrayList<>(encoderMimes);
+        // AVC is Recorder's default video codec, and recording without a MIME type already uses
+        // whatever AVC encoder the device has, hardware or software. An explicit AVC request
+        // must not be stricter than the default, so AVC is exempt from the hardware encoder
+        // requirement and is also reported when only a software AVC encoder exists, e.g. on
+        // emulators.
+        //
+        // This matches the Android CDD, which requires an H.264 AVC encoder on handheld devices
+        // (CDD 2.2.2 [5.2/H-0-1]) and an H.264 or VP8 encoder on any device with a camera
+        // (CDD 5.2 [C-1-1]), but does not require that encoder to be hardware-accelerated.
+        if (!filteredMimes.contains(MIMETYPE_VIDEO_AVC)
+                && CodecUtil.getVideoEncoderMimeTypes().contains(MIMETYPE_VIDEO_AVC)) {
+            filteredMimes.add(MIMETYPE_VIDEO_AVC);
+        }
         filteredMimes.retainAll(SUPPORTED_VIDEO_MIME_TYPES);
         return filteredMimes;
     }
@@ -3275,7 +3604,8 @@ public final class Recorder implements VideoOutput {
      */
     public static @NonNull VideoCapabilities getVideoCapabilities(@NonNull CameraInfo cameraInfo) {
         return getVideoCapabilitiesInternal(VIDEO_RECORDING_TYPE_REGULAR, cameraInfo,
-                VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE, MIME_TYPE_UNSPECIFIED);
+                VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE, MIME_TYPE_UNSPECIFIED,
+                DEFAULT_VIDEO_ENCODER_INFO_FINDER);
     }
 
     /**
@@ -3303,7 +3633,8 @@ public final class Recorder implements VideoOutput {
             @NonNull String mimeType) {
         VideoCapabilities videoCapabilities = getVideoCapabilitiesInternal(
                 VIDEO_RECORDING_TYPE_REGULAR, cameraInfo,
-                VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE, mimeType);
+                VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE, mimeType,
+                DEFAULT_VIDEO_ENCODER_INFO_FINDER);
         return videoCapabilities == VideoCapabilities.EMPTY ? null : videoCapabilities;
     }
 
@@ -3327,7 +3658,7 @@ public final class Recorder implements VideoOutput {
     public static @NonNull VideoCapabilities getVideoCapabilities(@NonNull CameraInfo cameraInfo,
             @VideoCapabilitiesSource int videoCapabilitiesSource) {
         return getVideoCapabilitiesInternal(VIDEO_RECORDING_TYPE_REGULAR, cameraInfo,
-                videoCapabilitiesSource, MIME_TYPE_UNSPECIFIED);
+                videoCapabilitiesSource, MIME_TYPE_UNSPECIFIED, DEFAULT_VIDEO_ENCODER_INFO_FINDER);
     }
 
     /**
@@ -3373,24 +3704,26 @@ public final class Recorder implements VideoOutput {
             @VideoCapabilitiesSource int videoCapabilitiesSource) {
         VideoCapabilities videoCapabilities = getVideoCapabilitiesInternal(
                 VIDEO_RECORDING_TYPE_HIGH_SPEED, cameraInfo, videoCapabilitiesSource,
-                MIME_TYPE_UNSPECIFIED);
+                MIME_TYPE_UNSPECIFIED, DEFAULT_VIDEO_ENCODER_INFO_FINDER);
         return videoCapabilities.getSupportedDynamicRanges().isEmpty() ? null : videoCapabilities;
     }
 
     @OptIn(markerClass = ExperimentalMimeTypeApi.class)
     private static @NonNull VideoCapabilities getVideoCapabilitiesInternal(
             @VideoRecordingType int videoRecordingType, @NonNull CameraInfo cameraInfo,
-            @VideoCapabilitiesSource int videoCapabilitiesSource, @NonNull String mimeType) {
+            @VideoCapabilitiesSource int videoCapabilitiesSource, @NonNull String mimeType,
+            VideoEncoderInfo.@NonNull Finder videoEncoderInfoFinder) {
 
         CameraInfoInternal cameraInfoInternal = (CameraInfoInternal) cameraInfo;
         if (MIME_TYPE_UNSPECIFIED.equals(mimeType)) {
             EncoderProfilesResolver profilesResolver = getEncoderProfilesResolverInternal(
-                    videoRecordingType, cameraInfo, videoCapabilitiesSource);
+                    videoRecordingType, cameraInfo, videoCapabilitiesSource,
+                    videoEncoderInfoFinder);
             return new RecorderVideoCapabilities(profilesResolver, cameraInfoInternal);
         } else {
             return getSupportedVideoMimeTypes().contains(mimeType)
                     ? new MimeMatchedVideoCapabilities(mimeType, cameraInfoInternal,
-                    DEFAULT_VIDEO_ENCODER_INFO_FINDER) : VideoCapabilities.EMPTY;
+                    videoEncoderInfoFinder) : VideoCapabilities.EMPTY;
         }
     }
 
@@ -3403,23 +3736,109 @@ public final class Recorder implements VideoOutput {
                 ? VIDEO_RECORDING_TYPE_HIGH_SPEED : VIDEO_RECORDING_TYPE_REGULAR;
 
         return getEncoderProfilesResolverInternal(videoCaptureType, cameraInfo,
-                mVideoCapabilitiesSource);
+                mVideoCapabilitiesSource, mVideoEncoderInfoFinder);
     }
 
     private static @NonNull EncoderProfilesResolver getEncoderProfilesResolverInternal(
             @VideoRecordingType int videoRecordingType,
             @NonNull CameraInfo cameraInfo,
-            @VideoCapabilitiesSource int videoCapabilitiesSource) {
+            @VideoCapabilitiesSource int videoCapabilitiesSource,
+            VideoEncoderInfo.@NonNull Finder videoEncoderInfoFinder) {
         return EncoderProfilesResolverFactory.getResolver(cameraInfo, videoRecordingType,
-                videoCapabilitiesSource, DEFAULT_VIDEO_ENCODER_INFO_FINDER);
+                videoCapabilitiesSource, videoEncoderInfoFinder);
+    }
+
+    /**
+     * Sets the output of the muxer to a newly inserted {@link MediaStore} entry.
+     *
+     * <p>If the output can't be set, the inserted entry is deleted on a best-effort basis so
+     * that no orphaned entry is left in {@link MediaStore}, since no output file is generated
+     * for a recording that fails with
+     * {@link VideoRecordEvent.Finalize#ERROR_INVALID_OUTPUT_OPTIONS}.
+     *
+     * @throws IOException if the output can't be set.
+     */
+    private static void setMuxerOutputToMediaStoreEntry(@NonNull Muxer muxer,
+            @Muxer.Format int muxerOutputFormat, @NonNull ContentResolver resolver,
+            @NonNull Uri outputUri) throws IOException {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                String path = OutputUtil.getAbsolutePathFromUri(resolver, outputUri, MEDIA_COLUMN);
+                if (path == null) {
+                    throw new IOException("Unable to get path from uri " + outputUri);
+                }
+                if (!OutputUtil.createParentFolder(new File(path))) {
+                    Logger.w(TAG, "Failed to create folder for " + path);
+                }
+                Logger.d(TAG, "Muxer.setOutput by path = " + path);
+                muxer.setOutput(path, muxerOutputFormat);
+            } else {
+                ParcelFileDescriptor parcelFileDescriptor =
+                        OutputUtil.openMediaStoreFileDescriptor(resolver, outputUri);
+                try {
+                    Logger.d(TAG, "Muxer.setOutput by ParcelFileDescriptor");
+                    muxer.setOutput(parcelFileDescriptor, muxerOutputFormat);
+                } catch (IOException | RuntimeException e) {
+                    try {
+                        parcelFileDescriptor.close();
+                    } catch (IOException | RuntimeException closeException) {
+                        e.addSuppressed(closeException);
+                    }
+                    throw e;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            OutputUtil.deleteMediaStoreEntryQuietly(resolver, outputUri);
+            throw e;
+        }
+    }
+
+    /**
+     * The info of a recording, e.g. its video and audio encoder configs and orientation.
+     *
+     * <p>It is set once when the muxer of the recording starts, i.e. when the tracks are created
+     * and the orientation is written, and doesn't change for the rest of the recording, e.g. when
+     * the recording is retained with a new video encoder. Runtime state, e.g. an audio failure
+     * during the recording, is reported via {@link RecordingStats} instead.
+     */
+    @AutoValue
+    abstract static class RecordingInfo {
+        /**
+         * Returns the config of the video encoder that the video track is created from, e.g. its
+         * resolution, frame rate and bitrate.
+         */
+        abstract @NonNull VideoEncoderConfig getVideoEncoderConfig();
+
+        /**
+         * Returns the config of the audio encoder that the audio track is created from, e.g. its
+         * sample rate, channel count and bitrate. Null if there's no audio track.
+         */
+        abstract @Nullable AudioEncoderConfig getAudioEncoderConfig();
+
+        /**
+         * Returns the transformation info of the video source when the muxer starts, e.g. its
+         * rotation is written as the orientation metadata. Null if it's not available.
+         */
+        abstract SurfaceRequest.@Nullable TransformationInfo getTransformationInfo();
+
+        static @NonNull RecordingInfo of(@NonNull VideoEncoderConfig videoEncoderConfig,
+                @Nullable AudioEncoderConfig audioEncoderConfig,
+                SurfaceRequest.@Nullable TransformationInfo transformationInfo) {
+            return new AutoValue_Recorder_RecordingInfo(videoEncoderConfig, audioEncoderConfig,
+                    transformationInfo);
+        }
     }
 
     @AutoValue
+    @OptIn(markerClass = ExperimentalAudioApi.class)
     abstract static class RecordingRecord implements AutoCloseable {
 
         private final CloseGuardHelper mCloseGuard = CloseGuardHelper.create();
 
         private final AtomicBoolean mInitialized = new AtomicBoolean(false);
+
+        private final PauseResumeDataProcessor mPauseResumeDataProcessor =
+                new PauseResumeDataProcessor();
 
         private final AtomicReference<MuxerSupplier> mMuxerSupplier = new AtomicReference<>(null);
 
@@ -3432,6 +3851,9 @@ public final class Recorder implements VideoOutput {
                 });
 
         private final AtomicBoolean mMuted = new AtomicBoolean(false);
+
+        private final AtomicReference<RecordingInfo> mRecordingInfo =
+                new AtomicReference<>(null);
 
         private final @NonNull MutableStateObservable<Boolean> mRecordingState =
                 MutableStateObservable.withInitialState(false);
@@ -3463,13 +3885,31 @@ public final class Recorder implements VideoOutput {
         abstract long getRecordingId();
 
         /**
+         * Sets the info of this recording when its muxer starts.
+         *
+         * @throws IllegalStateException if the recording info has already been set.
+         */
+        void setRecordingInfo(@NonNull RecordingInfo recordingInfo) {
+            Preconditions.checkState(mRecordingInfo.compareAndSet(null, recordingInfo),
+                    "The recording info of recording " + this + " has already been set.");
+        }
+
+        /**
+         * Returns the info of this recording, or null if its muxer hasn't started.
+         */
+        @Nullable RecordingInfo getRecordingInfo() {
+            return mRecordingInfo.get();
+        }
+
+        /**
          * Performs initialization for this recording.
          *
          * @throws AssertionError if this recording has already been initialized.
          * @throws IOException if it fails to duplicate the file descriptor when the
          * {@link #getOutputOptions() OutputOptions} is {@link FileDescriptorOutputOptions}.
          */
-        void initializeRecording(@NonNull Context context, @NonNull MuxerFactory muxerFactory)
+        void initializeRecording(@NonNull Context context, @NonNull MuxerFactory muxerFactory,
+                @NonNull AudioStreamFactory audioStreamFactory)
                 throws IOException {
             if (mInitialized.getAndSet(true)) {
                 throw new AssertionError("Recording " + this + " has already been initialized");
@@ -3525,36 +3965,8 @@ public final class Recorder implements VideoOutput {
                             if (outputUri == null) {
                                 throw new IOException("Unable to create MediaStore entry.");
                             }
-
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                                String path = OutputUtil.getAbsolutePathFromUri(
-                                        mediaStoreOutputOptions.getContentResolver(),
-                                        outputUri, MEDIA_COLUMN);
-                                if (path == null) {
-                                    throw new IOException(
-                                            "Unable to get path from uri " + outputUri);
-                                }
-                                if (!OutputUtil.createParentFolder(new File(path))) {
-                                    Logger.w(TAG, "Failed to create folder for " + path);
-                                }
-                                Logger.d(TAG, "Muxer.setOutput by path = " + path);
-                                muxer.setOutput(path, muxerOutputFormat);
-                            } else {
-                                ParcelFileDescriptor parcelFileDescriptor =
-                                        mediaStoreOutputOptions.getContentResolver()
-                                                .openFileDescriptor(outputUri, "rw");
-                                if (parcelFileDescriptor == null) {
-                                    throw new IOException(
-                                            "Unable to open file descriptor from uri " + outputUri);
-                                }
-                                try {
-                                    Logger.d(TAG, "Muxer.setOutput by ParcelFileDescriptor");
-                                    muxer.setOutput(parcelFileDescriptor, muxerOutputFormat);
-                                } catch (IOException e) {
-                                    parcelFileDescriptor.close();
-                                    throw e;
-                                }
-                            }
+                            setMuxerOutputToMediaStoreEntry(muxer, muxerOutputFormat,
+                                    mediaStoreOutputOptions.getContentResolver(), outputUri);
                         } else {
                             throw new AssertionError(
                                     "Invalid output options type: "
@@ -3567,7 +3979,7 @@ public final class Recorder implements VideoOutput {
 
             Consumer<Uri> recordingFinalizer = null;
             if (hasAudioEnabled()) {
-                mAudioSourceSupplier.set(getAudioSourceSupplier(context));
+                mAudioSourceSupplier.set(getAudioSourceSupplier(context, audioStreamFactory));
             }
 
             if (outputOptions instanceof MediaStoreOutputOptions) {
@@ -3584,8 +3996,13 @@ public final class Recorder implements VideoOutput {
                         // This helps display the video duration on the Google Photos thumbnails.
                         ContentValues contentValues = new ContentValues();
                         contentValues.put(MediaStore.Video.Media.IS_PENDING, NOT_PENDING);
-                        mediaStoreOutputOptions.getContentResolver().update(outputUri,
-                                contentValues, null, null);
+                        try {
+                            mediaStoreOutputOptions.getContentResolver().update(outputUri,
+                                    contentValues, null, null);
+                        } catch (RuntimeException e) {
+                            Logger.w(TAG, "Unable to update MediaStoreOutputOptions with URI: "
+                                    + outputUri, e);
+                        }
                     };
                 } else {
                     // Context will only be held in local scope of the consumer so it will not be
@@ -3640,11 +4057,13 @@ public final class Recorder implements VideoOutput {
         }
 
         @NonNull
-        private static AudioSourceSupplier getAudioSourceSupplier(@NonNull Context context) {
+        private static AudioSourceSupplier getAudioSourceSupplier(@NonNull Context context,
+                @NonNull AudioStreamFactory audioStreamFactory) {
             Context attributionContext;
             if (Build.VERSION.SDK_INT >= 31) {
-                // Context will only be held in local scope of the supplier so it will
-                // not be retained after performOneTimeAudioSourceCreation() is called.
+                // Context is the persistent application context from PendingRecording. The
+                // supplier reference is cleared after performOneTimeAudioSourceCreation(), though
+                // AudioStreamImpl may retain the persistent application context until release().
                 attributionContext = context;
             } else {
                 // Do not set (or retain) context on other API levels
@@ -3658,13 +4077,19 @@ public final class Recorder implements VideoOutput {
                 @Override
                 @RequiresPermission(Manifest.permission.RECORD_AUDIO)
                 public @NonNull AudioSource get(@NonNull AudioSettings settings,
-                        @NonNull Executor executor)
+                        @NonNull Executor executor,
+                        @NonNull List<AudioProcessor> audioProcessors)
                         throws AudioSourceAccessException {
-                    return new AudioSource(settings, executor, attributionContext);
+                    return new AudioSource(settings, executor, attributionContext, audioProcessors,
+                            audioStreamFactory);
                 }
             };
 
             return audioSourceSupplier;
+        }
+
+        @NonNull PauseResumeDataProcessor getPauseResumeDataProcessor() {
+            return mPauseResumeDataProcessor;
         }
 
         /** Updates the recording status and callback to users. */
@@ -3729,7 +4154,8 @@ public final class Recorder implements VideoOutput {
          * {@link AssertionError}.
          */
         @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-        @NonNull AudioSource performOneTimeAudioSourceCreation(@NonNull AudioSettings settings)
+        @NonNull AudioSource performOneTimeAudioSourceCreation(@NonNull AudioSettings settings,
+                @NonNull List<AudioProcessor> audioProcessors)
                 throws AudioSourceAccessException {
             if (!hasAudioEnabled()) {
                 throw new AssertionError("Recording does not have audio enabled. Unable to create"
@@ -3742,7 +4168,7 @@ public final class Recorder implements VideoOutput {
                         + " recording " + this);
             }
 
-            return audioSourceSupplier.get(settings, AUDIO_EXECUTOR);
+            return audioSourceSupplier.get(settings, AUDIO_EXECUTOR, audioProcessors);
         }
 
         /**
@@ -3854,7 +4280,9 @@ public final class Recorder implements VideoOutput {
         private interface AudioSourceSupplier {
             @RequiresPermission(Manifest.permission.RECORD_AUDIO)
             @NonNull AudioSource get(@NonNull AudioSettings settings,
-                    @NonNull Executor audioSourceExecutor) throws AudioSourceAccessException;
+                    @NonNull Executor audioSourceExecutor,
+                    @NonNull List<AudioProcessor> audioProcessors)
+                    throws AudioSourceAccessException;
         }
     }
 
@@ -3867,11 +4295,14 @@ public final class Recorder implements VideoOutput {
         private @VideoCapabilitiesSource int mVideoCapabilitiesSource =
                 VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE;
         private Executor mExecutor = null;
-        private EncoderFactory mVideoEncoderFactory = DEFAULT_ENCODER_FACTORY;
-        private EncoderFactory mAudioEncoderFactory = DEFAULT_ENCODER_FACTORY;
+        private VideoEncoderFactory mVideoEncoderFactory = DEFAULT_VIDEO_ENCODER_FACTORY;
+        private AudioEncoderFactory mAudioEncoderFactory = DEFAULT_AUDIO_ENCODER_FACTORY;
         private MuxerFactory mMuxerFactory = DEFAULT_MUXER_FACTORY;
         private OutputStorage.Factory mOutputStorageFactory = OUTPUT_STORAGE_FACTORY_DEFAULT;
+        private AudioStreamFactory mAudioStreamFactory = DEFAULT_AUDIO_STREAM_FACTORY;
         private long mRequiredFreeStorageBytes = REQUIRED_FREE_STORAGE_UNSET;
+        @OptIn(markerClass = ExperimentalAudioApi.class)
+        private List<AudioProcessor> mAudioProcessors = Collections.emptyList();
 
         /**
          * Constructor for {@code Recorder.Builder}.
@@ -3913,7 +4344,10 @@ public final class Recorder implements VideoOutput {
          *
          * If a MIME type supported by Recorder is provided, but that MIME type is not supported
          * by the device, an {@link IllegalArgumentException} will be thrown when binding the
-         * {@link VideoCapture} use case that uses this recorder.
+         * {@link VideoCapture} use case that uses this recorder. A MIME type that is only
+         * supported by software encoders on the device is treated as not supported, except
+         * {@link MediaFormat#MIMETYPE_VIDEO_AVC}, which is also supported with a software
+         * encoder.
          *
          * <p>If a custom video MIME type is set but an audio MIME type is left as unspecified,
          * CameraX will automatically select a compatible audio codec and container format based
@@ -3983,6 +4417,12 @@ public final class Recorder implements VideoOutput {
          * capable of running at least two tasks concurrently, such as a
          * {@link java.util.concurrent.ThreadPoolExecutor} backed by 2 or more threads.
          *
+         * <p>The executor must keep accepting tasks for the lifetime of the Recorder. It should
+         * not reject tasks, e.g. by using a bounded queue with an abort policy. If the executor
+         * is an {@link java.util.concurrent.ExecutorService}, do not shut it down while the
+         * Recorder may still be used, including while any recording is finalizing. Otherwise,
+         * encoding tasks will be dropped and recordings may fail or stop producing data.
+         *
          * <p>If not set, the Recorder will be run on the IO executor internally managed by CameraX.
          */
         public @NonNull Builder setExecutor(@NonNull Executor executor) {
@@ -4018,7 +4458,7 @@ public final class Recorder implements VideoOutput {
         }
 
         /** Sets the {@link MuxerFactory} of this Recorder. */
-        @RestrictTo(RestrictTo.Scope.LIBRARY)
+        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         public @NonNull Builder setMuxerFactory(@NonNull MuxerFactory muxerFactory) {
             mMuxerFactory = muxerFactory;
             return this;
@@ -4108,7 +4548,8 @@ public final class Recorder implements VideoOutput {
         }
 
         /**
-         * Sets the intended audio channel count for recording.
+         * Sets the intended audio channel count for recording, before any audio processing is
+         * applied.
          *
          * <p>Common values are 1 for mono and 2 for stereo. If the requested channel count is
          * not supported by the device, CameraX will fall back to a supported channel count. If
@@ -4125,6 +4566,29 @@ public final class Recorder implements VideoOutput {
             }
 
             mMediaSpecBuilder.configureAudio(builder -> builder.setChannelCount(channelCount));
+            return this;
+        }
+
+        /**
+         * Sets the intended audio sample rate for recording, before any audio processing is
+         * applied.
+         *
+         * <p>Common values are 44100 Hz and 48000 Hz. If the requested sample rate is not
+         * supported by the device or the selected audio codec, CameraX will fall back to a
+         * supported sample rate, preferring the closest one. If this method is not called, an
+         * appropriate default sample rate will be selected.
+         *
+         * @param sampleRate the target audio sample rate in Hz.
+         * @return the builder instance.
+         * @throws IllegalArgumentException if {@code sampleRate} is less than 1.
+         */
+        public @NonNull Builder setTargetAudioSampleRate(@IntRange(from = 1) int sampleRate) {
+            if (sampleRate < 1) {
+                throw new IllegalArgumentException("Target sample rate must be greater than 0, "
+                        + "but was " + sampleRate);
+            }
+
+            mMediaSpecBuilder.configureAudio(builder -> builder.setSampleRate(sampleRate));
             return this;
         }
 
@@ -4197,14 +4661,78 @@ public final class Recorder implements VideoOutput {
             return this;
         }
 
+        /**
+         * Sets the ordered list of {@link AudioProcessor}s to run sequentially on the audio stream.
+         *
+         * <p>Audio processors intercept, analyze, or transform audio samples in real time before
+         * they are encoded and muxed into the video container.
+         *
+         * <p>Processors run strictly in the order provided: the output of processor {@code i}
+         * is supplied as the input to processor {@code i + 1}. The first processor receives raw
+         * audio from the audio source. Mutative processors (custom {@link AudioProcessor}
+         * implementations) and non-destructive inspection processors (subclasses of
+         * {@link PassthroughAudioProcessor}) may be freely combined in the chain.
+         *
+         * <h3>Contract Requirements</h3>
+         * <ul>
+         *   <li><b>Terminal Format:</b> The final processor in the chain (or the only
+         *       processor if only one is provided) must output audio in
+         *       {@link android.media.AudioFormat#ENCODING_PCM_16BIT}. If the terminal
+         *       processor outputs any other encoding, fails configuration, or throws an
+         *       unhandled exception during streaming, audio recording will fail with
+         *       {@link AudioStats#AUDIO_STATE_SOURCE_ERROR} and recording will proceed
+         *       without audio. The underlying exception can be inspected via
+         *       {@link AudioStats#getErrorCause()}.</li>
+         *   <li><b>Threading:</b> {@link AudioProcessor#configure} is called on a
+         *       background setup thread during recording initialization. Streaming methods
+         *       run synchronously on an internal audio worker thread. Implementations must
+         *       be non-blocking.</li>
+         *   <li><b>Timing:</b> Processors may delay output by buffering input, but must not add
+         *       or drop audio frames. See {@link AudioProcessor} for details.</li>
+         *   <li><b>Reuse:</b> The same processor instances are reused for every recording made
+         *       with the built {@link Recorder}, and are flushed or reset between them. Do not
+         *       share processor instances between {@link Recorder}s.</li>
+         *   <li><b>Audio Settings:</b> The first processor receives audio at the channel count
+         *       and sample rate resolved from {@link #setTargetAudioChannelCount(int)} and
+         *       {@link #setTargetAudioSampleRate(int)}. Processors may change them, in which case
+         *       the audio output by the final processor is what gets encoded. Avoid changing the
+         *       sample rate unless needed, and prefer common rates such as 44100 Hz or 48000 Hz.
+         *       If the processed audio cannot be encoded, audio recording will fail with
+         *       {@link AudioStats#AUDIO_STATE_ENCODER_ERROR} and recording will proceed without
+         *       audio.</li>
+         * </ul>
+         *
+         * <p>See {@link AudioProcessor} for the complete contract.
+         *
+         * @param audioProcessors ordered list of non-null audio processors
+         * @return this builder
+         * @throws NullPointerException if {@code audioProcessors} or any element within it is null
+         * @see AudioProcessor
+         * @see PassthroughAudioProcessor
+         * @see Recorder#getAudioProcessors()
+         */
+        @ExperimentalAudioApi
+        public @NonNull Builder setAudioProcessors(
+                @NonNull List<@NonNull AudioProcessor> audioProcessors) {
+            Preconditions.checkNotNull(audioProcessors, "The audioProcessors cannot be null.");
+            for (AudioProcessor processor : audioProcessors) {
+                Preconditions.checkNotNull(processor,
+                        "The audioProcessors cannot contain null elements.");
+            }
+            mAudioProcessors = Collections.unmodifiableList(new ArrayList<>(audioProcessors));
+            return this;
+        }
+
         @RestrictTo(RestrictTo.Scope.LIBRARY)
-        @NonNull Builder setVideoEncoderFactory(@NonNull EncoderFactory videoEncoderFactory) {
+        @NonNull Builder setVideoEncoderFactory(
+                @NonNull VideoEncoderFactory videoEncoderFactory) {
             mVideoEncoderFactory = videoEncoderFactory;
             return this;
         }
 
         @RestrictTo(RestrictTo.Scope.LIBRARY)
-        @NonNull Builder setAudioEncoderFactory(@NonNull EncoderFactory audioEncoderFactory) {
+        @NonNull Builder setAudioEncoderFactory(
+                @NonNull AudioEncoderFactory audioEncoderFactory) {
             mAudioEncoderFactory = audioEncoderFactory;
             return this;
         }
@@ -4215,6 +4743,12 @@ public final class Recorder implements VideoOutput {
             return this;
         }
 
+        @RestrictTo(RestrictTo.Scope.LIBRARY)
+        @NonNull Builder setAudioStreamFactory(@NonNull AudioStreamFactory audioStreamFactory) {
+            mAudioStreamFactory = audioStreamFactory;
+            return this;
+        }
+
         /**
          * Builds the {@link Recorder} instance.
          *
@@ -4222,10 +4756,12 @@ public final class Recorder implements VideoOutput {
          * {@link Recorder} instance each time. The returned instance is configured with the
          * options set on this builder.
          */
+        @OptIn(markerClass = ExperimentalAudioApi.class)
         public @NonNull Recorder build() {
             return new Recorder(mExecutor, mMediaSpecBuilder.build(), mVideoCapabilitiesSource,
                     mVideoEncoderFactory, mAudioEncoderFactory, mMuxerFactory,
-                    mOutputStorageFactory, mRequiredFreeStorageBytes);
+                    mOutputStorageFactory, mAudioStreamFactory, mRequiredFreeStorageBytes,
+                    mAudioProcessors);
         }
     }
 }

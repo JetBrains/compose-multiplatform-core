@@ -29,8 +29,10 @@ import androidx.collection.mutableObjectListOf
 import androidx.compose.ui.focus.FocusListener
 import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.internal.checkPreconditionNotNull
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
+import androidx.compose.ui.isOccludedByInteractionBarrier
+import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.requireSemanticsInfo
-import androidx.compose.ui.platform.coreshims.ViewCompatShims
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsInfo
@@ -44,6 +46,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.util.fastForEach
 import androidx.core.util.size
+import androidx.core.view.ViewCompat
 
 /**
  * Semantic autofill implementation for Android.
@@ -63,8 +66,7 @@ internal class AndroidAutofillManager(
 
     init {
         view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-        rootAutofillId =
-            checkPreconditionNotNull(ViewCompatShims.getAutofillId(view)?.toAutofillId())
+        rootAutofillId = checkPreconditionNotNull(ViewCompat.getAutofillId(view)?.toAutofillId())
     }
 
     override fun commit() {
@@ -259,13 +261,23 @@ internal class AndroidAutofillManager(
         for (index in 0 until values.size) {
             val itemId = values.keyAt(index)
             val value = values[itemId]
-            semanticsOwner[itemId]?.semanticsConfiguration?.let { semanticsConfig ->
+            val semanticsInfo = semanticsOwner.getSemanticsInfo(itemId) ?: continue
+            val layoutNode = semanticsInfo as? LayoutNode
+            if (
+                layoutNode != null &&
+                    (layoutNode.isInUserInteractionDisabledSubtree() ||
+                        layoutNode.isOccludedByInteractionBarrier())
+            ) {
+                continue
+            }
+            semanticsInfo.semanticsConfiguration?.let { semanticsConfig ->
                 // Try to use the old and deprecated `onAutofillText`
                 @Suppress("DEPRECATION")
-                semanticsConfig
-                    .getOrNull(SemanticsActions.OnAutofillText)
-                    ?.action
-                    ?.invoke(AnnotatedString(AutofillApi26Helper.textValue(value).toString()))
+                val _ =
+                    semanticsConfig
+                        .getOrNull(SemanticsActions.OnAutofillText)
+                        ?.action
+                        ?.invoke(AnnotatedString(AutofillApi26Helper.textValue(value).toString()))
                 // Try to use the `onFillData` action
                 semanticsConfig
                     .getOrNull(SemanticsActions.OnFillData)
@@ -368,6 +380,7 @@ private fun SemanticsConfiguration.isRelatedToAutofill(): Boolean {
         props.contains(SemanticsActions.OnFillData) ||
         props.contains(SemanticsProperties.ContentType) ||
         props.contains(SemanticsProperties.ContentDataType) ||
+        props.contains(SemanticsProperties.HintText) ||
         (Build.VERSION.SDK_INT >= 34 &&
             props.contains(SemanticsPropertiesAndroid.CredentialRequest))
 }

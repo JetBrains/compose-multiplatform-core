@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-atomic-group
 package androidx.glance {
 
   public final class BackgroundKt {
@@ -491,12 +492,6 @@ package androidx.glance.semantics {
 
 }
 
-package androidx.glance.session {
-
-  public typealias InputDataFactory = kotlin.jvm.functions.Function2<androidx.glance.session.SessionManagerImpl,androidx.glance.session.Session,androidx.work.Data>;
-
-}
-
 package androidx.glance.state {
 
   public interface GlanceStateDefinition<T> {
@@ -618,6 +613,7 @@ package androidx.glance.text {
   }
 
   @androidx.compose.runtime.Immutable public final class TextStyle {
+    ctor @BytecodeOnly public TextStyle();
     ctor @KotlinOnly public TextStyle(optional androidx.glance.unit.ColorProvider color, optional androidx.compose.ui.unit.TextUnit? fontSize, optional androidx.glance.text.FontWeight? fontWeight, optional androidx.glance.text.FontStyle? fontStyle, optional androidx.glance.text.TextAlign? textAlign, optional androidx.glance.text.TextDecoration? textDecoration, optional androidx.glance.text.FontFamily? fontFamily);
     ctor @BytecodeOnly public TextStyle(androidx.glance.unit.ColorProvider!, androidx.compose.ui.unit.TextUnit!, androidx.glance.text.FontWeight!, androidx.glance.text.FontStyle!, androidx.glance.text.TextAlign!, androidx.glance.text.TextDecoration!, androidx.glance.text.FontFamily!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
     ctor @BytecodeOnly public TextStyle(androidx.glance.unit.ColorProvider!, androidx.compose.ui.unit.TextUnit!, androidx.glance.text.FontWeight!, androidx.glance.text.FontStyle!, androidx.glance.text.TextAlign!, androidx.glance.text.TextDecoration!, androidx.glance.text.FontFamily!, kotlin.jvm.internal.DefaultConstructorMarker!);

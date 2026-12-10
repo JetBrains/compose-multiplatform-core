@@ -16,8 +16,12 @@
 
 package androidx.build
 
+import com.autonomousapps.grammar.gradle.GradleScriptLexer
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import org.antlr.v4.runtime.CharStreams
+import org.antlr.v4.runtime.Token
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
@@ -26,42 +30,61 @@ abstract class ProjectParser : BuildService<BuildServiceParameters.None> {
     @Transient val cache: MutableMap<File, ParsedProject> = ConcurrentHashMap()
 
     fun get(buildFile: File): ParsedProject {
-        return cache.getOrPut(key = buildFile) {
-            val text = buildFile.readLines()
-            parseProject(text)
-        }
+        return cache.getOrPut(key = buildFile) { parseProject(buildFile.readText()) }
     }
 
-    private fun parseProject(fileLines: List<String>): ParsedProject {
-        var softwareType: String? = null
-        var publish: String? = null
-        var specifiesVersion = false
-        fileLines.forEach { line ->
-            if (softwareType == null)
-                softwareType = line.extractVariableValue(" type = SoftwareType.")
-            if (publish == null) publish = line.extractVariableValue(" publish = Publish.")
-            if (line.contains("mavenVersion =")) specifiesVersion = true
-        }
-        val softwareTypeEnum = softwareType?.let { SoftwareType.valueOf(it) } ?: SoftwareType.UNSET
-        return ParsedProject(softwareType = softwareTypeEnum, specifiesVersion = specifiesVersion)
-    }
+    data class ParsedProject(
+        val softwareType: SoftwareType = SoftwareType.UNSET,
+        val mavenVersionGroup: String? = null,
+        val singleQuoteViolations: List<String> = emptyList(),
+    ) {
+        val specifiesVersion: Boolean
+            get() = mavenVersionGroup != null
 
-    data class ParsedProject(val softwareType: SoftwareType, val specifiesVersion: Boolean) {
         fun shouldPublish(): Boolean = softwareType.publish.shouldPublish()
 
         fun shouldRelease(): Boolean = softwareType.publish.shouldRelease()
     }
-}
 
-private fun String.extractVariableValue(prefix: String): String? {
-    val declarationIndex = this.indexOf(prefix)
-    if (declarationIndex >= 0) {
-        val suffix = this.substring(declarationIndex + prefix.length)
-        val spaceIndex = suffix.indexOf(" ")
-        if (spaceIndex > 0) return suffix.substring(0, spaceIndex)
-        return suffix
+    companion object {
+        fun parseProject(text: String, fileName: String = "build.gradle"): ParsedProject {
+            val lexer = GradleScriptLexer(CharStreams.fromString(text, fileName))
+            val violations = mutableListOf<String>()
+            var inQuotes = false
+            var prevType = 0
+            var softwareType: SoftwareType = SoftwareType.UNSET
+            var mavenVersionGroup: String? = null
+
+            for (token in lexer.tokens()) {
+                when (token.type) {
+                    GradleScriptLexer.QUOTE_DOUBLE -> {
+                        if (prevType != GradleScriptLexer.BACKSLASH) inQuotes = !inQuotes
+                    }
+                    GradleScriptLexer.QUOTE_SINGLE -> {
+                        if (!inQuotes) {
+                            violations += "line ${token.line}:${token.charPositionInLine + 1}"
+                        }
+                    }
+                    else ->
+                        if (!inQuotes) {
+                            if (token.text.startsWith("SoftwareType.")) {
+                                softwareType =
+                                    SoftwareType.valueOf(token.text.removePrefix("SoftwareType."))
+                            } else if (token.text.startsWith("LibraryVersions.")) {
+                                mavenVersionGroup = token.text.removePrefix("LibraryVersions.")
+                            }
+                        }
+                }
+                prevType = token.type
+            }
+
+            return ParsedProject(softwareType, mavenVersionGroup, violations)
+        }
+
+        private fun GradleScriptLexer.tokens(): Sequence<Token> = generateSequence {
+            nextToken().takeUnless { it.type == GradleScriptLexer.EOF }
+        }
     }
-    return null
 }
 
 fun Project.parse(): ProjectParser.ParsedProject {
@@ -76,4 +99,40 @@ fun Project.parseBuildFile(buildFile: File): ProjectParser.ParsedProject {
         ) {}
     val parser = parserProvider.get()
     return parser.get(buildFile)
+}
+
+/**
+ * Returns the coordinates of the project at [projectPath] without configuring it.
+ *
+ * Reads the library group from libraryversions.toml and `mavenVersion` from [buildFile].
+ */
+internal fun Project.coordinatesOf(projectPath: String, buildFile: File): ProjectCoordinates {
+    val versionService = LibraryVersionsService.registerOrGet(this).get()
+    val mavenVersion =
+        parseBuildFile(buildFile).mavenVersionGroup?.let {
+            versionService.libraryVersions[it]
+                ?: throw GradleException("$buildFile uses unknown version LibraryVersions.$it")
+        }
+    return ProjectCoordinates.of(
+        projectPath,
+        versionService.getLibraryGroupFromProjectPath(projectPath),
+        mavenVersion,
+    )
+}
+
+/** Returns the coordinates of the project at [projectPath], which must be in settings.gradle. */
+internal fun Project.coordinatesOf(projectPath: String): ProjectCoordinates =
+    coordinatesOf(projectPath, buildFileOf(projectPath))
+
+/**
+ * Returns `build.gradle` or `build.gradle.kts` of the project at [projectPath], whichever exists.
+ */
+private fun Project.buildFileOf(projectPath: String): File {
+    val includedProject =
+        ListProjectsService.registerOrGet(this).get().allPossibleProjects.find {
+            it.gradlePath == projectPath
+        } ?: throw GradleException("$projectPath is not in settings.gradle")
+    val projectDir = getSupportRootFolder().resolve(includedProject.filePath)
+    return projectDir.resolve("build.gradle").takeIf { it.exists() }
+        ?: projectDir.resolve("build.gradle.kts")
 }

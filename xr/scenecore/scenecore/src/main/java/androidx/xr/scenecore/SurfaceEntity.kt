@@ -16,13 +16,15 @@
 
 package androidx.xr.scenecore
 
-import android.annotation.SuppressLint
 import android.view.Surface
 import androidx.annotation.FloatRange
 import androidx.annotation.MainThread
 import androidx.annotation.RestrictTo
+import androidx.annotation.VisibleForTesting
 import androidx.xr.arcore.RenderViewpoint
+import androidx.xr.runtime.RequiresSpatialApi
 import androidx.xr.runtime.Session
+import androidx.xr.runtime.SpatialApiVersions
 import androidx.xr.runtime.math.FieldOfView
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.FloatSize3d
@@ -30,6 +32,8 @@ import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.runtime.RenderingRuntime
 import androidx.xr.scenecore.runtime.SurfaceEntity as RtSurfaceEntity
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 
@@ -42,13 +46,14 @@ import java.nio.IntBuffer
  * application rendering or video decoding. Applications are advised to carefully hide this entity
  * around state transitions (for example in response to video events) to manage glitchiness.
  *
- * @property shape The [Shape] which describes the mesh to which the Surface is mapped.
- * @property stereoMode The [StereoMode] which describes how parts of the surface are displayed to
- *   the user's eyes.
- * @property dimensions The dimensions of the canvas in the local spatial coordinate system of the
- *   entity.
- * @property edgeFeatheringParams The [EdgeFeatheringParams] which describes the edge fading effects
- *   for the surface.
+ * @property shape the [Shape] which describes the mesh to which the Surface is mapped
+ * @property stereoMode the [StereoMode] which describes how parts of the surface are displayed to
+ *   the user's eyes
+ * @property blendingMode the [BlendingMode] which specifies the blending behavior of the surface
+ * @property dimensions the dimensions of the canvas in the local spatial coordinate system of the
+ *   entity
+ * @property edgeFeatheringParams the [EdgeFeatheringParams] which describes the edge fading effects
+ *   for the surface
  */
 public class SurfaceEntity
 private constructor(
@@ -69,11 +74,18 @@ private constructor(
          * local spatial coordinate system of the entity. (0,0) is the center of the Quad mesh; the
          * lower-left corner of the Quad is at (-width/2, -height/2).
          *
-         * @property extents The size of the Quad in the local spatial coordinate system of the
-         *   entity.
-         * @property cornerRadius The radius of the rounded corners of the Quad in the local spatial
-         *   coordinate system of the entity. The maximum allowed value is half of the smaller
-         *   dimension of [extents]. If set to 0.0f, the corners will be sharp.
+         * The maximum allowed value for [cornerRadius] is half of the smaller dimension of
+         * [extents]. If [cornerRadius] is set to 0.0f, the corners will be sharp. Rounded corners
+         * require [androidx.xr.runtime.SpatialApiVersions.SPATIAL_API_V4] or higher. On earlier
+         * versions this value is ignored and the corners stay sharp. Check the device's version
+         * with [androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion].
+         *
+         * @property extents the size of the Quad in the local spatial coordinate system of the
+         *   entity
+         * @property cornerRadius the radius of the rounded corners of the Quad in the local spatial
+         *   coordinate system of the entity
+         * @throws IllegalArgumentException if [extents] has a negative width or height, or if
+         *   [cornerRadius] is negative or greater than half of the smaller dimension of [extents]
          */
         public class Quad
         @JvmOverloads
@@ -94,16 +106,17 @@ private constructor(
         }
 
         /**
-         * cal An inwards-facing sphere-shaped mesh, centered at (0,0,0) in the local coordinate
-         * space. This is intended to be used by setting the entity's pose to the user's head pose.
-         * Radius is represented in the local spatial coordinate system of the entity. The center of
-         * the Surface will be mapped to (0, 0, -radius) in the local coordinate space, and texture
+         * An inwards-facing sphere-shaped mesh, centered at (0,0,0) in the local coordinate space.
+         * This is intended to be used by setting the entity's pose to the user's head pose. Radius
+         * is represented in the local spatial coordinate system of the entity. The center of the
+         * Surface will be mapped to (0, 0, -radius) in the local coordinate space, and texture
          * coordinate UVs are applied from positive X to negative X in an equirectangular
          * projection. This means that if this Entity is set to the user's head pose, then they will
          * be looking at the center of the video if it were viewed in a 2D player.
          *
-         * @property radius The radius of the sphere in the local spatial coordinate system of the
-         *   entity.
+         * @property radius the radius of the sphere in the local spatial coordinate system of the
+         *   entity
+         * @throws IllegalArgumentException if [radius] is negative
          */
         public class Sphere(public val radius: Float) : Shape {
             init {
@@ -119,8 +132,9 @@ private constructor(
          * space, and texture coordinate UV's are applied from positive X to negative X in an
          * equirectangular projection.
          *
-         * @property radius The radius of the hemisphere in the local spatial coordinate system of
-         *   the entity.
+         * @property radius the radius of the hemisphere in the local spatial coordinate system of
+         *   the entity
+         * @throws IllegalArgumentException if [radius] is negative
          */
         public class Hemisphere(public val radius: Float) : Shape {
             init {
@@ -130,22 +144,65 @@ private constructor(
 
         /**
          * Geometric Data for a triangle mesh which can be used by the CustomMesh Shape. [positions]
-         * must have 3 entries for every 2 in [texCoords].
+         * must have 3 entries for every 2 in [texCoords]. If [indices] is null, then the geometry
+         * will be assembled (according to the [DrawMode]) from the vertex data sequentially.
          *
-         * @property positions A FloatBuffer containing {x,y,z} position data for each vertex
-         * @property texCoords A FloatBuffer containing {u,v} texture coordinate data for each
-         *   vertex.
-         * @property indices An optional IntBuffer containing an index traversal in Triangle list
-         *   format for the vertex data in [positions] and [texCoords]. If this is null, then the
-         *   geometry will be assembled (according to the [DrawMode]) from the vertex data
-         *   sequentially.
+         * @property positions a FloatBuffer containing {x,y,z} position data for each vertex
+         * @property texCoords a FloatBuffer containing {u,v} texture coordinate data for each
+         *   vertex
+         * @property indices an optional IntBuffer containing an index traversal in Triangle list
+         *   format for the vertex data in [positions] and [texCoords]
          */
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         public class TriangleMesh(
-            public val positions: FloatBuffer,
-            public val texCoords: FloatBuffer,
-            public val indices: IntBuffer? = null,
-        ) {}
+            positions: FloatBuffer,
+            texCoords: FloatBuffer,
+            indices: IntBuffer? = null,
+        ) {
+            public val positions: FloatBuffer =
+                if (positions.isDirect) positions
+                else {
+                    copyToDirect(positions)
+                }
+            public val texCoords: FloatBuffer =
+                if (texCoords.isDirect) texCoords
+                else {
+                    copyToDirect(texCoords)
+                }
+            public val indices: IntBuffer? =
+                if (indices == null || indices.isDirect) indices
+                else {
+                    copyToDirect(indices)
+                }
+
+            private companion object {
+                private fun copyToDirect(buffer: FloatBuffer): FloatBuffer {
+                    val direct =
+                        ByteBuffer.allocateDirect(buffer.capacity() * 4)
+                            .order(ByteOrder.nativeOrder())
+                            .asFloatBuffer()
+                    val duplicate = buffer.duplicate()
+                    duplicate.clear()
+                    direct.put(duplicate)
+                    direct.position(buffer.position())
+                    direct.limit(buffer.limit())
+                    return direct
+                }
+
+                private fun copyToDirect(buffer: IntBuffer): IntBuffer {
+                    val direct =
+                        ByteBuffer.allocateDirect(buffer.capacity() * 4)
+                            .order(ByteOrder.nativeOrder())
+                            .asIntBuffer()
+                    val duplicate = buffer.duplicate()
+                    duplicate.clear()
+                    direct.put(duplicate)
+                    direct.position(buffer.position())
+                    direct.limit(buffer.limit())
+                    return direct
+                }
+            }
+        }
 
         /**
          * Specifies vertex geometry for the projection surface. Vertex positions should be
@@ -167,11 +224,12 @@ private constructor(
          * creation time will not alter the geometry of the SurfaceEntity at the time of
          * modification; to update the geometry the shape must be re-set.
          *
-         * @property leftEye [TriangleMesh] data for the geometry shown in the left eye
-         * @property rightEye An optional [TriangleMesh] data for geometry shown in the right eye.
-         *   If this is null, the data from leftEye will be displayed in the right eye.
-         * @property drawMode The [DrawMode] to use when drawing the mesh. Default is
-         *   [DrawMode.TRIANGLES].
+         * If [rightEye] is null, the data from [leftEye] will be displayed in the right eye.
+         *
+         * @property leftEye the [TriangleMesh] data for the geometry shown in the left eye
+         * @property rightEye an optional [TriangleMesh] data for geometry shown in the right eye
+         * @property drawMode the [DrawMode] to use when drawing the mesh, defaulting to
+         *   [DrawMode.TRIANGLES]
          */
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         public class CustomMesh(
@@ -184,16 +242,16 @@ private constructor(
     /** Represents edge fading effects for a SurfaceEntity. */
     public abstract class EdgeFeatheringParams private constructor() {
         /**
-         * @property leftRight a [Float] which controls the shape-relative radius of the edge
-         *   fadeout on the left and right edges of the SurfaceEntity canvas.
-         * @property topBottom a [Float] which controls the shape-relative radius of the edge
-         *   fadeout on the top and bottom edges of the SurfaceEntity canvas.
-         *
          * A radius of 0.05 represents 5% of the width of the visible canvas surface. Please note
          * that this is scaled by the aspect ratio of Quad-shaped canvases.
          *
          * Applications are encouraged to use [NoFeathering] on Spherical canvases. The behavior is
          * only defined for values between [0.0f - 0.5f]. Default values are 0.0f.
+         *
+         * @property leftRight a [Float] which controls the shape-relative radius of the edge
+         *   fadeout on the left and right edges of the SurfaceEntity canvas
+         * @property topBottom a [Float] which controls the shape-relative radius of the edge
+         *   fadeout on the top and bottom edges of the SurfaceEntity canvas
          */
         public class RectangleFeather(
             @FloatRange(from = 0.0, to = 0.5) public val leftRight: Float = 0.0f,
@@ -228,6 +286,13 @@ private constructor(
              */
             @JvmField public val PROTECTED: SurfaceProtection = SurfaceProtection(1)
         }
+
+        override fun toString(): String =
+            when (this) {
+                NONE -> "NONE"
+                PROTECTED -> "PROTECTED"
+                else -> "UNKNOWN ($value)"
+            }
     }
 
     /**
@@ -246,6 +311,13 @@ private constructor(
              */
             @JvmField public val PENTAGON: SuperSampling = SuperSampling(1)
         }
+
+        override fun toString(): String =
+            when (this) {
+                NONE -> "NONE"
+                PENTAGON -> "PENTAGON"
+                else -> "UNKNOWN ($value)"
+            }
     }
 
     /** Specifies the drawing mode for a [Shape.TriangleMesh]. */
@@ -259,6 +331,14 @@ private constructor(
             /** Draw the mesh as a triangle fan. */
             @JvmField public val TRIANGLE_FAN: DrawMode = DrawMode(3)
         }
+
+        override fun toString(): String =
+            when (this) {
+                TRIANGLES -> "TRIANGLES"
+                TRIANGLE_STRIP -> "TRIANGLE_STRIP"
+                TRIANGLE_FAN -> "TRIANGLE_FAN"
+                else -> "UNKNOWN ($value)"
+            }
     }
 
     /**
@@ -287,28 +367,69 @@ private constructor(
             /** Multiview video, [primary, auxiliary] views will map to [right, left] eyes */
             @JvmField public val MULTIVIEW_RIGHT_PRIMARY: StereoMode = StereoMode(5)
         }
+
+        override fun toString(): String =
+            when (this) {
+                MONO -> "MONO"
+                TOP_BOTTOM -> "TOP_BOTTOM"
+                SIDE_BY_SIDE -> "SIDE_BY_SIDE"
+                MULTIVIEW_LEFT_PRIMARY -> "MULTIVIEW_LEFT_PRIMARY"
+                MULTIVIEW_RIGHT_PRIMARY -> "MULTIVIEW_RIGHT_PRIMARY"
+                else -> "UNKNOWN ($value)"
+            }
     }
 
-    /** Specifies the blending mode of the content. */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public class MediaBlendingMode private constructor(private val value: Int) {
+    /**
+     * Specifies the blending behavior of a [SurfaceEntity], which determines how it interacts with
+     * other objects in the scene.
+     *
+     * Use [TRANSPARENT] for alpha effects such as
+     * [edge feathering][SurfaceEntity.edgeFeatheringParams]. Use [OPAQUE] when other objects, such
+     * as sprites or UI, must appear correctly in front of or behind the surface.
+     *
+     * Set the mode at creation time with [Builder.setBlendingMode], or change it later with
+     * [SurfaceEntity.blendingMode]. The default is [TRANSPARENT].
+     *
+     * [OPAQUE] requires [androidx.xr.runtime.SpatialApiVersions.SPATIAL_API_V4] or higher. On
+     * earlier versions, it has no effect and the surface renders as [TRANSPARENT]. Check the
+     * device's version with [androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion].
+     */
+    public class BlendingMode private constructor(private val value: Int) {
         public companion object {
-            /** Content is alpha-blended with the background. */
-            @JvmField public val TRANSPARENT: MediaBlendingMode = MediaBlendingMode(1)
+            /**
+             * Blends the surface with the content behind it according to the surface's alpha
+             * channel, which enables effects such as edge feathering. Treats the surface's RGB
+             * values as not premultiplied by alpha. Other objects may appear in front of or behind
+             * the surface regardless of their actual distance.
+             *
+             * New [SurfaceEntity] instances use this mode by default.
+             */
+            @JvmField public val TRANSPARENT: BlendingMode = BlendingMode(1)
 
-            /** Content is opaque and does not blend with the background. */
-            @JvmField public val OPAQUE: MediaBlendingMode = MediaBlendingMode(2)
+            /**
+             * Renders the surface fully opaque and ignores its alpha channel, so alpha effects such
+             * as edge feathering don't apply. Other objects, including transparent ones, appear in
+             * front of or behind the surface based on their actual distance.
+             */
+            @JvmField public val OPAQUE: BlendingMode = BlendingMode(2)
         }
+
+        override fun toString(): String =
+            when (this) {
+                TRANSPARENT -> "TRANSPARENT"
+                OPAQUE -> "OPAQUE"
+                else -> "UNKNOWN ($value)"
+            }
     }
 
     /**
      * Color information for the content drawn on a surface. This is used to hint to the system how
      * the content should be rendered depending on display settings.
      *
-     * @property colorSpace The color space of the content.
-     * @property colorTransfer The transfer function to apply to the content.
-     * @property colorRange The color range of the content.
-     * @property maxContentLightLevel The maximum brightness of the content (in nits).
+     * @property colorSpace the color space of the content
+     * @property colorTransfer the transfer function to apply to the content
+     * @property colorRange the color range of the content
+     * @property maxContentLightLevel the maximum brightness of the content (in nits)
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public class ContentColorMetadata(
@@ -346,6 +467,18 @@ private constructor(
                 /** Please see ADataSpace::ADATASPACE_ADOBE_RGB (0xf3) */
                 @JvmField public val ADOBE_RGB: ColorSpace = ColorSpace(0xf3)
             }
+
+            override fun toString(): String =
+                when (this) {
+                    BT709 -> "BT709"
+                    BT601_PAL -> "BT601_PAL"
+                    BT2020 -> "BT2020"
+                    BT601_525 -> "BT601_525"
+                    DISPLAY_P3 -> "DISPLAY_P3"
+                    DCI_P3 -> "DCI_P3"
+                    ADOBE_RGB -> "ADOBE_RGB"
+                    else -> "UNKNOWN ($value)"
+                }
         }
 
         /**
@@ -385,6 +518,17 @@ private constructor(
                  */
                 @JvmField public val HLG: ColorTransfer = ColorTransfer(6)
             }
+
+            override fun toString(): String =
+                when (this) {
+                    LINEAR -> "LINEAR"
+                    SRGB -> "SRGB"
+                    SDR -> "SDR"
+                    GAMMA_2_2 -> "GAMMA_2_2"
+                    ST2084 -> "ST2084"
+                    HLG -> "HLG"
+                    else -> "UNKNOWN ($value)"
+                }
         }
 
         /**
@@ -400,6 +544,13 @@ private constructor(
                 /** Please see android.media.MedaiFormat.COLOR_RANGE_LIMITED */
                 @JvmField public val LIMITED: ColorRange = ColorRange(2)
             }
+
+            override fun toString(): String =
+                when (this) {
+                    FULL -> "FULL"
+                    LIMITED -> "LIMITED"
+                    else -> "UNKNOWN ($value)"
+                }
         }
 
         public companion object {
@@ -493,6 +644,139 @@ private constructor(
         }
     }
 
+    /**
+     * Builder for [SurfaceEntity] instances.
+     *
+     * Values that aren't set use the same defaults as [SurfaceEntity.create]. Use [setBlendingMode]
+     * to set the [BlendingMode] at creation time, which requires
+     * [androidx.xr.runtime.SpatialApiVersions.SPATIAL_API_V4] or higher:
+     * ```
+     * val builder =
+     *     SurfaceEntity.Builder(session)
+     *         .setShape(SurfaceEntity.Shape.Quad(FloatSize2d(1.6f, 0.9f)))
+     *         .setParent(session.scene.activitySpace)
+     * if (SpatialApiVersionHelper.spatialApiVersion >= SpatialApiVersions.SPATIAL_API_V4) {
+     *     builder.setBlendingMode(SurfaceEntity.BlendingMode.OPAQUE)
+     * }
+     * val surfaceEntity = builder.build() // Must be called on the main thread.
+     * ```
+     *
+     * @param session the [Session] to create the [SurfaceEntity] in
+     */
+    public class Builder(private val session: Session) {
+        private var pose: Pose = Pose.Identity
+        private var shape: Shape = Shape.Quad(FloatSize2d(1.0f, 1.0f))
+        private var stereoMode: StereoMode = StereoMode.MONO
+        private var superSampling: SuperSampling = SuperSampling.PENTAGON
+        private var surfaceProtection: SurfaceProtection = SurfaceProtection.NONE
+        private var blendingMode: BlendingMode = BlendingMode.TRANSPARENT
+        private var parent: Entity? = null
+
+        /**
+         * Sets the pose of the [SurfaceEntity] relative to its parent.
+         *
+         * The default value is [Pose.Identity].
+         *
+         * @param pose the pose relative to the parent
+         */
+        public fun setPose(pose: Pose): Builder = apply { this.pose = pose }
+
+        /**
+         * Sets the [Shape] of the canvas that the [Surface] is mapped to.
+         *
+         * The default value is a [Shape.Quad] with a width and height of 1 meter.
+         *
+         * @param shape the spatialized shape of the canvas
+         */
+        public fun setShape(shape: Shape): Builder = apply { this.shape = shape }
+
+        /**
+         * Sets how parts of the surface are displayed to the user's eyes.
+         *
+         * The default value is [StereoMode.MONO].
+         *
+         * @param stereoMode the [StereoMode] of the surface
+         */
+        public fun setStereoMode(stereoMode: StereoMode): Builder = apply {
+            this.stereoMode = stereoMode
+        }
+
+        /**
+         * Sets whether super sampling is enabled for the surface.
+         *
+         * The default value is [SuperSampling.PENTAGON].
+         *
+         * @param superSampling the [SuperSampling] of the surface
+         */
+        @Suppress("MissingGetterMatchingBuilder")
+        public fun setSuperSampling(superSampling: SuperSampling): Builder = apply {
+            this.superSampling = superSampling
+        }
+
+        /**
+         * Sets whether the [Surface] supports protected content, such as Widevine DRM.
+         *
+         * The default value is [SurfaceProtection.NONE].
+         *
+         * @param surfaceProtection the [SurfaceProtection] of the surface
+         */
+        @Suppress("MissingGetterMatchingBuilder")
+        public fun setSurfaceProtection(surfaceProtection: SurfaceProtection): Builder = apply {
+            this.surfaceProtection = surfaceProtection
+        }
+
+        /**
+         * Sets the blending behavior of the surface. See [BlendingMode].
+         *
+         * Requires [androidx.xr.runtime.SpatialApiVersions.SPATIAL_API_V4] or higher. The default
+         * value, and the behavior on earlier API versions, is [BlendingMode.TRANSPARENT]. Check the
+         * device's version with [androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion].
+         *
+         * @param blendingMode the [BlendingMode] of the surface
+         */
+        @RequiresSpatialApi(SpatialApiVersions.SPATIAL_API_V4)
+        public fun setBlendingMode(blendingMode: BlendingMode): Builder = apply {
+            this.blendingMode = blendingMode
+        }
+
+        /**
+         * Sets the parent [Entity] of the [SurfaceEntity].
+         *
+         * The default value is `null`, which creates the entity without attaching it to the scene
+         * graph. The entity becomes visible once it has a parent that is part of the scene, such as
+         * [ActivitySpace], which allows the entity to be configured before it's shown.
+         *
+         * @param parent the parent entity, or `null` to create the entity without a parent
+         */
+        public fun setParent(parent: Entity?): Builder = apply { this.parent = parent }
+
+        /**
+         * Creates a [SurfaceEntity] with the values set on this builder. Must be called on the main
+         * thread.
+         *
+         * @return a new [SurfaceEntity]
+         * @throws IllegalArgumentException if the [Shape] set with [setShape] isn't supported
+         */
+        @MainThread public fun build(): SurfaceEntity = build(session.renderingRuntime)
+
+        /** Creates a [SurfaceEntity] using the given [RenderingRuntime]. */
+        @VisibleForTesting
+        @MainThread
+        internal fun build(renderingRuntime: RenderingRuntime): SurfaceEntity =
+            SurfaceEntity.create(
+                session = session,
+                renderingRuntime = renderingRuntime,
+                stereoMode = stereoMode,
+                blendingMode = blendingMode,
+                pose = pose,
+                shape = shape,
+                surfaceProtection = surfaceProtection,
+                contentColorMetadata = null,
+                superSampling = superSampling,
+                parent = parent,
+            )
+    }
+
     public companion object {
         private fun getRtStereoMode(stereoMode: StereoMode): Int {
             return when (stereoMode) {
@@ -518,19 +802,19 @@ private constructor(
             }
         }
 
-        private fun getRtMediaBlendingMode(mediaBlendingMode: MediaBlendingMode): Int {
-            return when (mediaBlendingMode) {
-                MediaBlendingMode.TRANSPARENT -> RtSurfaceEntity.MediaBlendingMode.TRANSPARENT
-                MediaBlendingMode.OPAQUE -> RtSurfaceEntity.MediaBlendingMode.OPAQUE
+        private fun getRtBlendingMode(blendingMode: BlendingMode): Int {
+            return when (blendingMode) {
+                BlendingMode.TRANSPARENT -> RtSurfaceEntity.MediaBlendingMode.TRANSPARENT
+                BlendingMode.OPAQUE -> RtSurfaceEntity.MediaBlendingMode.OPAQUE
                 else -> RtSurfaceEntity.MediaBlendingMode.TRANSPARENT
             }
         }
 
-        private fun getMediaBlendingModeFromRt(mediaBlendingMode: Int): MediaBlendingMode {
-            return when (mediaBlendingMode) {
-                RtSurfaceEntity.MediaBlendingMode.TRANSPARENT -> MediaBlendingMode.TRANSPARENT
-                RtSurfaceEntity.MediaBlendingMode.OPAQUE -> MediaBlendingMode.OPAQUE
-                else -> MediaBlendingMode.TRANSPARENT
+        private fun getBlendingModeFromRt(blendingMode: Int): BlendingMode {
+            return when (blendingMode) {
+                RtSurfaceEntity.MediaBlendingMode.TRANSPARENT -> BlendingMode.TRANSPARENT
+                RtSurfaceEntity.MediaBlendingMode.OPAQUE -> BlendingMode.OPAQUE
+                else -> BlendingMode.TRANSPARENT
             }
         }
 
@@ -562,30 +846,28 @@ private constructor(
         /**
          * Factory method for SurfaceEntity.
          *
-         * @param sceneRuntime SceneRuntime to use.
-         * @param renderingRuntime RenderingRuntime to use.
-         * @param entityRegistry A SceneCore [EntityRegistry]
-         * @param stereoMode An [Int] which defines how surface subregions map to eyes
-         * @param mediaBlendingMode The [MediaBlendingMode] which describes the blending mode of the
-         *   content.
-         * @param pose Pose for this StereoSurface entity, relative to its parent.
-         * @param shape The [Shape] which describes the spatialized shape of the canvas.
-         * @param surfaceProtection The Int member of [SurfaceProtection] which describes whether
-         *   DRM is enabled for the surface - which will create protected hardware buffers for
-         *   presentation.
-         * @param contentColorMetadata The [ContentColorMetadata] of the content (nullable).
-         * @param superSampling The [SuperSampling] which describes whether super sampling is
-         *   enabled for the surface.
-         * @param parent Parent entity. If `null`, the entity is created but not attached to the
-         *   scene graph and will not be visible until a parent is set. The default value is
-         *   [Scene]'s [ActivitySpace].
-         * @return a SurfaceEntity instance
+         * If [parent] is `null`, the entity is created but not attached to the scene graph and will
+         * not be visible until a parent is set.
+         *
+         * @param session the [Session] to use
+         * @param renderingRuntime the [RenderingRuntime] to use
+         * @param stereoMode an [Int] which defines how surface subregions map to eyes
+         * @param blendingMode the [BlendingMode] which describes the blending mode of the content
+         * @param pose the [Pose] for this StereoSurface entity, relative to its parent
+         * @param shape the [Shape] which describes the spatialized shape of the canvas
+         * @param surfaceProtection the [SurfaceProtection] which describes whether DRM is enabled
+         *   for the surface - which will create protected hardware buffers for presentation
+         * @param contentColorMetadata the [ContentColorMetadata] of the content (nullable)
+         * @param superSampling the [SuperSampling] which describes whether super sampling is
+         *   enabled for the surface
+         * @param parent the parent entity, defaulting to [Scene]'s [ActivitySpace]
+         * @return a [SurfaceEntity] instance
          */
         internal fun create(
             session: Session,
             renderingRuntime: RenderingRuntime,
             stereoMode: StereoMode = StereoMode.MONO,
-            mediaBlendingMode: MediaBlendingMode = MediaBlendingMode.TRANSPARENT,
+            blendingMode: BlendingMode = BlendingMode.TRANSPARENT,
             pose: Pose = Pose.Identity,
             shape: Shape = Shape.Quad(FloatSize2d(1.0f, 1.0f)),
             surfaceProtection: SurfaceProtection = SurfaceProtection.NONE,
@@ -614,7 +896,7 @@ private constructor(
                     session.scene.perceptionSpace,
                     renderingRuntime.createSurfaceEntity(
                         getRtStereoMode(stereoMode),
-                        getRtMediaBlendingMode(mediaBlendingMode),
+                        getRtBlendingMode(blendingMode),
                         pose,
                         rtShape,
                         getRtSurfaceProtection(surfaceProtection),
@@ -632,20 +914,24 @@ private constructor(
         /**
          * Public factory function for a SurfaceEntity.
          *
-         * @param session Session to create the SurfaceEntity in.
-         * @param stereoMode Stereo mode for the surface.
-         * @param pose Pose of this entity relative to its parent, default value is Identity.
-         * @param shape The [Shape] which describes the spatialized shape of the canvas.
-         * @param surfaceProtection The [SurfaceProtection] which describes whether the hosted
-         *   surface should support Widevine DRM.
-         * @param superSampling The [SuperSampling] which describes whether super sampling is
-         *   enabled for the surface.
-         * @param parent Parent entity. Defaults to `null`. If `null`, the entity is created but not
-         *   attached to the scene graph, meaning it will be invisible. If a parent entity (e.g.,
-         *   [ActivitySpace] or any other [Entity] already present in the scene) is assigned later,
-         *   the entity will become visible (provided it is enabled). This allows for [Entity]
-         *   pre-configuration before making it visible.
-         * @return a SurfaceEntity instance
+         * The entity uses [BlendingMode.TRANSPARENT]. To create it with a different [BlendingMode],
+         * use [Builder].
+         *
+         * If [parent] is `null`, the entity is created but not attached to the scene graph, meaning
+         * it will be invisible. If a parent entity (e.g., [ActivitySpace] or any other [Entity]
+         * already present in the scene) is assigned later, the entity will become visible (provided
+         * it is enabled). This allows for [Entity] pre-configuration before making it visible.
+         *
+         * @param session the [Session] to create the [SurfaceEntity] in
+         * @param pose the [Pose] of this entity relative to its parent, default value is Identity
+         * @param shape the [Shape] which describes the spatialized shape of the canvas
+         * @param stereoMode the [StereoMode] for the surface
+         * @param superSampling the [SuperSampling] which describes whether super sampling is
+         *   enabled for the surface
+         * @param surfaceProtection the [SurfaceProtection] which describes whether the hosted
+         *   surface should support Widevine DRM
+         * @param parent the parent entity, defaulting to `null`
+         * @return a [SurfaceEntity] instance
          */
         @MainThread
         @JvmOverloads
@@ -663,54 +949,7 @@ private constructor(
                 session,
                 session.renderingRuntime,
                 stereoMode,
-                MediaBlendingMode.TRANSPARENT,
-                pose,
-                shape,
-                surfaceProtection,
-                null,
-                superSampling,
-                parent,
-            )
-
-        /**
-         * Public factory function for a SurfaceEntity.
-         *
-         * @param session Session to create the SurfaceEntity in.
-         * @param pose Pose of this entity relative to its parent, default value is Identity.
-         * @param shape The [Shape] which describes the spatialized shape of the canvas. The default
-         *   value is [Shape.Quad] with a width and height of 1 meter.
-         * @param stereoMode Stereo mode for the surface. The default value is [StereoMode.MONO].
-         * @param mediaBlendingMode The [MediaBlendingMode] which describes the blending mode of the
-         *   content. The default value is [MediaBlendingMode.TRANSPARENT].
-         * @param superSampling The [SuperSampling] which describes whether super sampling is
-         *   enabled for the surface. The default value is [SuperSampling.PENTAGON].
-         * @param surfaceProtection The [SurfaceProtection] which describes whether the hosted
-         *   surface should support Widevine DRM. The default value is [SurfaceProtection.NONE].
-         * @param parent Parent entity. Defaults to `null`. If `null`, the entity is created but not
-         *   attached to the scene graph, meaning it will be invisible. If a parent entity (e.g.,
-         *   [ActivitySpace] or any other [Entity] already present in the scene) is assigned later,
-         *   the entity will become visible (provided it is enabled). This allows for [Entity]
-         *   pre-configuration before making it visible.
-         * @return a SurfaceEntity instance
-         */
-        @MainThread
-        @JvmStatic
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-        public fun create(
-            session: Session,
-            pose: Pose = Pose.Identity,
-            shape: Shape = Shape.Quad(FloatSize2d(1.0f, 1.0f)),
-            stereoMode: StereoMode = StereoMode.MONO,
-            mediaBlendingMode: MediaBlendingMode = MediaBlendingMode.TRANSPARENT,
-            superSampling: SuperSampling = SuperSampling.PENTAGON,
-            surfaceProtection: SurfaceProtection = SurfaceProtection.NONE,
-            parent: Entity? = null,
-        ): SurfaceEntity =
-            SurfaceEntity.create(
-                session,
-                session.renderingRuntime,
-                stereoMode,
-                mediaBlendingMode,
+                BlendingMode.TRANSPARENT,
                 pose,
                 shape,
                 surfaceProtection,
@@ -725,7 +964,7 @@ private constructor(
      * into the surface in accordance with what is specified here in order for the compositor to
      * correctly produce a stereoscopic view to the user.
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     public var stereoMode: StereoMode
         get() = getStereoModeFromRt(rtSurfaceEntity.stereoMode)
@@ -735,18 +974,22 @@ private constructor(
         }
 
     /**
-     * Controls the blending mode of the content.
+     * Controls the blending behavior of the surface, which determines how it interacts with other
+     * objects in the scene. See [BlendingMode].
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * Setting this property requires [androidx.xr.runtime.SpatialApiVersions.SPATIAL_API_V4] or
+     * higher. The default value, and the behavior on earlier API versions, is
+     * [BlendingMode.TRANSPARENT]. Check the device's version with
+     * [androidx.xr.runtime.SpatialApiVersionHelper.spatialApiVersion].
+     *
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
-    public var mediaBlendingMode: MediaBlendingMode
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-        get() = getMediaBlendingModeFromRt(rtSurfaceEntity.mediaBlendingMode)
+    public var blendingMode: BlendingMode
+        get() = getBlendingModeFromRt(rtSurfaceEntity.mediaBlendingMode)
         @MainThread
-        @SuppressLint("HiddenTypeParameter")
-        @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+        @RequiresSpatialApi(SpatialApiVersions.SPATIAL_API_V4)
         set(value) {
-            rtSurfaceEntity.mediaBlendingMode = getRtMediaBlendingMode(value)
+            rtSurfaceEntity.mediaBlendingMode = getRtBlendingMode(value)
         }
 
     /**
@@ -761,8 +1004,8 @@ private constructor(
      * The shape of the canvas that backs the Entity. Updating this value will alter the
      * [dimensions] of the Entity.
      *
-     * @throws IllegalArgumentException if an invalid canvas shape is provided.
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalArgumentException if an invalid canvas shape is provided
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     public var shape: Shape = shape
         @MainThread
@@ -789,7 +1032,7 @@ private constructor(
      * The texture to be composited into the alpha channel of the surface. If null, the alpha mask
      * will be disabled.
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var primaryAlphaMaskTexture: Texture? = null
@@ -799,7 +1042,6 @@ private constructor(
             return field
         }
         @MainThread
-        @SuppressLint("HiddenTypeParameter")
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         set(value) {
             rtSurfaceEntity.setPrimaryAlphaMaskTexture(value?.texture)
@@ -810,7 +1052,7 @@ private constructor(
      * The texture to be composited into the alpha channel of the secondary view of the surface.
      * This is only used for interleaved stereo content. If null, the alpha mask will be disabled.
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var auxiliaryAlphaMaskTexture: Texture? = null
@@ -820,7 +1062,6 @@ private constructor(
             return field
         }
         @MainThread
-        @SuppressLint("HiddenTypeParameter")
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         set(value) {
             rtSurfaceEntity.setAuxiliaryAlphaMaskTexture(value?.texture)
@@ -831,7 +1072,7 @@ private constructor(
      * The [EdgeFeatheringParams] feathering pattern to be used along the edges of the Shape. This
      * value must only be set from the main thread.
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     public var edgeFeatheringParams: EdgeFeatheringParams = EdgeFeatheringParams.NoFeathering()
         get() {
@@ -868,7 +1109,7 @@ private constructor(
      *
      * The setter must be called from the main thread.
      *
-     * @throws IllegalStateException when setting this value if the Entity has been disposed.
+     * @throws IllegalStateException when setting this value if the Entity has been disposed
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var contentColorMetadata: ContentColorMetadata? = null
@@ -889,7 +1130,6 @@ private constructor(
             }
         }
         @MainThread
-        @SuppressLint("HiddenTypeParameter")
         @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
         set(value) {
             if (value == null) {
@@ -909,7 +1149,7 @@ private constructor(
      * Returns a surface into which the application can render stereo image content. Note that
      * android.graphics.Canvas Apis are not currently supported on this Canvas.
      *
-     * @throws IllegalStateException if the Entity has been disposed.
+     * @throws IllegalStateException if the Entity has been disposed
      */
     @MainThread
     public fun getSurface(): Surface {
@@ -931,9 +1171,10 @@ private constructor(
      * updates the resolution of the [Surface]. Unlike [PanelEntity], changing this value will
      * update the pixel density of the displayed Surface. Changing this will not change the scale.
      *
-     * @throws IllegalArgumentException if the dimensions are not greater than 0.
+     * @param dimensions the new width and height of the [Surface] in pixels
+     * @throws IllegalArgumentException if the dimensions are not greater than 0
      * @throws IllegalStateException if the Entity has been disposed, or if
-     *   [SurfaceProtection.PROTECTED] was set at creation.
+     *   [SurfaceProtection.PROTECTED] was set at creation
      */
     @MainThread
     @ExperimentalSurfaceEntityPixelDimensionsApi
@@ -951,16 +1192,18 @@ private constructor(
      * represents the dimensions of the entity on the camera view if its largest surface was facing
      * the camera without changing the distance of the entity to the camera.
      *
-     * @param renderViewpoint that provides the pose and field-of-view of the camera.
-     * @return A [PerceivedResolutionResult] which encapsulates the outcome:
-     *     - [PerceivedResolutionResult.Success] containing the
-     *       [androidx.xr.scenecore.runtime.PixelDimensions] if the calculation is successful.
-     *     - [PerceivedResolutionResult.EntityTooClose] if the entity is too close to the camera.
-     *     - [PerceivedResolutionResult.InvalidRenderViewpoint] if the camera information required
-     *       for the calculation is invalid or unavailable.
+     * The returned [PerceivedResolutionResult] encapsulates the outcome:
+     * - [PerceivedResolutionResult.Success] containing the
+     *   [androidx.xr.scenecore.runtime.PixelDimensions] if the calculation is successful.
+     * - [PerceivedResolutionResult.EntityTooClose] if the entity is too close to the camera.
+     * - [PerceivedResolutionResult.InvalidRenderViewpoint] if the camera information required for
+     *   the calculation is invalid or unavailable.
      *
+     * @param renderViewpoint the [RenderViewpoint] that provides the pose and field-of-view of the
+     *   camera
+     * @return a [PerceivedResolutionResult] encapsulating the outcome of the resolution calculation
      * @throws [IllegalStateException] if [Session.config] is not set to
-     *   [androidx.xr.runtime.DeviceTrackingMode.SPATIAL].
+     *   [androidx.xr.runtime.DeviceTrackingMode.SPATIAL]
      * @see PerceivedResolutionResult
      */
     public fun getPerceivedResolution(renderViewpoint: RenderViewpoint): PerceivedResolutionResult {

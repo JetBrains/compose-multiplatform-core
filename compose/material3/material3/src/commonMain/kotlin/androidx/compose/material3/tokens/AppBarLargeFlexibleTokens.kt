@@ -13,8 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
-// VERSION: 14_0_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -22,8 +21,17 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object AppBarLargeFlexibleTokens {
-    val ContainerHeight = 120.0.dp
-    val SubtitleFont = TypographyKeyTokens.TitleMedium
-    val TitleFont = TypographyKeyTokens.DisplaySmall
-    val LargeContainerHeight = 152.0.dp
+    // References
+    inline val SubtitleFont: TypographyToken
+        get() = TypographyKeyTokens.TitleMedium
+
+    inline val TitleFont: TypographyToken
+        get() = TypographyKeyTokens.DisplaySmall
+
+    // Values
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 120.0.dp
+
+    inline val LargeContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 152.0.dp
 }

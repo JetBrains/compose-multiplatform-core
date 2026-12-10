@@ -40,8 +40,17 @@ dependencies {
     implementation(libs.kspCommon)
     implementation(libs.kspEmbeddable)
     // For Kotlin source compilation and KAPT
-    implementation(libs.kotlinCompilerEmbeddable)
-    implementation(libs.kotlinAnnotationProcessingEmbeddable)
+    // Pinned to Kotlin 2.4 to match kotlinTarget; google3 is on kotlin-stdlib 2.4 (b/593023105)
+    implementation(libs.kotlinCompilerEmbeddable24)
+    implementation(libs.kotlinAnnotationProcessingEmbeddable24)
+}
+
+dependencies {
+    constraints {
+        implementation(libs.guavaAndroid) {
+            because("b/579316874 - upgrading to fix vulns")
+        }
+    }
 }
 
 // enable opt in only for tests so that we don't create non experimental APIs by mistake
@@ -57,5 +66,5 @@ androidx {
     type = SoftwareType.ANNOTATION_PROCESSOR_UTILS
     inceptionYear = "2020"
     description = "Testing helpers for Room XProcessing APIs"
-    kotlinTarget = KotlinTarget.KOTLIN_2_3
+    kotlinTarget = KotlinTarget.KOTLIN_2_4
 }

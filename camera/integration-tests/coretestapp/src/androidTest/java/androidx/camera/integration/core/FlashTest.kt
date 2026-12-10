@@ -26,6 +26,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE
 import android.hardware.camera2.CaptureRequest.FLASH_MODE
 import android.hardware.camera2.CaptureRequest.FLASH_MODE_OFF
+import android.hardware.camera2.CaptureRequest.FLASH_MODE_TORCH
 import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.util.Size
@@ -34,6 +35,7 @@ import androidx.camera.camera2.compat.quirk.CrashWhenTakingPhotoWithAutoFlashAEM
 import androidx.camera.camera2.compat.quirk.DeviceQuirks
 import androidx.camera.camera2.compat.quirk.ImageCaptureFailWithAutoFlashQuirk
 import androidx.camera.camera2.compat.quirk.ImageCaptureFlashNotFireQuirk
+import androidx.camera.camera2.interop.camera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraEffect.IMAGE_CAPTURE
 import androidx.camera.core.CameraInfo
@@ -45,6 +47,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
@@ -58,8 +61,11 @@ import androidx.camera.video.VideoCapture
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
@@ -205,6 +211,7 @@ class FlashTest(private val implName: String, private val cameraXConfig: CameraX
         )
     }
 
+    // See canCaptureWithFlashOnInDarkEnvironment for why @LabTestFrontCamera is used.
     @LabTestRule.LabTestFrontCamera
     @Test
     fun canCaptureWithFlashOnInDarkEnvironment_whenVideoCaptureIsBound() {
@@ -228,6 +235,7 @@ class FlashTest(private val implName: String, private val cameraXConfig: CameraX
         )
     }
 
+    // See canCaptureWithFlashOnInDarkEnvironment for why @LabTestFrontCamera is used.
     @LabTestRule.LabTestFrontCamera
     @Test
     fun canCaptureWithFlashOnInDarkEnvironment_whenSurfaceProcessorVideoCaptureIsBound() {
@@ -261,6 +269,57 @@ class FlashTest(private val implName: String, private val cameraXConfig: CameraX
             // In this test, torch as flash workaround should always be used
             expectedAeMode = CONTROL_AE_MODE_ON,
         )
+    }
+
+    @LabTestRule.LabTestRearCamera
+    @Test
+    fun requestAeModeIsOnAndFlashModeIsTorch_whenCapturedWithFlashOnAndUseTorch() = runBlocking {
+        Assume.assumeTrue(
+            "Flash unit not available with back lens facing camera",
+            CameraUtil.hasFlashUnitWithLensFacing(BACK_LENS_FACING),
+        )
+
+        val stillCaptureLatch = CountDownLatch(1)
+        val capturedRequest = AtomicReference<CaptureRequest>()
+        val imageCapture =
+            ImageCapture.Builder()
+                .setFlashMode(ImageCapture.FLASH_MODE_ON)
+                .setFlashType(ImageCapture.FLASH_TYPE_USE_TORCH_AS_FLASH)
+                .camera2Interop {
+                    setStillCaptureCallback(
+                        CameraXExecutors.directExecutor(),
+                        object : CameraCaptureSession.CaptureCallback() {
+                            override fun onCaptureCompleted(
+                                session: CameraCaptureSession,
+                                request: CaptureRequest,
+                                result: TotalCaptureResult,
+                            ) {
+                                capturedRequest.compareAndSet(null, request)
+                                stillCaptureLatch.countDown()
+                            }
+                        },
+                    )
+                }
+                .build()
+        val preview = Preview.Builder().build()
+
+        withContext(Dispatchers.Main) {
+            preview.setSurfaceProvider(
+                SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider()
+            )
+            val fakeLifecycleOwner = FakeLifecycleOwner()
+            fakeLifecycleOwner.startAndResume()
+            cameraProvider.bindToLifecycle(fakeLifecycleOwner, BACK_SELECTOR, preview, imageCapture)
+        }
+
+        val callback = FakeImageCaptureCallback(capturesCount = 1)
+        imageCapture.takePicture(Dispatchers.Main.asExecutor(), callback)
+
+        callback.awaitCapturesAndAssert(capturedImagesCount = 1)
+        Truth.assertThat(stillCaptureLatch.await(CAPTURE_TIMEOUT, TimeUnit.MILLISECONDS)).isTrue()
+        val stillRequest = requireNotNull(capturedRequest.get())
+        Truth.assertThat(stillRequest[CONTROL_AE_MODE]).isEqualTo(CONTROL_AE_MODE_ON)
+        Truth.assertThat(stillRequest[FLASH_MODE]).isEqualTo(FLASH_MODE_TORCH)
     }
 
     private fun verifyRequestAeOrFlashModeForFlashModeCapture(
@@ -450,11 +509,11 @@ class FlashTest(private val implName: String, private val cameraXConfig: CameraX
         ImageCapture.OnImageCapturedCallback() {
 
         private val latch = CountDownLatch(capturesCount)
-        val errors = mutableListOf<ImageCaptureException>()
-        private var numImages = 0
+        val errors = CopyOnWriteArrayList<ImageCaptureException>()
+        private val numImages = AtomicInteger(0)
 
         override fun onCaptureSuccess(image: ImageProxy) {
-            numImages++
+            numImages.incrementAndGet()
             image.close()
             latch.countDown()
         }
@@ -473,16 +532,23 @@ class FlashTest(private val implName: String, private val cameraXConfig: CameraX
             latch.await(timeout, TimeUnit.MILLISECONDS)
 
             if (assertCaptureCount) {
-                Truth.assertThat(numImages).isEqualTo(capturedImagesCount)
+                if (errorsCount == 0) {
+                    errors.firstOrNull()?.let {
+                        throw AssertionError("Image capture errors: $errors", it)
+                    }
+                }
+                Truth.assertWithMessage("Image capture errors: $errors")
+                    .that(numImages.get())
+                    .isEqualTo(capturedImagesCount)
             } else {
                 assumeThat(
-                    "$numImages image(s) captured within $timeout MS",
-                    numImages,
+                    "${numImages.get()} image(s) captured within $timeout MS, errors: $errors",
+                    numImages.get(),
                     equalTo(capturedImagesCount),
                 )
             }
 
-            Truth.assertThat(errors.size).isEqualTo(errorsCount)
+            Truth.assertThat(errors).hasSize(errorsCount)
         }
     }
 }

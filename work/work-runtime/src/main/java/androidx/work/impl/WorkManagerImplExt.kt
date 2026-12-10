@@ -35,10 +35,11 @@ public fun WorkManagerImpl(
     workTaskExecutor: TaskExecutor = WorkManagerTaskExecutor(configuration.taskExecutor),
     workDatabase: WorkDatabase =
         WorkDatabase.create(
-            context.applicationContext,
-            workTaskExecutor.serialTaskExecutor,
-            configuration.clock,
-            context.resources.getBoolean(R.bool.workmanager_test_configuration),
+            context = context.applicationContext,
+            queryExecutor = workTaskExecutor.serialTaskExecutor,
+            clock = configuration.clock,
+            useTestDatabase = context.resources.getBoolean(R.bool.workmanager_test_configuration),
+            isProcessIsolationEnabled = configuration.isProcessIsolationEnabled,
         ),
     trackers: Trackers = Trackers(context.applicationContext, workTaskExecutor),
     processor: Processor =
@@ -75,7 +76,12 @@ public fun TestWorkManagerImpl(
         context,
         configuration,
         workTaskExecutor,
-        WorkDatabase.create(context, workTaskExecutor.serialTaskExecutor, configuration.clock, true),
+        WorkDatabase.create(
+            context,
+            workTaskExecutor.serialTaskExecutor,
+            configuration.clock,
+            true,
+        ),
     )
 
 public typealias SchedulersCreator =
@@ -100,7 +106,14 @@ private fun createSchedulers(
     trackers: Trackers,
     processor: Processor,
 ): List<Scheduler> = buildList {
-    add(Schedulers.createBestAvailableBackgroundScheduler(context, workDatabase, configuration))
+    add(
+        Schedulers.createBestAvailableBackgroundScheduler(
+            context,
+            workDatabase,
+            configuration,
+            workTaskExecutor,
+        )
+    )
     if (configuration.isGreedySchedulerEnabled()) {
         add(
             GreedyScheduler(

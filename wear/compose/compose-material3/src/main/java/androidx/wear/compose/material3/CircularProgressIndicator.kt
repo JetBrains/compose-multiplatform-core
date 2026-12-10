@@ -158,6 +158,11 @@ public fun CircularProgressIndicator(
  * Example of indeterminate circular progress indicator:
  *
  * @sample androidx.wear.compose.material3.samples.IndeterminateProgressIndicatorSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_IndeterminateProgressIndicatorSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param modifier Modifier to be applied to the CircularProgressIndicator.
  * @param colors [ProgressIndicatorColors] that will be used to resolve the indicator and track
  *   color for this progress indicator.
@@ -234,6 +239,11 @@ public fun CircularProgressIndicator(
  * Example of a circular progress indicator with custom progress animation:
  *
  * @sample androidx.wear.compose.material3.samples.CircularProgressIndicatorCustomAnimationSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_CircularProgressIndicatorCustomAnimationSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param progress The progress of this progress indicator where 0.0 represents no progress and 1.0
  *   represents completion.
  * @param colors [ProgressIndicatorColors] that will be used to resolve the indicator and track
@@ -329,6 +339,11 @@ public fun DrawScope.drawCircularProgressIndicator(
  * Example of a circular progress indicator with custom progress animation:
  *
  * @sample androidx.wear.compose.material3.samples.CircularProgressIndicatorCustomAnimationSample
+ *
+ * <video
+ * src=https://developer.android.com/wear/images/design/WearComposeM3_CircularProgressIndicatorCustomAnimationSample_CompositeImage.mp4
+ * autoplay loop muted playsinline style=border-radius:2.4%/6.8%;overflow:hidden; />
+ *
  * @param progress The progress of this progress indicator where 0.0 represents no progress and 1.0
  *   represents completion.
  * @param colors [ProgressIndicatorColors] that will be used to resolve the indicator and track
@@ -522,10 +537,12 @@ private fun AnimatedCircularProgressIndicatorWithOverflowImpl(
 /** Contains default values for [CircularProgressIndicator]. */
 public object CircularProgressIndicatorDefaults {
     /** Large stroke width for circular progress indicator. */
+    @Suppress("DefaultsMissingReadOnlyComposable") // b/572758710
     public val largeStrokeWidth: Dp
         @Composable get() = if (isSmallScreen()) 8.dp else 12.dp
 
     /** Small stroke width for circular progress indicator. */
+    @Suppress("DefaultsMissingReadOnlyComposable") // b/572758710
     public val smallStrokeWidth: Dp
         @Composable get() = if (isSmallScreen()) 5.dp else 8.dp
 

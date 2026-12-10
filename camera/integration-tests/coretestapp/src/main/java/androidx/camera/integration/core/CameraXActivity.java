@@ -37,7 +37,6 @@ import static androidx.camera.core.ImageCapture.getImageCaptureCapabilities;
 import static androidx.camera.core.MirrorMode.MIRROR_MODE_ON_FRONT_ONLY;
 import static androidx.camera.testing.impl.FileUtil.canDeviceWriteToMediaStore;
 import static androidx.camera.testing.impl.FileUtil.createFolder;
-import static androidx.camera.testing.impl.FileUtil.createParentFolder;
 import static androidx.camera.testing.impl.FileUtil.generateVideoFileOutputOptions;
 import static androidx.camera.testing.impl.FileUtil.generateVideoMediaStoreOptions;
 import static androidx.camera.testing.impl.FileUtil.getAbsolutePathFromUri;
@@ -67,6 +66,7 @@ import android.graphics.Rect;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.display.DisplayManager;
 import android.media.MediaScannerConnection;
@@ -83,6 +83,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.Range;
 import android.util.Rational;
+import android.util.Size;
 import android.view.Display;
 import android.view.GestureDetector;
 import android.view.Menu;
@@ -145,12 +146,14 @@ import androidx.camera.core.impl.CameraInfoInternal;
 import androidx.camera.core.impl.Quirks;
 import androidx.camera.core.impl.StreamSpec;
 import androidx.camera.core.impl.utils.AspectRatioUtil;
-import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.impl.utils.Exif;
 import androidx.camera.core.resolutionselector.AspectRatioStrategy;
 import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.integration.core.button.MirrorModeButton;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.testing.impl.StreamSharingForceEnabledEffect;
 import androidx.camera.testing.impl.util.EdgeToEdgeUtil;
+import androidx.camera.video.AudioSpec;
 import androidx.camera.video.ExperimentalPersistentRecording;
 import androidx.camera.video.FileOutputOptions;
 import androidx.camera.video.MediaStoreOutputOptions;
@@ -166,6 +169,7 @@ import androidx.camera.video.VideoCapture;
 import androidx.camera.video.VideoRecordEvent;
 import androidx.camera.view.ScreenFlashView;
 import androidx.camera.viewfinder.core.ZoomGestureDetector;
+import androidx.concurrent.futures.CallbackToFutureAdapter;
 import androidx.core.content.ContextCompat;
 import androidx.core.math.MathUtils;
 import androidx.core.util.Consumer;
@@ -175,11 +179,14 @@ import androidx.lifecycle.ViewModelProvider;
 import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.MoreExecutors;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.text.Format;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -213,6 +220,8 @@ import java.util.concurrent.atomic.AtomicLong;
 @SuppressLint("NullAnnotationGroup")
 public class CameraXActivity extends AppCompatActivity {
     private static final String TAG = "CameraXActivity";
+    // Log tag of the AvSyncCaptureResult lines that the A/V sync lab test parses from logcat.
+    private static final String AV_SYNC_TAG = "CameraXAvSync";
     private static final String[] REQUIRED_PERMISSIONS;
     private static final List<DynamicRangeUiData> DYNAMIC_RANGE_UI_DATA = new ArrayList<>();
 
@@ -221,6 +230,9 @@ public class CameraXActivity extends AppCompatActivity {
     private static final Range<Integer> FPS_UNSPECIFIED = StreamSpec.FRAME_RATE_RANGE_UNSPECIFIED;
     private static final Map<Integer, Range<Integer>> ID_TO_FPS_RANGE_MAP = new HashMap<>();
     private static final Map<Integer, Integer> ID_TO_ASPECT_RATIO_MAP = new HashMap<>();
+    private static final Map<Integer, Integer> ID_TO_AUDIO_SAMPLE_RATE_MAP = new HashMap<>();
+    // Target audio sample rate that keeps the Recorder default.
+    private static final int AUDIO_SAMPLE_RATE_UNSPECIFIED = 0;
 
     static {
         // From Android T, skips the permission check of WRITE_EXTERNAL_STORAGE since it won't be
@@ -276,6 +288,18 @@ public class CameraXActivity extends AppCompatActivity {
         ID_TO_FPS_RANGE_MAP.put(R.id.fps_30, new Range<>(30, 30));
         ID_TO_FPS_RANGE_MAP.put(R.id.fps_60, new Range<>(60, 60));
 
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(
+                R.id.audio_sample_rate_unspecified, AUDIO_SAMPLE_RATE_UNSPECIFIED);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_192000, 192000);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_48000, 48000);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_44100, 44100);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_24000, 24000);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_22050, 22050);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_16000, 16000);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_12000, 12000);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_11025, 11025);
+        ID_TO_AUDIO_SAMPLE_RATE_MAP.put(R.id.audio_sample_rate_8000, 8000);
+
         ID_TO_ASPECT_RATIO_MAP.put(R.id.aspect_ratio_default, AspectRatio.RATIO_DEFAULT);
         ID_TO_ASPECT_RATIO_MAP.put(R.id.aspect_ratio_4_3, AspectRatio.RATIO_4_3);
         ID_TO_ASPECT_RATIO_MAP.put(R.id.aspect_ratio_16_9, AspectRatio.RATIO_16_9);
@@ -292,6 +316,14 @@ public class CameraXActivity extends AppCompatActivity {
     private static final String INTENT_EXTRA_LOG_VIEWFINDER_POSITION = "log_view_finder_position";
     // Launch the activity with the specified video mirror mode.
     private static final String INTENT_EXTRA_VIDEO_MIRROR_MODE = "video_mirror_mode";
+    // Launch the activity with the specified target FPS for Preview and VideoCapture (int extra,
+    // e.g. adb shell am start --ei target_fps 30; values other than 15, 30 or 60 are ignored).
+    // It requests [fps, fps]; the camera may pick the closest supported range; the logged
+    // ae_fps_range shows the applied range.
+    private static final String INTENT_EXTRA_TARGET_FPS = "target_fps";
+    // Launch the activity logging one AvSyncCaptureResult line per frame under the CameraXAvSync
+    // tag when true (boolean extra, e.g. adb shell am start --ez log_capture_results true).
+    private static final String INTENT_EXTRA_LOG_CAPTURE_RESULTS = "log_capture_results";
 
     // Launch the activity with the specified target aspect ratio.
     public static final String INTENT_EXTRA_TARGET_ASPECT_RATIO = "target_aspect_ratio";
@@ -324,12 +356,27 @@ public class CameraXActivity extends AppCompatActivity {
     @VisibleForTesting
     public static final String INTENT_EXTRA_FORCE_ENABLE_STREAM_SHARING =
             "force_enable_stream_sharing";
+    // Launch the activity with the specified audio source (MediaRecorder.AudioSource / AudioSpec
+    // value, e.g. MIC = 1, CAMCORDER = 5; unsupported values keep the Recorder default).
+    @VisibleForTesting
+    public static final String INTENT_EXTRA_AUDIO_SOURCE = "audio_source";
+    // Launch the activity with the specified target audio channel count (>= 1, e.g. 1 = mono,
+    // 2 = stereo; invalid values keep the Recorder default).
+    @VisibleForTesting
+    public static final String INTENT_EXTRA_AUDIO_CHANNEL_COUNT = "audio_channel_count";
+    // Launch the activity with ultra high resolution capture enabled.
+    @VisibleForTesting
+    public static final String INTENT_EXTRA_ULTRA_HIGH_RESOLUTION_CAPTURE =
+            "ultra_high_resolution_capture";
 
     private final AtomicLong mImageAnalysisFrameCount = new AtomicLong(0);
     private final AtomicInteger mCaptureFrameCount = new AtomicInteger(0);
     private final AtomicLong mLastFrameNumber = new AtomicLong(-1);
     private long mLastFpsTime = 0;
     private int mLastCaptureFrameCount = 0;
+    // Set from INTENT_EXTRA_LOG_CAPTURE_RESULTS on the main thread, read on the CameraX callback
+    // executor.
+    private volatile boolean mLogCaptureResults = false;
 
     private final CameraCaptureSession.CaptureCallback mCaptureCallback =
             new CameraCaptureSession.CaptureCallback() {
@@ -339,8 +386,12 @@ public class CameraXActivity extends AppCompatActivity {
                         @NonNull CaptureRequest request,
                         @NonNull TotalCaptureResult result) {
                     long currentFrame = result.getFrameNumber();
+                    // Skip consecutive duplicate results for the same frame number.
                     if (mLastFrameNumber.getAndSet(currentFrame) != currentFrame) {
                         mCaptureFrameCount.incrementAndGet();
+                        if (mLogCaptureResults) {
+                            logCaptureResult(result, currentFrame);
+                        }
                     }
                 }
             };
@@ -455,6 +506,7 @@ public class CameraXActivity extends AppCompatActivity {
     private Button mZoomIn2XToggle;
     private Button mZoomResetToggle;
     private Button mButtonImageOutputFormat;
+    private MirrorModeButton mMirrorButton;
     private Toast mEvToast = null;
     private Toast mPSToast = null;
     private ToggleButton mPreviewStabilizationToggle;
@@ -462,25 +514,33 @@ public class CameraXActivity extends AppCompatActivity {
 
     private OpenGLRenderer mPreviewRenderer;
     private DisplayManager.DisplayListener mDisplayListener;
+    private @Nullable CameraPresenceListener mCameraPresenceListener;
     private RecordUi mRecordUi;
     private DynamicRangeUi mDynamicRangeUi;
     private Quality mVideoQuality;
     private boolean mAudioMuted = false;
+
+    @SuppressLint("RestrictedApiAndroidX")
+    @AudioSpec.Source
+    private int mAudioSource = AudioSpec.SOURCE_UNSPECIFIED;
+
+    private int mTargetAudioChannelCount = 0;
+    private int mTargetAudioSampleRate = AUDIO_SAMPLE_RATE_UNSPECIFIED;
     private DynamicRange mDynamicRange = DynamicRange.SDR;
     private @ImageCapture.OutputFormat int mImageOutputFormat = OUTPUT_FORMAT_JPEG;
     private final Set<DynamicRange> mSelectableDynamicRanges = new HashSet<>();
-    private int mVideoMirrorMode = MIRROR_MODE_ON_FRONT_ONLY;
+    private int mMirrorMode = MIRROR_MODE_ON_FRONT_ONLY;
     private boolean mIsPreviewStabilizationOn = false;
-    private boolean mIsLowLightBoostOn = false;
     private Range<Integer> mFpsRange = FPS_UNSPECIFIED;
     private boolean mForceEnableStreamSharing;
     private boolean mDisableViewPort = true;
     private boolean mEnableTorchAsFlash;
     private boolean mAutoRotationEnabled = true;
     private boolean mTapToFocusAeAwbLockEnabled = false;
+    private boolean mEnableUltraHighResolutionCapture = false;
 
-    SessionMediaUriSet mSessionImagesUriSet = new SessionMediaUriSet();
-    SessionMediaUriSet mSessionVideosUriSet = new SessionMediaUriSet();
+    private SessionMediaUriSet mSessionImagesUriSet = new SessionMediaUriSet();
+    private SessionMediaUriSet mSessionVideosUriSet = new SessionMediaUriSet();
 
     // Analyzer to be used with ImageAnalysis.
     private final ImageAnalysis.Analyzer mAnalyzer = new ImageAnalysis.Analyzer() {
@@ -536,22 +596,22 @@ public class CameraXActivity extends AppCompatActivity {
     private static final int FRAMES_UNTIL_VIEW_IS_READY = 5;
     private static final int FRAMES_UNTIL_IMAGE_ANALYSIS_IS_READY = 5;
     private final @NonNull CountDownLatch mInitializationIdlingLatch = new CountDownLatch(1);
-    private @NonNull CountDownLatch mViewIdlingLatch = new CountDownLatch(0);
-    private @NonNull CountDownLatch mAnalysisIdlingLatch = new CountDownLatch(0);
-    private @NonNull CountDownLatch mImageSavedIdlingLatch = new CountDownLatch(0);
-    private @NonNull CountDownLatch mVideoSavedIdlingLatch = new CountDownLatch(0);
+    private volatile @NonNull CountDownLatch mViewIdlingLatch = new CountDownLatch(0);
+    private volatile @NonNull CountDownLatch mAnalysisIdlingLatch = new CountDownLatch(0);
+    private volatile @NonNull CountDownLatch mImageSavedIdlingLatch = new CountDownLatch(0);
+    private volatile @NonNull CountDownLatch mVideoSavedIdlingLatch = new CountDownLatch(0);
 
     /**
      * Saves the error message of the last take picture action if any error occurs. This will be
      * null which means no error occurs.
      */
-    private @Nullable String mLastTakePictureErrorMessage = null;
+    private volatile @Nullable String mLastTakePictureErrorMessage = null;
 
     /**
      * Saves the error message of the last video recording action if any error occurs. This will be
      * null which means no error occurs.
      */
-    private @Nullable String mLastVideoRecordingErrorMessage = null;
+    private volatile @Nullable String mLastVideoRecordingErrorMessage = null;
 
     /**
      * Retrieve idling resource that waits for initialization to finish.
@@ -732,7 +792,6 @@ public class CameraXActivity extends AppCompatActivity {
             RecordUi.State state = mRecordUi.getState();
             switch (state) {
                 case IDLE:
-                    createDefaultVideoFolderIfNotExist();
                     final PendingRecording pendingRecording;
                     String fileName = "video_" + System.currentTimeMillis();
                     String extension = "mp4";
@@ -1021,6 +1080,9 @@ public class CameraXActivity extends AppCompatActivity {
                             + finalize.getCause();
                     Log.e(TAG, errMsg, finalize.getCause());
                     Toast.makeText(CameraXActivity.this, errMsg, Toast.LENGTH_LONG).show();
+                    // Decrement mVideoSavedIdlingLatch so that the tests fail with the recording
+                    // error message ASAP instead of waiting for the latch to time out.
+                    mVideoSavedIdlingLatch.countDown();
             }
             mRecordUi.setState(RecordUi.State.IDLE);
         }
@@ -1051,12 +1113,10 @@ public class CameraXActivity extends AppCompatActivity {
     private void setUpTakePictureButton() {
         mTakePicture.setOnClickListener(
                 new View.OnClickListener() {
-                    long mStartCaptureTime = 0;
-
                     @Override
                     public void onClick(View view) {
-
-                        mStartCaptureTime = SystemClock.elapsedRealtime();
+                        final long startCaptureTime = SystemClock.elapsedRealtime();
+                        final CountDownLatch imageSavedLatch = mImageSavedIdlingLatch;
 
                         ImageCapture.OnImageSavedCallback callback = new ImageCapture
                                 .OnImageSavedCallback() {
@@ -1064,31 +1124,42 @@ public class CameraXActivity extends AppCompatActivity {
                             public void onImageSaved(
                                     ImageCapture.@NonNull OutputFileResults
                                             outputFileResults) {
-                                Log.d(TAG, "Saved image to "
-                                        + outputFileResults.getSavedUri());
-                                mImageSavedIdlingLatch.countDown();
+                                try {
+                                    Uri savedUri = outputFileResults.getSavedUri();
+                                    Log.d(TAG, "Saved image to " + savedUri);
+                                    if (mSessionImagesUriSet != null && savedUri != null) {
+                                        mSessionImagesUriSet.add(savedUri);
+                                    }
 
-                                long duration =
-                                        SystemClock.elapsedRealtime()
-                                                - mStartCaptureTime;
-                                runOnUiThread(() -> Toast.makeText(CameraXActivity.this,
-                                        "Image captured in " + duration + " ms",
-                                        Toast.LENGTH_SHORT).show());
-                                if (mSessionImagesUriSet != null) {
-                                    mSessionImagesUriSet.add(
-                                            requireNonNull(
-                                                    outputFileResults.getSavedUri()));
+                                    long duration =
+                                            SystemClock.elapsedRealtime() - startCaptureTime;
+                                    Size size = mEnableUltraHighResolutionCapture
+                                            ? getImageDimensions(savedUri) : null;
+                                    String message = size != null
+                                            ? "Image captured: " + size + " in " + duration + " ms"
+                                            : "Image captured in " + duration + " ms";
+                                    Log.d(TAG, message);
+                                    runOnUiThread(() -> Toast.makeText(CameraXActivity.this,
+                                            message,
+                                            Toast.LENGTH_SHORT).show());
+                                } finally {
+                                    // Count down only after recording the URI so test teardown
+                                    // deletes every captured image deterministically.
+                                    imageSavedLatch.countDown();
                                 }
                             }
 
                             @Override
                             public void onError(
                                     @NonNull ImageCaptureException exception) {
-                                Log.e(TAG, "Failed to save image.", exception);
+                                try {
+                                    Log.e(TAG, "Failed to save image.", exception);
 
-                                mLastTakePictureErrorMessage =
-                                        getImageCaptureErrorMessage(exception);
-                                mImageSavedIdlingLatch.countDown();
+                                    mLastTakePictureErrorMessage =
+                                            getImageCaptureErrorMessage(exception);
+                                } finally {
+                                    imageSavedLatch.countDown();
+                                }
                             }
                         };
 
@@ -1115,9 +1186,26 @@ public class CameraXActivity extends AppCompatActivity {
     }
 
     @SuppressLint("RestrictedApiAndroidX")
+    private @Nullable Size getImageDimensions(@Nullable Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is != null) {
+                Exif exif = Exif.createFromInputStream(is);
+                if (exif.getWidth() > 0 && exif.getHeight() > 0) {
+                    return new Size(exif.getWidth(), exif.getHeight());
+                }
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Failed to read image dimensions for: " + uri, e);
+        }
+        return null;
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
     private ImageCapture.@NonNull OutputFileOptions createOutputFileOptions(
             @ImageCapture.OutputFormat int imageOutputFormat) {
-        createDefaultPictureFolderIfNotExist();
         Format formatter = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS",
                 Locale.US);
 
@@ -1232,7 +1320,7 @@ public class CameraXActivity extends AppCompatActivity {
                 public void onFailure(@NonNull Throwable t) {
                     throw new RuntimeException(t);
                 }
-            }, CameraXExecutors.directExecutor());
+            }, MoreExecutors.directExecutor());
         });
     }
 
@@ -1249,7 +1337,7 @@ public class CameraXActivity extends AppCompatActivity {
                 ListenableFuture<Integer> future =
                         getCameraControl().setExposureCompensationIndex(ec + 1);
                 Futures.addCallback(future, mEVFutureCallback,
-                        CameraXExecutors.mainThreadExecutor());
+                        ContextCompat.getMainExecutor(this));
             } else {
                 showEVToast(String.format("EV: %.2f", range.getUpper()
                         * exposureState.getExposureCompensationStep().floatValue()));
@@ -1268,7 +1356,7 @@ public class CameraXActivity extends AppCompatActivity {
                 ListenableFuture<Integer> future =
                         getCameraControl().setExposureCompensationIndex(ec - 1);
                 Futures.addCallback(future, mEVFutureCallback,
-                        CameraXExecutors.mainThreadExecutor());
+                        ContextCompat.getMainExecutor(this));
             } else {
                 showEVToast(String.format("EV: %.2f", range.getLower()
                         * exposureState.getExposureCompensationStep().floatValue()));
@@ -1387,12 +1475,22 @@ public class CameraXActivity extends AppCompatActivity {
         mButtonImageOutputFormat.setVisibility(visible);
     }
 
+    private void updateMirrorModeUiState() {
+        boolean enabled = mPreviewToggle.isChecked() || mVideoToggle.isChecked();
+        if (mMirrorButton != null) {
+            mMirrorButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
+            mMirrorButton.setEnabled(enabled);
+            mMirrorButton.setSelectedItem(mMirrorMode);
+        }
+    }
+
     @SuppressLint("RestrictedApiAndroidX")
     @OptIn(markerClass = androidx.camera.core.ExperimentalZeroShutterLag.class)
     private void updateButtonsUi() {
         mRecordUi.setEnabled(mVideoToggle.isChecked());
         updateDynamicRangeUiState();
         updateImageOutputFormatUiState();
+        updateMirrorModeUiState();
 
         mTakePicture.setEnabled(mPhotoToggle.isChecked());
         mCaptureQualityToggle.setEnabled(mPhotoToggle.isChecked());
@@ -1493,6 +1591,7 @@ public class CameraXActivity extends AppCompatActivity {
         setUpEVButton();
         setUpZoomButton();
         setUpPreviewStabilizationButton();
+        setUpMirrorModeButton();
         mCaptureQualityToggle.setOnCheckedChangeListener(mOnCheckedChangeListener);
         mZslToggle.setOnCheckedChangeListener(mOnCheckedChangeListener);
     }
@@ -1526,12 +1625,120 @@ public class CameraXActivity extends AppCompatActivity {
                 false);
     }
 
+    private void updateUltraHighResolutionCaptureStateByIntent(@NonNull Intent intent) {
+        Bundle bundle = intent.getExtras();
+        if (bundle == null) {
+            return;
+        }
+
+        mEnableUltraHighResolutionCapture = bundle.getBoolean(
+                INTENT_EXTRA_ULTRA_HIGH_RESOLUTION_CAPTURE,
+                false);
+    }
+
     private void updateVideoMirrorModeByIntent(@NonNull Intent intent) {
         int mirrorMode = intent.getIntExtra(INTENT_EXTRA_VIDEO_MIRROR_MODE, -1);
         if (mirrorMode != -1) {
             Log.d(TAG, "updateVideoMirrorModeByIntent: mirrorMode = " + mirrorMode);
-            mVideoMirrorMode = mirrorMode;
+            mMirrorMode = mirrorMode;
         }
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
+    private void updateAudioConfigByIntent(@NonNull Intent intent) {
+        if (intent.hasExtra(INTENT_EXTRA_AUDIO_SOURCE)) {
+            int rawAudioSource =
+                    intent.getIntExtra(INTENT_EXTRA_AUDIO_SOURCE, AudioSpec.SOURCE_UNSPECIFIED);
+            mAudioSource = toAudioSpecSource(rawAudioSource);
+            Log.d(TAG, "updateAudioConfigByIntent: audioSource = " + mAudioSource);
+        }
+        if (intent.hasExtra(INTENT_EXTRA_AUDIO_CHANNEL_COUNT)) {
+            int channelCount = intent.getIntExtra(INTENT_EXTRA_AUDIO_CHANNEL_COUNT, 0);
+            if (channelCount >= 1) {
+                mTargetAudioChannelCount = channelCount;
+                Log.d(
+                        TAG,
+                        "updateAudioConfigByIntent: targetAudioChannelCount = "
+                                + mTargetAudioChannelCount);
+            } else {
+                Log.w(TAG, "Ignoring invalid audio channel count extra: " + channelCount);
+            }
+        }
+    }
+
+    @SuppressLint("RestrictedApiAndroidX")
+    @AudioSpec.Source
+    private static int toAudioSpecSource(int audioSource) {
+        if (Build.VERSION.SDK_INT >= 29 && audioSource == AudioSpec.SOURCE_VOICE_PERFORMANCE) {
+            return AudioSpec.SOURCE_VOICE_PERFORMANCE;
+        }
+        switch (audioSource) {
+            case AudioSpec.SOURCE_DEFAULT:
+                return AudioSpec.SOURCE_DEFAULT;
+            case AudioSpec.SOURCE_MIC:
+                return AudioSpec.SOURCE_MIC;
+            case AudioSpec.SOURCE_CAMCORDER:
+                return AudioSpec.SOURCE_CAMCORDER;
+            case AudioSpec.SOURCE_VOICE_RECOGNITION:
+                return AudioSpec.SOURCE_VOICE_RECOGNITION;
+            case AudioSpec.SOURCE_VOICE_COMMUNICATION:
+                return AudioSpec.SOURCE_VOICE_COMMUNICATION;
+            case AudioSpec.SOURCE_UNPROCESSED:
+                return AudioSpec.SOURCE_UNPROCESSED;
+            case AudioSpec.SOURCE_UNSPECIFIED:
+                return AudioSpec.SOURCE_UNSPECIFIED;
+            default:
+                Log.w(TAG, "Ignoring unsupported audio source extra: " + audioSource);
+                return AudioSpec.SOURCE_UNSPECIFIED;
+        }
+    }
+
+    private void updateTargetFpsRangeByIntent(@NonNull Intent intent) {
+        if (!intent.hasExtra(INTENT_EXTRA_TARGET_FPS)) {
+            return;
+        }
+        int targetFps = intent.getIntExtra(INTENT_EXTRA_TARGET_FPS, 0);
+        Range<Integer> fpsRange = new Range<>(targetFps, targetFps);
+        // updateMenuItems() requires mFpsRange to be one of the ranges offered by the FPS menu.
+        // 0 maps to FPS_UNSPECIFIED (the default), so it is treated as invalid.
+        if (fpsRange.equals(FPS_UNSPECIFIED) || !ID_TO_FPS_RANGE_MAP.containsValue(fpsRange)) {
+            Log.w(TAG, "Ignoring unsupported target FPS extra: " + targetFps);
+            return;
+        }
+        mFpsRange = fpsRange;
+        Log.i(TAG, "Target FPS range from intent: " + mFpsRange);
+    }
+
+    /**
+     * Logs the sensor timing, frame number and AE target FPS range of a capture result, with -1 for
+     * missing values. The A/V sync lab test parses this format from logcat to compute the
+     * exposure-center time of each frame, so keep the existing fields and only append new ones.
+     */
+    private static void logCaptureResult(@NonNull TotalCaptureResult result, long frameNumber) {
+        Log.i(
+                AV_SYNC_TAG,
+                "AvSyncCaptureResult"
+                        + " timestamp_ns="
+                        + valueOrMinusOne(result.get(CaptureResult.SENSOR_TIMESTAMP))
+                        + " exposure_ns="
+                        + valueOrMinusOne(result.get(CaptureResult.SENSOR_EXPOSURE_TIME))
+                        + " skew_ns="
+                        + valueOrMinusOne(result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW))
+                        + " frame_duration_ns="
+                        + valueOrMinusOne(result.get(CaptureResult.SENSOR_FRAME_DURATION))
+                        + " frame_number="
+                        + frameNumber
+                        + " ae_fps_range="
+                        + formatFpsRange(result.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)));
+    }
+
+    private static long valueOrMinusOne(@Nullable Long value) {
+        return value == null ? -1L : value;
+    }
+
+    // Formats the range as "<lower>-<upper>", or "-1" if it is null.
+    private static @NonNull String formatFpsRange(@Nullable Range<Integer> range) {
+        return range == null ? "-1" : range.getLower() + "-" + range.getUpper();
     }
 
     private void updateVideoQualityByIntent(@NonNull Intent intent) {
@@ -1572,6 +1779,7 @@ public class CameraXActivity extends AppCompatActivity {
                 Collections.singletonList(R.id.top_buttons_layout));
 
         mFileWriterExecutorService = Executors.newSingleThreadExecutor();
+        ListenableFuture<Void> folderFuture = ensureDefaultFoldersExist();
         mImageCaptureExecutorService = Executors.newSingleThreadExecutor();
         Set<DynamicRange> displaySupportedHighDynamicRanges = Collections.emptySet();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -1584,6 +1792,9 @@ public class CameraXActivity extends AppCompatActivity {
         ViewStub viewFinderStub = findViewById(R.id.viewFinderStub);
         updatePreviewRatioAndScaleTypeByIntent(viewFinderStub);
         updateVideoMirrorModeByIntent(getIntent());
+        updateAudioConfigByIntent(getIntent());
+        updateTargetFpsRangeByIntent(getIntent());
+        mLogCaptureResults = getIntent().getBooleanExtra(INTENT_EXTRA_LOG_CAPTURE_RESULTS, false);
 
         Bundle bundle = this.getIntent().getExtras();
 
@@ -1592,7 +1803,16 @@ public class CameraXActivity extends AppCompatActivity {
         mViewFinder.addOnLayoutChangeListener(
                 (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom)
                         -> {
-                    tryBindUseCases();
+                    // OnLayoutChangeListener also fires for layout passes that preserve the
+                    // viewfinder size (e.g. FPS/recording stats TextView updates); rebinding
+                    // there would stop an in-progress recording with ERROR_SOURCE_INACTIVE.
+                    boolean isSizeChanged = (right - left) != (oldRight - oldLeft)
+                            || (bottom - top) != (oldBottom - oldTop);
+                    if (isSizeChanged && (mUseCases == null || !mDisableViewPort)) {
+                        // With ViewPort disabled, viewfinder bounds only gate initial binding;
+                        // rebinding on SystemUI/insets resizes would abort active recordings.
+                        tryBindUseCases();
+                    }
 
                     if (bundle == null) {
                         return;
@@ -1618,6 +1838,7 @@ public class CameraXActivity extends AppCompatActivity {
 
         updateUseCaseCombinationByIntent(getIntent());
         updateStreamSharingForceEnableStateByIntent(getIntent());
+        updateUltraHighResolutionCaptureStateByIntent(getIntent());
 
         mTakePicture = findViewById(R.id.Picture);
         mFlashButton = findViewById(R.id.flash_toggle);
@@ -1641,6 +1862,7 @@ public class CameraXActivity extends AppCompatActivity {
         mTextView = findViewById(R.id.textView);
         mDynamicRangeUi = new DynamicRangeUi(findViewById(R.id.dynamic_range));
         mButtonImageOutputFormat = findViewById(R.id.image_output_format);
+        mMirrorButton = findViewById(R.id.mirror_button);
         mRecordUi = new RecordUi(
                 findViewById(R.id.Video),
                 findViewById(R.id.video_pause),
@@ -1716,27 +1938,40 @@ public class CameraXActivity extends AppCompatActivity {
         CameraXViewModel viewModel = new ViewModelProvider(this).get(CameraXViewModel.class);
         viewModel.getCameraProvider().observe(this, cameraProviderResult -> {
             mCameraProviderResult = cameraProviderResult;
-            mInitializationIdlingLatch.countDown();
-            if (cameraProviderResult.hasProvider()) {
+            folderFuture.addListener(() -> {
+                mInitializationIdlingLatch.countDown();
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (cameraProviderResult.hasProvider()) {
 
-                mCameraProvider = cameraProviderResult.getProvider();
-                requireNonNull(mCameraProvider).addCameraPresenceListener(
-                        CameraXExecutors.mainThreadExecutor(),
-                        new CameraPresenceChangeListener(CameraXActivity.this,
-                                mCameraIterateButton));
+                    mCameraProvider = cameraProviderResult.getProvider();
+                    if (mCameraPresenceListener != null) {
+                        requireNonNull(mCameraProvider)
+                                .removeCameraPresenceListener(mCameraPresenceListener);
+                    }
+                    mCameraPresenceListener =
+                            new CameraPresenceChangeListener(CameraXActivity.this,
+                                    mCameraIterateButton);
+                    requireNonNull(mCameraProvider).addCameraPresenceListener(
+                            ContextCompat.getMainExecutor(CameraXActivity.this),
+                            mCameraPresenceListener);
 
-                // Initialize CameraSelectorList
-                mCameraSwitcher.updateCameraInfos(mCameraProvider.getAvailableCameraInfos());
-                mCurrentCameraSelector = mCameraSwitcher.getCurrentSelector();
+                    // Initialize CameraSelectorList
+                    mCameraSwitcher.updateCameraInfos(
+                            mCameraProvider.getAvailableCameraInfos());
+                    mCurrentCameraSelector = mCameraSwitcher.getCurrentSelector();
 
-                updateVideoQualityByIntent(getIntent());
-                tryBindUseCases();
-            } else {
-                Log.e(TAG, "Failed to retrieve ProcessCameraProvider",
-                        cameraProviderResult.getError());
-                Toast.makeText(getApplicationContext(), "Unable to initialize CameraX. See logs "
-                        + "for details.", Toast.LENGTH_LONG).show();
-            }
+                    updateVideoQualityByIntent(getIntent());
+                    tryBindUseCases();
+                } else {
+                    Log.e(TAG, "Failed to retrieve ProcessCameraProvider",
+                            cameraProviderResult.getError());
+                    Toast.makeText(getApplicationContext(),
+                            "Unable to initialize CameraX. See logs "
+                                    + "for details.", Toast.LENGTH_LONG).show();
+                }
+            }, ContextCompat.getMainExecutor(this));
         });
 
         setupPermissions();
@@ -1756,6 +1991,9 @@ public class CameraXActivity extends AppCompatActivity {
 
         @Override
         public void onCamerasAdded(@NonNull Set<CameraIdentifier> cameraIdentifiers) {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             // The Set contains all cameras that were just made available.
             // This includes the full list on initial registration.
             String message = cameraIdentifiers.size() + " camera(s) now available.";
@@ -1768,6 +2006,9 @@ public class CameraXActivity extends AppCompatActivity {
 
         @Override
         public void onCamerasRemoved(@NonNull Set<CameraIdentifier> removedIdentifiers) {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             String message = removedIdentifiers.size() + " camera(s) removed.";
             Log.w(TAG, message + " IDs: " + removedIdentifiers);
 
@@ -1811,10 +2052,15 @@ public class CameraXActivity extends AppCompatActivity {
         return true;
     }
 
+    @SuppressLint("RestrictedApiAndroidX")
     private void updateMenuItems(Menu menu) {
         menu.findItem(requireNonNull(getKeyByValue(ID_TO_FPS_RANGE_MAP, mFpsRange))).setChecked(
                 true);
         menu.findItem(R.id.fps).setEnabled(mPreviewToggle.isChecked() || mVideoToggle.isChecked());
+
+        menu.findItem(requireNonNull(getKeyByValue(ID_TO_AUDIO_SAMPLE_RATE_MAP,
+                mTargetAudioSampleRate))).setChecked(true);
+        menu.findItem(R.id.audio_sample_rate).setEnabled(mVideoToggle.isChecked());
 
         menu.findItem(requireNonNull(
                 getKeyByValue(ID_TO_ASPECT_RATIO_MAP, mTargetAspectRatio))).setChecked(true);
@@ -1829,6 +2075,14 @@ public class CameraXActivity extends AppCompatActivity {
         menu.findItem(R.id.view_port).setChecked(mDisableViewPort);
         menu.findItem(R.id.torch_as_flash).setChecked(mEnableTorchAsFlash);
         menu.findItem(R.id.tap_to_focus_ae_awb_lock).setChecked(mTapToFocusAeAwbLockEnabled);
+        CameraInfo cameraInfo = getCameraInfo();
+        menu.findItem(R.id.ultra_high_resolution_capture).setChecked(
+                mEnableUltraHighResolutionCapture);
+        menu.findItem(R.id.ultra_high_resolution_capture).setEnabled(
+                mPhotoToggle.isChecked()
+                        && cameraInfo != null
+                        && ImageCapture.getImageCaptureCapabilities(cameraInfo)
+                                .isUltraHighResolutionSensorSupported());
     }
 
     private static <T, E> T getKeyByValue(Map<T, E> map, E value) {
@@ -1855,6 +2109,13 @@ public class CameraXActivity extends AppCompatActivity {
                 Log.e(TAG, "Unknown item " + item.getTitle());
                 return super.onOptionsItemSelected(item);
             }
+        } else if (groupId == R.id.audio_sample_rate_group) {
+            if (ID_TO_AUDIO_SAMPLE_RATE_MAP.containsKey(itemId)) {
+                mTargetAudioSampleRate = requireNonNull(ID_TO_AUDIO_SAMPLE_RATE_MAP.get(itemId));
+            } else {
+                Log.e(TAG, "Unknown item " + item.getTitle());
+                return super.onOptionsItemSelected(item);
+            }
         } else if (groupId == R.id.aspect_ratio_group) {
             if (ID_TO_ASPECT_RATIO_MAP.containsKey(itemId)) {
                 mTargetAspectRatio = requireNonNull(ID_TO_ASPECT_RATIO_MAP.get(itemId));
@@ -1872,6 +2133,8 @@ public class CameraXActivity extends AppCompatActivity {
             mEnableTorchAsFlash = !mEnableTorchAsFlash;
         } else if (itemId == R.id.tap_to_focus_ae_awb_lock) {
             mTapToFocusAeAwbLockEnabled = !mTapToFocusAeAwbLockEnabled;
+        } else if (itemId == R.id.ultra_high_resolution_capture) {
+            mEnableUltraHighResolutionCapture = !mEnableUltraHighResolutionCapture;
         } else {
             Log.d(TAG, "Not handling item " + item.getTitle());
             return super.onOptionsItemSelected(item);
@@ -1898,6 +2161,10 @@ public class CameraXActivity extends AppCompatActivity {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (mCameraProvider != null && mCameraPresenceListener != null) {
+            mCameraProvider.removeCameraPresenceListener(mCameraPresenceListener);
+            mCameraPresenceListener = null;
+        }
         mFpsHandler.removeCallbacks(mFpsRunnable);
         DisplayManager dpyMgr =
                 requireNonNull(ContextCompat.getSystemService(this, DisplayManager.class));
@@ -2036,6 +2303,7 @@ public class CameraXActivity extends AppCompatActivity {
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
+    @SuppressWarnings("deprecation")
     private <T> void setCaptureCallback(androidx.camera.core.ExtendableBuilder<T> builder) {
         new Camera2Interop.Extender<>(builder).setSessionCaptureCallback(mCaptureCallback);
     }
@@ -2054,6 +2322,7 @@ public class CameraXActivity extends AppCompatActivity {
         if (mPreviewToggle.isChecked()) {
             Preview.Builder builder = new Preview.Builder()
                     .setTargetName("Preview")
+                    .setMirrorMode(mMirrorMode)
                     .setResolutionSelector(
                             new ResolutionSelector.Builder()
                                     .setAspectRatioStrategy(getTargetAspectRatioStrategy())
@@ -2065,7 +2334,7 @@ public class CameraXActivity extends AppCompatActivity {
                     .setTargetFrameRate(mFpsRange);
             setCaptureCallback(builder);
             Preview preview = builder.build();
-            resetViewIdlingLatch();
+            mPreviewFrameCount.set(0);
             // Use the listener of the future to make sure the Preview set up the new surface.
             mPreviewRenderer.attachInputPreview(preview).addListener(() -> {
                 Log.d(TAG, "OpenGLRenderer get the new surface for the Preview");
@@ -2083,6 +2352,15 @@ public class CameraXActivity extends AppCompatActivity {
                 flashType = FLASH_TYPE_USE_TORCH_AS_FLASH;
             }
 
+            if (mEnableUltraHighResolutionCapture) {
+                CameraInfo cameraInfo = getCameraInfo();
+                if (cameraInfo == null
+                        || !ImageCapture.getImageCaptureCapabilities(cameraInfo)
+                                .isUltraHighResolutionSensorSupported()) {
+                    mEnableUltraHighResolutionCapture = false;
+                }
+            }
+
             ImageCapture.Builder builder = new ImageCapture.Builder()
                     .setFlashType(flashType)
                     .setCaptureMode(getCaptureMode())
@@ -2091,6 +2369,7 @@ public class CameraXActivity extends AppCompatActivity {
                                     .setAspectRatioStrategy(getTargetAspectRatioStrategy())
                                     .build()
                     )
+                    .setUltraHighResolutionSensorEnabled(mEnableUltraHighResolutionCapture)
                     .setOutputFormat(mImageOutputFormat)
                     .setTargetName("ImageCapture");
             setCaptureCallback(builder);
@@ -2109,8 +2388,7 @@ public class CameraXActivity extends AppCompatActivity {
             setCaptureCallback(builder);
             ImageAnalysis imageAnalysis = builder.build();
             useCases.add(imageAnalysis);
-            // Make the analysis idling resource non-idle, until the required frames received.
-            resetAnalysisIdlingLatch();
+            mImageAnalysisFrameCount.set(0);
             imageAnalysis.setAnalyzer(ContextCompat.getMainExecutor(this), mAnalyzer);
         }
 
@@ -2125,10 +2403,19 @@ public class CameraXActivity extends AppCompatActivity {
                 if (mVideoQuality != QUALITY_AUTO) {
                     builder.setQualitySelector(QualitySelector.from(mVideoQuality));
                 }
+                if (mAudioSource != AudioSpec.SOURCE_UNSPECIFIED) {
+                    builder.setAudioSource(mAudioSource);
+                }
+                if (mTargetAudioChannelCount >= 1) {
+                    builder.setTargetAudioChannelCount(mTargetAudioChannelCount);
+                }
+                if (mTargetAudioSampleRate != AUDIO_SAMPLE_RATE_UNSPECIFIED) {
+                    builder.setTargetAudioSampleRate(mTargetAudioSampleRate);
+                }
                 mRecorder = builder.setAspectRatio(mTargetAspectRatio).build();
                 VideoCapture.Builder<Recorder> videoCaptureBuilder =
                         new VideoCapture.Builder<>(mRecorder)
-                                .setMirrorMode(mVideoMirrorMode)
+                                .setMirrorMode(mMirrorMode)
                                 .setDynamicRange(mDynamicRange)
                                 .setTargetFrameRate(mFpsRange);
                 setCaptureCallback(videoCaptureBuilder);
@@ -2223,20 +2510,33 @@ public class CameraXActivity extends AppCompatActivity {
         return false;
     }
 
+    private ListenableFuture<Void> ensureDefaultFoldersExist() {
+        return CallbackToFutureAdapter.getFuture(completer -> {
+            mFileWriterExecutorService.execute(() -> {
+                try {
+                    createDefaultPictureFolderIfNotExist();
+                    createDefaultVideoFolderIfNotExist();
+                    completer.set(null);
+                } catch (Exception e) {
+                    completer.setException(e);
+                }
+            });
+            return "ensureDefaultFoldersExist";
+        });
+    }
+
     void createDefaultPictureFolderIfNotExist() {
         File pictureFolder = getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
-        if (createFolder(pictureFolder)) {
+        if (!createFolder(pictureFolder)) {
             Log.e(TAG, "Failed to create directory: " + pictureFolder);
         }
     }
 
-    /** Checks the folder existence by how the video file be created. */
+    @SuppressLint("RestrictedApiAndroidX")
     private void createDefaultVideoFolderIfNotExist() {
-        String videoFilePath =
-                getAbsolutePathFromUri(getApplicationContext().getContentResolver(),
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-        if (videoFilePath == null || !createParentFolder(videoFilePath)) {
-            Log.e(TAG, "Failed to create parent directory for: " + videoFilePath);
+        File videoFolder = getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+        if (!createFolder(videoFolder)) {
+            Log.e(TAG, "Failed to create directory: " + videoFolder);
         }
     }
 
@@ -2246,7 +2546,8 @@ public class CameraXActivity extends AppCompatActivity {
     @SuppressLint("RestrictedApiAndroidX")
     private Camera bindToLifecycleSafely(List<UseCase> useCases) {
         Log.d(TAG, "bindToLifecycleSafely: mDisableViewPort = " + mDisableViewPort
-                + ", mForceEnableStreamSharing = " + mForceEnableStreamSharing);
+                + ", mForceEnableStreamSharing = " + mForceEnableStreamSharing
+                + ", mEnableUltraHighResolutionCapture = " + mEnableUltraHighResolutionCapture);
 
         SessionConfig.Builder sessionConfigBuilder = new SessionConfig.Builder(useCases);
 
@@ -2335,7 +2636,7 @@ public class CameraXActivity extends AppCompatActivity {
                                     Log.e(TAG, "Focus and metering failed.", t);
                                 }
                             },
-                            CameraXExecutors.mainThreadExecutor());
+                            ContextCompat.getMainExecutor(CameraXActivity.this));
                     return true;
                 }
             };
@@ -2455,41 +2756,67 @@ public class CameraXActivity extends AppCompatActivity {
         });
     }
 
+    private void setUpMirrorModeButton() {
+        mMirrorButton.setSelectedItem(mMirrorMode);
+        mMirrorButton.setOnItemChangedListener(mirrorMode -> {
+            if (mirrorMode != null && mirrorMode != mMirrorMode) {
+                mMirrorMode = mirrorMode;
+                applyMirrorMode();
+            }
+        });
+    }
+
+    private void applyMirrorMode() {
+        VideoCapture<Recorder> videoCapture = getVideoCapture();
+        if (videoCapture != null) {
+            videoCapture.setMirrorMode(mMirrorMode);
+        }
+        Preview preview = getPreview();
+        if (preview != null) {
+            preview.setMirrorMode(mMirrorMode);
+        }
+    }
+
     @SuppressWarnings("FutureReturnValueIgnored")
     private void setUpLowLightBoostButton() {
-        mIsLowLightBoostOn = false;
-        mLowLightBoostToggle.setVisibility(
-                mCamera == null || !mCamera.getCameraInfo().isLowLightBoostSupported() ? View.GONE
-                        : View.VISIBLE);
+        if (mCamera == null || !mCamera.getCameraInfo().isLowLightBoostSupported()) {
+            mLowLightBoostToggle.setVisibility(View.GONE);
+            return;
+        }
+        mLowLightBoostToggle.setVisibility(View.VISIBLE);
+        mCamera.getCameraInfo().getLowLightBoostState().removeObservers(this);
+        mCamera.getCameraInfo().getLowLightBoostState().observe(
+                this,
+                state -> {
+                    int resId;
+                    switch (state) {
+                        case LowLightBoostState.INACTIVE:
+                            resId = R.string.toggle_low_light_boost_inactive;
+                            mLowLightBoostToggle.setChecked(true);
+                            break;
+                        case LowLightBoostState.ACTIVE:
+                            resId = R.string.toggle_low_light_boost_active;
+                            mLowLightBoostToggle.setChecked(true);
+                            break;
+                        default:
+                            resId = R.string.toggle_low_light_boost_off;
+                            mLowLightBoostToggle.setChecked(false);
+                            break;
+                    }
+                    mLowLightBoostToggle.setText(resId);
+                }
+        );
         if (mLowLightBoostToggle.hasOnClickListeners()) {
             return;
         }
         mLowLightBoostToggle.setOnClickListener(v -> {
-            mIsLowLightBoostOn = !mIsLowLightBoostOn;
             if (mCamera == null) {
                 return;
             }
-            if (!mCamera.getCameraInfo().getLowLightBoostState().hasObservers()) {
-                // Show the low-light boost state to the toggle button text for easy observation.
-                mCamera.getCameraInfo().getLowLightBoostState().observe(
-                        this,
-                        state -> {
-                            int resId;
-                            switch (state) {
-                                case LowLightBoostState.INACTIVE:
-                                    resId = R.string.toggle_low_light_boost_inactive;
-                                    break;
-                                case LowLightBoostState.ACTIVE:
-                                    resId = R.string.toggle_low_light_boost_active;
-                                    break;
-                                default:
-                                    resId = R.string.toggle_low_light_boost_off;
-                            }
-                            mLowLightBoostToggle.setText(resId);
-                        }
-                );
-            }
-            mCamera.getCameraControl().enableLowLightBoostAsync(mIsLowLightBoostOn);
+            Integer llbState = mCamera.getCameraInfo().getLowLightBoostState().getValue();
+            boolean isLlbOn = Objects.equals(llbState, LowLightBoostState.ACTIVE)
+                    || Objects.equals(llbState, LowLightBoostState.INACTIVE);
+            mCamera.getCameraControl().enableLowLightBoostAsync(!isLlbOn);
         });
     }
 
@@ -2669,10 +2996,10 @@ public class CameraXActivity extends AppCompatActivity {
                 mButtonRecord.setText("Record");
                 mButtonRecord.setEnabled(false);
                 mButtonPause.setVisibility(View.INVISIBLE);
-                mButtonQuality.setVisibility(View.INVISIBLE);
+                mButtonQuality.setVisibility(View.GONE);
                 mTextStats.setVisibility(View.GONE);
-                mButtonPersistent.setVisibility(View.INVISIBLE);
-                mButtonMute.setVisibility(View.INVISIBLE);
+                mButtonPersistent.setVisibility(View.GONE);
+                mButtonMute.setVisibility(View.GONE);
             }
         }
 
@@ -3055,6 +3382,7 @@ public class CameraXActivity extends AppCompatActivity {
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
+    @SuppressWarnings("deprecation")
     private static boolean isCamera2LegacyDevice(@NonNull CameraInfo cameraInfo) {
         return Camera2CameraInfo.from(cameraInfo).getCameraCharacteristic(
                 CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL
@@ -3066,6 +3394,7 @@ public class CameraXActivity extends AppCompatActivity {
     }
 
     @OptIn(markerClass = ExperimentalCamera2Interop.class)
+    @SuppressWarnings("deprecation")
     private static @NonNull String getCamera2CameraId(@NonNull CameraInfo cameraInfo) {
         return Camera2CameraInfo.from(cameraInfo).getCameraId();
     }

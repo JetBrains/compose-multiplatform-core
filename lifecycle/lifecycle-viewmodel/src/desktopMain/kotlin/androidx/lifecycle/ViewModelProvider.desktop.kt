@@ -40,20 +40,14 @@ public actual class ViewModelProvider private constructor(private val impl: View
             ViewModelProviders.unsupportedCreateViewModel()
     }
 
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public actual open class OnRequeryFactory {
-        public actual open fun onRequery(viewModel: ViewModel) {}
-    }
-
-    /** Simple factory, which calls empty constructor on the give class. */
-    public open class NewInstanceFactory
     /**
-     * Construct a new [NewInstanceFactory] instance.
+     * Simple factory, which calls empty constructor on the give class.
      *
-     * Use [NewInstanceFactory.instance] to get a default instance of [NewInstanceFactory].
+     * @constructor Construct a new [NewInstanceFactory] instance.
+     *
+     *   Use [NewInstanceFactory.instance] to get a default instance of [NewInstanceFactory].
      */
-    @Suppress("SingletonConstructor")
-    constructor() : Factory {
+    public open class NewInstanceFactory @Suppress("SingletonConstructor") constructor() : Factory {
 
         public override fun <T : ViewModel> create(
             modelClass: KClass<T>,

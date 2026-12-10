@@ -1145,13 +1145,32 @@ class FragmentNavigatorTest {
             val fragment2 = fm1.findFragmentByTag(entry2.id) as AnimatorFragment
 
             assertThat(entry1.lifecycle.currentState).isEqualTo(Lifecycle.State.CREATED)
-            if (fragment2.endLatch.count == 1L) {
-                // Entry 2 should move back to STARTED if animating
-                assertThat(entry2.lifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
-            } else {
-                // And to RESUMED if it finishes
-                assertThat(entry2.lifecycle.currentState).isEqualTo(Lifecycle.State.RESUMED)
+            onActivity {
+                // While animating, entry 2 must be held at STARTED, not resumed early. After the
+                // animator ends, either STARTED or RESUMED is valid, so only check while animating.
+                if (fragment2.endLatch.count == 1L) {
+                    assertThat(entry2.lifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+                }
             }
+            // The animator ending doesn't mean the transition is complete, so wait for RESUMED
+            val entry2Resumed = CountDownLatch(1)
+            onActivity {
+                entry2.lifecycle.addObserver(
+                    object : LifecycleEventObserver {
+                        override fun onStateChanged(
+                            source: LifecycleOwner,
+                            event: Lifecycle.Event,
+                        ) {
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                entry2Resumed.countDown()
+                            }
+                        }
+                    }
+                )
+            }
+            assertWithMessage("Entry 2 should be RESUMED after the transition completes")
+                .that(entry2Resumed.await(1000, TimeUnit.MILLISECONDS))
+                .isTrue()
 
             // recreate activity - imitate configuration change
             recreate()
@@ -1714,19 +1733,19 @@ class FragmentNavigatorTest {
         assertWithMessage("Fragment should be added").that(fragment1).isNotNull()
 
         // middle of transition
-
-        if (fragment1.endLatch.count == 1L) {
-            // Entry 1 should move back to STARTED while animating
-            assertThat(entry1.lifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
-        } else {
-            assertThat(entry1.lifecycle.currentState).isEqualTo(Lifecycle.State.RESUMED)
-            assertThat(entry2.lifecycle.currentState).isEqualTo(Lifecycle.State.DESTROYED)
-            assertThat(entry3.lifecycle.currentState).isEqualTo(Lifecycle.State.DESTROYED)
+        activityRule.runOnUiThread {
+            // While animating, entry 1 must be held at STARTED, not resumed early. After the
+            // animator ends, either STARTED or RESUMED is valid, so only check while animating.
+            if (fragment1.endLatch.count == 1L) {
+                assertThat(entry1.lifecycle.currentState).isEqualTo(Lifecycle.State.STARTED)
+            }
         }
 
         // Add an observer to ensure that we don't attempt to verify the state until animations
         // are complete and the viewLifecycle has been RESUMED.
         val countDownLatch4 = CountDownLatch(1)
+        // The animator ending doesn't mean the transition is complete, so also wait for RESUMED
+        val entry1Resumed = CountDownLatch(1)
         activityRule.runOnUiThread {
             fragment1.viewLifecycleOwner.lifecycle.addObserver(
                 object : LifecycleEventObserver {
@@ -1737,8 +1756,18 @@ class FragmentNavigatorTest {
                     }
                 }
             )
+            entry1.lifecycle.addObserver(
+                object : LifecycleEventObserver {
+                    override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            entry1Resumed.countDown()
+                        }
+                    }
+                }
+            )
         }
         assertThat(countDownLatch4.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+        assertThat(entry1Resumed.await(1000, TimeUnit.MILLISECONDS)).isTrue()
 
         // Entry 1 should move back to RESUMED
         assertThat(entry1.lifecycle.currentState).isEqualTo(Lifecycle.State.RESUMED)
@@ -1749,6 +1778,94 @@ class FragmentNavigatorTest {
         // verify that the second entry moved to started
         assertWithMessage("Entry2 should have been started").that(entry2Started).isTrue()
         assertThat(fragmentNavigator.pendingOps.entries()).isEmpty()
+    }
+
+    @UiThreadTest
+    @Test
+    fun testNavigatePopNavigateRapidly() {
+        val entry = createBackStackEntry()
+
+        // Push initial fragment
+        fragmentNavigator.navigate(listOf(entry), null, null)
+        fragmentManager.executePendingTransactions()
+
+        val factory = TrackingFragmentFactory()
+        fragmentManager.fragmentFactory = factory
+
+        val secondEntry = createBackStackEntry(SECOND_FRAGMENT, TrackingFragment::class)
+        val thirdEntry = createBackStackEntry(THIRD_FRAGMENT)
+
+        // Monitor committed fragments
+        val committedFragments = mutableListOf<Pair<Fragment, Boolean>>()
+        val listener =
+            object : OnBackStackChangedListener {
+                override fun onBackStackChanged() {}
+
+                override fun onBackStackChangeCommitted(fragment: Fragment, pop: Boolean) {
+                    committedFragments.add(fragment to pop)
+                }
+            }
+        fragmentManager.addOnBackStackChangedListener(listener)
+
+        // Navigate to second
+        fragmentNavigator.navigate(listOf(secondEntry), null, null)
+        // Pop second
+        fragmentNavigator.popBackStack(secondEntry, false)
+        // Navigate to third
+        fragmentNavigator.navigate(listOf(thirdEntry), null, null)
+
+        // Execute all pending. This should trigger optimization in FragmentManager
+        // if reordering is allowed.
+        fragmentManager.executePendingTransactions()
+
+        val fragment = fragmentManager.findFragmentById(R.id.container)
+        assertThat(fragment).isInstanceOf(EmptyFragment::class.java)
+        // The current fragment should be third
+        assertThat(navigatorState.backStack.value).containsExactly(entry, thirdEntry).inOrder()
+
+        val secondFragment = factory.createdFragment
+        assertWithMessage("secondFragment should have been instantiated")
+            .that(secondFragment)
+            .isNotNull()
+        assertWithMessage("secondFragment should NOT have had onCreateView called (optimized away)")
+            .that(secondFragment?.onCreateViewCalled)
+            .isFalse()
+        assertWithMessage("secondFragment should NOT have had onCreate called (optimized away)")
+            .that(secondFragment?.onCreateCalled)
+            .isFalse()
+
+        assertThat(navigatorState.transitionsInProgress.value).isEmpty()
+
+        fragmentManager.removeOnBackStackChangedListener(listener)
+        // Reset factory
+        fragmentManager.fragmentFactory = FragmentFactory()
+    }
+
+    @UiThreadTest
+    @Test
+    fun testNavigatePopNavigatePopRapidly() {
+        val entry = createBackStackEntry()
+
+        // Push initial fragment
+        fragmentNavigator.navigate(listOf(entry), null, null)
+        fragmentManager.executePendingTransactions()
+
+        val secondEntry = createBackStackEntry(SECOND_FRAGMENT)
+        val thirdEntry = createBackStackEntry(THIRD_FRAGMENT)
+
+        // Navigate to second
+        fragmentNavigator.navigate(listOf(secondEntry), null, null)
+        // Pop second
+        fragmentNavigator.popBackStack(secondEntry, false)
+        // Navigate to third
+        fragmentNavigator.navigate(listOf(thirdEntry), null, null)
+        // Pop third
+        fragmentNavigator.popBackStack(thirdEntry, false)
+
+        fragmentManager.executePendingTransactions()
+
+        assertThat(navigatorState.backStack.value).containsExactly(entry)
+        assertThat(navigatorState.transitionsInProgress.value).isEmpty()
     }
 
     @LargeTest
@@ -2323,4 +2440,35 @@ class NonEmptyFragmentFactory : FragmentFactory() {
         } else {
             super.instantiate(classLoader, className)
         }
+}
+
+class TrackingFragment : Fragment() {
+    var onCreateCalled = false
+    var onCreateViewCalled = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        onCreateCalled = true
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        onCreateViewCalled = true
+        return View(context)
+    }
+}
+
+class TrackingFragmentFactory : FragmentFactory() {
+    var createdFragment: TrackingFragment? = null
+
+    override fun instantiate(classLoader: ClassLoader, className: String): Fragment {
+        val fragment = super.instantiate(classLoader, className)
+        if (fragment is TrackingFragment) {
+            createdFragment = fragment
+        }
+        return fragment
+    }
 }

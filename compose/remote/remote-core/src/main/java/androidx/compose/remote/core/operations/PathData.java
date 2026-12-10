@@ -38,7 +38,8 @@ import java.util.Arrays;
 import java.util.List;
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public class PathData extends Operation implements VariableSupport, Serializable, VariableProvider {
+public class PathData extends Operation
+        implements ComponentData, VariableSupport, Serializable, VariableProvider {
     private static final int OP_CODE = Operations.DATA_PATH;
     private static final String CLASS_NAME = "PathData";
     private static final int MAX_PATH_LENGTH = 20000;
@@ -56,6 +57,21 @@ public class PathData extends Operation implements VariableSupport, Serializable
     @Override
     public void setId(int id) {
         mInstanceId = id;
+    }
+
+    /** Returns the source path data, preserving NaN-encoded variable IDs. */
+    public float @NonNull [] getFloatPath() {
+        return mFloatPath;
+    }
+
+    /** Returns the path data with any NaN-encoded variable IDs resolved to their values. */
+    public float @NonNull [] getOutputPath() {
+        return mOutputPath;
+    }
+
+    /** Forces the next {@link #apply(RemoteContext)} to reload the path into the context. */
+    public void markPathChanged() {
+        mPathChanged = true;
     }
 
     @SuppressWarnings("UnknownNullness") // Annotations on a primitive array are compile error.
@@ -280,7 +296,7 @@ public class PathData extends Operation implements VariableSupport, Serializable
 
     @Override
     public void apply(@NonNull RemoteContext context) {
-        if (mPathChanged) {
+        if (mPathChanged || context.getPathData(mInstanceId) != mOutputPath) {
             context.loadPathData(mInstanceId, mWinding, mOutputPath);
         }
         mPathChanged = false;

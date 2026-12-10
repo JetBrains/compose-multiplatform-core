@@ -28,6 +28,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +52,9 @@ private const val TAG = "BasicSecureTextField"
  *
  * The default value `null` indicates that the main thread will be used.
  */
-val LocalTextFieldContentObserverRegistrationExecutor = staticCompositionLocalOf<Executor?> { null }
+public val LocalTextFieldContentObserverRegistrationExecutor:
+    ProvidableCompositionLocal<Executor?> =
+    staticCompositionLocalOf<Executor?> { null }
 
 /**
  * Interface abstracting the access to system password visibility settings. Resolves differences
@@ -80,6 +83,7 @@ private open class PlatformPasswordVisibilitySettingImpl(protected val context: 
     override fun shouldShowPhysicalInput(): Boolean = getSystemShowPasswordSetting()
 
     /** Fallback for SDK < 37 to read the system show password setting. */
+    @Suppress("DEPRECATION")
     private fun getSystemShowPasswordSetting(): Boolean {
         return try {
             Settings.System.getInt(context.contentResolver, TEXT_SHOW_PASSWORD) > 0
@@ -90,7 +94,7 @@ private open class PlatformPasswordVisibilitySettingImpl(protected val context: 
     }
 
     override fun registerObserver(onChange: () -> Unit): Runnable {
-        val uri = Settings.System.getUriFor(TEXT_SHOW_PASSWORD)
+        @Suppress("DEPRECATION") val uri = Settings.System.getUriFor(TEXT_SHOW_PASSWORD)
         val observer =
             object : ContentObserver(HandlerCompat.createAsync(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {

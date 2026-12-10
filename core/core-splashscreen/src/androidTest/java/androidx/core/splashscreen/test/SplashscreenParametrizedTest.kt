@@ -296,14 +296,13 @@ public class SplashscreenParametrizedTest(
         val contentViewHeights = mutableListOf<Int>()
         var splashScreenViewProvider: SplashScreenViewProvider? = null
 
-        val onDrawListener =
-            ViewTreeObserver.OnDrawListener {
-                contentViewHeights.add(container.height)
-                drawLatch.countDown()
-                if (drawLatch.count == 1L) {
-                    splashScreenViewProvider!!.remove()
-                }
+        val onDrawListener = ViewTreeObserver.OnDrawListener {
+            contentViewHeights.add(container.height)
+            drawLatch.countDown()
+            if (drawLatch.count == 1L) {
+                splashScreenViewProvider!!.remove()
             }
+        }
 
         activityController.doOnExitAnimation {
             splashScreenViewProvider = it
@@ -397,10 +396,10 @@ public class SplashscreenParametrizedTest(
         msg: String,
     ) {
         val chunks = msg.chunked(4000)
-        logger(tag, "$title ${chunks.size}")
+        val _ = logger(tag, "$title ${chunks.size}")
 
         for ((i, chunk) in chunks.withIndex()) {
-            logger(tag, title + " $i/${chunks.size} " + chunk)
+            val _ = logger(tag, title + " $i/${chunks.size} " + chunk)
         }
     }
 

@@ -16,6 +16,7 @@
 
 package androidx.camera.integration.uiwidgets.rotations
 
+import android.app.UiAutomation
 import android.os.Build
 import android.view.Surface
 import android.view.View
@@ -25,7 +26,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.testutils.withActivity
-import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -72,6 +73,7 @@ class ImageCaptureOrientationConfigChangesTest(
                     "redmi note 9s",
                     "redmi note 8",
                     "m2003j15sc", // Redmi Note 9
+                    "m2004j19c", // Redmi 9
                     "m2006c3lg", // Redmi 9A
                     "m2006c3mg", // Redmi 9C
                 )
@@ -83,7 +85,13 @@ class ImageCaptureOrientationConfigChangesTest(
 
     @After
     fun after() {
-        tearDown()
+        try {
+            val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        } finally {
+            tearDown()
+        }
     }
 
     @Test
@@ -102,6 +110,7 @@ class ImageCaptureOrientationConfigChangesTest(
         rotation: Int
     ): Boolean {
         val currentRotation = withActivity {
+            mDisplayChanged.drainPermits()
             val root = findViewById<View>(android.R.id.content)
             root.display.rotation
         }
@@ -111,6 +120,8 @@ class ImageCaptureOrientationConfigChangesTest(
 
     private fun ActivityScenario<OrientationConfigChangesOverriddenActivity>.waitForRotation() {
         val displayChanged = withActivity { mDisplayChanged }
-        assertThat(displayChanged.tryAcquire(5, TimeUnit.SECONDS)).isTrue()
+        assertWithMessage("Timed out after ${TIMEOUT}s waiting for display rotation to $rotation")
+            .that(displayChanged.tryAcquire(TIMEOUT, TimeUnit.SECONDS))
+            .isTrue()
     }
 }

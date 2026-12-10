@@ -1,5 +1,6 @@
 import androidx.room3.RoomDatabase
 import androidx.room3.util.appendRowValuePlaceholders
+import androidx.room3.util.bufferStatement
 import androidx.room3.util.getColumnIndex
 import androidx.room3.util.getColumnIndexOrThrow
 import androidx.room3.util.performBlocking
@@ -22,7 +23,7 @@ import kotlin.reflect.KClass
 import kotlin.text.StringBuilder
 
 @Generated(value = ["androidx.room3.RoomProcessor"])
-@Suppress(names = ["UNCHECKED_CAST", "DEPRECATION", "REDUNDANT_PROJECTION", "REMOVAL", "MemberExtensionConflict"])
+@Suppress(names = ["UNCHECKED_CAST", "DEPRECATION", "REDUNDANT_PROJECTION", "REMOVAL", "OPT_IN_USAGE_ERROR", "OPT_IN_USAGE", "MemberExtensionConflict", "CAN_BE_VAL"])
 internal class MyDao_Impl(
   __db: RoomDatabase,
 ) : MyDao {
@@ -38,30 +39,31 @@ internal class MyDao_Impl(
       try {
         val _columnIndexOfP1: Int = getColumnIndexOrThrow(_stmt, "p1")
         val _columnIndexOfP2: Int = getColumnIndexOrThrow(_stmt, "p2")
+        val _bufferedStmt: SQLiteStatement = bufferStatement(_stmt)
         val _collectionChild: MutableMap<Pair<Long, String>, Child?> = mutableMapOf()
-        while (_stmt.step()) {
+        while (_bufferedStmt.step()) {
           val _tmpPartialKey_0: Long
-          _tmpPartialKey_0 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1: String
-          _tmpPartialKey_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey: Pair<Long, String> = Pair(_tmpPartialKey_0, _tmpPartialKey_1)
           _collectionChild.put(_compositeKey, null)
         }
-        _stmt.reset()
+        _bufferedStmt.reset()
         __fetchRelationshipChildAsChild(_connection, _collectionChild)
         val _result: ParentWithChild
-        if (_stmt.step()) {
+        if (_bufferedStmt.step()) {
           val _tmpParent: Parent
           val _tmpP1: Long
-          _tmpP1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpP1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpP2: String
-          _tmpP2 = _stmt.getText(_columnIndexOfP2)
+          _tmpP2 = _bufferedStmt.getText(_columnIndexOfP2)
           _tmpParent = Parent(_tmpP1,_tmpP2)
           val _tmpChild: Child?
           val _tmpPartialKey_0_1: Long
-          _tmpPartialKey_0_1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0_1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1_1: String
-          _tmpPartialKey_1_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey_1: Pair<Long, String> = Pair(_tmpPartialKey_0_1, _tmpPartialKey_1_1)
           _tmpChild = _collectionChild.get(_compositeKey_1)
           if (_tmpChild == null) {
@@ -85,32 +87,33 @@ internal class MyDao_Impl(
       try {
         val _columnIndexOfP1: Int = getColumnIndexOrThrow(_stmt, "p1")
         val _columnIndexOfP2: Int = getColumnIndexOrThrow(_stmt, "p2")
+        val _bufferedStmt: SQLiteStatement = bufferStatement(_stmt)
         val _collectionChildren: MutableMap<Pair<Long, String>, MutableList<Child>> = mutableMapOf()
-        while (_stmt.step()) {
+        while (_bufferedStmt.step()) {
           val _tmpPartialKey_0: Long
-          _tmpPartialKey_0 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1: String
-          _tmpPartialKey_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey: Pair<Long, String> = Pair(_tmpPartialKey_0, _tmpPartialKey_1)
           if (!_collectionChildren.containsKey(_compositeKey)) {
             _collectionChildren.put(_compositeKey, mutableListOf())
           }
         }
-        _stmt.reset()
+        _bufferedStmt.reset()
         __fetchRelationshipChildAsChild_1(_connection, _collectionChildren)
         val _result: ParentWithChildren
-        if (_stmt.step()) {
+        if (_bufferedStmt.step()) {
           val _tmpParent: Parent
           val _tmpP1: Long
-          _tmpP1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpP1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpP2: String
-          _tmpP2 = _stmt.getText(_columnIndexOfP2)
+          _tmpP2 = _bufferedStmt.getText(_columnIndexOfP2)
           _tmpParent = Parent(_tmpP1,_tmpP2)
           val _tmpChildrenCollection: MutableList<Child>
           val _tmpPartialKey_0_1: Long
-          _tmpPartialKey_0_1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0_1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1_1: String
-          _tmpPartialKey_1_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey_1: Pair<Long, String> = Pair(_tmpPartialKey_0_1, _tmpPartialKey_1_1)
           _tmpChildrenCollection = _collectionChildren.getValue(_compositeKey_1)
           _result = ParentWithChildren(_tmpParent,_tmpChildrenCollection)
@@ -131,32 +134,33 @@ internal class MyDao_Impl(
       try {
         val _columnIndexOfP1: Int = getColumnIndexOrThrow(_stmt, "p1")
         val _columnIndexOfP2: Int = getColumnIndexOrThrow(_stmt, "p2")
+        val _bufferedStmt: SQLiteStatement = bufferStatement(_stmt)
         val _collectionChildren: MutableMap<Pair<Long, String>, MutableList<Child>> = mutableMapOf()
-        while (_stmt.step()) {
+        while (_bufferedStmt.step()) {
           val _tmpPartialKey_0: Long
-          _tmpPartialKey_0 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1: String
-          _tmpPartialKey_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey: Pair<Long, String> = Pair(_tmpPartialKey_0, _tmpPartialKey_1)
           if (!_collectionChildren.containsKey(_compositeKey)) {
             _collectionChildren.put(_compositeKey, mutableListOf())
           }
         }
-        _stmt.reset()
+        _bufferedStmt.reset()
         __fetchRelationshipChildAsChildWithParentChildXRef(_connection, _collectionChildren)
         val _result: ParentWithChildrenJunction
-        if (_stmt.step()) {
+        if (_bufferedStmt.step()) {
           val _tmpParent: Parent
           val _tmpP1: Long
-          _tmpP1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpP1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpP2: String
-          _tmpP2 = _stmt.getText(_columnIndexOfP2)
+          _tmpP2 = _bufferedStmt.getText(_columnIndexOfP2)
           _tmpParent = Parent(_tmpP1,_tmpP2)
           val _tmpChildrenCollection: MutableList<Child>
           val _tmpPartialKey_0_1: Long
-          _tmpPartialKey_0_1 = _stmt.getLong(_columnIndexOfP1)
+          _tmpPartialKey_0_1 = _bufferedStmt.getLong(_columnIndexOfP1)
           val _tmpPartialKey_1_1: String
-          _tmpPartialKey_1_1 = _stmt.getText(_columnIndexOfP2)
+          _tmpPartialKey_1_1 = _bufferedStmt.getText(_columnIndexOfP2)
           val _compositeKey_1: Pair<Long, String> = Pair(_tmpPartialKey_0_1, _tmpPartialKey_1_1)
           _tmpChildrenCollection = _collectionChildren.getValue(_compositeKey_1)
           _result = ParentWithChildrenJunction(_tmpParent,_tmpChildrenCollection)
@@ -183,9 +187,8 @@ internal class MyDao_Impl(
     }
     val _stringBuilder: StringBuilder = StringBuilder()
     _stringBuilder.append("SELECT `c1`, `c2` FROM `Child`")
-    _stringBuilder.append(" WHERE (`c1`, `c2`) IN (")
-    val _inputSize: Int = __mapKeySet.size * 2
-    appendRowValuePlaceholders(_stringBuilder, _inputSize, 2)
+    _stringBuilder.append(" WHERE (`c1`, `c2`) IN (VALUES ")
+    appendRowValuePlaceholders(_stringBuilder, __mapKeySet.size, 2)
     _stringBuilder.append(")")
     val _sql: String = _stringBuilder.toString()
     val _stmt: SQLiteStatement = _connection.prepare(_sql)
@@ -240,9 +243,8 @@ internal class MyDao_Impl(
     }
     val _stringBuilder: StringBuilder = StringBuilder()
     _stringBuilder.append("SELECT `c1`, `c2` FROM `Child`")
-    _stringBuilder.append(" WHERE (`c1`, `c2`) IN (")
-    val _inputSize: Int = __mapKeySet.size * 2
-    appendRowValuePlaceholders(_stringBuilder, _inputSize, 2)
+    _stringBuilder.append(" WHERE (`c1`, `c2`) IN (VALUES ")
+    appendRowValuePlaceholders(_stringBuilder, __mapKeySet.size, 2)
     _stringBuilder.append(")")
     val _sql: String = _stringBuilder.toString()
     val _stmt: SQLiteStatement = _connection.prepare(_sql)
@@ -298,9 +300,8 @@ internal class MyDao_Impl(
     }
     val _stringBuilder: StringBuilder = StringBuilder()
     _stringBuilder.append("SELECT `Child`.`c1` AS `c1`, `Child`.`c2` AS `c2`, _junction.`pk1`, _junction.`pk2` FROM `ParentChildXRef` AS _junction INNER JOIN `Child` ON _junction.`ck1` = `Child`.`c1` AND _junction.`ck2` = `Child`.`c2`")
-    _stringBuilder.append(" WHERE (_junction.`pk1`, _junction.`pk2`) IN (")
-    val _inputSize: Int = __mapKeySet.size * 2
-    appendRowValuePlaceholders(_stringBuilder, _inputSize, 2)
+    _stringBuilder.append(" WHERE (_junction.`pk1`, _junction.`pk2`) IN (VALUES ")
+    appendRowValuePlaceholders(_stringBuilder, __mapKeySet.size, 2)
     _stringBuilder.append(")")
     val _sql: String = _stringBuilder.toString()
     val _stmt: SQLiteStatement = _connection.prepare(_sql)
@@ -344,6 +345,8 @@ internal class MyDao_Impl(
   }
 
   public companion object {
-    public fun getRequiredConverters(): List<KClass<*>> = emptyList()
+    public fun getRequiredColumnConverters(): List<KClass<*>> = emptyList()
+
+    public fun getRequiredDaoReturnTypeConverters(): List<KClass<*>> = emptyList()
   }
 }

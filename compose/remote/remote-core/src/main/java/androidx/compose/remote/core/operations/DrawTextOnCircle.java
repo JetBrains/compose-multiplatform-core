@@ -50,12 +50,34 @@ public class DrawTextOnCircle extends PaintOperation implements VariableSupport,
     public enum Alignment {
         START,
         CENTER,
-        END,
+        END;
+
+        /** Cached values array to avoid allocations. */
+        private static final Alignment[] VALUES = Alignment.values();
+
+        /** Maps an integer to Alignment safely. */
+        public static @NonNull Alignment fromInt(int value) {
+            if (value < 0 || value >= VALUES.length) {
+                return START;
+            }
+            return VALUES[value];
+        }
     }
 
     public enum Placement {
         OUTSIDE,
-        INSIDE,
+        INSIDE;
+
+        /** Cached values array to avoid allocations. */
+        private static final Placement[] VALUES = Placement.values();
+
+        /** Maps an integer to Placement safely. */
+        public static @NonNull Placement fromInt(int value) {
+            if (value < 0 || value >= VALUES.length) {
+                return OUTSIDE;
+            }
+            return VALUES[value];
+        }
     }
 
     public DrawTextOnCircle(
@@ -118,8 +140,8 @@ public class DrawTextOnCircle extends PaintOperation implements VariableSupport,
         float radius = buffer.readNanId();
         float startAngle = buffer.readNanId();
         float warpRadiusOffset = buffer.readNanId();
-        Alignment alignment = Alignment.values()[buffer.readByte()];
-        Placement placement = Placement.values()[buffer.readByte()];
+        Alignment alignment = Alignment.fromInt(buffer.readByte());
+        Placement placement = Placement.fromInt(buffer.readByte());
 
         operations.add(
                 new DrawTextOnCircle(
@@ -200,7 +222,15 @@ public class DrawTextOnCircle extends PaintOperation implements VariableSupport,
 
     @Override
     public void paint(@NonNull PaintContext context) {
-        throw new UnsupportedOperationException("DrawTextOnCircle is not supported");
+        context.drawTextOnCircle(
+                mTextId,
+                mCenterX,
+                mCenterY,
+                mRadius,
+                mStartAngle,
+                mWarpRadiusOffset,
+                mAlignment.ordinal(),
+                mPlacement.ordinal());
     }
 
     @Override
@@ -215,5 +245,40 @@ public class DrawTextOnCircle extends PaintOperation implements VariableSupport,
                 .add("warpRadiusOffset", mWarpRadiusOffset)
                 .add("alignment", mAlignment)
                 .add("placement", mPlacement);
+    }
+
+    /** Returns {@code mCenterX}. */
+    public float getCenterX() {
+        return mCenterX;
+    }
+
+    /** Returns {@code mCenterY}. */
+    public float getCenterY() {
+        return mCenterY;
+    }
+
+    /** Returns {@code mRadius}. */
+    public float getRadius() {
+        return mRadius;
+    }
+
+    /** Returns {@code mStartAngle}. */
+    public float getStartAngle() {
+        return mStartAngle;
+    }
+
+    /** Returns {@code mWarpRadiusOffset}. */
+    public float getWarpRadiusOffset() {
+        return mWarpRadiusOffset;
+    }
+
+    /** Returns {@code mAlignment}. */
+    public @NonNull Alignment getAlignment() {
+        return mAlignment;
+    }
+
+    /** Returns {@code mPlacement}. */
+    public @NonNull Placement getPlacement() {
+        return mPlacement;
     }
 }

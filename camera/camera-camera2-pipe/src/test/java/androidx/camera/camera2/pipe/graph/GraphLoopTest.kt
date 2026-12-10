@@ -18,11 +18,14 @@ package androidx.camera.camera2.pipe.graph
 
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.pipe.CameraGraphId
+import androidx.camera.camera2.pipe.InputRequest
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.Result3A
+import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor
+import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.BuildRejected
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.defaultParameters
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.graphParameters
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.isAbort
@@ -34,8 +37,11 @@ import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Compani
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.listeners
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.requests
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor.Companion.requiredParameters
+import androidx.camera.camera2.pipe.testing.FakeFrameInfo
+import androidx.camera.camera2.pipe.testing.FakeImage
 import androidx.camera.camera2.pipe.testing.FakeMetadata.Companion.TEST_KEY
 import androidx.camera.camera2.pipe.testing.FakeSurfaces
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +57,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.annotation.Config
 
@@ -70,7 +77,7 @@ class GraphLoopTest {
     private val requestListener2: Request.Listener = mock<Request.Listener>()
     private val requestListener3: Request.Listener = mock<Request.Listener>()
 
-    private val fakeCameraMetadata = FakeCameraMetadata()
+    private val fakeCameraMetadata = FakeCameraMetadata.fromTemplate(HighEndDeviceTemplate)
     private val fakeCameraId = fakeCameraMetadata.camera
     private val stream1 = StreamId(1)
     private val stream2 = StreamId(2)
@@ -112,449 +119,447 @@ class GraphLoopTest {
     }
 
     @Test
-    fun graphLoopSubmitsRequests() =
-        testScope.runTest {
-            graphLoop.submit(listOf(request1))
-            graphLoop.submit(listOf(request2))
-            graphLoop.requestProcessor = grp1
-            assertThat(csp1.events).isEmpty()
+    fun graphLoopSubmitsRequests() = testScope.runTest {
+        graphLoop.submit(listOf(request1))
+        graphLoop.submit(listOf(request2))
+        graphLoop.requestProcessor = grp1
+        assertThat(csp1.events).isEmpty()
 
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isCapture).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-        }
-
-    @Test
-    fun abortRemovesPendingRequests() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.submit(listOf(request1))
-            graphLoop.abort()
-            assertThat(csp1.events).isEmpty()
-
-            advanceUntilIdle()
-            assertThat(csp1.events).isEmpty()
-        }
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isCapture).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+    }
 
     @Test
-    fun abortRemovesPendingRequestsAndInvokesAbort() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun abortRemovesPendingRequests() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.submit(listOf(request1))
+        graphLoop.abort()
+        assertThat(csp1.events).isEmpty()
 
-            graphLoop.submit(listOf(request1))
-            graphLoop.abort()
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isAbort).isTrue()
-        }
+        advanceUntilIdle()
+        assertThat(csp1.events).isEmpty()
+    }
 
     @Test
-    fun abortRemovesStartRepeating() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun abortRemovesPendingRequestsAndInvokesAbort() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
 
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = null // StopRepeating
-            graphLoop.abort()
-            assertThat(csp1.events).isEmpty()
+        graphLoop.submit(listOf(request1))
+        graphLoop.abort()
+        advanceUntilIdle()
 
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isAbort).isTrue()
-            verify(mockListener, never()).onAborted(request1)
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isAbort).isTrue()
+    }
 
     @Test
-    fun abortBeforeRequestProcessorDoesNotInvokeAbortOnRequestProcessor() =
-        testScope.runTest {
-            graphLoop.submit(listOf(request1))
-            graphLoop.abort()
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun abortRemovesStartRepeating() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
 
-            assertThat(csp1.events).isEmpty()
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = null // StopRepeating
+        graphLoop.abort()
+        assertThat(csp1.events).isEmpty()
 
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].requests).containsExactly(request2)
-        }
-
-    @Test
-    fun repeatingRequestsCanBeSkipped() =
-        testScope.runTest {
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = request2
-            graphLoop.requestProcessor = grp1
-            assertThat(csp1.events).isEmpty()
-            advanceUntilIdle()
-            assertThat(csp1.events.size).isEqualTo(1)
-
-            graphLoop.repeatingRequest = request3
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request2)
-
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request3)
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isAbort).isTrue()
+        verify(mockListener, never()).onAborted(request1)
+    }
 
     @Test
-    fun nullRequestProcessorHaltsProcessing() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun abortBeforeRequestProcessorDoesNotInvokeAbortOnRequestProcessor() = testScope.runTest {
+        graphLoop.submit(listOf(request1))
+        graphLoop.abort()
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
 
-            graphLoop.requestProcessor = null
-            advanceUntilIdle()
+        assertThat(csp1.events).isEmpty()
 
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[1].isClose).isTrue()
-        }
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
 
-    @Test
-    fun nullRepeatingRequestInvokesStopRepeating() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
-
-            // Set to null and toggle to ensure only one stopRepeating event is issued.
-            graphLoop.repeatingRequest = null
-            graphLoop.repeatingRequest = request2
-            graphLoop.repeatingRequest = null
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[1].isStopRepeating).isTrue()
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].requests).containsExactly(request2)
+    }
 
     @Test
-    fun repeatingAfterStopRepeatingDoesNotSkipStopRepeating() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun repeatingRequestsCanBeSkipped() = testScope.runTest {
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = request2
+        graphLoop.requestProcessor = grp1
+        assertThat(csp1.events).isEmpty()
+        advanceUntilIdle()
+        assertThat(csp1.events.size).isEqualTo(1)
 
-            // Set to null and toggle to ensure only one stopRepeating event is issued.
-            graphLoop.repeatingRequest = null
-            graphLoop.repeatingRequest = request2
-            graphLoop.repeatingRequest = null
-            graphLoop.repeatingRequest = request2
-            advanceUntilIdle()
+        graphLoop.repeatingRequest = request3
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request2)
 
-            assertThat(csp1.events[1].isStopRepeating).isTrue()
-
-            assertThat(csp1.events[2].isRepeating).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request2)
-        }
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request3)
+    }
 
     @Test
-    fun changingRequestProcessorsReIssuesRepeatingRequest() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun repeatingRequestsAreRetried() = testScope.runTest {
+        // Reject building capture sequences to simulate that surface maps aren't ready.
+        csp1.rejectBuild = true
+        graphLoop.repeatingRequest = request1
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0]).isInstanceOf(BuildRejected::class.java)
 
-            graphLoop.requestProcessor = grp2
-            advanceUntilIdle()
+        // Now accept building capture sequences to simulate that surface maps are ready.
+        csp1.rejectBuild = false
+        // When surfaces are finalized, graph loop is invalidated to start retries.
+        graphLoop.invalidate()
+        advanceUntilIdle()
 
-            assertThat(csp2.events.size).isEqualTo(1)
-            assertThat(csp2.events[0].isRepeating).isTrue()
-            assertThat(csp2.events[0].requests).containsExactly(request1)
-        }
-
-    @Test
-    fun changingRequestProcessorsReIssuesCaptureRequests() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            csp1.shutdown() // reject incoming requests
-            graphLoop.submit(listOf(request1))
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
-
-            graphLoop.requestProcessor = grp2
-            advanceUntilIdle()
-
-            assertThat(csp2.events.size).isEqualTo(2)
-            assertThat(csp2.events[0].isCapture).isTrue()
-            assertThat(csp2.events[0].requests).containsExactly(request1)
-            assertThat(csp2.events[1].isCapture).isTrue()
-            assertThat(csp2.events[1].requests).containsExactly(request2)
-        }
+        // The repeating request should be retried and submitted
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+    }
 
     @Test
-    fun capturesThatFailCanBeRetried() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            csp1.shutdown() // reject incoming requests
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun nullRequestProcessorHaltsProcessing() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            graphLoop.requestProcessor = grp2
-            advanceUntilIdle()
+        graphLoop.requestProcessor = null
+        advanceUntilIdle()
 
-            assertThat(csp2.events.size).isEqualTo(1)
-            assertThat(csp2.events[0].isRepeating).isTrue()
-            assertThat(csp2.events[0].requests).containsExactly(request1)
-        }
-
-    @Test
-    fun closingGraphLoopAbortsPendingRequests() =
-        testScope.runTest {
-            graphLoop.submit(listOf(request1))
-            graphLoop.submit(listOf(request2))
-            graphLoop.close()
-
-            // Ensure close does not synchronously cause shutdown to fire.
-            verify(mockListener, never()).onAborted(request1)
-            verify(mockListener, never()).onAborted(request2)
-
-            advanceUntilIdle()
-
-            // Ensure listeners have been invoked.
-            verify(mockListener).onAborted(request1)
-            verify(mockListener).onAborted(request2)
-        }
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[1].isClose).isTrue()
+    }
 
     @Test
-    fun mixedUpdatesPrioritizeRepeatingRequests() =
-        testScope.runTest {
-            graphLoop.submit(listOf(request1))
-            graphLoop.repeatingRequest = request2
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun nullRepeatingRequestInvokesStopRepeating() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isCapture).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-        }
+        // Set to null and toggle to ensure only one stopRepeating event is issued.
+        graphLoop.repeatingRequest = null
+        graphLoop.repeatingRequest = request2
+        graphLoop.repeatingRequest = null
+        advanceUntilIdle()
 
-    @Test
-    fun submitParametersUsesLatestRepeatingRequest() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = request2
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request2)
-            assertThat(csp1.events[1].isCapture).isTrue() // Capture, based on request 2, with keys
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
-        }
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[1].isStopRepeating).isTrue()
+    }
 
     @Test
-    fun abortCaptureIsProcessedBeforeGraphRequestProcessorEvents() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.submit(listOf(request1))
-            graphLoop.abort()
-            graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
-            advanceUntilIdle()
+    fun repeatingAfterStopRepeatingDoesNotSkipStopRepeating() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
+        // Set to null and toggle to ensure only one stopRepeating event is issued.
+        graphLoop.repeatingRequest = null
+        graphLoop.repeatingRequest = request2
+        graphLoop.repeatingRequest = null
+        graphLoop.repeatingRequest = request2
+        advanceUntilIdle()
 
-            // Abort happens before grp1 & grp2
-            assertThat(csp2.events).isEmpty()
-        }
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
 
-    @Test
-    fun abortCaptureIsProcessedOnActiveRequestProcessor() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+        assertThat(csp1.events[1].isStopRepeating).isTrue()
 
-            graphLoop.submit(listOf(request1))
-            graphLoop.abort()
-            graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isAbort).isTrue()
-            assertThat(csp1.events[1].isClose).isTrue()
-
-            // Abort happens before grp1 & grp2
-            assertThat(csp2.events).isEmpty()
-        }
+        assertThat(csp1.events[2].isRepeating).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request2)
+    }
 
     @Test
-    fun stopCaptureIsOnlyInvokedOnActiveGraphRequestProcessor() =
-        testScope.runTest {
-            graphLoop.repeatingRequest = request1
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun changingRequestProcessorsReIssuesRepeatingRequest() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            graphLoop.repeatingRequest = request2
-            graphLoop.repeatingRequest = null
-            graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
-            advanceUntilIdle()
+        graphLoop.requestProcessor = grp2
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[1].isStopRepeating).isTrue() // StopRepeating is fired.
-            assertThat(csp1.events[2].isClose).isTrue()
-
-            assertThat(csp2.events).isEmpty()
-        }
+        assertThat(csp2.events.size).isEqualTo(1)
+        assertThat(csp2.events[0].isRepeating).isTrue()
+        assertThat(csp2.events[0].requests).containsExactly(request1)
+    }
 
     @Test
-    fun abortAndStopDoNotPropagateToNewRequestProcessor() =
-        testScope.runTest {
-            graphLoop.repeatingRequest = request1
-            graphLoop.submit(listOf(request2))
-            graphLoop.repeatingRequest = null
-            graphLoop.abort()
-            graphLoop.submit(listOf(request3))
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun changingRequestProcessorsReIssuesCaptureRequests() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        csp1.shutdown() // reject incoming requests
+        graphLoop.submit(listOf(request1))
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isCapture).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request3)
-        }
+        graphLoop.requestProcessor = grp2
+        advanceUntilIdle()
 
-    @Test
-    fun stopCaptureOnlyRemovesPriorStopCapturesFromSameGraphRequestProcessor() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = null // issue stopCapture #1 with grp1
-            graphLoop.requestProcessor = grp2
-            graphLoop.repeatingRequest = request2
-            graphLoop.repeatingRequest = null // issue stopCapture #2 with grp2 (skip r1, r2)
-
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
-
-            assertThat(csp2.events).isEmpty()
-        }
+        assertThat(csp2.events.size).isEqualTo(2)
+        assertThat(csp2.events[0].isCapture).isTrue()
+        assertThat(csp2.events[0].requests).containsExactly(request1)
+        assertThat(csp2.events[1].isCapture).isTrue()
+        assertThat(csp2.events[1].requests).containsExactly(request2)
+    }
 
     @Test
-    fun submitParametersBeforeRequestProcessorUsesLatestRepeatingRequest() =
-        testScope.runTest {
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = request2
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.repeatingRequest = request3
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+    fun capturesThatFailCanBeRetried() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        csp1.shutdown() // reject incoming requests
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request2)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
+        graphLoop.requestProcessor = grp2
+        advanceUntilIdle()
 
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
-
-            assertThat(csp1.events[2].isRepeating).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request3)
-            assertThat(csp1.events[2].requiredParameters).isEmpty()
-        }
+        assertThat(csp2.events.size).isEqualTo(1)
+        assertThat(csp2.events[0].isRepeating).isTrue()
+        assertThat(csp2.events[0].requests).containsExactly(request1)
+    }
 
     @Test
-    fun abortWillSkipSubmitParameters() =
-        testScope.runTest {
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = request2
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.repeatingRequest = request3
-            graphLoop.requestProcessor = grp1
-            graphLoop.abort()
-            advanceUntilIdle()
+    fun closingGraphLoopAbortsPendingRequests() = testScope.runTest {
+        graphLoop.submit(listOf(request1))
+        graphLoop.submit(listOf(request2))
+        graphLoop.close()
 
-            assertThat(csp1.events).isEmpty()
-        }
+        // Ensure close does not synchronously cause shutdown to fire.
+        verify(mockListener, never()).onAborted(request1)
+        verify(mockListener, never()).onAborted(request2)
 
-    @Test
-    fun requestsCanBeSubmittedWithParameters() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
-
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
-
-            assertThat(csp1.events[2].isCapture).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request2)
-            assertThat(csp1.events[2].requiredParameters).isEmpty()
-        }
+        // Ensure listeners have been invoked.
+        verify(mockListener).onAborted(request1)
+        verify(mockListener).onAborted(request2)
+    }
 
     @Test
-    fun defaultParametersAreAppliedToAllRequests() =
-        testScope.runTest {
-            val gl =
-                GraphLoop(
-                    cameraGraphId = cameraGraphId,
-                    defaultParameters = mapOf<Any, Any?>(TEST_KEY to 10),
-                    requiredParameters = requiredParameters,
-                    requiredListeners = listOf(mockListener),
-                    listeners = listOf(listener3A),
-                    shutdownScope = shutdownScope,
-                    dispatcher = testDispatcher,
-                )
+    fun mixedUpdatesPrioritizeRepeatingRequests() = testScope.runTest {
+        graphLoop.submit(listOf(request1))
+        graphLoop.repeatingRequest = request2
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
 
-            gl.requestProcessor = grp1
-            gl.repeatingRequest = request1
-            gl.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            gl.submit(listOf(request2))
-            advanceUntilIdle()
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isCapture).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+    }
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[0].defaultParameters).containsEntry(TEST_KEY, 10)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
+    @Test
+    fun submitParametersUsesLatestRepeatingRequest() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = request2
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        advanceUntilIdle()
 
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
-            assertThat(csp1.events[1].defaultParameters).containsEntry(TEST_KEY, 10)
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request2)
+        assertThat(csp1.events[1].isCapture).isTrue() // Capture, based on request 2, with keys
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+    }
 
-            assertThat(csp1.events[2].isCapture).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request2)
-            assertThat(csp1.events[2].defaultParameters).containsEntry(TEST_KEY, 10)
-            assertThat(csp1.events[2].requiredParameters).isEmpty()
-        }
+    @Test
+    fun abortCaptureIsProcessedBeforeGraphRequestProcessorEvents() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.submit(listOf(request1))
+        graphLoop.abort()
+        graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
+
+        // Abort happens before grp1 & grp2
+        assertThat(csp2.events).isEmpty()
+    }
+
+    @Test
+    fun abortCaptureIsProcessedOnActiveRequestProcessor() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        graphLoop.submit(listOf(request1))
+        graphLoop.abort()
+        graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isAbort).isTrue()
+        assertThat(csp1.events[1].isClose).isTrue()
+
+        // Abort happens before grp1 & grp2
+        assertThat(csp2.events).isEmpty()
+    }
+
+    @Test
+    fun stopCaptureIsOnlyInvokedOnActiveGraphRequestProcessor() = testScope.runTest {
+        graphLoop.repeatingRequest = request1
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        graphLoop.repeatingRequest = request2
+        graphLoop.repeatingRequest = null
+        graphLoop.requestProcessor = grp2 // Change the graphRequestProcessor
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[1].isStopRepeating).isTrue() // StopRepeating is fired.
+        assertThat(csp1.events[2].isClose).isTrue()
+
+        assertThat(csp2.events).isEmpty()
+    }
+
+    @Test
+    fun abortAndStopDoNotPropagateToNewRequestProcessor() = testScope.runTest {
+        graphLoop.repeatingRequest = request1
+        graphLoop.submit(listOf(request2))
+        graphLoop.repeatingRequest = null
+        graphLoop.abort()
+        graphLoop.submit(listOf(request3))
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isCapture).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request3)
+    }
+
+    @Test
+    fun stopCaptureOnlyRemovesPriorStopCapturesFromSameGraphRequestProcessor() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = null // issue stopCapture #1 with grp1
+        graphLoop.requestProcessor = grp2
+        graphLoop.repeatingRequest = request2
+        graphLoop.repeatingRequest = null // issue stopCapture #2 with grp2 (skip r1, r2)
+
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
+
+        assertThat(csp2.events).isEmpty()
+    }
+
+    @Test
+    fun submitParametersBeforeRequestProcessorUsesLatestRepeatingRequest() = testScope.runTest {
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = request2
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.repeatingRequest = request3
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request2)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
+
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+
+        assertThat(csp1.events[2].isRepeating).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request3)
+        assertThat(csp1.events[2].requiredParameters).isEmpty()
+    }
+
+    @Test
+    fun abortWillSkipSubmitParameters() = testScope.runTest {
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = request2
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.repeatingRequest = request3
+        graphLoop.requestProcessor = grp1
+        graphLoop.abort()
+        advanceUntilIdle()
+
+        assertThat(csp1.events).isEmpty()
+    }
+
+    @Test
+    fun requestsCanBeSubmittedWithParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
+
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+
+        assertThat(csp1.events[2].isCapture).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request2)
+        assertThat(csp1.events[2].requiredParameters).isEmpty()
+    }
+
+    @Test
+    fun defaultParametersAreAppliedToAllRequests() = testScope.runTest {
+        val gl =
+            GraphLoop(
+                cameraGraphId = cameraGraphId,
+                defaultParameters = mapOf<Any, Any?>(TEST_KEY to 10),
+                requiredParameters = requiredParameters,
+                requiredListeners = listOf(mockListener),
+                listeners = listOf(listener3A),
+                shutdownScope = shutdownScope,
+                dispatcher = testDispatcher,
+            )
+
+        gl.requestProcessor = grp1
+        gl.repeatingRequest = request1
+        gl.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        gl.submit(listOf(request2))
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[0].defaultParameters).containsEntry(TEST_KEY, 10)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
+
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+        assertThat(csp1.events[1].defaultParameters).containsEntry(TEST_KEY, 10)
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+
+        assertThat(csp1.events[2].isCapture).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request2)
+        assertThat(csp1.events[2].defaultParameters).containsEntry(TEST_KEY, 10)
+        assertThat(csp1.events[2].requiredParameters).isEmpty()
+    }
 
     @Test
     fun requiredParametersOverrideSubmittedParametersAndCameraGraphParameters() =
@@ -598,90 +603,85 @@ class GraphLoopTest {
         }
 
     @Test
-    fun requestsSubmittedToClosedRequestProcessorAreEnqueuedToTheNextOne() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            grp1.shutdown()
-            graphLoop.repeatingRequest = request1
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
+    fun requestsSubmittedToClosedRequestProcessorAreEnqueuedToTheNextOne() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        grp1.shutdown()
+        graphLoop.repeatingRequest = request1
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
 
-            graphLoop.requestProcessor = grp2
-            advanceUntilIdle()
+        graphLoop.requestProcessor = grp2
+        advanceUntilIdle()
 
-            assertThat(csp2.events.size).isEqualTo(3)
-            assertThat(csp2.events[0].isRepeating).isTrue()
-            assertThat(csp2.events[0].requests).containsExactly(request1)
-            assertThat(csp2.events[0].requiredParameters).isEmpty()
+        assertThat(csp2.events.size).isEqualTo(3)
+        assertThat(csp2.events[0].isRepeating).isTrue()
+        assertThat(csp2.events[0].requests).containsExactly(request1)
+        assertThat(csp2.events[0].requiredParameters).isEmpty()
 
-            assertThat(csp2.events[1].isCapture).isTrue()
-            assertThat(csp2.events[1].requests).containsExactly(request1)
-            assertThat(csp2.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+        assertThat(csp2.events[1].isCapture).isTrue()
+        assertThat(csp2.events[1].requests).containsExactly(request1)
+        assertThat(csp2.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
 
-            assertThat(csp2.events[2].isCapture).isTrue()
-            assertThat(csp2.events[2].requests).containsExactly(request2)
-            assertThat(csp2.events[2].requiredParameters).isEmpty()
-        }
-
-    @Test
-    fun closingGraphLoopClosesRequestProcessor() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.close()
-            advanceUntilIdle()
-
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
-        }
+        assertThat(csp2.events[2].isCapture).isTrue()
+        assertThat(csp2.events[2].requests).containsExactly(request2)
+        assertThat(csp2.events[2].requiredParameters).isEmpty()
+    }
 
     @Test
-    fun swappingRequestProcessorClosesPreviousRequestProcessor() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.requestProcessor = grp2
-            advanceUntilIdle()
+    fun closingGraphLoopClosesRequestProcessor() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.close()
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
-
-            assertThat(csp2.events).isEmpty()
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
+    }
 
     @Test
-    fun submitParametersUseInitialRequest() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.repeatingRequest = request2
-            advanceUntilIdle()
+    fun swappingRequestProcessorClosesPreviousRequestProcessor() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.requestProcessor = grp2
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
 
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1) // uses original request
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
-
-            assertThat(csp1.events[2].isRepeating).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request2)
-            assertThat(csp1.events[2].requiredParameters).isEmpty()
-        }
+        assertThat(csp2.events).isEmpty()
+    }
 
     @Test
-    fun submitParametersDoesNotWorkIfRepeatingRequestIsStopped() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.repeatingRequest = null
-            advanceUntilIdle()
+    fun submitParametersUseInitialRequest() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.repeatingRequest = request2
+        advanceUntilIdle()
 
-            assertThat(csp1.events).isEmpty()
-        }
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
+
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1) // uses original request
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 42)
+
+        assertThat(csp1.events[2].isRepeating).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request2)
+        assertThat(csp1.events[2].requiredParameters).isEmpty()
+    }
+
+    @Test
+    fun submitParametersDoesNotWorkIfRepeatingRequestIsStopped() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.repeatingRequest = null
+        advanceUntilIdle()
+
+        assertThat(csp1.events).isEmpty()
+    }
 
     @Test
     fun exceptionsAreThrown() {
@@ -699,54 +699,97 @@ class GraphLoopTest {
     }
 
     @Test
-    fun stopRepeatingCancelsTriggers() =
-        testScope.runTest {
-            val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
-            listener3A.addListener(listener)
-            assertThat(listener.result.isCompleted).isFalse()
+    fun stopRepeatingCancelsTriggers() = testScope.runTest {
+        val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
+        listener3A.addListener(listener)
+        assertThat(listener.result.isCompleted).isFalse()
 
-            graphLoop.repeatingRequest = null
+        graphLoop.repeatingRequest = null
 
-            assertThat(listener.result.isCompleted).isTrue()
-            assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
-        }
-
-    @Test
-    fun clearingRequestProcessorCancelsTriggers() =
-        testScope.runTest {
-            // Setup the graph loop so that the repeating request and trigger are enqueued before
-            // the graphRequestProcessor is configured. Assert that the listener is not invoked
-            // until after the requestProcessor is stopped.
-            graphLoop.repeatingRequest = request1
-            val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
-            listener3A.addListener(listener)
-            graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
-
-            assertThat(listener.result.isCompleted).isFalse()
-
-            graphLoop.requestProcessor = null
-            advanceUntilIdle()
-
-            assertThat(listener.result.isCompleted).isTrue()
-            assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
-        }
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
+    }
 
     @Test
-    fun shutdownRequestProcessorCancelsTriggers() =
-        testScope.runTest {
-            // Arrange
-            val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
-            listener3A.addListener(listener)
+    fun abortClearsRepeatingRequestAndCancelsTriggers() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
+        assertThat(graphLoop.repeatingRequest).isSameInstanceAs(request1)
 
-            // Act
-            graphLoop.requestProcessor = null
+        val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
+        listener3A.addListener(listener)
+        assertThat(listener.result.isCompleted).isFalse()
 
-            // Assert
-            assertThat(listener.result.isCompleted).isTrue()
-            assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
-        }
+        graphLoop.abort()
+
+        assertThat(graphLoop.repeatingRequest).isNull()
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
+        assertThrows<IllegalStateException> { graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42)) }
+
+        advanceUntilIdle()
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[1].isAbort).isTrue()
+    }
+
+    @Test
+    fun abortNotifiesListenersOnStopRepeating() = testScope.runTest {
+        val mockGraphLoopListener = mock<GraphLoop.Listener>()
+        val gl =
+            GraphLoop(
+                cameraGraphId = cameraGraphId,
+                defaultParameters = defaultParameters,
+                requiredParameters = requiredParameters,
+                requiredListeners = listOf(mockListener),
+                listeners = listOf(mockGraphLoopListener),
+                shutdownScope = shutdownScope,
+                dispatcher = testDispatcher,
+            )
+
+        gl.repeatingRequest = request1
+        gl.abort()
+
+        assertThat(gl.repeatingRequest).isNull()
+        verify(mockGraphLoopListener).onStopRepeating()
+        gl.close()
+    }
+
+    @Test
+    fun clearingRequestProcessorCancelsTriggers() = testScope.runTest {
+        // Setup the graph loop so that the repeating request and trigger are enqueued before
+        // the graphRequestProcessor is configured. Assert that the listener is not invoked
+        // until after the requestProcessor is stopped.
+        graphLoop.repeatingRequest = request1
+        val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
+        listener3A.addListener(listener)
+        graphLoop.trigger(mapOf<Any, Any?>(TEST_KEY to 42))
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        assertThat(listener.result.isCompleted).isFalse()
+
+        graphLoop.requestProcessor = null
+        advanceUntilIdle()
+
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
+    }
+
+    @Test
+    fun shutdownRequestProcessorCancelsTriggers() = testScope.runTest {
+        // Arrange
+        val listener = Result3AStateListenerImpl({ _ -> true }, 10, 1_000_000_000)
+        listener3A.addListener(listener)
+
+        // Act
+        graphLoop.requestProcessor = null
+
+        // Assert
+        assertThat(listener.result.isCompleted).isTrue()
+        assertThat(listener.result.await().status).isEqualTo(Result3A.Status.SUBMIT_CANCELLED)
+    }
 
     @Test
     fun swappingRequestProcessorsDoesNotCancelTriggers() {
@@ -773,92 +816,87 @@ class GraphLoopTest {
     }
 
     @Test
-    fun pausingCaptureProcessingPreventsCaptureRequests() =
-        testScope.runTest {
-            // Arrange
-            graphLoop.requestProcessor = grp1
-            graphLoop.captureProcessingEnabled = false // Disable captureProcessing
+    fun pausingCaptureProcessingPreventsCaptureRequests() = testScope.runTest {
+        // Arrange
+        graphLoop.requestProcessor = grp1
+        graphLoop.captureProcessingEnabled = false // Disable captureProcessing
 
-            // Act
-            graphLoop.submit(listOf(request1))
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
+        // Act
+        graphLoop.submit(listOf(request1))
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
 
-            // Assert: Events are not processed
-            assertThat(csp1.events.size).isEqualTo(0)
-        }
-
-    @Test
-    fun resumingCaptureProcessingResumesCaptureRequests() =
-        testScope.runTest {
-            // Arrange
-            graphLoop.requestProcessor = grp1
-            graphLoop.captureProcessingEnabled = false // Disable captureProcessing
-
-            // Act
-            graphLoop.submit(listOf(request1))
-            graphLoop.submit(listOf(request2))
-            advanceUntilIdle()
-            graphLoop.captureProcessingEnabled = true // Enable processing
-            advanceUntilIdle()
-
-            // Assert: Events are not processed
-            assertThat(csp1.events.size).isEqualTo(2)
-
-            assertThat(csp1.events[0].isCapture).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-        }
+        // Assert: Events are not processed
+        assertThat(csp1.events.size).isEqualTo(0)
+    }
 
     @Test
-    fun disablingCaptureProcessingAllowsRepeatingRequests() =
-        testScope.runTest {
-            // Arrange
-            graphLoop.requestProcessor = grp1
+    fun resumingCaptureProcessingResumesCaptureRequests() = testScope.runTest {
+        // Arrange
+        graphLoop.requestProcessor = grp1
+        graphLoop.captureProcessingEnabled = false // Disable captureProcessing
 
-            // Act
-            graphLoop.captureProcessingEnabled = false // Disable captureProcessing
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+        // Act
+        graphLoop.submit(listOf(request1))
+        graphLoop.submit(listOf(request2))
+        advanceUntilIdle()
+        graphLoop.captureProcessingEnabled = true // Enable processing
+        advanceUntilIdle()
 
-            // Assert
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-        }
+        // Assert: Events are not processed
+        assertThat(csp1.events.size).isEqualTo(2)
 
-    @Test
-    fun settingNullForRequestProcessorAfterCloseDoesNotCrash() =
-        testScope.runTest {
-            // Arrange
-            graphLoop.requestProcessor = grp1
-            graphLoop.close()
+        assertThat(csp1.events[0].isCapture).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
 
-            // Act
-            graphLoop.requestProcessor = null
-            advanceUntilIdle()
-
-            // Assert: does not crash, and only Close is invoked.
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
-        }
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+    }
 
     @Test
-    fun settingRequestProcessorAfterCloseCausesRequestProcessorToBeShutdown() =
-        testScope.runTest {
-            // Arrange
-            graphLoop.close()
+    fun disablingCaptureProcessingAllowsRepeatingRequests() = testScope.runTest {
+        // Arrange
+        graphLoop.requestProcessor = grp1
 
-            // Act
-            graphLoop.requestProcessor = grp1
-            advanceUntilIdle()
+        // Act
+        graphLoop.captureProcessingEnabled = false // Disable captureProcessing
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            // Assert: Does not crash, and request processor is closed.
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isClose).isTrue()
-        }
+        // Assert
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+    }
+
+    @Test
+    fun settingNullForRequestProcessorAfterCloseDoesNotCrash() = testScope.runTest {
+        // Arrange
+        graphLoop.requestProcessor = grp1
+        graphLoop.close()
+
+        // Act
+        graphLoop.requestProcessor = null
+        advanceUntilIdle()
+
+        // Assert: does not crash, and only Close is invoked.
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
+    }
+
+    @Test
+    fun settingRequestProcessorAfterCloseCausesRequestProcessorToBeShutdown() = testScope.runTest {
+        // Arrange
+        graphLoop.close()
+
+        // Act
+        graphLoop.requestProcessor = grp1
+        advanceUntilIdle()
+
+        // Assert: Does not crash, and request processor is closed.
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isClose).isTrue()
+    }
 
     @Test
     fun settingRequestProcessorAfterShutdownCausesRequestProcessorToBeShutdown() =
@@ -913,22 +951,21 @@ class GraphLoopTest {
         }
 
     @Test
-    fun updateGraphParametersInvokesSubmitRequestWithGraphParameters() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
-            advanceUntilIdle()
+    fun updateGraphParametersInvokesSubmitRequestWithGraphParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
 
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
-            assertThat(csp1.events[1].graphParameters).containsEntry(TEST_KEY, 1)
-        }
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+        assertThat(csp1.events[1].graphParameters).containsEntry(TEST_KEY, 1)
+    }
 
     @Test
     fun updateGraphParametersNoAdvanceUntilIdleInBetweenInvokesSubmitRequestWithGraphParameters() =
@@ -946,24 +983,23 @@ class GraphLoopTest {
         }
 
     @Test
-    fun updateGraphParametersMultipleTimesPrioritizesUpdates() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
+    fun updateGraphParametersMultipleTimesPrioritizesUpdates() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
 
-            graphLoop.repeatingRequest = request1
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 2))
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 3))
-            graphLoop.repeatingRequest = request2
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 4))
-            graphLoop.repeatingRequest = request3
-            advanceUntilIdle()
+        graphLoop.repeatingRequest = request1
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 2))
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 3))
+        graphLoop.repeatingRequest = request2
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 4))
+        graphLoop.repeatingRequest = request3
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request3)
-            assertThat(csp1.events[0].graphParameters).containsEntry(TEST_KEY, 4)
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request3)
+        assertThat(csp1.events[0].graphParameters).containsEntry(TEST_KEY, 4)
+    }
 
     @Test
     fun updateGraphParametersAfterRepeatingWithMultipleUpdatesPrioritizesLatest() =
@@ -1026,32 +1062,31 @@ class GraphLoopTest {
         }
 
     @Test
-    fun updateGraphParametersFollowingSubmitContainsGraphParameters() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
-            graphLoop.repeatingRequest = request1
-            graphLoop.submit(listOf(request2))
-            graphLoop.trigger(mapOf<Any, Any?>(CaptureRequest.CONTROL_AF_MODE to 1))
-            advanceUntilIdle()
+    fun updateGraphParametersFollowingSubmitContainsGraphParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.graphParameters = GraphParameters(mapOf(TEST_KEY to 1))
+        graphLoop.repeatingRequest = request1
+        graphLoop.submit(listOf(request2))
+        graphLoop.trigger(mapOf<Any, Any?>(CaptureRequest.CONTROL_AF_MODE to 1))
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[0].graphParameters).containsEntry(TEST_KEY, 1)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
+        assertThat(csp1.events.size).isEqualTo(3)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[0].graphParameters).containsEntry(TEST_KEY, 1)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
 
-            assertThat(csp1.events[1].isCapture).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request2)
-            assertThat(csp1.events[1].graphParameters).containsEntry(TEST_KEY, 1)
-            assertThat(csp1.events[1].requiredParameters).isEmpty()
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request2)
+        assertThat(csp1.events[1].graphParameters).containsEntry(TEST_KEY, 1)
+        assertThat(csp1.events[1].requiredParameters).isEmpty()
 
-            assertThat(csp1.events[2].isRepeating).isFalse()
-            assertThat(csp1.events[2].requests).containsExactly(request1)
-            assertThat(csp1.events[2].graphParameters).containsEntry(TEST_KEY, 1)
-            assertThat(csp1.events[2].requiredParameters)
-                .containsEntry(CaptureRequest.CONTROL_AF_MODE, 1)
-        }
+        assertThat(csp1.events[2].isRepeating).isFalse()
+        assertThat(csp1.events[2].requests).containsExactly(request1)
+        assertThat(csp1.events[2].graphParameters).containsEntry(TEST_KEY, 1)
+        assertThat(csp1.events[2].requiredParameters)
+            .containsEntry(CaptureRequest.CONTROL_AF_MODE, 1)
+    }
 
     @Test
     fun updateGraphParametersWithListenerInvokesSubmitRequestWithGraphParametersAndListener() =
@@ -1109,58 +1144,55 @@ class GraphLoopTest {
         }
 
     @Test
-    fun capturesAfterStopRepeatingHappenBeforeRepeatingRequests() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun capturesAfterStopRepeatingHappenBeforeRepeatingRequests() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            graphLoop.repeatingRequest = null // StopRepeating
-            graphLoop.submit(request2) // First, submit
-            graphLoop.repeatingRequest = request3 // Then, start repeating
-            advanceUntilIdle()
+        graphLoop.repeatingRequest = null // StopRepeating
+        graphLoop.submit(request2) // First, submit
+        graphLoop.repeatingRequest = request3 // Then, start repeating
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(4)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events.size).isEqualTo(4)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
 
-            assertThat(csp1.events[1].isStopRepeating).isTrue()
+        assertThat(csp1.events[1].isStopRepeating).isTrue()
 
-            assertThat(csp1.events[2].isCapture).isTrue()
-            assertThat(csp1.events[2].requests)
-                .containsExactly(request2) // Make sure capture is first
+        assertThat(csp1.events[2].isCapture).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request2) // Make sure capture is first
 
-            assertThat(csp1.events[3].isRepeating).isTrue()
-            assertThat(csp1.events[3].requests).containsExactly(request3)
-        }
+        assertThat(csp1.events[3].isRepeating).isTrue()
+        assertThat(csp1.events[3].requests).containsExactly(request3)
+    }
 
     @Test
-    fun multipleRejectedCapturesWillAttemptCapture() =
-        testScope.runTest {
-            csp1.rejectSubmit = true
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            graphLoop.repeatingRequest = request2
-            graphLoop.submit(request3)
-            advanceUntilIdle()
+    fun multipleRejectedCapturesWillAttemptCapture() = testScope.runTest {
+        csp1.rejectSubmit = true
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        graphLoop.repeatingRequest = request2
+        graphLoop.submit(request3)
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(3)
-            // If there is no (current) repeating request, first attempt repeating requests.
-            // Start by attempting R2 (most recent)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].isRejected).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request2)
+        assertThat(csp1.events.size).isEqualTo(3)
+        // If there is no (current) repeating request, first attempt repeating requests.
+        // Start by attempting R2 (most recent)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].isRejected).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request2)
 
-            // Fallback to R2 (next most recent repeating request)
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].isRejected).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
+        // Fallback to R2 (next most recent repeating request)
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].isRejected).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
 
-            // Finally, fallback to attempting Capture (C1)
-            assertThat(csp1.events[2].isCapture).isTrue()
-            assertThat(csp1.events[2].isRejected).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request3)
-        }
+        // Finally, fallback to attempting Capture (C1)
+        assertThat(csp1.events[2].isCapture).isTrue()
+        assertThat(csp1.events[2].isRejected).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request3)
+    }
 
     @Test
     fun multipleRejectedCapturesWillAttemptRepeatingWithExistingRepeatingRequest() =
@@ -1192,62 +1224,90 @@ class GraphLoopTest {
         }
 
     @Test
-    fun triggerCommandsMergeRequiredParameters() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
+    fun triggerCommandsMergeRequiredParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            graphLoop.graph3AParameters = mapOf(TEST_KEY to 1)
-            graphLoop.trigger(mapOf(TEST_KEY to 2))
-            graphLoop.repeatingRequest = request2
-            advanceUntilIdle()
+        graphLoop.graph3AParameters = mapOf(TEST_KEY to 1)
+        graphLoop.trigger(mapOf(TEST_KEY to 2))
+        graphLoop.repeatingRequest = request2
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(4)
-            // R1 is issued as the repeating request
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
-            assertThat(csp1.events[0].requiredParameters).isEmpty()
+        assertThat(csp1.events.size).isEqualTo(4)
+        // R1 is issued as the repeating request
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+        assertThat(csp1.events[0].requiredParameters).isEmpty()
 
-            // The update to graph3A parameters causes the repeating request to be re-issued with
-            // the
-            // new parameters.
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
-            assertThat(csp1.events[1].graphParameters).isEmpty()
-            assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 1)
+        // The update to graph3A parameters causes the repeating request to be re-issued with
+        // the
+        // new parameters.
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+        assertThat(csp1.events[1].graphParameters).isEmpty()
+        assertThat(csp1.events[1].requiredParameters).containsEntry(TEST_KEY, 1)
 
-            // Trigger causes a one-time event. Trigger parameters are prioritized over existing
-            // graph3AParameters.
-            assertThat(csp1.events[2].isCapture).isTrue()
-            assertThat(csp1.events[2].requests).containsExactly(request1)
-            assertThat(csp1.events[2].graphParameters).isEmpty()
-            assertThat(csp1.events[2].requiredParameters).containsEntry(TEST_KEY, 2)
+        // Trigger causes a one-time event. Trigger parameters are prioritized over existing
+        // graph3AParameters.
+        assertThat(csp1.events[2].isCapture).isTrue()
+        assertThat(csp1.events[2].requests).containsExactly(request1)
+        assertThat(csp1.events[2].graphParameters).isEmpty()
+        assertThat(csp1.events[2].requiredParameters).containsEntry(TEST_KEY, 2)
 
-            // R2 is issued _after_ trigger and using the original required parameters.
-            assertThat(csp1.events[3].isRepeating).isTrue()
-            assertThat(csp1.events[3].requests).containsExactly(request2)
-            assertThat(csp1.events[3].graphParameters).isEmpty()
-            assertThat(csp1.events[3].requiredParameters).containsEntry(TEST_KEY, 1)
-        }
+        // R2 is issued _after_ trigger and using the original required parameters.
+        assertThat(csp1.events[3].isRepeating).isTrue()
+        assertThat(csp1.events[3].requests).containsExactly(request2)
+        assertThat(csp1.events[3].graphParameters).isEmpty()
+        assertThat(csp1.events[3].requiredParameters).containsEntry(TEST_KEY, 1)
+    }
 
     @Test
-    fun updateRequestListenersInvokeSubmitRequestWithRequiredListeners() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
-            graphLoop.repeatingRequest = request1
-            advanceUntilIdle()
-            graphLoop.requestListeners = listOf(requestListener1)
-            advanceUntilIdle()
+    fun graph3AParametersPropagateNullParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(2)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request1)
+        graphLoop.graph3AParameters = mapOf(TEST_KEY to null)
+        advanceUntilIdle()
 
-            assertThat(csp1.events[1].isRepeating).isTrue()
-            assertThat(csp1.events[1].requests).containsExactly(request1)
-            assertThat(csp1.events[1].listeners).containsExactly(mockListener, requestListener1)
-        }
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requiredParameters).containsKey(TEST_KEY)
+        assertThat(csp1.events[1].requiredParameters[TEST_KEY]).isNull()
+    }
+
+    @Test
+    fun triggerCommandsPropagateNullParameters() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
+
+        graphLoop.trigger(mapOf(TEST_KEY to null))
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[1].isCapture).isTrue()
+        assertThat(csp1.events[1].requiredParameters).containsKey(TEST_KEY)
+        assertThat(csp1.events[1].requiredParameters[TEST_KEY]).isNull()
+    }
+
+    @Test
+    fun updateRequestListenersInvokeSubmitRequestWithRequiredListeners() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
+        graphLoop.repeatingRequest = request1
+        advanceUntilIdle()
+        graphLoop.requestListeners = listOf(requestListener1)
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(2)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request1)
+
+        assertThat(csp1.events[1].isRepeating).isTrue()
+        assertThat(csp1.events[1].requests).containsExactly(request1)
+        assertThat(csp1.events[1].listeners).containsExactly(mockListener, requestListener1)
+    }
 
     @Test
     fun updateRequestListenersNoAdvanceUntilIdleInBetweenInvokesSubmitRequestWithGraphParameters() =
@@ -1265,26 +1325,24 @@ class GraphLoopTest {
         }
 
     @Test
-    fun updateRequestListenersMultipleTimesPrioritizesUpdates() =
-        testScope.runTest {
-            graphLoop.requestProcessor = grp1
+    fun updateRequestListenersMultipleTimesPrioritizesUpdates() = testScope.runTest {
+        graphLoop.requestProcessor = grp1
 
-            graphLoop.repeatingRequest = request1
-            graphLoop.requestListeners = listOf(requestListener1)
-            graphLoop.requestListeners = listOf(requestListener2)
-            graphLoop.requestListeners = listOf(requestListener1, requestListener2)
-            graphLoop.repeatingRequest = request2
-            graphLoop.requestListeners =
-                listOf(requestListener1, requestListener2, requestListener3)
-            graphLoop.repeatingRequest = request3
-            advanceUntilIdle()
+        graphLoop.repeatingRequest = request1
+        graphLoop.requestListeners = listOf(requestListener1)
+        graphLoop.requestListeners = listOf(requestListener2)
+        graphLoop.requestListeners = listOf(requestListener1, requestListener2)
+        graphLoop.repeatingRequest = request2
+        graphLoop.requestListeners = listOf(requestListener1, requestListener2, requestListener3)
+        graphLoop.repeatingRequest = request3
+        advanceUntilIdle()
 
-            assertThat(csp1.events.size).isEqualTo(1)
-            assertThat(csp1.events[0].isRepeating).isTrue()
-            assertThat(csp1.events[0].requests).containsExactly(request3)
-            assertThat(csp1.events[0].listeners)
-                .containsExactly(mockListener, requestListener1, requestListener2, requestListener3)
-        }
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isRepeating).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(request3)
+        assertThat(csp1.events[0].listeners)
+            .containsExactly(mockListener, requestListener1, requestListener2, requestListener3)
+    }
 
     @Test
     fun updateRequestListenersAfterRepeatingWithMultipleUpdatesPrioritizesLatest() =
@@ -1347,5 +1405,256 @@ class GraphLoopTest {
             assertThat(csp1.events[0].isRepeating).isTrue()
             assertThat(csp1.events[0].requests).containsExactly(request1)
             assertThat(csp1.events[0].listeners).containsExactly(mockListener, requestListener1)
+        }
+
+    @Test
+    fun reprocessingRequest_submittedSuccessfully_closesInputImageOnce() = testScope.runTest {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        graphLoop.requestProcessor = grp1
+        graphLoop.submit(listOf(reprocessingRequest))
+        advanceUntilIdle()
+
+        assertThat(csp1.events.size).isEqualTo(1)
+        assertThat(csp1.events[0].isCapture).isTrue()
+        assertThat(csp1.events[0].requests).containsExactly(reprocessingRequest)
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+    }
+
+    @Test
+    fun reprocessingRequest_abortedBeforeSubmission_closesInputImageOnce() = testScope.runTest {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        graphLoop.submit(listOf(reprocessingRequest))
+        graphLoop.abort()
+        advanceUntilIdle()
+
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        verify(mockListener).onAborted(reprocessingRequest)
+        verify(requestListener1).onAborted(reprocessingRequest)
+    }
+
+    @Test
+    fun reprocessingRequest_pendingOnClose_closesInputImageOnce() = testScope.runTest {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        graphLoop.submit(listOf(reprocessingRequest))
+        graphLoop.close()
+        advanceUntilIdle()
+
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        verify(mockListener).onAborted(reprocessingRequest)
+        verify(requestListener1).onAborted(reprocessingRequest)
+    }
+
+    @Test
+    fun reprocessingRequest_submittedAfterClose_closesInputImageOnce() = testScope.runTest {
+        graphLoop.close()
+        advanceUntilIdle()
+
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        val accepted = graphLoop.submit(listOf(reprocessingRequest))
+
+        assertThat(accepted).isFalse()
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        verify(mockListener).onAborted(reprocessingRequest)
+        verify(requestListener1).onAborted(reprocessingRequest)
+    }
+
+    @Test
+    fun reprocessingRequest_buildRejected_closesInputImageOnce() = testScope.runTest {
+        csp1.rejectBuild = true
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        graphLoop.requestProcessor = grp1
+        graphLoop.submit(listOf(reprocessingRequest))
+        advanceUntilIdle()
+
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        verify(requestListener1).onAborted(reprocessingRequest)
+    }
+
+    @Test
+    fun reprocessingRequest_transientRetryBeforeSubmit_doesNotCloseUntilSubmitted() =
+        testScope.runTest {
+            val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+            val reprocessingRequest =
+                Request(
+                    streams = listOf(stream1),
+                    listeners = listOf(requestListener1),
+                    inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+                )
+
+            // 1. Queued while no requestProcessor is attached.
+            graphLoop.submit(listOf(reprocessingRequest))
+            advanceUntilIdle()
+            assertThat(fakeImage.isClosed).isFalse()
+
+            // 2. Capture processing disabled.
+            graphLoop.captureProcessingEnabled = false
+            graphLoop.requestProcessor = grp1
+            advanceUntilIdle()
+            assertThat(fakeImage.isClosed).isFalse()
+
+            // 3. Transient submit rejection on grp1.
+            csp1.rejectSubmit = true
+            graphLoop.captureProcessingEnabled = true
+            advanceUntilIdle()
+            assertThat(csp1.events.size).isEqualTo(1)
+            assertThat(csp1.events[0].isRejected).isTrue()
+            assertThat(fakeImage.isClosed).isFalse()
+
+            // 4. Retry on grp2 succeeds and closes image exactly once.
+            graphLoop.requestProcessor = grp2
+            advanceUntilIdle()
+            assertThat(csp2.events.size).isEqualTo(1)
+            assertThat(csp2.events[0].isCapture).isTrue()
+            assertThat(csp2.events[0].requests).containsExactly(reprocessingRequest)
+            assertThat(fakeImage.isClosed).isTrue()
+            assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        }
+
+    @Test
+    fun reprocessingRequest_closedRequestProcessorRetry_doesNotCloseUntilSubmitted() =
+        testScope.runTest {
+            val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+            val reprocessingRequest =
+                Request(
+                    streams = listOf(stream1),
+                    listeners = listOf(requestListener1),
+                    inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+                )
+
+            graphLoop.requestProcessor = grp1
+            grp1.shutdown()
+            graphLoop.submit(listOf(reprocessingRequest))
+            advanceUntilIdle()
+            assertThat(fakeImage.isClosed).isFalse()
+
+            graphLoop.requestProcessor = grp2
+            advanceUntilIdle()
+            assertThat(csp2.events.size).isEqualTo(1)
+            assertThat(csp2.events[0].isCapture).isTrue()
+            assertThat(fakeImage.isClosed).isTrue()
+            assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        }
+
+    @Test
+    fun reprocessingRequest_transientRetryThenAbort_closesInputImageOnce() = testScope.runTest {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        graphLoop.requestProcessor = grp1
+        grp1.shutdown()
+        graphLoop.submit(listOf(reprocessingRequest))
+        advanceUntilIdle()
+        assertThat(fakeImage.isClosed).isFalse()
+
+        graphLoop.abort()
+        advanceUntilIdle()
+
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+        verify(requestListener1).onAborted(reprocessingRequest)
+    }
+
+    @Test
+    fun reprocessingRequest_submitRejectedThenAbort_closesInputImageOnce() = testScope.runTest {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                listeners = listOf(requestListener1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+        csp1.rejectSubmit = true
+        graphLoop.requestProcessor = grp1
+        graphLoop.submit(listOf(reprocessingRequest))
+        advanceUntilIdle()
+        assertThat(fakeImage.isClosed).isFalse()
+
+        graphLoop.abort()
+        advanceUntilIdle()
+
+        assertThat(fakeImage.isClosed).isTrue()
+        assertThat(fakeImage.numberOfTimesClosed).isEqualTo(1)
+    }
+
+    @Test
+    fun repeatingRequest_withInputRequest_throwsAndDoesNotCloseInputImage() {
+        val fakeImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, 1234L)
+        val reprocessingRequest =
+            Request(
+                streams = listOf(stream1),
+                inputRequest = InputRequest(fakeImage, FakeFrameInfo()),
+            )
+
+        assertThrows<IllegalArgumentException> { graphLoop.repeatingRequest = reprocessingRequest }
+        assertThat(fakeImage.isClosed).isFalse()
+    }
+
+    @Test
+    fun reprocessingRequestBuildFailure_abortsAllListenersOnceWithoutRetrying() =
+        testScope.runTest {
+            csp1.rejectBuild = true
+            val inputImage = FakeImage(640, 480, StreamFormat.YUV_420_888.value, timestamp = 1_000L)
+            val reprocessingRequest =
+                Request(
+                    streams = listOf(stream1),
+                    listeners = listOf(requestListener1),
+                    inputRequest = InputRequest(inputImage, FakeFrameInfo()),
+                )
+
+            graphLoop.requestProcessor = grp1
+            graphLoop.submit(listOf(reprocessingRequest))
+            advanceUntilIdle()
+
+            // Re-invalidating and closing the graph loop must not retry or re-abort the request.
+            csp1.rejectBuild = false
+            graphLoop.invalidate()
+            graphLoop.close()
+            advanceUntilIdle()
+
+            assertThat(inputImage.isClosed).isTrue()
+            assertThat(csp1.events.filterIsInstance<BuildRejected>()).hasSize(1)
+            assertThat(csp1.events.filterIsInstance<FakeCaptureSequenceProcessor.Submit>())
+                .isEmpty()
+            verify(mockListener, times(1)).onAborted(reprocessingRequest)
+            verify(requestListener1, times(1)).onAborted(reprocessingRequest)
         }
 }

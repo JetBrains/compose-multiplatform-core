@@ -35,10 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.indirect.IndirectPointerEvent
 import androidx.compose.ui.input.indirect.IndirectPointerEventType
 import androidx.compose.ui.input.indirect.IndirectPointerInputModifierNode
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalFocusManager
@@ -50,7 +54,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.font.FontWeight
@@ -61,8 +64,9 @@ import androidx.compose.ui.util.fastAny
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.xr.glimmer.Text
-import androidx.xr.glimmer.performIndirectSwipe
+import androidx.xr.glimmer.oneMoveSwipeAlongXAxis
 import com.google.common.truth.Truth
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -107,7 +111,9 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         rule.setAutoFocusContent { FocusableTestList(itemsCount = 100) }
 
         val scroll = with(rule.density) { ItemHeight.toPx() * 5.5f }
-        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) { it.invoke(0f, scroll) }
+        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) {
+            val _ = it.invoke(0f, scroll)
+        }
         rule.waitForIdle()
 
         rule.onListItem(5).assertIsFocused()
@@ -118,7 +124,7 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         rule.setAutoFocusContent { FocusableTestList(itemsCount = 100) }
 
         val swipe = with(rule.density) { ItemHeight.toPx() * 5.5f }
-        rule.onNodeWithTag(LIST_TEST_TAG).performIndirectSwipe(rule, swipe)
+        rule.oneMoveSwipeAlongXAxis(swipe)
         rule.waitForIdle()
 
         rule.onListItem(5).assertIsFocused()
@@ -161,7 +167,7 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
             }
         }
 
-        rule.onRoot().performIndirectSwipe(rule, 1500f)
+        rule.oneMoveSwipeAlongXAxis(1500f)
 
         Truth.assertThat(downEventReceivedByParentWasConsumed).isFalse()
         Truth.assertThat(moveEventReceivedByParentWasConsumed).isFalse()
@@ -208,7 +214,7 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         }
 
         // List is scrollable, so it will consume the move events
-        rule.onRoot().performIndirectSwipe(rule, 200f)
+        rule.oneMoveSwipeAlongXAxis(200f)
         Truth.assertThat(downEventReceivedByParentWasConsumed).isFalse()
         Truth.assertThat(moveEventReceivedByParentWasConsumed).isTrue()
         Truth.assertThat(upEventReceivedByParentWasConsumed).isFalse()
@@ -221,7 +227,7 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         upEventReceivedByParentWasConsumed = false
 
         // List is non-scrollable now, so events must be propagated further.
-        rule.onRoot().performIndirectSwipe(rule, 200f)
+        rule.oneMoveSwipeAlongXAxis(200f)
         Truth.assertThat(downEventReceivedByParentWasConsumed).isFalse()
         Truth.assertThat(moveEventReceivedByParentWasConsumed).isFalse()
         Truth.assertThat(upEventReceivedByParentWasConsumed).isFalse()
@@ -244,7 +250,7 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         val largeScroll = with(rule.density) { 10000.dp.toPx() }
 
         rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) {
-            it.invoke(0f, largeScroll)
+            val _ = it.invoke(0f, largeScroll)
         }
         rule.waitForIdle()
 
@@ -330,7 +336,9 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
 
         // Move focus to the last item in the list.
         val scroll = with(rule.density) { (ItemHeight * 10).toPx() }
-        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) { it.invoke(0f, scroll) }
+        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) {
+            val _ = it.invoke(0f, scroll)
+        }
         rule.waitForIdle()
         rule.onListItem(9).assertIsFocused()
 
@@ -382,9 +390,55 @@ class GlimmerLazyListAutoFocusTest : BaseGlimmerLazyListTestWithOrientation(Orie
         rule.onListItem(0).assertIsFocused()
     }
 
+    /**
+     * Test is broken because when the content fits the screen [GlimmerLazyColumn] disables
+     * [androidx.compose.foundation.scrollableArea] modifier. We originally implemented this to
+     * switch from "continuous" to "discrete" scrolling when the list is short, allowing the system
+     * to handle focus movement. However, this breaks the nested scroll contract. This tests can be
+     * used as a high-level verification that the bug b/517976036 is fixed.
+     */
+    @Test
+    @Ignore("b/517976036")
+    fun list_sendsScrollDeltasToNestedConnection_evenIfItCanNotScroll() {
+        val state = GlimmerLazyListState()
+        var preScrollCalled = false
+        var postScrollCalled = false
+        val nestedScrollConnection =
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    preScrollCalled = true
+                    return super.onPreScroll(available, source)
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    postScrollCalled = true
+                    return super.onPostScroll(consumed, available, source)
+                }
+            }
+
+        rule.setAutoFocusContent {
+            FocusableTestList(
+                modifier = Modifier.nestedScroll(nestedScrollConnection),
+                state = state,
+                itemsCount = 1, // list must be short
+            )
+        }
+
+        rule.onNodeWithTag(LIST_TEST_TAG).touchScrollMainAxisBy((-100).dp)
+
+        Truth.assertThat(preScrollCalled).isTrue()
+        Truth.assertThat(postScrollCalled).isTrue()
+    }
+
     private fun scrollListBy(scroll: Dp) {
         val pixels = with(rule.density) { scroll.toPx() }
-        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) { it.invoke(0f, pixels) }
+        rule.onNodeWithTag(LIST_TEST_TAG).performSemanticsAction(ScrollBy) {
+            val _ = it.invoke(0f, pixels)
+        }
         rule.waitForIdle()
     }
 

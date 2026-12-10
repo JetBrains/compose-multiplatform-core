@@ -99,7 +99,7 @@ internal class PdfAutofillHandler(
 
                 val index = structure.addChildCount(1)
                 val child = structure.newChild(index).apply { setAutofillId(parentId, virtualId) }
-                populateWidgetStructure(child, widget, state, pageNum)
+                populateWidgetStructure(child, widget, pageNum)
             }
         }
     }
@@ -107,10 +107,9 @@ internal class PdfAutofillHandler(
     private fun populateWidgetStructure(
         structure: ViewStructure,
         widget: FormWidgetInfo,
-        state: PdfFormFillingState,
         pageNum: Int,
     ) {
-        val hintText = state.getHintText(pageNum, widget.widgetIndex)
+        val hintText = widget.accessibilityLabel
 
         structure.apply {
             if (hintText != null) {
@@ -118,7 +117,6 @@ internal class PdfAutofillHandler(
                 if (autofillHints.isNotEmpty()) {
                     setAutofillHints(autofillHints.toTypedArray())
                 }
-                hint = hintText
             }
 
             setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES)
@@ -160,7 +158,9 @@ internal class PdfAutofillHandler(
                     (currentEdit.formWidget.widgetIndex == widgetIndex)
             ) {
                 currentEdit.editText.setText(text)
-                currentEdit.editText.setSelection(text.length)
+                currentEdit.editText.setSelection(
+                    text.length.coerceAtMost(currentEdit.formWidget.maxLength)
+                )
             } else {
                 interactionHandler?.createAndRelayEditTextInfo(
                     pageNum = pageNum,

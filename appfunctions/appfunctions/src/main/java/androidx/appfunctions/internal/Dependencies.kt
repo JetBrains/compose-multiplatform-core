@@ -20,51 +20,44 @@ import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.RestrictTo
+import androidx.appfunctions.internal.AppFunctionLibraryConfiguration.isLoggingEnabled
 import androidx.appfunctions.internal.Constants.APP_FUNCTIONS_TAG
 
 /** Provides manual dependency injection for AppFunction runtime infrastructure. */
 @RequiresApi(Build.VERSION_CODES.S)
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public object Dependencies {
-    public val translatorSelector: TranslatorSelector by lazy {
-        try {
-            TranslatorSelector::class.java.findImpl(prefix = "", suffix = "Impl")
-        } catch (ex: Exception) {
-            Log.d(APP_FUNCTIONS_TAG, "Cannot find TranslatorSelectorImpl")
-            NullTranslatorSelector()
-        }
-    }
-
     internal val schemaAppFunctionInventory: SchemaAppFunctionInventory? by lazy {
         try {
             SchemaAppFunctionInventory::class.java.findImpl(prefix = "$", suffix = "_Impl")
         } catch (e: Exception) {
-            Log.d(APP_FUNCTIONS_TAG, "Cannot find SchemaAppFunctionInventory implementation")
+            if (isLoggingEnabled) {
+                Log.d(APP_FUNCTIONS_TAG, "Cannot find SchemaAppFunctionInventory implementation")
+            }
             null
         }
     }
 
-    public val aggregatedAppFunctionInventory: AggregatedAppFunctionInventory? by lazy {
-        try {
-            AggregatedAppFunctionInventory::class.java.findImpl(prefix = "$", suffix = "_Impl")
-        } catch (e: Exception) {
-            Log.d(APP_FUNCTIONS_TAG, "Cannot find AggregatedAppFunctionInventory implementation", e)
-            null
-        }
-    }
+    @Volatile private var requestStateKeyProviderOverride: RequestStateKeyProvider? = null
+
+    @get:RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    internal val requestStateSealer: RequestStateSealer
+        get() =
+            RequestStateSealer(
+                keyProvider =
+                    requestStateKeyProviderOverride ?: AndroidKeyStoreRequestStateKeyProvider
+            )
 
     /**
-     * Returns the AggregatedAppFunctionInventory if available else the SchemaAppFunctionInventory.
-     *
-     * If both are not available, returns null.
+     * Overrides the [RequestStateKeyProvider] used by [requestStateSealer] for testing, returning
+     * the previous override (if any) so callers can restore it.
      */
-    internal val appFunctionInventory: AppFunctionInventory? by lazy {
-        if (aggregatedAppFunctionInventory != null) return@lazy aggregatedAppFunctionInventory
-
-        return@lazy schemaAppFunctionInventory
-    }
-
-    internal val aggregatedAppFunctionInvoker: AggregatedAppFunctionInvoker by lazy {
-        AggregatedAppFunctionInvoker::class.java.findImpl(prefix = "$", suffix = "_Impl")
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    public fun setRequestStateKeyProviderForTesting(
+        keyProvider: RequestStateKeyProvider?
+    ): RequestStateKeyProvider? {
+        val previous = requestStateKeyProviderOverride
+        requestStateKeyProviderOverride = keyProvider
+        return previous
     }
 }

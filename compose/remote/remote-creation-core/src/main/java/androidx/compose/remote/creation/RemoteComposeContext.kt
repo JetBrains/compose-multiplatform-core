@@ -22,6 +22,7 @@ import androidx.compose.remote.core.RcPlatformServices
 import androidx.compose.remote.core.RemoteComposeBuffer
 import androidx.compose.remote.core.RemoteContext
 import androidx.compose.remote.core.operations.BitmapFontData
+import androidx.compose.remote.core.operations.Header
 import androidx.compose.remote.core.operations.TouchExpression
 import androidx.compose.remote.core.operations.Utils
 import androidx.compose.remote.core.operations.layout.managers.BoxLayout
@@ -207,6 +208,39 @@ public open class RemoteComposeContext {
         mRemoteWriter.fitBox(modifier, horizontal, vertical) { content() }
     }
 
+    public fun rcDoc(url: String, modifier: RecordingModifier = Modifier): Int {
+        return mRemoteWriter.rcDoc(url, modifier)
+    }
+
+    public fun rcDoc(urlTextId: Int, modifier: RecordingModifier = Modifier): Int {
+        return mRemoteWriter.rcDoc(urlTextId, modifier)
+    }
+
+    /** Adds an opaque binary blob and returns its id, see [RemoteComposeWriter.addBinaryData]. */
+    public fun addBinaryData(type: Int, flags: Int, data: ByteArray): Int {
+        return mRemoteWriter.addBinaryData(type, flags, data)
+    }
+
+    /**
+     * Embeds a complete child document in this document and returns its id; pass it to [rcDoc]. See
+     * [RemoteComposeWriter.addEmbeddedDocument].
+     */
+    public fun addEmbeddedDocument(document: ByteArray): Int {
+        return mRemoteWriter.addEmbeddedDocument(document)
+    }
+
+    public fun mapRcDocVariables(docId: Int, mode: Int, localId: Int, remoteName: String) {
+        mRemoteWriter.mapRcDocVariables(docId, mode, localId, remoteName)
+    }
+
+    public fun mapRcDocVariables(docId: Int, mode: Int, localFloatVar: Float, remoteName: String) {
+        mRemoteWriter.mapRcDocVariables(docId, mode, localFloatVar, remoteName)
+    }
+
+    public fun mapRcDocVariables(docId: Int, mode: Int, localId: Int, remoteTarget: Int) {
+        mRemoteWriter.mapRcDocVariables(docId, mode, localId, remoteTarget)
+    }
+
     public val Modifier: RecordingModifier
         get() = RecordingModifier()
 
@@ -279,12 +313,24 @@ public open class RemoteComposeContext {
         return mRemoteWriter.checkAndClearForceSendingNewPaint()
     }
 
+    /**
+     * Returns a copy of the document, compressed if the writer compresses (see
+     * [RemoteComposeWriter.getCompression]).
+     */
     public fun buffer(): ByteArray {
-        return mRemoteWriter.buffer()
+        return mRemoteWriter.encodeToByteArray()
     }
 
+    /**
+     * Returns the size of the array returned by [buffer]. When the writer compresses, this
+     * compresses the document to measure it, so prefer `buffer().size` if you also need the bytes.
+     */
     public fun bufferSize(): Int {
-        return mRemoteWriter.bufferSize()
+        return if (mRemoteWriter.compression != Header.COMPRESSION_NONE) {
+            buffer().size
+        } else {
+            mRemoteWriter.bufferSize()
+        }
     }
 
     public fun createShader(shaderString: String): RemoteComposeShader {
@@ -731,6 +777,7 @@ public open class RemoteComposeContext {
         mRemoteWriter.pathAppendReset(pathId)
     }
 
+    /** The writer will not support this operation. */
     public fun addPathString(path: String): Int {
         return mRemoteWriter.addPathString(path)
     }
@@ -1137,7 +1184,7 @@ public open class RemoteComposeContext {
         return mRemoteWriter.textLookup(arrayId, indexId)
     }
 
-    public fun createTextFromFloat(value: Float, before: Int, after: Int, flags: Int): Int {
+    public fun createTextFromFloat(value: Float, before: Short, after: Short, flags: Int): Int {
         return mRemoteWriter.createTextFromFloat(value, before, after, flags)
     }
 

@@ -68,25 +68,25 @@ class CameraDisconnectTest(
     private val cameraConfig: CameraXConfig,
 ) {
 
-    @get:Rule
+    @get:Rule(order = 0) val labTestRule = LabTestRule()
+
+    @get:Rule(order = 1)
     val requireForegroundRule = RequireForegroundRule {
         assumeTrue(CameraUtil.hasCameraWithLensFacing(lensFacing))
         CoreAppTestUtil.assumeCompatibleDevice()
         CoreAppTestUtil.assumeCanTestCameraDisconnect()
     }
 
-    @get:Rule
+    @get:Rule(order = 2)
     val cameraRule =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(PreTestCameraIdList(cameraConfig))
 
-    @get:Rule
+    @get:Rule(order = 3)
     val permissionRule: GrantPermissionRule =
         GrantPermissionRule.grant(
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
             Manifest.permission.RECORD_AUDIO,
         )
-
-    @get:Rule val labTestRule = LabTestRule()
 
     companion object {
         @JvmStatic
@@ -118,7 +118,6 @@ class CameraDisconnectTest(
     fun setUp() {
         ProcessCameraProvider.configureInstance(cameraConfig)
         cameraProvider = ProcessCameraProvider.getInstance(context)[10, TimeUnit.SECONDS]
-        cameraId = CameraUtil.getCameraIdWithLensFacing(lensFacing)!!
         requireForegroundRule.deferCleanup {
             if (::cameraProvider.isInitialized) {
                 cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
@@ -128,6 +127,7 @@ class CameraDisconnectTest(
                 backgroundCameraHandlerThread.quitSafely()
             }
         }
+        cameraId = CameraUtil.getCameraIdWithLensFacing(lensFacing)!!
     }
 
     @After

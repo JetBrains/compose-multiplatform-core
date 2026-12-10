@@ -23,6 +23,7 @@ import androidx.room3.Entity
 import androidx.room3.PrimaryKey
 import androidx.room3.RoomDatabase
 import androidx.room3.SingleConnection
+import androidx.room3.coroutines.DEFAULT_CONNECTION_POOL_TIMEOUT
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 
@@ -44,10 +45,14 @@ fun createDefaultConfiguration(instrumentation: Instrumentation) =
         allowDestructiveMigrationOnDowngrade = false,
         migrationNotRequiredFrom = null,
         prepackagedDatabaseCallback = null,
-        typeConverters = emptyList(),
+        columnTypeConverters = emptyList(),
+        daoReturnTypeConverters = emptyList(),
         autoMigrationSpecs = emptyList(),
         allowDestructiveMigrationForAllTables = true,
         sqliteDriver = AndroidSQLiteDriver(),
         queryCoroutineContext = Dispatchers.IO,
         connectionPoolConfiguration = SingleConnection,
+        connectionPoolTimeout = DEFAULT_CONNECTION_POOL_TIMEOUT,
+        allowDataLossOnRecovery = false,
+        openFailureHandler = null,
     )

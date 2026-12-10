@@ -17,22 +17,31 @@
 package androidx.build
 
 import androidx.build.AndroidXImplPlugin.Companion.FINALIZE_TEST_CONFIGS_WITH_APKS_TASK
+import androidx.build.AndroidXImplPlugin.Companion.UPLOAD_TEST_APKS_TO_GCS_TASK
 import androidx.build.AndroidXImplPlugin.Companion.ZIP_TEST_CONFIGS_WITH_APKS_TASK
+import androidx.build.aswb.registerASWBTask
 import androidx.build.buildInfo.CreateAggregateLibraryBuildInfoFileTask
 import androidx.build.buildInfo.CreateAggregateLibraryBuildInfoFileTask.Companion.CREATE_AGGREGATE_BUILD_INFO_FILES_TASK
 import androidx.build.dependencyTracker.AffectedModuleDetector
 import androidx.build.gradle.isRoot
-import androidx.build.intellij.IntelliJTask.Companion.registerIntelliJTask
+import androidx.build.intellij.registerIntelliJTask
 import androidx.build.license.ValidateLicensesExistTask
 import androidx.build.logging.TERMINAL_RED
 import androidx.build.logging.TERMINAL_RESET
+import androidx.build.optimization.KEEP_RULES_ANALYSIS_REPORTS_CATEGORY
+import androidx.build.optimization.KEEP_RULES_BASELINE_RELATIVE_PATH
+import androidx.build.optimization.UpdateKeepRulesBaselineTask
+import androidx.build.pinneddependencies.DEPENDENCY_EXEMPTIONS_REPORTS_CATEGORY
+import androidx.build.pinneddependencies.EXEMPTIONS_FILE_NAME
+import androidx.build.pinneddependencies.UpdateDependencyExemptionsTask
 import androidx.build.playground.ValidateIntegrationPatches
 import androidx.build.playground.VerifyPlaygroundGradleConfigurationTask
-import androidx.build.studio.StudioTask.Companion.registerStudioTask
+import androidx.build.studio.registerStudioTask
 import androidx.build.testConfiguration.registerOwnersServiceTasks
 import androidx.build.uptodatedness.TaskUpToDateValidator
 import androidx.build.uptodatedness.cacheEvenIfNoOutputs
-import com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION
+import androidx.build.uptodatedness.setupConfigurationCacheValidator
+import androidx.build.vscode.registerVSCodeTask
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -49,6 +58,7 @@ import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFile
 import org.gradle.api.file.RelativePath
+import org.gradle.api.flow.FlowScope
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.TaskProvider
@@ -63,6 +73,7 @@ import org.jetbrains.kotlin.gradle.targets.js.npm.tasks.KotlinToolingSetupTask
 abstract class AndroidXRootImplPlugin : Plugin<Project> {
     @get:Inject abstract val registry: BuildEventsListenerRegistry
     @get:Inject abstract val buildFeatures: BuildFeatures
+    @get:Inject abstract val flowScope: FlowScope
 
     override fun apply(project: Project) {
         if (!project.isRoot) {
@@ -75,20 +86,19 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
         project.validateAllAndroidxArgumentsAreRecognized()
         tasks.register("listAndroidXProperties", ListAndroidXPropertiesTask::class.java)
         tasks.register("createProject", ProjectCreatorTask::class.java)
-        configureKtfmtCheckFile()
         maybeRegisterFilterableTask()
         registerListAffectedProjectsTask()
 
         // If we're running inside Studio, validate the Android Gradle Plugin version.
-        val expectedAgpVersion = System.getenv("EXPECTED_AGP_VERSION")
+        val expectedAgpVersion = System.getenv(BuildEnvironment.EXPECTED_AGP_VERSION)
         if (providers.gradleProperty("android.injected.invoked.from.ide").isPresent) {
-            if (expectedAgpVersion != ANDROID_GRADLE_PLUGIN_VERSION) {
+            if (expectedAgpVersion != BuildEnvironment.expectedAgpVersion) {
                 throw GradleException(
                     """
                     Please close and restart Android Studio.
 
                     Expected AGP version \"$expectedAgpVersion\" does not match actual AGP version
-                    \"$ANDROID_GRADLE_PLUGIN_VERSION\". This happens when AGP is updated while
+                    \"${BuildEnvironment.expectedAgpVersion}\". This happens when AGP is updated while
                     Studio is running and can be fixed by restarting Studio.
                     """
                         .trimIndent()
@@ -129,6 +139,26 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
                 task.sbomMap.set(computeArtifactMap(artifactCollection.sbomIncoming, distDir))
             }
 
+        tasks.register(
+            UpdateDependencyExemptionsTask.TASK_NAME,
+            UpdateDependencyExemptionsTask::class.java,
+        ) { task ->
+            task.reportFiles.from(
+                artifactCollection.dependencyExemptionsReportsIncoming.map { it.files }
+            )
+            task.exemptionsFile.set(layout.projectDirectory.file(EXEMPTIONS_FILE_NAME))
+        }
+
+        tasks.register(
+            UpdateKeepRulesBaselineTask.TASK_NAME,
+            UpdateKeepRulesBaselineTask::class.java,
+        ) { task ->
+            task.reportFiles.from(
+                artifactCollection.keepRulesAnalysisReportsIncoming.map { it.files }
+            )
+            task.baselineFile.set(layout.projectDirectory.file(KEEP_RULES_BASELINE_RELATIVE_PATH))
+        }
+
         tasks.register(BUILD_ON_SERVER_TASK, BuildOnServerTask::class.java) { task ->
             task.cacheEvenIfNoOutputs()
             task.aggregateBuildInfoFile.set(distDir.file(AGGREGATE_BUILD_INFO_FILE_NAME))
@@ -166,6 +196,12 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
             it.isReproducibleFileOrder = true
         }
 
+        project.tasks.register(UPLOAD_TEST_APKS_TO_GCS_TASK) {
+            it.group = "Verification"
+            it.description =
+                "Opportunistically uploads device test and app APKs to GCS as they finish building."
+        }
+
         AffectedModuleDetector.configure(gradle, this)
 
         if (!buildFeatures.isIsolatedProjectsEnabled()) {
@@ -173,6 +209,8 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
         }
         registerStudioTask()
         registerIntelliJTask()
+        registerVSCodeTask()
+        registerASWBTask()
 
         project.tasks.register("listTaskOutputs", ListTaskOutputsTask::class.java) { task ->
             task.outputFile.set(project.getDistributionDirectory().file("task_outputs.txt"))
@@ -180,6 +218,7 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
         }
 
         TaskUpToDateValidator.setup(project, registry)
+        project.setupConfigurationCacheValidator(registry, buildFeatures, flowScope)
 
         /**
          * Add dependency analysis plugin and add buildHealth task to buildOnServer when
@@ -295,13 +334,12 @@ abstract class AndroidXRootImplPlugin : Plugin<Project> {
 
             if (project.useYarnOffline()) {
                 task.args.add("--offline")
-                task.additionalFiles.plus(offlineMirror)
                 task.doFirst { println(getOfflineErrorMsg(offlineMirror.path)) }
             }
         }
 }
 
-private val COMMON_YARN_ARGS = listOf("--ignore-engines", "--verbose")
+private val COMMON_YARN_ARGS = listOf("--ignore-engines")
 
 private fun getToolingOfflineErrorMsg(path: String) =
     """
@@ -333,22 +371,49 @@ private fun Project.configureArtifactConfigurations(): RootArtifactCollection {
     val releaseProvider =
         registerArtifactConfiguration("releaseArtifacts", "androidx-release-artifacts")
     val sbomProvider = registerArtifactConfiguration("sbomArtifacts", "androidx-sbom-artifacts")
+    val dependencyExemptionsReportsProvider =
+        registerArtifactConfiguration(
+            "dependencyExemptionsReports",
+            DEPENDENCY_EXEMPTIONS_REPORTS_CATEGORY,
+        )
+    val keepRulesAnalysisReportsProvider =
+        registerArtifactConfiguration(
+            "keepRulesAnalysisReports",
+            KEEP_RULES_ANALYSIS_REPORTS_CATEGORY,
+        )
 
     subprojects { sub ->
-        dependencies.add(releaseProvider.name, dependencies.create(sub))
-        dependencies.add(sbomProvider.name, dependencies.create(sub))
+        dependencies.add(releaseProvider.name, dependencyFactory.createProjectDependency(sub.path))
+        dependencies.add(sbomProvider.name, dependencyFactory.createProjectDependency(sub.path))
+        dependencies.add(
+            dependencyExemptionsReportsProvider.name,
+            dependencyFactory.createProjectDependency(sub.path),
+        )
+        dependencies.add(
+            keepRulesAnalysisReportsProvider.name,
+            dependencyFactory.createProjectDependency(sub.path),
+        )
     }
 
-    val releaseView =
-        releaseProvider.map { conf -> conf.incoming.artifactView { it.lenient(true) } }
+    val releaseView = releaseProvider.map { conf ->
+        conf.incoming.artifactView { it.lenient(true) }
+    }
 
     val sbomView = sbomProvider.map { conf -> conf.incoming.artifactView { it.lenient(true) } }
+    val dependencyExemptionsReportsView = dependencyExemptionsReportsProvider.map { conf ->
+        conf.incoming.artifactView { it.lenient(true) }
+    }
+    val keepRulesAnalysisReportsView = keepRulesAnalysisReportsProvider.map { conf ->
+        conf.incoming.artifactView { it.lenient(true) }
+    }
     val releaseFiles = objects.fileCollection().from(releaseView.map { it.files })
 
     return RootArtifactCollection(
         releaseArtifacts = releaseFiles,
         releaseIncoming = releaseView,
         sbomIncoming = sbomView,
+        dependencyExemptionsReportsIncoming = dependencyExemptionsReportsView,
+        keepRulesAnalysisReportsIncoming = keepRulesAnalysisReportsView,
     )
 }
 
@@ -373,6 +438,8 @@ private class RootArtifactCollection(
     val releaseArtifacts: FileCollection,
     val releaseIncoming: Provider<ArtifactView>,
     val sbomIncoming: Provider<ArtifactView>,
+    val dependencyExemptionsReportsIncoming: Provider<ArtifactView>,
+    val keepRulesAnalysisReportsIncoming: Provider<ArtifactView>,
 )
 
 /* Computes a map of projectPath to the artifact's path relative to the distDir. */

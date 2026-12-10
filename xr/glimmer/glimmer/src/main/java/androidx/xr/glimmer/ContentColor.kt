@@ -66,7 +66,7 @@ internal fun DelegatableNode.currentContentColor(): Color {
     var contentColor = Color.White
     traverseAncestors(ContentColorTraverseKey) {
         if (it is ContentColorProviderNode) {
-            contentColor = it.contentColor
+            contentColor = it.currentContentColor
             // Stop at the nearest descendant node
             false
         } else {
@@ -78,11 +78,23 @@ internal fun DelegatableNode.currentContentColor(): Color {
     return contentColor
 }
 
-private class ContentColorProviderElement(private val contentColor: Color) :
-    ModifierNodeElement<ContentColorProviderNode>() {
-    override fun create(): ContentColorProviderNode = ContentColorProviderNode(contentColor)
+/**
+ * Calculates a low emphasis version of [contentColor], for less prominent content such as
+ * unselected page indicator dots. Returns a light gray for light content colors, and a dark gray
+ * for dark content colors.
+ */
+internal fun calculateLowEmphasisContentColor(contentColor: Color): Color =
+    if (contentColor.luminance() >= LuminanceContrastRatioBreakpoint) {
+        LowEmphasisLightContentColor
+    } else {
+        LowEmphasisDarkContentColor
+    }
 
-    override fun update(node: ContentColorProviderNode) = node.update(contentColor)
+private class ContentColorProviderElement(private val contentColor: Color) :
+    ModifierNodeElement<ContentColorProviderNodeImpl>() {
+    override fun create(): ContentColorProviderNodeImpl = ContentColorProviderNodeImpl(contentColor)
+
+    override fun update(node: ContentColorProviderNodeImpl) = node.update(contentColor)
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -101,18 +113,27 @@ private class ContentColorProviderElement(private val contentColor: Color) :
     }
 }
 
-private class ContentColorProviderNode(contentColor: Color) : TraversableNode, Modifier.Node() {
-
+private class ContentColorProviderNodeImpl(contentColor: Color) :
+    Modifier.Node(), ContentColorProviderNode {
     override val shouldAutoInvalidate = false
 
-    var contentColor by mutableStateOf(contentColor)
+    override var currentContentColor by mutableStateOf(contentColor)
         private set
 
     fun update(contentColor: Color) {
-        this.contentColor = contentColor
+        this.currentContentColor = contentColor
     }
+}
 
-    override val traverseKey: String = ContentColorTraverseKey
+/**
+ * Allows custom nodes to provide a content color. Reads of [DelegatableNode.currentContentColor]
+ * will return the color provided by the nearest ancestor node that implements this interface.
+ */
+internal interface ContentColorProviderNode : TraversableNode {
+    val currentContentColor: Color
+
+    override val traverseKey: String
+        get() = ContentColorTraverseKey
 }
 
 private const val ContentColorTraverseKey = "androidx.xr.glimmer.ContentColor"
@@ -126,3 +147,9 @@ private const val ContentColorTraverseKey = "androidx.xr.glimmer.ContentColor"
  * whether (1.05) / (L + 0.05) > (L + 0.05) / (0.05) - this can be simplified down to L < 0.179129.
  */
 private const val LuminanceContrastRatioBreakpoint = 0.179129f
+
+// Color.White with its tone lowered by 19 (HCT tone 81)
+private val LowEmphasisLightContentColor = Color(0xFFC9C9C9)
+
+// Color.Black with its tone raised by 19 (HCT tone 19)
+private val LowEmphasisDarkContentColor = Color(0xFF2E2E2E)

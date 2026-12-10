@@ -16,6 +16,7 @@
 
 package androidx.compose.remote.integration.demos.layout
 
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.core.RcProfiles
 import androidx.compose.remote.creation.compose.layout.RemoteAlignment
 import androidx.compose.remote.creation.compose.layout.RemoteArrangement
@@ -36,7 +37,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
 private val experimentalProfile =
     Profile(
         RcPlatformProfiles.ANDROIDX.apiLevel,
@@ -45,13 +48,19 @@ private val experimentalProfile =
         RcPlatformProfiles.ANDROIDX.profileFactory,
     )
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
 @Composable
-fun RemoteFlowRowDemo() {
-    RemoteDemo(profile = experimentalProfile) { RemoteFlowRowDemoContent() }
+fun RemoteFlowRowDemo(onDocument: (CoreDocument) -> Unit = {}) {
+    RemoteDemo(profile = experimentalProfile, onDocument = onDocument) {
+        RemoteFlowRowDemoContent()
+    }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to RemoteComponentPreview, remote-core, remote-creation-core
 @RemoteComponentPreview
 @Composable
 @RemoteComposable

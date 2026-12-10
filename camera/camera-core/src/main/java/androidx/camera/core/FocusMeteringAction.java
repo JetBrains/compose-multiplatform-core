@@ -70,17 +70,17 @@ import java.util.concurrent.TimeUnit;
  *     <li><b>AF:</b> If AF points are specified and {@link #FLAG_AF} is included in the locking
  *     mode (which is the default), it triggers an autofocus manual scan and locks focus. If
  *     {@link #FLAG_AF} is NOT in the locking mode, it updates the AF region without triggering a
- *     scan, allowing the camera to continue in its current AF mode (e.g., continuous autofocus).
+ *     scan, allowing the camera to continue in its current AF mode (e.g., continuous autofocus, or
+ *     remaining locked if AF was already locked by a previous action).
  *     <li><b>AE/AWB:</b> If AE/AWB points are specified and {@link #FLAG_AE} / {@link #FLAG_AWB}
  *     are included in the locking mode, the camera locks the exposure and white balance
- *     respectively. If not included, the regions are updated but exposure and white balance
- *     continue to adjust automatically.
+ *     respectively. If not included, the regions are updated without acquiring new AE/AWB locks
+ *     (allowing exposure and white balance to continue adjusting automatically unless already
+ *     locked by a previous action).
  *   </ul>
  * <li><b>Completion:</b> The returned {@link ListenableFuture} completes when the regions are
- * updated and the requested locks are acquired. {@link FocusMeteringResult#isFocusSuccessful()}
- * will be {@code true} if an AF lock was requested and successfully acquired, or if AF is not
- * supported on the device. It will be {@code false} if the AF lock failed, if no AF points were
- * specified, or if {@link #FLAG_AF} was excluded from the locking mode.
+ * updated and the requested locks are acquired. Use
+ * {@link FocusMeteringResult#isFocusSuccessful()} to check whether focus is locked.
  * </ul>
  *
  * <p>App can set a auto-cancel duration to let CameraX call
@@ -98,22 +98,58 @@ import java.util.concurrent.TimeUnit;
  * in {@link Builder#setLockingMode(int)}. Locking mode is a combination of flags consisting
  * of {@link #FLAG_AF}, {@link #FLAG_AE}, and {@link #FLAG_AWB}. For example, to lock both AF and
  * AE, use {@code FLAG_AF | FLAG_AE}.
+ *
+ * <p>Starting a new {@link FocusMeteringAction} via
+ * {@link CameraControl#startFocusAndMetering(FocusMeteringAction)} does not unlock 3A components
+ * (AF, AE, or AWB) that were locked by a previous action if those components are excluded from the
+ * new action's locking mode. For example, if an action locks AF ({@code setLockingMode(FLAG_AF)})
+ * and a subsequent action only locks AE ({@code setLockingMode(FLAG_AE)}), AF remains locked and
+ * continuous autofocus stays disabled. Any acquired 3A locks and disabled continuous autofocus are
+ * only reset when {@link CameraControl#cancelFocusAndMetering()} is called or the latest action's
+ * auto-cancel duration is reached.
  */
 public final class FocusMeteringAction {
 
     /**
-     * A flag used in metering mode indicating the AF (Auto Focus) region is enabled. An autofocus
-     * scan is also triggered when FLAG_AF is assigned.
+     * Flag for AF (auto focus), used in metering mode and locking mode.
+     *
+     * <p>In a metering mode (see {@link Builder#Builder(MeteringPoint, int)} and
+     * {@link Builder#addPoint(MeteringPoint, int)}), it indicates that the {@link MeteringPoint}
+     * is used to set an AF region.
+     *
+     * <p>In the locking mode (see {@link Builder#setLockingMode(int)}), it indicates that an
+     * autofocus scan is triggered and focus is locked, if the action has AF points and the camera
+     * supports it.
+     *
+     * <p>By default, it is included in both the metering mode and the locking mode.
      */
     public static final int FLAG_AF = 1;
 
     /**
-     * A flag used in metering mode indicating the AE (Auto Exposure) region is enabled.
+     * Flag for AE (auto exposure), used in metering mode and locking mode.
+     *
+     * <p>In a metering mode (see {@link Builder#Builder(MeteringPoint, int)} and
+     * {@link Builder#addPoint(MeteringPoint, int)}), it indicates that the {@link MeteringPoint}
+     * is used to set an AE region.
+     *
+     * <p>In the locking mode (see {@link Builder#setLockingMode(int)}), it indicates that auto
+     * exposure is locked, if the action has AE points and the camera supports it.
+     *
+     * <p>By default, it is included in the metering mode but not in the locking mode.
      */
     public static final int FLAG_AE = 1 << 1;
 
     /**
-     * A flag used in metering mode indicating the AWB (Auto White Balance) region is enabled.
+     * Flag for AWB (auto white balance), used in metering mode and locking mode.
+     *
+     * <p>In a metering mode (see {@link Builder#Builder(MeteringPoint, int)} and
+     * {@link Builder#addPoint(MeteringPoint, int)}), it indicates that the {@link MeteringPoint}
+     * is used to set an AWB region.
+     *
+     * <p>In the locking mode (see {@link Builder#setLockingMode(int)}), it indicates that auto
+     * white balance is locked, if the action has AWB points and the camera supports it.
+     *
+     * <p>By default, it is included in the metering mode but not in the locking mode.
      */
     public static final int FLAG_AWB = 1 << 2;
 
@@ -336,7 +372,11 @@ public final class FocusMeteringAction {
          * the AF region will be updated but the camera will not explicitly trigger an autofocus
          * scan. In this case, how and when the camera focuses on the new region will depend on the
          * current AF mode (e.g., whether it is a continuous autofocus mode) and device-specific
-         * behavior.
+         * behavior. Note that excluding a 3A flag from the locking mode does not unlock that 3A
+         * component or re-enable continuous autofocus if it was already locked by a prior
+         * {@link CameraControl#startFocusAndMetering(FocusMeteringAction)} call; call
+         * {@link CameraControl#cancelFocusAndMetering()} (or rely on auto-cancel) to unlock 3A and
+         * restore continuous autofocus.
          *
          * @param lockingMode a combination of flags consisting of {@link #FLAG_AF},
          *                    {@link #FLAG_AE}, and {@link #FLAG_AWB}.

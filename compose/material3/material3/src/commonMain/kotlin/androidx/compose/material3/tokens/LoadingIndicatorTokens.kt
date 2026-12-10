@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_7_0
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
@@ -21,11 +21,26 @@ package androidx.compose.material3.tokens
 import androidx.compose.ui.unit.dp
 
 internal object LoadingIndicatorTokens {
-    val ActiveIndicatorColor = ColorSchemeKeyTokens.Primary
-    val ActiveSize = 38.0.dp
-    val ContainedActiveColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val ContainedContainerColor = ColorSchemeKeyTokens.PrimaryContainer
-    val ContainerHeight = 48.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerFull
-    val ContainerWidth = 48.0.dp
+    // References
+    inline val ActiveIndicatorColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val ContainedActiveColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimaryContainer
+
+    inline val ContainedContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.PrimaryContainer
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerFull
+
+    // Values
+    inline val ActiveSize: androidx.compose.ui.unit.Dp
+        get() = 38.0.dp
+
+    inline val ContainerHeight: androidx.compose.ui.unit.Dp
+        get() = 48.0.dp
+
+    inline val ContainerWidth: androidx.compose.ui.unit.Dp
+        get() = 48.0.dp
 }

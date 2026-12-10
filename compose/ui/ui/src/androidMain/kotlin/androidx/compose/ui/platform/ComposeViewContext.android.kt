@@ -14,42 +14,43 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalComposeUiHostApi::class)
+
 package androidx.compose.ui.platform
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.hardware.input.InputManager
+import android.os.Build
+import android.os.Handler
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LocalHostDefaultProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.retain.RetainedValuesStore
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.runtime.tooling.LocalInspectionTables
-import androidx.compose.ui.AndroidComposeUiFlags
-import androidx.compose.ui.ComposeUiFlags.isMediaQueryIntegrationEnabled
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.ExperimentalMediaQueryApi
-import androidx.compose.ui.LocalUiMediaScope
 import androidx.compose.ui.R
-import androidx.compose.ui.adaptive.obtainUiMediaScope
 import androidx.compose.ui.graphics.CanvasHolder
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.PlatformHapticFeedback
 import androidx.compose.ui.node.LayoutNodeDrawScope
-import androidx.compose.ui.res.ImageVectorCache
-import androidx.compose.ui.res.ResourceIdCache
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -77,7 +78,7 @@ import androidx.savedstate.findViewTreeSavedStateRegistryOwner
  *
  * @sample androidx.compose.ui.samples.ComposeViewContextUnattachedSample
  */
-class ComposeViewContext
+public class ComposeViewContext
 private constructor(
     composeViewContext: ComposeViewContext?,
     internal val view: View,
@@ -111,7 +112,7 @@ private constructor(
      *   [RetainedValuesStore]s. If `null`, the default value is obtained from
      *   [View.findViewTreeViewModelStoreOwner].
      */
-    constructor(
+    public constructor(
         view: View,
         compositionContext: CompositionContext? = null,
         lifecycleOwner: LifecycleOwner? = null,
@@ -161,17 +162,26 @@ private constructor(
             return _viewModelStoreOwner
         }
 
-    /** [ImageVectorCache] provided by [LocalImageVectorCache] */
-    internal val imageVectorCache: ImageVectorCache =
+    /** [ComposeUiSharedResources] holding shared resource caches */
+    internal val sharedResources: ComposeUiSharedResources =
         if (matchesContext) {
-            composeViewContext!!.imageVectorCache
+            composeViewContext!!.sharedResources
         } else {
-            ImageVectorCache()
+            ComposeUiSharedResources(view.context.resources.configuration)
         }
 
-    /** [ResourceIdCache] provided by [LocalResourceIdCache] */
-    internal val resourceIdCache: ResourceIdCache =
-        composeViewContext?.resourceIdCache ?: ResourceIdCache()
+    private var _graphicsResourceCache: GraphicsResourceCache? =
+        composeViewContext?.graphicsResourceCache
+
+    /**
+     * [GraphicsResourceCache] exposed to compositions through
+     * [androidx.compose.ui.node.Owner.graphicsResourceCache] and shared with any parent
+     * [ComposeViewContext]. Allocated lazily on first use so compositions that never share graphics
+     * resources don't pay for it.
+     */
+    internal val graphicsResourceCache: GraphicsResourceCache
+        get() =
+            _graphicsResourceCache ?: GraphicsResourceCache().also { _graphicsResourceCache = it }
 
     /**
      * [Configuration] that was last received. Used to determine if there has been an update to the
@@ -200,13 +210,49 @@ private constructor(
             AndroidAccessibilityManager(view.context)
         }
 
-    /** [UriHandler] provided by [LocalUriHandler] */
-    internal val uriHandler: AndroidUriHandler =
+    private var _inputManager: InputManager? =
+        if (matchesContext) {
+            composeViewContext!!._inputManager
+        } else {
+            null
+        }
+
+    /** Lazily cached [InputManager] shared across views using this [ComposeViewContext]. */
+    internal val inputManager: InputManager?
+        get() =
+            _inputManager
+                ?: (view.context.getSystemService(Context.INPUT_SERVICE) as? InputManager)?.also {
+                    _inputManager = it
+                }
+
+    private var _isAccessibilityEnabled: Boolean = false
+    internal val isAccessibilityEnabled: Boolean
+        // b/504834104 saw accessibility being called when the state wasn't enabled. This
+        // indicates that the onAccessibilityChanged() was not received before the
+        // AccessibilityManager's state changed, so we must double-check here
+        get() = _isAccessibilityEnabled && accessibilityManager.accessibilityManager.isEnabled
+
+    internal var isTouchExplorationEnabled: Boolean = false
+        private set
+
+    private var _enabledServices: List<AccessibilityServiceInfo>? = null
+    internal val enabledServices: List<AccessibilityServiceInfo>
+        get() =
+            _enabledServices
+                ?: accessibilityManager.accessibilityManager
+                    .getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK)
+                    .also { _enabledServices = it }
+
+    private var _uriHandler: AndroidUriHandler? =
         if (matchesContext) {
             composeViewContext!!.uriHandler
         } else {
-            AndroidUriHandler(view.context)
+            null
         }
+
+    /** [UriHandler] provided by [LocalUriHandler] */
+    internal val uriHandler: AndroidUriHandler
+        get() = _uriHandler ?: AndroidUriHandler(view.context).also { _uriHandler = it }
 
     /** [ClipboardManager] provided by [LocalClipboardManager] */
     internal val clipboardManager: AndroidClipboardManager =
@@ -217,11 +263,11 @@ private constructor(
         }
 
     /** [Clipboard] provided by [LocalClipboard] */
-    internal val clipboard: AndroidClipboard =
+    internal val clipboard: Clipboard =
         if (matchesContext) {
             composeViewContext!!.clipboard
         } else {
-            AndroidClipboard(clipboardManager)
+            AndroidClipboardImpl(clipboardManager)
         }
 
     /** [Font.ResourceLoader] provided by [LocalFontLoader] */
@@ -265,7 +311,7 @@ private constructor(
         composeViewContext?.sharedDrawScope ?: LayoutNodeDrawScope()
 
     /** [WindowInfo] provide by [LocalWindowInfo]. */
-    internal val windowInfo: LazyWindowInfo = LazyWindowInfo()
+    internal val windowInfo: LazyWindowInfo = LazyWindowInfo(view.context)
 
     /**
      * A [CanvasHolder] that can be used for all AndroidComposeViews using this
@@ -288,6 +334,12 @@ private constructor(
      */
     @get:VisibleForTesting internal var testWindowSize: IntSize = IntSize.Zero
 
+    /**
+     * Flag to indicate that a window size update is pending. Used to defer size updates to the next
+     * global layout pass when the platform returns stale bounds during configuration changes.
+     */
+    private var pendingWindowInfoUpdate = false
+
     /** Used for recalculating the window size whenever there is a change to the Window. */
     private val calculateWindowSizeLambda = {
         if (testWindowSize == IntSize.Zero) {
@@ -298,30 +350,29 @@ private constructor(
     }
 
     /**
+     * Handler used to add and remove the callable that is in charge of binder calls to the
+     * AccessibilityManager. While it is still on the UI thread (for now), it isn't during the
+     * crucial time of View creation.
+     */
+    private var handler: Handler? = null
+
+    /**
+     * `true` when the AccessibilityManager is listening or `false` when not listening. When a
+     * [ComposeViewContext] has called [stopObserving] quickly after calling [startObserving], we
+     * can avoid posting the callback removing the listener. This is important for benchmarks that
+     * operate extremely quickly.
+     */
+    private var hasAccessibilityListener = false
+
+    private var _soundEffect: SoundEffect? = null
+    internal val soundEffect: SoundEffect
+        get() = _soundEffect ?: AndroidSoundEffect(view).also { _soundEffect = it }
+
+    /**
      * A single callback that handles observing configuration changes, memory calls, window focus
      * changes, and [view] attach state changes.
      */
-    private val callback =
-        object : ComponentCallbacks2, ViewTreeObserver.OnWindowFocusChangeListener {
-            override fun onConfigurationChanged(configuration: Configuration) {
-                this@ComposeViewContext.onConfigurationChanged(configuration)
-            }
-
-            @Deprecated("This callback is superseded by onTrimMemory")
-            override fun onLowMemory() {
-                imageVectorCache.clear()
-                resourceIdCache.clear()
-            }
-
-            override fun onTrimMemory(level: Int) {
-                imageVectorCache.clear()
-                resourceIdCache.clear()
-            }
-
-            override fun onWindowFocusChanged(hasFocus: Boolean) {
-                windowInfo.isWindowFocused = hasFocus
-            }
-        }
+    internal val callback = ComposeViewContextCallback()
 
     /**
      * Called when an AndroidComposeView is attached to the window. This will start observation if
@@ -361,14 +412,31 @@ private constructor(
         windowInfo.isWindowFocused = view.hasWindowFocus()
         windowInfo.setOnInitializeContainerSize(calculateWindowSizeLambda)
         windowInfo.updateContainerSizeIfObserved(calculateWindowSizeLambda)
+        windowInfo.observeCrossWindowBlurState()
         view.viewTreeObserver.addOnWindowFocusChangeListener(callback)
+        view.viewTreeObserver.addOnGlobalLayoutListener(callback)
+        pendingWindowInfoUpdate = false
+        val am = accessibilityManager.accessibilityManager
+        _isAccessibilityEnabled = am.isEnabled
+        isTouchExplorationEnabled = _isAccessibilityEnabled && am.isTouchExplorationEnabled
+        handler = view.handler
+        handler?.post(callback)
     }
 
     /** Stop observing configuration changes and window changes. */
     private fun stopObserving() {
         view.context.unregisterComponentCallbacks(callback)
         windowInfo.setOnInitializeContainerSize(null)
+        windowInfo.stopObservingCrossWindowBlurState()
         view.viewTreeObserver.removeOnWindowFocusChangeListener(callback)
+        view.viewTreeObserver.removeOnGlobalLayoutListener(callback)
+        pendingWindowInfoUpdate = false
+        if (hasAccessibilityListener) {
+            handler?.post(callback)
+        } else {
+            handler?.removeCallbacks(callback)
+        }
+        handler = null
     }
 
     /**
@@ -377,16 +445,21 @@ private constructor(
      * AndroidComposeViews also.
      */
     internal fun onConfigurationChanged(configuration: Configuration) {
+        sharedResources.onConfigurationChanged(configuration)
         val changedFlags = currentConfiguration.updateFrom(configuration)
         if (changedFlags != 0) {
-            imageVectorCache.prune(changedFlags)
             this@ComposeViewContext.configuration.value = Configuration(configuration)
-            resourceIdCache.clear()
             if (changedFlags and ActivityInfo.CONFIG_FONT_WEIGHT_ADJUSTMENT != 0) {
                 fontFamilyResolver.value = createFontFamilyResolver(view.context)
             }
             if (changedFlags and MaskForNonWindowMetricsChanges.inv() != 0) {
-                windowInfo.updateContainerSizeIfObserved(calculateWindowSizeLambda)
+                // Defer bounds updates on API <= 32 because the platform can return stale window
+                // metrics during config changes (b/525259151).
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    windowInfo.updateContainerSizeIfObserved(calculateWindowSizeLambda)
+                } else {
+                    pendingWindowInfoUpdate = true
+                }
             }
         }
     }
@@ -414,7 +487,7 @@ private constructor(
      *   [RetainedValuesStore]s. If `null`, the default value is obtained from
      *   [View.findViewTreeViewModelStoreOwner].
      */
-    fun copy(
+    public fun copy(
         view: View = this.view,
         compositionContext: CompositionContext? = this._compositionContext,
         lifecycleOwner: LifecycleOwner? = this._lifecycleOwner,
@@ -456,8 +529,12 @@ private constructor(
         }
     }
 
+    private fun resetEnabledAccessibilityServiceList() {
+        _enabledServices = null
+    }
+
     /** Provide common CompositionLocals. */
-    @OptIn(ExperimentalComposeUiApi::class, ExperimentalMediaQueryApi::class)
+    @OptIn(ExperimentalComposeUiApi::class)
     @Suppress("DEPRECATION")
     @Composable
     internal fun ProvideCompositionLocals(
@@ -473,55 +550,87 @@ private constructor(
             inspectionTable.add(currentComposer.compositionData)
             currentComposer.collectParameterInformation()
         }
-        val saveableStateRegistry = remember {
-            DisposableSaveableStateRegistry(owner, savedStateRegistryOwner)
-        }
-        DisposableEffect(Unit) { onDispose { saveableStateRegistry.dispose() } }
 
-        val scrollCaptureInProgress =
-            LocalScrollCaptureInProgress.current or owner.scrollCaptureInProgress
-        val hostDefaultProvider = remember(owner.view) { ViewTreeHostDefaultProvider(owner.view) }
-        val soundEffect =
-            remember(owner.view) {
-                if (AndroidComposeUiFlags.isInteractionSoundEffectsEnabled) {
-                    AndroidSoundEffect(owner.view)
-                } else {
-                    object : SoundEffect {
-                        override fun playClickSound() {}
-                    }
-                }
-            }
-        @Suppress("UNCHECKED_CAST")
         CompositionLocalProvider(
+            LocalAndroidComposeView provides owner,
             LocalLifecycleOwner provides lifecycleOwner,
             LocalSavedStateRegistryOwner provides savedStateRegistryOwner,
-            LocalImageVectorCache provides imageVectorCache,
-            LocalResourceIdCache provides resourceIdCache,
-            LocalSoundEffect provides soundEffect,
-            LocalContext provides owner.context,
             LocalInspectionTables provides inspectionTable,
+            LocalContext provides owner.context,
             LocalConfiguration provides owner.configuration,
-            LocalSaveableStateRegistry provides saveableStateRegistry,
+            LocalSaveableStateRegistry providesComputed { owner.savedStateRegistry },
+            LocalProvidableScrollCaptureInProgress providesComputed
+                {
+                    owner.scrollCaptureInProgress
+                },
+            LocalHostDefaultProvider provides owner.hostDefaultProvider,
             LocalView provides owner.view,
-            LocalProvidableScrollCaptureInProgress provides scrollCaptureInProgress,
             LocalViewConfiguration provides owner.viewConfiguration,
-            LocalHostDefaultProvider provides hostDefaultProvider,
         ) {
-            if (isMediaQueryIntegrationEnabled) {
-                val mediaScope = obtainUiMediaScope(owner.context, owner.view, owner.windowInfo)
-                CompositionLocalProvider(LocalUiMediaScope provides mediaScope) {
-                    ProvideCommonCompositionLocals(
-                        owner = owner,
-                        uriHandler = uriHandler,
-                        content = content,
-                    )
+            sharedResources.ProvideCompositionLocals {
+                ProvideCommonCompositionLocals(owner = owner, content = content)
+            }
+        }
+    }
+
+    internal inner class ComposeViewContextCallback :
+        Runnable,
+        ComponentCallbacks2,
+        ViewTreeObserver.OnWindowFocusChangeListener,
+        ViewTreeObserver.OnGlobalLayoutListener,
+        AccessibilityManager.AccessibilityStateChangeListener,
+        AccessibilityManager.TouchExplorationStateChangeListener {
+        override fun onConfigurationChanged(configuration: Configuration) {
+            this@ComposeViewContext.onConfigurationChanged(configuration)
+        }
+
+        @Deprecated("This callback is superseded by onTrimMemory")
+        override fun onLowMemory() {
+            sharedResources.clear()
+            _graphicsResourceCache?.clear()
+        }
+
+        override fun onTrimMemory(level: Int) {
+            sharedResources.clear()
+            _graphicsResourceCache?.clear()
+        }
+
+        override fun onWindowFocusChanged(hasFocus: Boolean) {
+            windowInfo.isWindowFocused = hasFocus
+        }
+
+        override fun onAccessibilityStateChanged(enabled: Boolean) {
+            _isAccessibilityEnabled = enabled
+            if (enabled) resetEnabledAccessibilityServiceList()
+        }
+
+        override fun onTouchExplorationStateChanged(enabled: Boolean) {
+            isTouchExplorationEnabled = enabled
+            if (enabled && _isAccessibilityEnabled) resetEnabledAccessibilityServiceList()
+        }
+
+        override fun run() {
+            val am = accessibilityManager.accessibilityManager
+            if (viewCount > 0) {
+                hasAccessibilityListener = true
+                _isAccessibilityEnabled = am.isEnabled
+                isTouchExplorationEnabled = _isAccessibilityEnabled && am.isTouchExplorationEnabled
+                if (_isAccessibilityEnabled) {
+                    resetEnabledAccessibilityServiceList()
                 }
+                am.addAccessibilityStateChangeListener(this)
+                am.addTouchExplorationStateChangeListener(this)
             } else {
-                ProvideCommonCompositionLocals(
-                    owner = owner,
-                    uriHandler = uriHandler,
-                    content = content,
-                )
+                hasAccessibilityListener = false
+                am.removeAccessibilityStateChangeListener(this)
+                am.removeTouchExplorationStateChangeListener(this)
+            }
+        }
+
+        override fun onGlobalLayout() {
+            if (pendingWindowInfoUpdate) {
+                pendingWindowInfoUpdate = false
+                windowInfo.updateContainerSizeIfObserved(calculateWindowSizeLambda)
             }
         }
     }
@@ -551,3 +660,5 @@ private const val MaskForNonWindowMetricsChanges =
         ActivityInfo.CONFIG_GRAMMATICAL_GENDER or
         ActivityInfo.CONFIG_FONT_WEIGHT_ADJUSTMENT or
         ActivityInfo.CONFIG_ASSETS_PATHS
+
+internal val LocalAndroidComposeView = staticCompositionLocalOf<AndroidComposeView?> { null }

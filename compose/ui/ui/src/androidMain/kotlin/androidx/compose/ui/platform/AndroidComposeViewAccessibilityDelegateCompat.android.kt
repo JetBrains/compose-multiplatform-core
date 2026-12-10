@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalComposeUiHostApi::class)
+
 package androidx.compose.ui.platform
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Rect as AndroidRect
@@ -38,6 +39,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener
 import android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX
 import android.view.accessibility.AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY
@@ -50,13 +53,10 @@ import androidx.collection.MutableIntIntMap
 import androidx.collection.MutableIntObjectMap
 import androidx.collection.MutableIntSet
 import androidx.collection.MutableObjectIntMap
-import androidx.collection.SparseArrayCompat
 import androidx.collection.intListOf
 import androidx.collection.intObjectMapOf
-import androidx.collection.mutableIntIntMapOf
 import androidx.collection.mutableIntListOf
 import androidx.collection.mutableIntObjectMapOf
-import androidx.collection.mutableIntSetOf
 import androidx.collection.mutableObjectIntMapOf
 import androidx.collection.mutableScatterSetOf
 import androidx.compose.ui.AndroidComposeUiFlags
@@ -64,7 +64,7 @@ import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.R
 import androidx.compose.ui.contentcapture.ContentCaptureManager
-import androidx.compose.ui.focus.FocusDirection.Companion.Exit
+import androidx.compose.ui.geometry.MutableRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -72,19 +72,15 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.internal.checkPreconditionNotNull
+import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.node.HitTestResult
-import androidx.compose.ui.node.LayoutNode
-import androidx.compose.ui.node.Nodes
-import androidx.compose.ui.node.requireLayoutCoordinates
-import androidx.compose.ui.node.requireLayoutNode
+import androidx.compose.ui.node.ObservationTarget
 import androidx.compose.ui.platform.accessibility.hasCollectionInfo
 import androidx.compose.ui.platform.accessibility.setCollectionInfo
 import androidx.compose.ui.platform.accessibility.setCollectionItemInfo
 import androidx.compose.ui.semantics.AccessibilityAction
+import androidx.compose.ui.semantics.AdjustedSemanticsNode
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -100,17 +96,17 @@ import androidx.compose.ui.semantics.SemanticsActions.PageUp
 import androidx.compose.ui.semantics.SemanticsActions.RequestFocus
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsNodeWithAdjustedBounds
+import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsProperties.IsSensitiveData
 import androidx.compose.ui.semantics.SemanticsPropertiesAndroid
-import androidx.compose.ui.semantics.SemanticsPropertyKey
-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
-import androidx.compose.ui.semantics.getAllUncoveredSemanticsNodesToIntObjectMap
+import androidx.compose.ui.semantics.SemanticsPropertyProvider
+import androidx.compose.ui.semantics.UnmergedConfigComparator
+import androidx.compose.ui.semantics.forEachUncoveredSemanticsNode
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.semantics.isAccessibilityIgnoredLink
 import androidx.compose.ui.semantics.isHidden
 import androidx.compose.ui.semantics.isImportantForAccessibility
+import androidx.compose.ui.semantics.semanticsConfiguration
 import androidx.compose.ui.semantics.subtreeSortedByGeometryGrouping
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
@@ -118,6 +114,8 @@ import androidx.compose.ui.text.InternalTextApi
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.platform.URLSpanCache
 import androidx.compose.ui.text.platform.toAccessibilitySpannableString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.unit.toSize
@@ -138,6 +136,7 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.FOCUS_ACCESS
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.FOCUS_INPUT
 import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import java.io.Serializable
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -146,28 +145,67 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 
-private fun LayoutNode.findClosestParentNode(selector: (LayoutNode) -> Boolean): LayoutNode? {
-    var currentParent = this.parent
+private inline fun LayoutInfo.findClosestParentNode(
+    selector: (LayoutInfo) -> Boolean
+): LayoutInfo? {
+    var currentParent = this.parentInfo
     while (currentParent != null) {
         if (selector(currentParent)) {
             return currentParent
         } else {
-            currentParent = currentParent.parent
+            currentParent = currentParent.parentInfo
         }
     }
 
     return null
 }
 
-@OptIn(InternalTextApi::class)
-internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidComposeView) :
+/**
+ * Host contract required by [AndroidComposeViewAccessibilityDelegateCompat] and
+ * [androidx.compose.ui.contentcapture.AndroidContentCaptureManager].
+ */
+internal interface AndroidSemanticsHost {
+    val view: View
+    val density: Density
+    val semanticsOwner: SemanticsOwner
+    val fontFamilyResolver: FontFamily.Resolver
+    val activeFocusedNode: LayoutInfo?
+
+    fun localToScreen(localPosition: Offset): Offset
+
+    @OptIn(ExperimentalComposeUiHostApi::class)
+    fun <T : ObservationTarget> observeReads(target: T, onChanged: (T) -> Unit, block: () -> Unit)
+
+    fun measureAndLayout(sendPointerUpdate: Boolean)
+
+    fun semanticsIdToView(semanticsId: Int): View?
+
+    fun dispatchInteropGenericMotionEvent(event: MotionEvent): Boolean
+
+    fun clearFocusForAccessibility()
+}
+
+@OptIn(
+    InternalTextApi::class,
+    ExperimentalComposeUiApi::class,
+    ExperimentalComposeUiHostApi::class,
+)
+internal class AndroidComposeViewAccessibilityDelegateCompat(
+    private val host: AndroidSemanticsHost
+) :
     AccessibilityDelegateCompat(),
     OnAttachStateChangeListener,
     AccessibilityStateChangeListener,
-    TouchExplorationStateChangeListener {
+    TouchExplorationStateChangeListener,
+    Runnable {
+
+    private val view: View
+        get() = host.view
+
+    private val semanticsOwner: SemanticsOwner
+        get() = host.semanticsOwner
+
     @Suppress("ConstPropertyName")
     companion object {
         /** Virtual node identifier value for invalid nodes. */
@@ -248,6 +286,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     /** Virtual view id for the currently hovered logical item. */
     @VisibleForTesting internal var hoveredVirtualViewId = InvalidId
 
+    /** Whether hover enter/move was last forwarded to an interop view in `AndroidViewsHandler`. */
+    private var isHoveringInteropView: Boolean = false
+
     // We could use UiAutomation.OnAccessibilityEventListener, but the tests were
     // flaky, so we use this callback to test accessibility events.
     @VisibleForTesting
@@ -255,8 +296,26 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         view.parent.requestSendAccessibilityEvent(view, it)
     }
 
-    private val accessibilityManager: AccessibilityManager =
-        view.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+    // AndroidComposeView shares the accessibility and clipboard managers of its
+    // ComposeViewContext. Other hosts get their own, created on first use.
+    private var ownAccessibilityManager: AccessibilityManager? = null
+
+    private val accessibilityManager: AccessibilityManager
+        get() =
+            composeViewContext?.accessibilityManager?.accessibilityManager
+                ?: ownAccessibilityManager
+                ?: (view.context.getSystemService(Context.ACCESSIBILITY_SERVICE)
+                        as AccessibilityManager)
+                    .also { ownAccessibilityManager = it }
+
+    @Suppress("DEPRECATION") private var ownClipboardManager: ClipboardManager? = null
+
+    @Suppress("DEPRECATION")
+    private val clipboardManager: ClipboardManager
+        get() =
+            composeViewContext?.clipboardManager
+                ?: ownClipboardManager
+                ?: AndroidClipboardManager(view.context).also { ownClipboardManager = it }
 
     internal var accessibilityForceEnabledForTesting = false
         set(value) {
@@ -277,12 +336,22 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         _enabledServices = null
     }
 
+    // Only AndroidComposeView is known to keep its ComposeViewContext's accessibility state
+    // updated while it is attached. Other hosts listen to the AccessibilityManager themselves
+    // (see onViewAttachedToWindow), so this must not change between attach and detach.
+    private val composeViewContext: ComposeViewContext?
+        get() = (view as? AndroidComposeView)?.composeViewContext
+
     private val enabledServices: List<AccessibilityServiceInfo>
         get() =
-            _enabledServices
-                ?: accessibilityManager.getEnabledAccessibilityServiceList(FEEDBACK_ALL_MASK).also {
-                    _enabledServices = it
-                }
+            composeViewContext?.enabledServices
+                ?: _enabledServices
+                ?: accessibilityManager
+                    .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .also { _enabledServices = it }
+
+    private val isAccessibilityEnabled: Boolean
+        get() = composeViewContext?.isAccessibilityEnabled ?: accessibilityManager.isEnabled
 
     /**
      * True if any accessibility service enabled in the system, except the UIAutomator (as it
@@ -292,22 +361,21 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         get() =
             accessibilityForceEnabledForTesting ||
                 // checking the list allows us to filter out the UIAutomator which doesn't appear in
-                // it
-                (accessibilityManager.isEnabled && enabledServices.isNotEmpty())
+                // it.
+                (isAccessibilityEnabled && enabledServices.isNotEmpty())
 
     /**
      * True if accessibility service with the touch exploration (e.g. Talkback) is enabled in the
      * system. Note that UIAutomator doesn't request touch exploration therefore returns false
      */
-    private val isTouchExplorationEnabled
+    internal val isTouchExplorationEnabled
         get() =
             accessibilityForceEnabledForTesting ||
-                (accessibilityManager.isEnabled && accessibilityManager.isTouchExplorationEnabled)
+                (isAccessibilityEnabled &&
+                    (composeViewContext?.isTouchExplorationEnabled
+                        ?: accessibilityManager.isTouchExplorationEnabled))
 
     internal var requestFromAccessibilityToolForTesting: Boolean? = null
-
-    // TODO remove with b/486998514
-    private val legacyMainHandler = Handler(Looper.getMainLooper())
 
     /**
      * Handler returns non-null ONLY when [view] is attached.
@@ -315,19 +383,18 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
      * Callers should not cache this value. Null means that we are not attached and don't need to
      * process.
      */
-    @OptIn(ExperimentalComposeUiApi::class)
     private val handler: Handler?
-        get() =
-            if (AndroidComposeUiFlags.isViewBasedSemanticsHandlerEnabled) {
-                view.handler
-            } else {
-                legacyMainHandler
-            }
+        get() = view.handler
 
     private var nodeProvider = ComposeAccessibilityNodeProvider()
 
     private var accessibilityFocusedVirtualViewId = InvalidId
     private var focusedVirtualViewId = InvalidId
+    // Virtual view id of the node whose input focus gain was last reported with TYPE_VIEW_FOCUSED
+    // while the node was visible to the user. Reset as soon as that node no longer holds input
+    // focus, so a node that keeps focus while it scrolls out of and back into the viewport is
+    // reported only once.
+    private var reportedFocusedVirtualViewId = InvalidId
     private var currentlyAccessibilityFocusedANI: AccessibilityNodeInfoCompat? = null
     private var currentlyFocusedANI: AccessibilityNodeInfoCompat? = null
     private var sendingFocusAffectingEvent = false
@@ -337,15 +404,23 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     // For actionIdToId and labelToActionId, the keys are the virtualViewIds. The value of
     // actionIdToLabel holds assigned custom action id to custom action label mapping. The
     // value of labelToActionId holds custom action label to assigned custom action id mapping.
-    private var actionIdToLabel = SparseArrayCompat<SparseArrayCompat<CharSequence>>()
-    private var labelToActionId = SparseArrayCompat<MutableObjectIntMap<CharSequence>>()
+    @VisibleForTesting
+    internal val actionIdToLabel = MutableIntObjectMap<MutableIntObjectMap<CharSequence>>(0)
+    @VisibleForTesting
+    internal val labelToActionId = MutableIntObjectMap<MutableObjectIntMap<CharSequence>>(0)
     private var accessibilityCursorPosition = AccessibilityCursorPositionUndefined
 
     // We hold this node id to reset the [accessibilityCursorPosition] to undefined when
     // traversal with granularity switches to the next node
     private var previousTraversedNode: Int? = null
-    private val subtreeChangedLayoutNodes = ArraySet<LayoutNode>()
-    private val boundsUpdateChannel = Channel<Unit>(1)
+    private val subtreeChangedLayoutNodes = ArraySet<LayoutInfo>()
+    // When false, the bounds update notification can be scheduled. When true, it has already been
+    // scheduled.
+    private var boundsUpdateNotified = false
+    // The time (SystemClock.uptimeMillis()) that the bounds was last updated for accessibility.
+    // Used to regulate when the next one should be targeted as it should arrive no less than 100ms
+    // after the last one.
+    private var lastBoundsUpdateNotification = 0L
     private var currentSemanticsNodesInvalidated = true
 
     private class PendingTextTraversedEvent(
@@ -364,16 +439,28 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
      * tree. They key is the virtual view id(the root node has a key of
      * AccessibilityNodeProviderCompat.HOST_VIEW_ID and other node has a key of its id).
      */
-    private var currentSemanticsNodes: IntObjectMap<SemanticsNodeWithAdjustedBounds> =
-        intObjectMapOf()
+    private var currentSemanticsNodes: IntObjectMap<AdjustedSemanticsNode> = intObjectMapOf()
+        @OptIn(ExperimentalComposeUiApi::class)
         get() {
             if (currentSemanticsNodesInvalidated) { // first instance of retrieving all nodes
                 currentSemanticsNodesInvalidated = false
-                field =
-                    view.semanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(
-                        customRootNodeId = AccessibilityNodeProviderCompat.HOST_VIEW_ID,
-                        shouldIgnoreNode = { it.isAccessibilityIgnoredLink },
-                    )
+                // Default capacity chosen to accommodate common scenarios
+                val nodes = MutableIntObjectMap<AdjustedSemanticsNode>(48)
+                val rootId = semanticsOwner.rootInfo.semanticsId
+                semanticsOwner.forEachUncoveredSemanticsNode {
+                    node,
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    hidden ->
+                    val virtualViewId =
+                        if (node.id == rootId) AccessibilityNodeProviderCompat.HOST_VIEW_ID
+                        else node.id
+                    nodes[virtualViewId] =
+                        AdjustedSemanticsNode(node, IntRect(left, top, right, bottom), hidden)
+                }
+                field = nodes
                 if (isEnabled) {
                     setTraversalValues(field, idToBeforeMap, idToAfterMap, view.context.resources)
                 }
@@ -400,34 +487,65 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     // We need to keep a copy of its old structure for comparison.
     private var previousSemanticsNodes: MutableIntObjectMap<SemanticsNodeCopy> =
         mutableIntObjectMapOf()
-    private var previousSemanticsRoot =
-        SemanticsNodeCopy(view.semanticsOwner.unmergedRootSemanticsNode, intObjectMapOf())
+    private var previousSemanticsRoot: SemanticsNodeCopy? = null
     private var checkingForSemanticsChanges = false
 
     // A mapping from semantics node IDs to the local drawing order (among the children of a single
     // parent) of the corresponding layout nodes.
-    private val drawingOrder = mutableIntIntMapOf()
+    @VisibleForTesting internal val drawingOrder = MutableIntIntMap(0)
+
+    // Used in Runnable and cached in the class instance so it doesn't have to be allocated on
+    // every call.
+    private val subtreeChangedSemanticsNodesIds = MutableIntSet()
+
+    private var accessibilityListenersRegistered = false
 
     init {
         // Remove callbacks that rely on view being attached to a window when we become
         // detached.
         view.addOnAttachStateChangeListener(this)
+        if (composeViewContext == null && view.isAttachedToWindow) {
+            registerAccessibilityListeners()
+        }
     }
 
-    override fun onViewAttachedToWindow(view: View) {
-        // Whenever the window is reattached, update the `enabledServices` value in
-        // case
-        // there have been changes while the window was detached that the listeners
-        // might not catch.
-        if (accessibilityManager.isEnabled) resetEnabledAccessibilityServiceList()
+    private fun registerAccessibilityListeners() {
+        if (accessibilityListenersRegistered) return
+        accessibilityListenersRegistered = true
+        // Whenever the window is reattached, clear the cached `enabledServices` list in case
+        // there have been changes while the window was detached that the listeners might not catch.
+        resetEnabledAccessibilityServiceList()
         accessibilityManager.addAccessibilityStateChangeListener(this)
         accessibilityManager.addTouchExplorationStateChangeListener(this)
     }
 
+    override fun onViewAttachedToWindow(view: View) {
+        if (composeViewContext == null) {
+            registerAccessibilityListeners()
+        }
+    }
+
     override fun onViewDetachedFromWindow(view: View) {
-        handler!!.removeCallbacks(semanticsChangeChecker)
-        accessibilityManager.removeAccessibilityStateChangeListener(this)
-        accessibilityManager.removeTouchExplorationStateChangeListener(this)
+        // TODO: b/498432814 - Handler shouldn't be null on detach; investigate re-entrant
+        //  detachment to see if handler? can be removed.
+        view.removeCallbacks(this)
+        handler?.removeCallbacks(this)
+        handler?.removeCallbacks(semanticsChangeChecker)
+        boundsUpdateNotified = false
+        checkingForSemanticsChanges = false
+        isHoveringInteropView = false
+        actionIdToLabel.clear()
+        labelToActionId.clear()
+        drawingOrder.clear()
+        subtreeChangedLayoutNodes.clear()
+        pendingHorizontalScrollEvents.clear()
+        pendingVerticalScrollEvents.clear()
+        scrollObservationScopes.fastForEach { it.pixelScrollDelta = Offset.Zero }
+        if (composeViewContext == null && accessibilityListenersRegistered) {
+            accessibilityListenersRegistered = false
+            accessibilityManager.removeAccessibilityStateChangeListener(this)
+            accessibilityManager.removeTouchExplorationStateChangeListener(this)
+        }
     }
 
     override fun onAccessibilityStateChanged(enabled: Boolean) {
@@ -435,6 +553,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     override fun onTouchExplorationStateChanged(enabled: Boolean) {
+        if (!enabled) {
+            isHoveringInteropView = false
+        }
         resetEnabledAccessibilityServiceList()
     }
 
@@ -457,7 +578,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     private fun canScroll(
-        currentSemanticsNodes: IntObjectMap<SemanticsNodeWithAdjustedBounds>,
+        currentSemanticsNodes: IntObjectMap<AdjustedSemanticsNode>,
         vertical: Boolean,
         direction: Int,
         position: Offset,
@@ -523,10 +644,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     private fun createNodeInfo(virtualViewId: Int): AccessibilityNodeInfoCompat? {
-        if (
-            view.composeViewContext.lifecycleOwner.lifecycle.currentState ==
-                Lifecycle.State.DESTROYED
-        ) {
+        val lifecycleOwner = composeViewContext?.lifecycleOwner ?: view.findViewTreeLifecycleOwner()
+        if (lifecycleOwner?.lifecycle?.currentState == Lifecycle.State.DESTROYED) {
             return emptyNodeInfoOrNull()
         }
         val semanticsNodeWithAdjustedBounds =
@@ -545,7 +664,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 checkPreconditionNotNull(semanticsNode.parent?.id) {
                     "semanticsNode $virtualViewId has null parent"
                 }
-            if (parentId == view.semanticsOwner.unmergedRootSemanticsNode.id) {
+            if (parentId == semanticsOwner.rootInfo.semanticsId) {
                 parentId = AccessibilityNodeProviderCompat.HOST_VIEW_ID
             }
             info.setParent(view, parentId)
@@ -572,12 +691,12 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
      */
     private fun emptyNodeInfoOrNull(): AccessibilityNodeInfoCompat? {
         // Accessibility Manager is not enabled if this code is used by Assistant
-        return if (!accessibilityManager.isEnabled) {
+        return if (!isAccessibilityEnabled) {
             AccessibilityNodeInfoCompat.obtain()
         } else null
     }
 
-    private fun boundsInScreen(node: SemanticsNodeWithAdjustedBounds): AndroidRect {
+    private fun boundsInScreen(node: AdjustedSemanticsNode): AndroidRect {
         val boundsInRoot = node.adjustedBounds
         return toBoundsInScreen(
             left = boundsInRoot.left.toFloat(),
@@ -593,8 +712,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         right: Float,
         bottom: Float,
     ): AndroidRect {
-        val topLeftInScreen: Offset = view.localToScreen(Offset(left, top))
-        val bottomRightInScreen = view.localToScreen(Offset(right, bottom))
+        val topLeftInScreen: Offset = host.localToScreen(Offset(left, top))
+        val bottomRightInScreen = host.localToScreen(Offset(right, bottom))
 
         // Due to rotation, the top left corner of the local bounds may not be the top left corner
         // of the screen bounds.
@@ -613,6 +732,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         semanticsNode: SemanticsNode,
     ) {
         val resources = view.context.resources
+        val isInMergingHiddenSubtree =
+            currentSemanticsNodes[virtualViewId]?.isInMergingHiddenSubtree == true
 
         // set classname
         info.className = ClassName
@@ -625,9 +746,11 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         if (semanticsNode.unmergedConfig.contains(SemanticsProperties.Text)) {
             info.className = TextClassName
         }
+        val accessibilityChildren = mutableListOf<SemanticsNode>()
+        semanticsNode.collectAccessibilityChildren(accessibilityChildren)
         val role = semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.Role)
         role?.let {
-            if (semanticsNode.isFake || semanticsNode.replacedChildren.isEmpty()) {
+            if (semanticsNode.isFake || accessibilityChildren.isEmpty()) {
                 if (role == Role.Tab) {
                     info.roleDescription = resources.getString(R.string.tab)
                 } else if (role == Role.Switch) {
@@ -658,34 +781,42 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         //       are also non-speakable.
         // * Non-merging nodes that are empty: notably, clearAndSetSemantics {}
         //   and the root of the SemanticsNode tree.
-        info.isImportantForAccessibility = semanticsNode.isImportantForAccessibility()
+        info.isImportantForAccessibility = semanticsNode.isImportantForAccessibility
 
         val isRequestFromAccessibilityTool = isRequestFromAccessibilityTool()
         var childDrawingOrder = 0
-        semanticsNode.replacedChildren.fastForEach { child ->
-            if (currentSemanticsNodes.contains(child.id)) {
-                val holder = view.androidViewsHandler.layoutNodeToHolder[child.layoutNode]
-                // Do not add children if the ID is not valid.
-                if (child.id == View.NO_ID) {
-                    return@fastForEach
+        val isTraversalGroup =
+            semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.IsTraversalGroup) ?: false
+        val isMerging = semanticsNode.unmergedConfig.isMergingSemanticsOfDescendants
+        val childrenSize = accessibilityChildren.size
+
+        if (isTraversalGroup && isMerging && childrenSize > 1) {
+            val sortedChildren = getSortedChildren(accessibilityChildren)
+            for (i in 0 until childrenSize) {
+                val child = sortedChildren[i]
+                val childNodeWithBounds = currentSemanticsNodes[child.id]
+                if (childNodeWithBounds != null && child.id != View.NO_ID) {
+                    addChildToNodeInfo(
+                        childNodeWithBounds,
+                        info,
+                        isRequestFromAccessibilityTool,
+                        childDrawingOrder,
+                    )
+                    childDrawingOrder++
                 }
-                if (holder != null) {
-                    info.addChild(holder)
-                } else {
-                    val childHasSensitiveData =
-                        currentSemanticsNodes[child.id]
-                            ?.semanticsNode
-                            ?.config
-                            ?.getOrNull(IsSensitiveData) == true
-                    // If the child has isSensitiveData=true then the node request must come
-                    // from an accessibility tool in order for the child to be included.
-                    if (isRequestFromAccessibilityTool || !childHasSensitiveData) {
-                        info.addChild(view, child.id)
-                    }
+            }
+        } else {
+            accessibilityChildren.fastForEach { child ->
+                val childNodeWithBounds = currentSemanticsNodes[child.id]
+                if (childNodeWithBounds != null && child.id != View.NO_ID) {
+                    addChildToNodeInfo(
+                        childNodeWithBounds,
+                        info,
+                        isRequestFromAccessibilityTool,
+                        childDrawingOrder,
+                    )
+                    childDrawingOrder++
                 }
-                // The children are already ordered by the drawing order at this point.
-                drawingOrder.put(child.id, childDrawingOrder)
-                childDrawingOrder++
             }
         }
 
@@ -729,7 +860,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             !semanticsNode.unmergedConfig.isMergingSemanticsOfDescendants ||
                 // we don't emit fake nodes for nodes without children, therefore we should assign
                 // content description for such nodes
-                semanticsNode.replacedChildren.isEmpty()
+                accessibilityChildren.isEmpty()
         ) {
             info.contentDescription =
                 semanticsNode.unmergedConfig
@@ -741,23 +872,26 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         // ancestor)
         val testTag = semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TestTag)
         if (testTag != null) {
-            var testTagsAsResourceId = false
-            var current: SemanticsNode? = semanticsNode
-            while (current != null) {
-                if (
-                    current.unmergedConfig.contains(SemanticsPropertiesAndroid.TestTagsAsResourceId)
-                ) {
-                    testTagsAsResourceId =
-                        current.unmergedConfig[SemanticsPropertiesAndroid.TestTagsAsResourceId]
-                    break
+            val key = SemanticsPropertiesAndroid.TestTagsAsResourceId
+            val testTagsAsResourceId =
+                if (semanticsNode.unmergedConfig.contains(key)) {
+                    semanticsNode.unmergedConfig[key]
                 } else {
-                    current = current.parent
+                    val ancestor =
+                        semanticsNode.layoutInfo.findClosestParentNode {
+                            it.semanticsConfiguration?.contains(key) == true
+                        }
+                    ancestor?.semanticsConfiguration?.getOrNull(key) ?: false
                 }
-            }
 
             if (testTagsAsResourceId) {
                 info.viewIdResourceName = testTag
             }
+        }
+
+        val hintText = semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.HintText)
+        if (hintText != null) {
+            info.hintText = hintText
         }
 
         semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.Heading)?.let {
@@ -782,7 +916,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
         }
 
-        info.isPassword = semanticsNode.unmergedConfig.contains(SemanticsProperties.Password)
+        info.isPassword =
+            semanticsNode.unmergedConfig.contains(SemanticsProperties.Password) &&
+                semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.IsPasswordObfuscated) !=
+                    false
         info.isEditable =
             semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.IsEditable) == true
         info.maxTextLength =
@@ -800,7 +937,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         }
 
         // Mark invisible nodes
-        info.isVisibleToUser = !semanticsNode.isHidden
+        info.isVisibleToUser = !(semanticsNode.isHidden || isInMergingHiddenSubtree)
         if (ComposeUiFlags.isAccessibilityShouldIncludeOffscreenChildrenEnabled) {
             // We started to report more nodes on the edges of scrollable containers, and we don't
             // use clip bounds for them. Therefore, we mark them as invisible to user to signal this
@@ -874,7 +1011,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             // The config will contain the action anyway, therefore we check the clipboard text to
             // decide whether to add the action to the node or not.
             semanticsNode.unmergedConfig.getOrNull(SemanticsActions.PasteText)?.let {
-                if (info.isFocused && view.clipboardManager.hasText()) {
+                if (info.isFocused && clipboardManager.hasText()) {
                     info.addAction(
                         AccessibilityActionCompat(
                             AccessibilityNodeInfoCompat.ACTION_PASTE,
@@ -932,6 +1069,12 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             ) {
                 extraDataKeys.add(EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY)
             }
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                    Api37Impl.hasExtraDataRenderingInfo(info, semanticsNode)
+            ) {
+                extraDataKeys.add(EXTRA_DATA_RENDERING_INFO_KEY)
+            }
             if (semanticsNode.unmergedConfig.contains(SemanticsProperties.TestTag)) {
                 extraDataKeys.add(ExtraDataTestTagKey)
             }
@@ -942,7 +1085,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 extraDataKeys.add(ExtraDataShapeRegionKey)
             }
 
-            semanticsNode.unmergedConfig.accessibilityExtraKeys?.forEach { key ->
+            semanticsNode._unmergedConfig.forEachAccessibilityExtraKey { key ->
                 key.accessibilityExtraKey?.let { extraDataKeys.add(it) }
             }
 
@@ -984,9 +1127,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 }
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            Api24Impl.addSetProgressAction(info, semanticsNode)
-        }
+        addSetProgressAction(info, semanticsNode)
 
         setCollectionInfo(semanticsNode, info)
         setCollectionItemInfo(semanticsNode, info)
@@ -1094,7 +1235,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                             "${AccessibilityActionsResourceIds.size} custom actions for one widget"
                     )
                 }
-                val currentActionIdToLabel = SparseArrayCompat<CharSequence>()
+                val currentActionIdToLabel = MutableIntObjectMap<CharSequence>(customActions.size)
                 val currentLabelToActionId = mutableObjectIntMapOf<CharSequence>()
                 // If this virtual node had custom action id assignment before, we try to keep the
                 // id
@@ -1138,15 +1279,16 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
         }
 
-        info.isScreenReaderFocusable = isScreenReaderFocusable(semanticsNode, resources)
+        info.isScreenReaderFocusable =
+            isScreenReaderFocusable(semanticsNode, resources, isInMergingHiddenSubtree)
 
         // `beforeId` refers to the semanticsId that should be read before this `virtualViewId`.
         val beforeId = idToBeforeMap.getOrDefault(virtualViewId, -1)
         if (beforeId != -1) {
-            val beforeView = view.androidViewsHandler.semanticsIdToView(beforeId)
+            val beforeView = host.semanticsIdToView(beforeId)
             if (beforeView != null) {
                 // If the node that should come before this one is a view, we want to pass in the
-                // "before" view itself, which is retrieved from our `idToViewMap`.
+                // "before" view itself, resolved via `semanticsIdToView`.
                 info.setTraversalBefore(beforeView)
             } else {
                 // Otherwise, we'll set the "before" value by passing in the semanticsId.
@@ -1162,7 +1304,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
 
         val afterId = idToAfterMap.getOrDefault(virtualViewId, -1)
         if (afterId != -1) {
-            val afterView = view.androidViewsHandler.semanticsIdToView(afterId)
+            val afterView = host.semanticsIdToView(afterId)
             // Specially use `traversalAfter` value if the node after is a View,
             // as expressing the order using traversalBefore in this case would require mutating the
             // View itself, which is not under Compose's full control.
@@ -1184,6 +1326,33 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             ?.let { info.className = it }
     }
 
+    private fun getSortedChildren(children: List<SemanticsNode>): Array<SemanticsNode> {
+        val size = children.size
+        return Array(size) { children[it] }.apply { sortWith(UnmergedConfigComparator) }
+    }
+
+    private fun addChildToNodeInfo(
+        childNodeWithBounds: AdjustedSemanticsNode,
+        info: AccessibilityNodeInfoCompat,
+        isRequestFromAccessibilityTool: Boolean,
+        childDrawingOrder: Int,
+    ) {
+        val child = childNodeWithBounds.semanticsNode
+        val holder = host.semanticsIdToView(child.id)
+        if (holder != null) {
+            info.addChild(holder)
+        } else {
+            val childHasSensitiveData = child.config.getOrNull(IsSensitiveData) == true
+            // If the child has isSensitiveData=true then the node request must come
+            // from an accessibility tool in order for the child to be included.
+            if (isRequestFromAccessibilityTool || !childHasSensitiveData) {
+                info.addChild(view, child.id)
+            }
+        }
+        // The children are already ordered by the drawing order at this point.
+        drawingOrder.put(child.id, childDrawingOrder)
+    }
+
     /** Set the error text for this node */
     private fun setContentInvalid(node: SemanticsNode, info: AccessibilityNodeInfoCompat) {
         if (node.unmergedConfig.contains(SemanticsProperties.Error)) {
@@ -1199,12 +1368,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
 
     @OptIn(InternalTextApi::class)
     private fun AnnotatedString.toSpannableString(): SpannableString? {
-        val fontFamilyResolver: FontFamily.Resolver = view.fontFamilyResolver
-
         return trimToSize(
             toAccessibilitySpannableString(
-                density = view.density,
-                fontFamilyResolver = fontFamilyResolver,
+                density = host.density,
+                fontFamilyResolver = host.fontFamilyResolver,
                 urlSpanCache = urlSpanCache,
             ),
             ParcelSafeTextLength,
@@ -1352,7 +1519,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             // populate additional information from the node
             currentSemanticsNodes[virtualViewId]?.let {
                 event.isPassword =
-                    it.semanticsNode.unmergedConfig.contains(SemanticsProperties.Password)
+                    it.semanticsNode.unmergedConfig.contains(SemanticsProperties.Password) &&
+                        it.semanticsNode.unmergedConfig.getOrNull(
+                            SemanticsProperties.IsPasswordObfuscated
+                        ) != false
                 AccessibilityEventCompat.setAccessibilityDataSensitive(
                     event,
                     it.semanticsNode.unmergedConfig.getOrNull(IsSensitiveData) == true,
@@ -1659,12 +1829,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
             AccessibilityNodeInfoCompat.ACTION_CLEAR_FOCUS -> {
                 return if (node.unmergedConfig.getOrNull(SemanticsProperties.Focused) == true) {
-                    view.focusOwner.clearFocus(
-                        force = false,
-                        refreshFocusEvents = true,
-                        clearOwnerFocus = true,
-                        focusDirection = Exit,
-                    )
+                    host.clearFocusForAccessibility()
                     true
                 } else {
                     false
@@ -1736,15 +1901,14 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         if (scrollableAncestor == null) {
             // there's no scrollable ancestor in the Compose hierarchy, let
             // AndroidComposeView handle it
-            val rect =
-                boundsInRoot.run {
-                    android.graphics.Rect(
-                        floor(left).toInt(),
-                        floor(top).toInt(),
-                        ceil(right).roundToInt(),
-                        ceil(bottom).roundToInt(),
-                    )
-                }
+            val rect = boundsInRoot.run {
+                android.graphics.Rect(
+                    floor(left).toInt(),
+                    floor(top).toInt(),
+                    ceil(right).roundToInt(),
+                    ceil(bottom).roundToInt(),
+                )
+            }
             return view.requestRectangleOnScreen(rect)
         }
 
@@ -1816,7 +1980,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         val parentInRoot =
             scrollableAncestor.layoutInfo.coordinates.parentLayoutCoordinates?.positionInRoot()
                 ?: Offset.Zero
-        val viewport = viewportInParent.translate(parentInRoot)
+        val outerViewport = viewportInParent.translate(parentInRoot)
+        val viewport = insetViewportByContentPadding(scrollableAncestor, outerViewport)
         val target = Rect(positionInRoot + offsetAdjustment, size.toSize())
 
         // Given the desired scroll value to align either side of the target with the
@@ -1830,6 +1995,66 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         val dy = scrollDelta(target.top - viewport.top, target.bottom - viewport.bottom)
 
         return Offset(dx, dy)
+    }
+
+    /**
+     * Insets the [viewport] of [scrollableAncestor] by its `beforeContentPadding` and
+     * `afterContentPadding` (if provided via [getScrollViewportPadding]), accounting for
+     * `reverseScrolling` and layout direction (RTL/LTR).
+     */
+    private fun insetViewportByContentPadding(
+        scrollableAncestor: SemanticsNode,
+        viewport: Rect,
+    ): Rect {
+        val viewportPadding =
+            getScrollViewportPadding(scrollableAncestor.unmergedConfig) ?: return viewport
+        val xScrollState =
+            scrollableAncestor.unmergedConfig.getOrNull(
+                SemanticsProperties.HorizontalScrollAxisRange
+            )
+        val yScrollState =
+            scrollableAncestor.unmergedConfig.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+        var leftPadding = 0f
+        var rightPadding = 0f
+        var topPadding = 0f
+        var bottomPadding = 0f
+        if (xScrollState != null) {
+            val reverse = xScrollState.reverseScrolling != scrollableAncestor.isRtl
+            leftPadding =
+                if (reverse) {
+                    viewportPadding.afterContentPadding
+                } else {
+                    viewportPadding.beforeContentPadding
+                }
+            rightPadding =
+                if (reverse) {
+                    viewportPadding.beforeContentPadding
+                } else {
+                    viewportPadding.afterContentPadding
+                }
+        }
+        if (yScrollState != null) {
+            topPadding =
+                if (yScrollState.reverseScrolling) {
+                    viewportPadding.afterContentPadding
+                } else {
+                    viewportPadding.beforeContentPadding
+                }
+            bottomPadding =
+                if (yScrollState.reverseScrolling) {
+                    viewportPadding.beforeContentPadding
+                } else {
+                    viewportPadding.afterContentPadding
+                }
+        }
+        val hasHorizontalRoom = viewport.width > leftPadding + rightPadding
+        val hasVerticalRoom = viewport.height > topPadding + bottomPadding
+        return Rect(
+            left = if (hasHorizontalRoom) viewport.left + leftPadding else viewport.left,
+            top = if (hasVerticalRoom) viewport.top + topPadding else viewport.top,
+            right = if (hasHorizontalRoom) viewport.right - rightPadding else viewport.right,
+            bottom = if (hasVerticalRoom) viewport.bottom - bottomPadding else viewport.bottom,
+        )
     }
 
     private fun addExtraDataToAccessibilityNodeInfoHelper(
@@ -1888,7 +2113,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             info.extras.putInt(extraDataKey, node.id)
         } else if (extraDataKey == ExtraDataShapeTypeKey) {
             node.unmergedConfig.getOrNull(SemanticsProperties.Shape)?.let { shape ->
-                val shapeBounds = getShapeBounds(node, info.boundsInScreen, shape)
+                val shapeBounds = getShapeBounds(node, info.boundsInScreen)
                 val outline = shape.createOutline(shapeBounds.size, node.layoutInfo.layoutDirection)
                 // We set not only the shape type but also the shape data itself, as an
                 // optimization, since we already need to create an Outline to get the shape type
@@ -1923,7 +2148,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
         } else if (extraDataKey == ExtraDataShapeRectKey) {
             node.unmergedConfig.getOrNull(SemanticsProperties.Shape)?.let { shape ->
-                val shapeBounds = getShapeBounds(node, info.boundsInScreen, shape)
+                val shapeBounds = getShapeBounds(node, info.boundsInScreen)
                 shape
                     .createOutline(shapeBounds.size, node.layoutInfo.layoutDirection)
                     .toAndroidRect(shapeBounds.left, shapeBounds.top)
@@ -1931,7 +2156,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
         } else if (extraDataKey == ExtraDataShapeRectCornersKey) {
             node.unmergedConfig.getOrNull(SemanticsProperties.Shape)?.let { shape ->
-                val shapeBounds = getShapeBounds(node, info.boundsInScreen, shape)
+                val shapeBounds = getShapeBounds(node, info.boundsInScreen)
                 shape
                     .createOutline(shapeBounds.size, node.layoutInfo.layoutDirection)
                     .toCornerArray()
@@ -1941,17 +2166,22 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             }
         } else if (extraDataKey == ExtraDataShapeRegionKey) {
             node.unmergedConfig.getOrNull(SemanticsProperties.Shape)?.let { shape ->
-                val shapeBounds = getShapeBounds(node, info.boundsInScreen, shape)
+                val shapeBounds = getShapeBounds(node, info.boundsInScreen)
                 shape
                     .createOutline(shapeBounds.size, node.layoutInfo.layoutDirection)
                     .toRegion(shapeBounds.left, shapeBounds.top)
                     ?.let { region -> info.extras.putParcelable(ExtraDataShapeRegionKey, region) }
             }
+        } else if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+                extraDataKey == EXTRA_DATA_RENDERING_INFO_KEY
+        ) {
+            Api37Impl.setExtraRenderingInfo(node, info.unwrap())
         } else {
-            node.unmergedConfig.accessibilityExtraKeys?.forEach { key ->
+            node._unmergedConfig.forEachAccessibilityExtraKey { key ->
                 val extraKey = key.accessibilityExtraKey
                 if (extraKey == extraDataKey) {
-                    val value = node.unmergedConfig.getOrNull(key)
+                    val value = node._unmergedConfig.getOrNull(key)
                     when (value) {
                         is Serializable -> info.extras.putSerializable(extraKey, value)
                         is Parcelable -> info.extras.putParcelable(extraKey, value)
@@ -1961,7 +2191,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                                     "either Serializable or Parcelable."
                             )
                     }
-                    return@forEach
+                    return@forEachAccessibilityExtraKey
                 }
             }
         }
@@ -1974,38 +2204,19 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             return boundsInScreen
         }
 
+    private val shapeBoundsInRoot = MutableRect(0f, 0f, 0f, 0f)
+
+    /**
+     * Returns the bounds of the modifier that provides [node]'s [SemanticsProperties.Shape],
+     * relative to [nodeBoundsInScreen]. Only called for nodes that define a shape, so
+     * [SemanticsNode.calculateShapeBoundsInRoot] always fills [shapeBoundsInRoot] (with the outer
+     * layout bounds if the shape modifier can't be matched).
+     */
     private fun getShapeBounds(
         node: SemanticsNode,
         nodeBoundsInScreen: AndroidRect,
-        shape: Shape,
     ): Rect {
-        val shapeNodeMatcher =
-            object : SemanticsPropertyReceiver {
-                var hasMatchedShape: Boolean = false
-
-                override fun <T> set(key: SemanticsPropertyKey<T>, value: T) {
-                    if (value === shape) hasMatchedShape = true
-                }
-            }
-        val layoutNode = node.layoutNode
-        val shapeSemanticsModifierNode =
-            layoutNode.nodes.firstFromHead(Nodes.Semantics) {
-                with(it) {
-                    shapeNodeMatcher.run {
-                        applySemantics()
-                        return@firstFromHead hasMatchedShape
-                    }
-                }
-            }
-        if (shapeSemanticsModifierNode?.node?.isAttached != true) {
-            return layoutNode.outerCoordinator.boundsInWindow(clipBounds = false)
-        }
-
-        val shapeCoordinates = shapeSemanticsModifierNode.requireLayoutCoordinates()
-        val shapeBoundsInRoot =
-            shapeCoordinates
-                .findRootCoordinates()
-                .localBoundingBoxOf(shapeCoordinates, clipBounds = false)
+        node.calculateShapeBoundsInRoot(shapeBoundsInRoot)
         val shapeBoundsInScreen =
             toBoundsInScreen(
                 left = shapeBoundsInRoot.left,
@@ -2043,8 +2254,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         // it may resolve to some other bounds-important modifier that is positioned before
         // something like padding in the modifier chain, causing mis-alignment.
         val textLayoutPositionInRoot =
-            node.layoutNode.innerCoordinator.takeIf { it.isAttached }?.positionInRoot()
-                ?: return null
+            node.layoutInfo.coordinates.takeIf { it.isAttached }?.positionInRoot() ?: return null
 
         val textNodeBoundsInRoot = node.boundsInRoot
         val boundingRects = arrayOfNulls<RectF>(length)
@@ -2065,9 +2275,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
 
             if (visibleBounds != null) {
                 val topLeftInScreen =
-                    view.localToScreen(Offset(visibleBounds.left, visibleBounds.top))
+                    host.localToScreen(Offset(visibleBounds.left, visibleBounds.top))
                 val bottomRightInScreen =
-                    view.localToScreen(Offset(visibleBounds.right, visibleBounds.bottom))
+                    host.localToScreen(Offset(visibleBounds.right, visibleBounds.bottom))
                 // Due to rotation, the top left corner of the local bounds may not be
                 // the top left corner of the screen bounds.
                 boundingRects[i] =
@@ -2083,7 +2293,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     private fun Shape.createOutline(size: Size, layoutDirection: LayoutDirection) =
-        createOutline(size, layoutDirection, view.density)
+        createOutline(size, layoutDirection, host.density)
 
     private fun Outline.toAndroidRect(leftOffset: Float, topOffset: Float): AndroidRect? =
         if (this is Outline.Rectangle || this is Outline.Rounded)
@@ -2147,32 +2357,53 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
      */
     internal fun dispatchHoverEvent(event: MotionEvent): Boolean {
         if (!isTouchExplorationEnabled) {
+            isHoveringInteropView = false
             return false
         }
 
         when (event.action) {
             MotionEvent.ACTION_HOVER_MOVE,
             MotionEvent.ACTION_HOVER_ENTER -> {
-                val virtualViewId = hitTestSemanticsAt(event.x, event.y)
+                val hitResult = hitTestSemanticsAndInteropAt(event.x, event.y)
+                val virtualViewId = hitResult.virtualViewId
+                val hitInteropView = hitResult.isInteropHit
                 // The android views could be view groups, so the event must be dispatched to the
                 // views. Android ViewGroup.java will take care of synthesizing hover enter/exit
                 // actions from hover moves.
+                //
+                // Only forward when an interop view is the front-most hit. Forwarding
+                // unconditionally reaches every interop view whose View bounds contain the point,
+                // regardless of the Compose content drawn above it, which lets a view that answers
+                // hover asynchronously (such as WebView) take accessibility focus away from the
+                // Compose node under the finger.
+                val handled =
+                    if (hitInteropView) {
+                        isHoveringInteropView = hitInteropView
+                        host.dispatchInteropGenericMotionEvent(event)
+                    } else {
+                        // Compose content is in front, so the interop layer will stop receiving
+                        // the hover moves it would otherwise infer an exit from. Tell it directly.
+                        dispatchSynthesizedHoverExitToInterop(event)
+                        false
+                    }
                 // Note that this should be before calling "updateHoveredVirtualView" so that in
                 // the corner case of overlapped nodes, the final hover enter event is sent from
                 // the node/view that we want to focus.
-                val handled = view.androidViewsHandler.dispatchGenericMotionEvent(event)
                 updateHoveredVirtualView(virtualViewId)
                 return if (virtualViewId == InvalidId) handled else true
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
+                val wasHoveringInterop = isHoveringInteropView
+                isHoveringInteropView = false
                 return when {
                     hoveredVirtualViewId != InvalidId -> {
                         updateHoveredVirtualView(InvalidId)
                         true
                     }
-                    else -> {
-                        view.androidViewsHandler.dispatchGenericMotionEvent(event)
+                    wasHoveringInterop -> {
+                        host.dispatchInteropGenericMotionEvent(event)
                     }
+                    else -> false
                 }
             }
             else -> {
@@ -2182,56 +2413,89 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     /**
+     * Sends a single ACTION_HOVER_EXIT to the interop layer when the front-most hit moves from an
+     * interop view to Compose content drawn above it. Without this the previously hovered view
+     * never learns that the pointer left, because it stops receiving the hover moves that ViewGroup
+     * would otherwise synthesize an exit from.
+     */
+    private fun dispatchSynthesizedHoverExitToInterop(event: MotionEvent) {
+        if (!isHoveringInteropView) return
+        // Clear before dispatch to stay reentrancy-safe.
+        isHoveringInteropView = false
+        val exitEvent = MotionEvent.obtainNoHistory(event)
+        try {
+            exitEvent.action = MotionEvent.ACTION_HOVER_EXIT
+            host.dispatchInteropGenericMotionEvent(exitEvent)
+        } finally {
+            exitEvent.recycle()
+        }
+    }
+
+    /**
+     * Packs `(virtualViewId: Int, isInteropHit: Boolean)` into a single 64-bit primitive to avoid
+     * heap allocations during 60-120Hz hover hit-testing. Uses arithmetic right shift (`shr 32`) so
+     * negative IDs such as `InvalidId` (`Integer.MIN_VALUE`) round-trip accurately.
+     */
+    @JvmInline
+    private value class SemanticsHitTestResult(val packedValue: Long) {
+        constructor(
+            virtualViewId: Int,
+            isInteropHit: Boolean,
+        ) : this((virtualViewId.toLong() shl 32) or (if (isInteropHit) 1L else 0L))
+
+        val virtualViewId: Int
+            get() = (packedValue shr 32).toInt()
+
+        val isInteropHit: Boolean
+            get() = (packedValue and 1L) != 0L
+    }
+
+    /**
      * Hit test the layout tree for semantics wrappers. The return value is a virtual view id, or
      * InvalidId if an embedded Android View was hit.
      */
     @VisibleForTesting
-    internal fun hitTestSemanticsAt(x: Float, y: Float): Int {
-        view.measureAndLayout()
+    internal fun hitTestSemanticsAt(x: Float, y: Float): Int =
+        hitTestSemanticsAndInteropAt(x, y).virtualViewId
 
-        val hitSemanticsEntities = HitTestResult()
-        view.root.hitTestSemantics(
-            pointerPosition = Offset(x, y),
-            hitSemanticsEntities = hitSemanticsEntities,
-        )
+    /**
+     * Whether hover stops at a hit layout: an embedded Android View, or a node that is visible and
+     * important for accessibility.
+     */
+    private fun isHoverTarget(layoutInfo: LayoutInfo): Boolean {
+        val id = layoutInfo.semanticsId
+        val virtualViewId = semanticsNodeIdToAccessibilityVirtualNodeId(id)
+        val current = currentSemanticsNodes[virtualViewId]
+        if (current?.isInMergingHiddenSubtree == true) return false
+        // Covered nodes aren't in currentSemanticsNodes. The node created for them is not added to
+        // the tree; it gives access to the SemanticsNode properties for this hit.
+        val semanticsNode = current?.semanticsNode ?: semanticsOwner[id] ?: return false
+        if (semanticsNode.isHidden) return false
+        // An AndroidView stops hover before semanticsNode.isImportantForAccessibility is checked,
+        // since its accessibility importance is determined by its internal native View hierarchy.
+        return host.semanticsIdToView(id) != null || semanticsNode.isImportantForAccessibility
+    }
 
-        // Iterate front-to-back until we find a node with semantics that are important-for-a11y
-        for (i in hitSemanticsEntities.lastIndex downTo 0) {
-            val layoutNode = hitSemanticsEntities[i].requireLayoutNode()
+    // Cached lambda so hit testing does not allocate on each hover event.
+    private val isHoverTargetLambda: (LayoutInfo) -> Boolean = { isHoverTarget(it) }
 
-            // If this node corresponds to an AndroidView, then we should return InvalidId
-            // to let the View System handle it.
-            val androidView = view.androidViewsHandler.layoutNodeToHolder[layoutNode]
-            if (androidView != null) {
-                return InvalidId
-            }
-
-            if (!layoutNode.nodes.has(Nodes.Semantics)) {
-                continue
-            }
-
-            val virtualViewId = semanticsNodeIdToAccessibilityVirtualNodeId(layoutNode.semanticsId)
-
-            // The node below is not added to the tree; it's a wrapper around outer semantics to
-            // use the methods available to the SemanticsNode
-            val semanticsNode = SemanticsNode(layoutNode, false)
-
-            // Continue to the next items in the hit test if it's not considered important.
-            if (!semanticsNode.isImportantForAccessibility()) {
-                continue
-            }
-
-            // Links in text nodes are semantics children. But for Android accessibility support
-            // we don't publish them to the accessibility services because they are exposed
-            // as UrlSpan/ClickableSpan spans instead
-            if (semanticsNode.isAccessibilityIgnoredLink) {
-                continue
-            }
-
-            return virtualViewId
+    private fun hitTestSemanticsAndInteropAt(x: Float, y: Float): SemanticsHitTestResult {
+        host.measureAndLayout(sendPointerUpdate = true)
+        // Visit front-to-back until we find an embedded View or a node with semantics that are
+        // important-for-a11y. Inline text link markers are skipped by hitTest: they are exposed
+        // as UrlSpan/ClickableSpan spans instead of virtual nodes.
+        val hit =
+            semanticsOwner.hitTest(Offset(x, y), isHoverTargetLambda)
+                ?: return SemanticsHitTestResult(InvalidId, isInteropHit = false)
+        val id = hit.semanticsId
+        return if (host.semanticsIdToView(id) != null) {
+            SemanticsHitTestResult(InvalidId, isInteropHit = true)
+        } else {
+            SemanticsHitTestResult(
+                semanticsNodeIdToAccessibilityVirtualNodeId(id),
+                isInteropHit = false,
+            )
         }
-
-        return InvalidId
     }
 
     /**
@@ -2282,12 +2546,15 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         return text.subSequence(0, len) as T
     }
 
-    // TODO (in a separate cl): Called when the SemanticsNode with id semanticsNodeId disappears.
-    // fun clearNode(semanticsNodeId: Int) { // clear the actionIdToId and labelToActionId nodes }
-
     private val semanticsChangeChecker = Runnable {
-        trace("measureAndLayout") { view.measureAndLayout() }
-        trace("checkForSemanticsChanges") { checkForSemanticsChanges() }
+        if (!view.isAttachedToWindow) {
+            checkingForSemanticsChanges = false
+            return@Runnable
+        }
+        trace("Compose:semantics:measureAndLayout") {
+            host.measureAndLayout(sendPointerUpdate = true)
+        }
+        trace("Compose:semantics:checkForSemanticsChanges") { checkForSemanticsChanges() }
         checkingForSemanticsChanges = false
     }
 
@@ -2297,65 +2564,75 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         // later, we can refresh currentSemanticsNodes if currentSemanticsNodes is stale.
         currentSemanticsNodesInvalidated = true
 
-        val localHandler = handler
-        if (isEnabled && !checkingForSemanticsChanges && localHandler != null) {
+        val handler = handler ?: return
+        if (isEnabled && !checkingForSemanticsChanges) {
             checkingForSemanticsChanges = true
-            localHandler.post(semanticsChangeChecker)
+            handler.post(semanticsChangeChecker)
         }
     }
 
     /**
-     * This suspend function loops for the entire lifetime of the Compose instance: it consumes
-     * recent layout changes and sends events to the accessibility and content capture framework in
-     * batches separated by a 100ms delay.
+     * This runnable is scheduled whenever the bounds has changed and the accessibility tree must be
+     * updated. It consumes recent layout changes and sends events to the accessibility and content
+     * capture framework in batches separated by a 100ms delay.
      */
-    internal suspend fun boundsUpdatesEventLoop() {
-        try {
-            val subtreeChangedSemanticsNodesIds = MutableIntSet()
-            for (notification in boundsUpdateChannel) {
-                if (isEnabled) {
-                    for (i in subtreeChangedLayoutNodes.indices) {
-                        val layoutNode = subtreeChangedLayoutNodes.valueAt(i)
-                        sendSubtreeChangeAccessibilityEvents(
-                            layoutNode,
-                            subtreeChangedSemanticsNodesIds,
-                        )
-                        sendTypeViewScrolledAccessibilityEvent(layoutNode)
-                    }
+    override fun run() {
+        boundsUpdateNotified = false
+        lastBoundsUpdateNotification = SystemClock.uptimeMillis()
+        if (isEnabled) {
+            try {
+                trace("Compose:semantics:boundUpdates") {
+                    updateBounds(subtreeChangedSemanticsNodesIds)
                     subtreeChangedSemanticsNodesIds.clear()
-                    // When the bounds of layout nodes change, we will not always get semantics
-                    // change notifications because bounds is not part of semantics. And bounds
-                    // change from a layout node without semantics will affect the global bounds
-                    // of it children which has semantics. Bounds change will affect which nodes
-                    // are covered and which nodes are not, so the currentSemanticsNodes is not
-                    // up to date anymore.
-                    // After the subtree events are sent, accessibility services will get the
-                    // current visible/invisible state. We also try to do semantics tree diffing
-                    // to send out the proper accessibility events and update our copy here so
-                    // that
-                    // our incremental changes (represented by accessibility events) are
-                    // consistent
-                    // with accessibility services. That is: change - notify - new change -
-                    // notify, if we don't do the tree diffing and update our copy here, we will
-                    // combine old change and new change, which is missing finer-grained
-                    // notification.
-                    val localHandler = handler
-                    if (!checkingForSemanticsChanges && localHandler != null) {
-                        checkingForSemanticsChanges = true
-                        localHandler.post(semanticsChangeChecker)
-                    }
                 }
+            } finally {
                 subtreeChangedLayoutNodes.clear()
                 pendingHorizontalScrollEvents.clear()
                 pendingVerticalScrollEvents.clear()
-                delay(SendRecurringAccessibilityEventsIntervalMillis)
             }
-        } finally {
+            // When the bounds of layout nodes change, we will not always get semantics
+            // change notifications because bounds is not part of semantics. And bounds
+            // change from a layout node without semantics will affect the global bounds
+            // of it children which has semantics. Bounds change will affect which nodes
+            // are covered and which nodes are not, so the currentSemanticsNodes is not
+            // up to date anymore.
+            // After the subtree events are sent, accessibility services will get the
+            // current visible/invisible state. We also try to do semantics tree diffing
+            // to send out the proper accessibility events and update our copy here so
+            // that
+            // our incremental changes (represented by accessibility events) are
+            // consistent
+            // with accessibility services. That is: change - notify - new change -
+            // notify, if we don't do the tree diffing and update our copy here, we will
+            // combine old change and new change, which is missing finer-grained
+            // notification.
+            if (!checkingForSemanticsChanges) {
+                checkingForSemanticsChanges = true
+                semanticsChangeChecker.run()
+            }
+        } else {
+            // The pending scroll events are dropped below, so drop their deltas too.
+            scrollObservationScopes.fastForEach { it.pixelScrollDelta = Offset.Zero }
             subtreeChangedLayoutNodes.clear()
+            pendingHorizontalScrollEvents.clear()
+            pendingVerticalScrollEvents.clear()
         }
     }
 
-    internal fun onLayoutChange(layoutNode: LayoutNode) {
+    private fun updateBounds(subtreeChangedSemanticsNodesIds: MutableIntSet) {
+        for (i in subtreeChangedLayoutNodes.indices) {
+            val layoutInfo = subtreeChangedLayoutNodes.valueAt(i)
+            sendSubtreeChangeAccessibilityEvents(layoutInfo, subtreeChangedSemanticsNodesIds)
+            sendTypeViewScrolledAccessibilityEvent(layoutInfo)
+        }
+    }
+
+    internal fun processSemanticChangesForTest() {
+        semanticsChangeChecker.run()
+        updateBounds(MutableIntSet())
+    }
+
+    internal fun onLayoutChange(layoutInfo: LayoutInfo) {
         // When accessibility is turned off, we still want to keep
         // currentSemanticsNodesInvalidated up to date so that when accessibility is turned on
         // later, we can refresh currentSemanticsNodes if currentSemanticsNodes is stale.
@@ -2367,27 +2644,58 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         }
         // The layout change of a LayoutNode will also affect its children, so even if it doesn't
         // have semantics attached, we should process it.
-        notifySubtreeAccessibilityStateChangedIfNeeded(layoutNode)
+        notifySubtreeAccessibilityStateChangedIfNeeded(layoutInfo)
     }
 
-    private fun notifySubtreeAccessibilityStateChangedIfNeeded(layoutNode: LayoutNode) {
-        if (subtreeChangedLayoutNodes.add(layoutNode)) {
-            boundsUpdateChannel.trySend(Unit)
+    private fun notifySubtreeAccessibilityStateChangedIfNeeded(layoutInfo: LayoutInfo) {
+        if (subtreeChangedLayoutNodes.add(layoutInfo)) {
+            if (isEnabled && !boundsUpdateNotified) {
+                boundsUpdateNotified = true
+                val nextShouldLandAt =
+                    lastBoundsUpdateNotification + SendRecurringAccessibilityEventsIntervalMillis
+                val delay = nextShouldLandAt - SystemClock.uptimeMillis()
+                if (delay <= 0) {
+                    view.post(this)
+                } else {
+                    view.postDelayed(this, delay)
+                }
+            }
         }
     }
 
-    private fun sendTypeViewScrolledAccessibilityEvent(layoutNode: LayoutNode) {
+    /**
+     * Records the pixel [delta] that [layoutInfo] consumed for its next
+     * [AccessibilityEvent.TYPE_VIEW_SCROLLED] event.
+     *
+     * Positive [ScrollObservationScope.pixelScrollDelta] values mean the viewport moved in the
+     * direction of [AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD]. That is down, or toward the
+     * layout direction end: right in LTR, left in RTL. [ScrollAxisRange.reverseScrolling] does not
+     * change the sign. [performActionHelper] maps that action to the same screen direction for
+     * reversed lists. [delta] uses pointer coordinates, so LTR negates both axes and RTL negates
+     * only y. Nodes without a [ScrollObservationScope] drop [delta] because no scroll event fires
+     * for them.
+     */
+    internal fun onScrollChanged(layoutInfo: LayoutInfo, delta: Offset) {
+        if (!isEnabled || (delta.x == 0f && delta.y == 0f)) return
+        val scope = scrollObservationScopes.findById(layoutInfo.semanticsId) ?: return
+        val forwardDelta =
+            if (layoutInfo.layoutDirection == LayoutDirection.Rtl) Offset(delta.x, -delta.y)
+            else -delta
+        scope.pixelScrollDelta += forwardDelta
+    }
+
+    private fun sendTypeViewScrolledAccessibilityEvent(layoutInfo: LayoutInfo) {
         // The node may be no longer available while we were waiting so check
         // again.
-        if (!layoutNode.isAttached) {
+        if (!layoutInfo.isAttached) {
             return
         }
         // Android Views will send proper events themselves.
-        if (view.androidViewsHandler.layoutNodeToHolder.contains(layoutNode)) {
+        if (host.semanticsIdToView(layoutInfo.semanticsId) != null) {
             return
         }
 
-        val id = layoutNode.semanticsId
+        val id = layoutInfo.semanticsId
         val pendingHorizontalScroll = pendingHorizontalScrollEvents[id]
         val pendingVerticalScroll = pendingVerticalScrollEvents[id]
         if (pendingHorizontalScroll == null && pendingVerticalScroll == null) {
@@ -2403,27 +2711,36 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             event.scrollY = it.value().toInt()
             event.maxScrollY = it.maxValue().toInt()
         }
+        val scope = scrollObservationScopes.findById(id)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val delta = scope?.pixelScrollDelta ?: Offset.Zero
+            Api28Impl.setScrollDelta(event, delta.x.fastRoundToInt(), delta.y.fastRoundToInt())
+        }
+        scope?.pixelScrollDelta = Offset.Zero
         sendEvent(event)
     }
 
     private fun sendSubtreeChangeAccessibilityEvents(
-        layoutNode: LayoutNode,
+        layoutInfo: LayoutInfo,
         subtreeChangedSemanticsNodesIds: MutableIntSet,
     ) {
         // The node may be no longer available while we were waiting so check
         // again.
-        if (!layoutNode.isAttached) {
+        if (!layoutInfo.isAttached) {
             return
         }
         // Android Views will send proper events themselves.
-        if (view.androidViewsHandler.layoutNodeToHolder.contains(layoutNode)) {
+        if (host.semanticsIdToView(layoutInfo.semanticsId) != null) {
             return
         }
 
         // When we finally send the event, make sure it is an accessibility-focusable node.
         var semanticsNode =
-            if (layoutNode.nodes.has(Nodes.Semantics)) layoutNode
-            else layoutNode.findClosestParentNode { it.nodes.has(Nodes.Semantics) }
+            if (layoutInfo.semanticsConfiguration != null) {
+                layoutInfo
+            } else {
+                layoutInfo.findClosestParentNode { it.semanticsConfiguration != null }
+            }
 
         val config = semanticsNode?.semanticsConfiguration ?: return
         if (!config.isMergingSemanticsOfDescendants) {
@@ -2448,22 +2765,51 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
 
     private fun checkForSemanticsChanges() {
         // Accessibility structural change
-        trace("sendAccessibilitySemanticsStructureChangeEvents") {
+        trace("Compose:semantics:sendAccessibilitySemanticsStructureChangeEvents") {
             if (isEnabled) {
+                val prevRoot =
+                    previousSemanticsRoot
+                        ?: SemanticsNodeCopy(
+                            semanticsOwner.unmergedRootSemanticsNode,
+                            intObjectMapOf(),
+                        )
                 sendAccessibilitySemanticsStructureChangeEvents(
-                    view.semanticsOwner.unmergedRootSemanticsNode,
-                    previousSemanticsRoot,
+                    semanticsOwner.unmergedRootSemanticsNode,
+                    prevRoot,
                 )
             }
         }
         // Accessibility property change
-        trace("sendSemanticsPropertyChangeEvents") {
+        trace("Compose:semantics:sendSemanticsPropertyChangeEvents") {
             sendSemanticsPropertyChangeEvents(currentSemanticsNodes)
         }
-        trace("updateSemanticsNodesCopyAndPanes") { updateSemanticsNodesCopyAndPanes() }
+        trace("Compose:semantics:updateSemanticsNodesCopyAndPanes") {
+            updateSemanticsNodesCopyAndPanes()
+        }
     }
 
     private fun updateSemanticsNodesCopyAndPanes() {
+        // Prune custom action mappings for nodes no longer present in currentSemanticsNodes.
+        // actionIdToLabel and labelToActionId are always updated together, so they share keys.
+        actionIdToLabel.removeIf { virtualViewId, _ ->
+            val isStale = !currentSemanticsNodes.containsKey(virtualViewId)
+            if (isStale) labelToActionId.remove(virtualViewId)
+            isStale
+        }
+        // Prune drawing orders for nodes no longer present in currentSemanticsNodes.
+        drawingOrder.removeIf { id, _ -> !currentSemanticsNodes.containsKey(id) }
+
+        if (accessibilityFocusedVirtualViewId != InvalidId) {
+            val focusedNode = currentSemanticsNodes[accessibilityFocusedVirtualViewId]
+            if (
+                focusedNode == null ||
+                    focusedNode.semanticsNode.isHidden ||
+                    focusedNode.isInMergingHiddenSubtree
+            ) {
+                clearAccessibilityFocus(accessibilityFocusedVirtualViewId)
+            }
+        }
+
         // TODO(b/172606324): removed this compose specific fix when talkback has a proper solution.
         val toRemove = MutableIntSet()
         paneDisplayed.forEach { id ->
@@ -2499,11 +2845,11 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 SemanticsNodeCopy(value.semanticsNode, currentSemanticsNodes)
         }
         previousSemanticsRoot =
-            SemanticsNodeCopy(view.semanticsOwner.unmergedRootSemanticsNode, currentSemanticsNodes)
+            SemanticsNodeCopy(semanticsOwner.unmergedRootSemanticsNode, currentSemanticsNodes)
     }
 
     private fun sendSemanticsPropertyChangeEvents(
-        newSemanticsNodes: IntObjectMap<SemanticsNodeWithAdjustedBounds>
+        newSemanticsNodes: IntObjectMap<AdjustedSemanticsNode>
     ) {
         val oldScrollObservationScopes = ArrayList(scrollObservationScopes)
         scrollObservationScopes.clear()
@@ -2517,8 +2863,11 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 }
 
             var propertyChanged = false
+            var sendTextSubstitutionChangeEvent = false
+            // Sent after the property loop so the event order doesn't depend on map iteration.
+            var textSelectionRangeChanged = false
 
-            newNode.unmergedConfig.props.forEach { key, value ->
+            newNode._unmergedConfig.props.forEach { key, value ->
                 var newlyObservingScroll = false
                 if (
                     key == SemanticsProperties.HorizontalScrollAxisRange ||
@@ -2613,18 +2962,15 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                                         semanticsNodeIdToAccessibilityVirtualNodeId(id),
                                         AccessibilityEvent.TYPE_VIEW_SELECTED,
                                     )
-                                // Here we use the merged node. Because we specifically are using
-                                // the merged node, we must also use the merged version of the
-                                // SemanticsConfiguration via `config` instead of `unmergedConfig`
-                                // as the rest of the file uses.
-                                val mergedNode = newNode.copyWithMergingEnabled()
+                                // Here we use the merged values instead of `unmergedConfig` as
+                                // the rest of the file uses.
                                 val contentDescription =
-                                    mergedNode.config
-                                        .getOrNull(SemanticsProperties.ContentDescription)
+                                    newNode
+                                        .getMergedOrNull(SemanticsProperties.ContentDescription)
                                         ?.fastJoinToString(",")
                                 val text =
-                                    mergedNode.config
-                                        .getOrNull(SemanticsProperties.Text)
+                                    newNode
+                                        .getMergedOrNull(SemanticsProperties.Text)
                                         ?.fastJoinToString(",")
                                 contentDescription?.let { event.contentDescription = it }
                                 text?.let { event.text.add(it) }
@@ -2661,6 +3007,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                             value as List<String>,
                         )
                     }
+                    SemanticsProperties.TextSubstitution,
+                    SemanticsProperties.IsShowingTextSubstitution -> {
+                        sendTextSubstitutionChangeEvent = true
+                    }
                     SemanticsProperties.EditableText -> {
                         if (newNode.unmergedConfig.contains(SemanticsActions.SetText)) {
 
@@ -2695,9 +3045,15 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                             val addedCount = newTextLen - endCount - startCount
 
                             val oldNodeIsPassword =
-                                oldNode.unmergedConfig.contains(SemanticsProperties.Password)
+                                oldNode.unmergedConfig.contains(SemanticsProperties.Password) &&
+                                    oldNode.unmergedConfig.getOrNull(
+                                        SemanticsProperties.IsPasswordObfuscated
+                                    ) != false
                             val newNodeIsPassword =
-                                newNode.unmergedConfig.contains(SemanticsProperties.Password)
+                                newNode.unmergedConfig.contains(SemanticsProperties.Password) &&
+                                    newNode.unmergedConfig.getOrNull(
+                                        SemanticsProperties.IsPasswordObfuscated
+                                    ) != false
                             val oldNodeIsTextfield =
                                 oldNode.unmergedConfig.contains(SemanticsProperties.EditableText)
 
@@ -2752,8 +3108,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                             if (becamePasswordNode || becameNotPasswordNode) {
                                 val textRange =
                                     newNode.unmergedConfig[SemanticsProperties.TextSelectionRange]
-                                event.fromIndex = textRange.start
-                                event.toIndex = textRange.end
+                                event.fromIndex = textRange.min
+                                event.toIndex = textRange.max
                                 sendEvent(event)
                             }
                         } else {
@@ -2766,23 +3122,11 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                     }
                     // do we need to overwrite TextRange equals?
                     SemanticsProperties.TextSelectionRange -> {
-                        val newText = newNode.unmergedConfig.getTextForTextField()?.text ?: ""
-                        val textRange =
-                            newNode.unmergedConfig[SemanticsProperties.TextSelectionRange]
-                        val event =
-                            createTextSelectionChangedEvent(
-                                semanticsNodeIdToAccessibilityVirtualNodeId(id),
-                                textRange.start,
-                                textRange.end,
-                                newText.length,
-                                trimToSize(newText, ParcelSafeTextLength),
-                            )
-                        sendEvent(event)
-                        sendPendingTextTraversedAtGranularityEvent(newNode.id)
+                        textSelectionRangeChanged = true
                     }
                     SemanticsProperties.HorizontalScrollAxisRange,
                     SemanticsProperties.VerticalScrollAxisRange -> {
-                        notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutNode)
+                        notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutInfo)
 
                         val scope = scrollObservationScopes.findById(id)!!
                         scope.horizontalScrollAxisRange =
@@ -2796,19 +3140,20 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                         scheduleScrollEventIfNeeded(scope)
                     }
                     SemanticsProperties.Focused -> {
+                        val virtualId = semanticsNodeIdToAccessibilityVirtualNodeId(newNode.id)
                         if (value as Boolean) {
-                            sendEvent(
-                                createEvent(
-                                    semanticsNodeIdToAccessibilityVirtualNodeId(newNode.id),
-                                    AccessibilityEvent.TYPE_VIEW_FOCUSED,
-                                )
-                            )
+                            focusedVirtualViewId = virtualId
+                            sendTypeViewFocusedEvent(virtualId, newNode)
+                        } else {
+                            if (focusedVirtualViewId == virtualId) {
+                                focusedVirtualViewId = InvalidId
+                            }
                         }
                         // In View.java this window event is sent for unfocused view. But we send
                         // it for focused too so that TalkBack invalidates its cache. Otherwise
                         // PasteText edit option is not displayed properly on some OS versions.
                         sendEventForVirtualView(
-                            semanticsNodeIdToAccessibilityVirtualNodeId(newNode.id),
+                            virtualId,
                             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
                             AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED,
                         )
@@ -2822,24 +3167,59 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                             actions.fastForEach { action -> labels.add(action.label) }
                             val oldLabels = mutableScatterSetOf<String>()
                             oldActions.fastForEach { action -> oldLabels.add(action.label) }
-                            propertyChanged = labels != oldLabels
-                        } else if (actions.isNotEmpty()) {
-                            propertyChanged = true
+                            propertyChanged = propertyChanged || labels != oldLabels
+                        } else {
+                            propertyChanged = propertyChanged || actions.isNotEmpty()
                         }
                     }
                     // TODO(b/151840490) send the correct events for certain properties, like view
                     //  selected.
                     else -> {
                         propertyChanged =
-                            if (value is AccessibilityAction<*>) {
-                                !value.accessibilityEquals(oldNode.unmergedConfig.getOrNull(key))
-                            } else {
-                                true
-                            }
+                            propertyChanged ||
+                                if (value is AccessibilityAction<*>) {
+                                    !value.accessibilityEquals(
+                                        oldNode.unmergedConfig.getOrNull(key)
+                                    )
+                                } else {
+                                    true
+                                }
                     }
                 }
             }
 
+            if (textSelectionRangeChanged) {
+                val newText = newNode.unmergedConfig.getTextForTextField()?.text ?: ""
+                val textRange = newNode.unmergedConfig[SemanticsProperties.TextSelectionRange]
+                val event =
+                    createTextSelectionChangedEvent(
+                        semanticsNodeIdToAccessibilityVirtualNodeId(id),
+                        textRange.min,
+                        textRange.max,
+                        newText.length,
+                        trimToSize(newText, ParcelSafeTextLength),
+                    )
+                sendEvent(event)
+                sendPendingTextTraversedAtGranularityEvent(newNode.id)
+            }
+
+            if (
+                sendTextSubstitutionChangeEvent ||
+                    (oldNode.unmergedConfig.contains(
+                        SemanticsProperties.IsShowingTextSubstitution
+                    ) &&
+                        !newNode.unmergedConfig.contains(
+                            SemanticsProperties.IsShowingTextSubstitution
+                        ))
+            ) {
+                if (getInfoText(oldNode.unmergedConfig) != getInfoText(newNode.unmergedConfig)) {
+                    sendEventForVirtualView(
+                        semanticsNodeIdToAccessibilityVirtualNodeId(id),
+                        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                        AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT,
+                    )
+                }
+            }
             if (!propertyChanged) {
                 propertyChanged = newNode.propertiesDeleted(oldNode.unmergedConfig)
             }
@@ -2853,6 +3233,54 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 )
             }
         }
+        sendTypeViewFocusedEventIfNeeded(newSemanticsNodes)
+    }
+
+    /**
+     * Sends TYPE_VIEW_FOCUSED for [node], which just gained input focus, and records it in
+     * [reportedFocusedVirtualViewId] if the node is visible to the user. Nodes with empty touch
+     * bounds are reported as not visible (see [setInvisibleIfEmptyBounds]) and accessibility
+     * services ignore focus events for them, so they stay unreported and are reported again by
+     * [sendTypeViewFocusedEventIfNeeded] once they become visible.
+     */
+    private fun sendTypeViewFocusedEvent(virtualId: Int, node: SemanticsNode) {
+        if (!node.touchBoundsInRoot.isEmpty) {
+            reportedFocusedVirtualViewId = virtualId
+        }
+        sendEvent(createEvent(virtualId, AccessibilityEvent.TYPE_VIEW_FOCUSED))
+    }
+
+    /**
+     * Reports input focus that the [SemanticsProperties.Focused] diff in
+     * [sendSemanticsPropertyChangeEvents] could not observe: the node gained focus while it was
+     * outside the pruned semantics tree (for example a lazy list item composed by
+     * BeyondBoundsLayout, which is only uncovered once it scrolls into the viewport) or while it
+     * was not visible to the user. Screen readers only follow input focus they are told about, so
+     * without this event TalkBack never moves to an item that was focused with a keyboard while it
+     * was off-screen.
+     *
+     * The event is sent at most once per focus gain: [reportedFocusedVirtualViewId] is reset
+     * whenever input focus is no longer on the reported node, which also covers focus changes that
+     * happened while that node was outside the tree.
+     */
+    private fun sendTypeViewFocusedEventIfNeeded(
+        newSemanticsNodes: IntObjectMap<AdjustedSemanticsNode>
+    ) {
+        val virtualId = inputFocusedVirtualViewId()
+        if (virtualId == reportedFocusedVirtualViewId) return
+        reportedFocusedVirtualViewId = InvalidId
+        if (!AndroidComposeUiFlags.isScrollAccessibilityFocusEventEnabled) return
+        val node = newSemanticsNodes[virtualId]?.semanticsNode ?: return
+        if (node.unmergedConfig.getOrNull(SemanticsProperties.Focused) != true) return
+        if (node.touchBoundsInRoot.isEmpty) return
+        focusedVirtualViewId = virtualId
+        sendTypeViewFocusedEvent(virtualId, node)
+    }
+
+    /** The virtual view id of the node that currently holds input focus, or [InvalidId]. */
+    private fun inputFocusedVirtualViewId(): Int {
+        val focusedNode = host.activeFocusedNode?.takeIf { it.isAttached } ?: return InvalidId
+        return semanticsNodeIdToAccessibilityVirtualNodeId(focusedNode.semanticsId)
     }
 
     // List of visible scrollable nodes (which are observing scroll state snapshot writes).
@@ -2872,6 +3300,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         id: Int,
         oldScrollObservationScopes: List<ScrollObservationScope>,
     ): Boolean {
+        if (scrollObservationScopes.findById(id) != null) {
+            return false
+        }
         var newlyObservingScroll = false
         val oldScope = oldScrollObservationScopes.findById(id)
         val newScope =
@@ -2893,10 +3324,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     private fun scheduleScrollEventIfNeeded(scrollObservationScope: ScrollObservationScope) {
-        if (!scrollObservationScope.isValidOwnerScope) {
+        if (!scrollObservationScope.isObservationValid) {
             return
         }
-        view.snapshotObserver.observeReads(
+        host.observeReads(
             scrollObservationScope,
             scheduleScrollEventIfNeededLambda,
         ) {
@@ -2954,7 +3385,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                 }
                 view.invalidate()
 
-                currentSemanticsNodes[scrollerId]?.semanticsNode?.layoutNode?.let { layoutNode ->
+                currentSemanticsNodes[scrollerId]?.semanticsNode?.layoutInfo?.let { layoutInfo ->
                     // Store the data needed for TYPE_VIEW_SCROLLED events.
                     if (newXState != null) {
                         pendingHorizontalScrollEvents[scrollerId] = newXState
@@ -2966,7 +3397,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
                     // Schedule a content subtree change event for the scroller. As side effects
                     // this will also schedule a TYPE_VIEW_SCROLLED event, and suppress separate
                     // events from being sent for each child whose bounds moved.
-                    notifySubtreeAccessibilityStateChangedIfNeeded(layoutNode)
+                    notifySubtreeAccessibilityStateChangedIfNeeded(layoutInfo)
                 }
             }
 
@@ -2996,28 +3427,28 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         newNode: SemanticsNode,
         oldNode: SemanticsNodeCopy,
     ) {
-        val newChildren: MutableIntSet = mutableIntSetOf()
+        val newChildrenList = mutableListOf<SemanticsNode>()
+        newNode.collectAccessibilityChildren(newChildrenList)
+        var newChildrenCount = 0
 
         // If any child is added, clear the subtree rooted at this node and return.
-        newNode.replacedChildren.fastForEach { child ->
+        newChildrenList.fastForEach { child ->
             if (currentSemanticsNodes.contains(child.id)) {
                 if (!oldNode.children.contains(child.id)) {
-                    notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutNode)
+                    notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutInfo)
                     return
                 }
-                newChildren.add(child.id)
+                newChildrenCount++
             }
         }
 
         // If any child is deleted, clear the subtree rooted at this node and return.
-        oldNode.children.forEach { child ->
-            if (!newChildren.contains(child)) {
-                notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutNode)
-                return
-            }
+        if (newChildrenCount != oldNode.children.size) {
+            notifySubtreeAccessibilityStateChangedIfNeeded(newNode.layoutInfo)
+            return
         }
 
-        newNode.replacedChildren.fastForEach { child ->
+        newChildrenList.fastForEach { child ->
             previousSemanticsNodes[child.id]?.let { previousNode ->
                 if (currentSemanticsNodes.contains(child.id)) {
                     sendAccessibilitySemanticsStructureChangeEvents(child, previousNode)
@@ -3027,7 +3458,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
     }
 
     private fun semanticsNodeIdToAccessibilityVirtualNodeId(id: Int): Int {
-        if (id == view.semanticsOwner.unmergedRootSemanticsNode.id) {
+        if (id == semanticsOwner.rootInfo.semanticsId) {
             return AccessibilityNodeProviderCompat.HOST_VIEW_ID
         }
         return id
@@ -3157,7 +3588,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             !node.unmergedConfig.contains(SemanticsProperties.ContentDescription) &&
                 node.unmergedConfig.contains(SemanticsProperties.TextSelectionRange)
         ) {
-            return node.unmergedConfig[SemanticsProperties.TextSelectionRange].start
+            return node.unmergedConfig[SemanticsProperties.TextSelectionRange].min
         }
         return accessibilityCursorPosition
     }
@@ -3168,7 +3599,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             !node.unmergedConfig.contains(SemanticsProperties.ContentDescription) &&
                 node.unmergedConfig.contains(SemanticsProperties.TextSelectionRange)
         ) {
-            return node.unmergedConfig[SemanticsProperties.TextSelectionRange].end
+            return node.unmergedConfig[SemanticsProperties.TextSelectionRange].max
         }
         return accessibilityCursorPosition
     }
@@ -3253,10 +3684,10 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             return node.unmergedConfig.getTextForTextField()?.text
         }
 
-        return node.unmergedConfig.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
+        return getTextForTranslationOrFirstText(node.unmergedConfig)?.text
     }
 
-    private fun SemanticsConfiguration.getTextForTextField(): AnnotatedString? {
+    private fun SemanticsPropertyProvider.getTextForTextField(): AnnotatedString? {
         return getOrNull(SemanticsProperties.EditableText)
     }
 
@@ -3291,7 +3722,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             return when (focus) {
                 // TODO(b/364744967): add test for  FOCUS_ACCESSIBILITY
                 FOCUS_ACCESSIBILITY ->
-                    createAccessibilityNodeInfo(accessibilityFocusedVirtualViewId)
+                    if (accessibilityFocusedVirtualViewId == InvalidId) null
+                    else createAccessibilityNodeInfo(accessibilityFocusedVirtualViewId)
                 FOCUS_INPUT ->
                     if (focusedVirtualViewId == InvalidId) null
                     else createAccessibilityNodeInfo(focusedVirtualViewId)
@@ -3300,20 +3732,25 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.N)
-    private object Api24Impl {
-        @JvmStatic
-        fun addSetProgressAction(info: AccessibilityNodeInfoCompat, semanticsNode: SemanticsNode) {
-            if (semanticsNode.enabled()) {
-                semanticsNode.unmergedConfig.getOrNull(SemanticsActions.SetProgress)?.let {
-                    info.addAction(
-                        AccessibilityActionCompat(
-                            android.R.id.accessibilityActionSetProgress,
-                            it.label,
-                        )
-                    )
-                }
+    private fun addSetProgressAction(
+        info: AccessibilityNodeInfoCompat,
+        semanticsNode: SemanticsNode,
+    ) {
+        if (semanticsNode.enabled()) {
+            semanticsNode.unmergedConfig.getOrNull(SemanticsActions.SetProgress)?.let {
+                info.addAction(
+                    AccessibilityActionCompat(android.R.id.accessibilityActionSetProgress, it.label)
+                )
             }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object Api28Impl {
+        @JvmStatic
+        fun setScrollDelta(event: AccessibilityEvent, deltaX: Int, deltaY: Int) {
+            event.scrollDeltaX = deltaX
+            event.scrollDeltaY = deltaY
         }
     }
 
@@ -3358,6 +3795,47 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
 
     @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private object Api37Impl {
+
+        /**
+         * Returns true if [setExtraRenderingInfo] would add ExtraRenderingInfo, false if there are
+         * no rendering properties to be populated.
+         */
+        @JvmStatic
+        fun hasExtraDataRenderingInfo(
+            info: AccessibilityNodeInfoCompat,
+            semanticsNode: SemanticsNode,
+        ): Boolean {
+            return !info.text.isNullOrEmpty() ||
+                semanticsNode.unmergedConfig.contains(SemanticsProperties.EditableText) ||
+                semanticsNode.unmergedConfig.contains(SemanticsActions.GetTextLayoutResult) ||
+                semanticsNode.unmergedConfig.contains(SemanticsProperties.BackgroundColor)
+        }
+
+        @JvmStatic
+        fun setExtraRenderingInfo(node: SemanticsNode, info: AccessibilityNodeInfo) {
+            if (!node.layoutInfo.isAttached) return
+
+            val builder = AccessibilityNodeInfo.ExtraRenderingInfo.Builder()
+
+            val textColor = node.getPrimaryTextColor()
+            if (textColor != null) {
+                builder.setTextColor(textColor)
+            }
+
+            val linkColor = node.getLinkTextColor()
+            if (linkColor != null) {
+                builder.setLinkTextColor(linkColor)
+            }
+
+            // 4. Background Color
+            val backgroundColor = node.getBackgroundColor()
+            if (backgroundColor != null) {
+                builder.setBackgroundColor(backgroundColor)
+            }
+
+            info.extraRenderingInfo = builder.build()
+        }
+
         @JvmStatic
         fun setInputTextSuggestionTextChangeTypes(node: SemanticsNode, event: AccessibilityEvent) {
             val inputTextSuggestionState =
@@ -3405,8 +3883,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
  *   node that should be traversed after the node specified by the id.
  * @param resources: Application resources.
  */
+@OptIn(ExperimentalComposeUiHostApi::class)
 private fun setTraversalValues(
-    currentSemanticsNodes: IntObjectMap<SemanticsNodeWithAdjustedBounds>,
+    currentSemanticsNodes: IntObjectMap<AdjustedSemanticsNode>,
     outputBeforeMap: MutableIntIntMap,
     outputAfterMap: MutableIntIntMap,
     resources: Resources,
@@ -3420,7 +3899,13 @@ private fun setTraversalValues(
     val semanticsOrderList =
         hostSemanticsNode.subtreeSortedByGeometryGrouping(
             isVisible = { currentSemanticsNodes.containsKey(it.id) },
-            isFocusableContainer = { isScreenReaderFocusable(it, resources) },
+            isFocusableContainer = {
+                isScreenReaderFocusable(
+                    it,
+                    resources,
+                    currentSemanticsNodes[it.id]?.isInMergingHiddenSubtree == true,
+                )
+            },
             listToSort = listOf(hostSemanticsNode),
         )
 
@@ -3434,7 +3919,23 @@ private fun setTraversalValues(
     }
 }
 
-private fun isScreenReaderFocusable(node: SemanticsNode, resources: Resources): Boolean {
+/** Determines if the node should explicitly map to the merging on accessibility side */
+@OptIn(ExperimentalComposeUiHostApi::class)
+private fun isScreenReaderFocusable(
+    node: SemanticsNode,
+    resources: Resources,
+    isInMergingHiddenSubtree: Boolean = false,
+): Boolean {
+    if (node.isHidden || isInMergingHiddenSubtree) return false
+
+    // If the node explicitly merges its descendants, we map it directly to the merging
+    // algorithm on the accessibility side.
+    if (node.unmergedConfig.isMergingSemanticsOfDescendants) return true
+
+    // Otherwise, we instruct the accessibility service to focus on the node iff:
+    // 1. It is not part of a higher-level merging container (which would take focus itself).
+    // 2. It is a leaf node.
+    // 3. It has explicit text, content description, or state to announce.
     val nodeContentDescriptionOrNull =
         node.unmergedConfig.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
     val isSpeakingNode =
@@ -3443,17 +3944,47 @@ private fun isScreenReaderFocusable(node: SemanticsNode, resources: Resources): 
             getInfoStateDescriptionOrNull(node, resources) != null ||
             getInfoIsCheckable(node)
 
-    return !node.isHidden &&
-        (node.unmergedConfig.isMergingSemanticsOfDescendants ||
-            node.isUnmergedLeafNode && isSpeakingNode)
+    return isSpeakingNode && node.isUnmergedLeafNode
 }
 
-private fun getInfoText(node: SemanticsNode): AnnotatedString? {
-    val editableTextToAssign = node.unmergedConfig.getOrNull(SemanticsProperties.EditableText)
-    val textToAssign = node.unmergedConfig.getOrNull(SemanticsProperties.Text)?.firstOrNull()
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalComposeUiHostApi::class)
+private val SemanticsNode.isUnmergedLeafNode: Boolean
+    get() {
+        if (isFake) return false
+        // To be considered a leaf, this node must have no accessibility children. Inline
+        // hyperlinks don't count: we expose them to accessibility services via URLSpans rather
+        // than separate virtual nodes, and hasAccessibilityChild ignores them.
+        if (hasAccessibilityChild()) {
+            return false
+        }
+        val hasMergingParent =
+            layoutInfo.findClosestParentNode {
+                it.semanticsConfiguration?.isMergingSemanticsOfDescendants == true
+            } != null
+        return !hasMergingParent
+    }
+
+@OptIn(ExperimentalComposeUiHostApi::class)
+private fun getTextForTranslationOrFirstText(config: SemanticsPropertyProvider): AnnotatedString? {
+    if (config.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == true) {
+        config.getOrNull(SemanticsProperties.TextSubstitution)?.let {
+            return it
+        }
+    }
+    return config.getOrNull(SemanticsProperties.Text)?.firstOrNull()
+}
+
+@OptIn(ExperimentalComposeUiHostApi::class)
+private fun getInfoText(node: SemanticsNode): AnnotatedString? = getInfoText(node.unmergedConfig)
+
+@OptIn(ExperimentalComposeUiHostApi::class)
+private fun getInfoText(config: SemanticsPropertyProvider): AnnotatedString? {
+    val editableTextToAssign = config.getOrNull(SemanticsProperties.EditableText)
+    val textToAssign = getTextForTranslationOrFirstText(config)
     return editableTextToAssign ?: textToAssign
 }
 
+@OptIn(ExperimentalComposeUiHostApi::class)
 private fun getInfoStateDescriptionOrNull(node: SemanticsNode, resources: Resources): String? {
     var stateDescription = node.unmergedConfig.getOrNull(SemanticsProperties.StateDescription)
     val toggleState = node.unmergedConfig.getOrNull(SemanticsProperties.ToggleableState)
@@ -3543,15 +4074,18 @@ private fun getInfoStateDescriptionOrNull(node: SemanticsNode, resources: Resour
  * Empty text field should not be ignored by the TB so we set a state description. When there is a
  * speakable child, like a label or a placeholder text, setting this state description is redundant
  */
+@OptIn(ExperimentalComposeUiHostApi::class)
 private fun createStateDescriptionForTextField(node: SemanticsNode, resources: Resources): String? {
-    val mergedConfig = node.copyWithMergingEnabled().config
+    // Read single merged keys instead of building the merged configuration.
     val mergedNodeIsUnspeakable =
-        mergedConfig.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() &&
-            mergedConfig.getOrNull(SemanticsProperties.Text).isNullOrEmpty() &&
-            mergedConfig.getOrNull(SemanticsProperties.EditableText).isNullOrEmpty()
+        node.getMergedOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() &&
+            node.getMergedOrNull(SemanticsProperties.Text).isNullOrEmpty() &&
+            node.getMergedOrNull(SemanticsProperties.EditableText).isNullOrEmpty() &&
+            node.getMergedOrNull(SemanticsProperties.HintText).isNullOrEmpty()
     return if (mergedNodeIsUnspeakable) resources.getString(R.string.state_empty) else null
 }
 
+@OptIn(ExperimentalComposeUiHostApi::class)
 private fun getInfoIsCheckable(node: SemanticsNode): Boolean {
     var isCheckable = false
     val toggleState = node.unmergedConfig.getOrNull(SemanticsProperties.ToggleableState)
@@ -3573,17 +4107,18 @@ private fun getInfoIsCheckable(node: SemanticsNode): Boolean {
 private fun SemanticsNode.enabled() = (!config.contains(SemanticsProperties.Disabled))
 
 private fun SemanticsNode.propertiesDeleted(oldConfig: SemanticsConfiguration): Boolean {
-    for (entry in oldConfig) {
-        if (!config.contains(entry.key)) {
-            return true
-        }
+    val currentProps = _unmergedConfig.props
+    return oldConfig.props.any { key, _ ->
+        key != SemanticsProperties.TextSubstitution &&
+            key != SemanticsProperties.IsShowingTextSubstitution &&
+            !currentProps.containsKey(key)
     }
-    return false
 }
 
 private val SemanticsNode.isRtl
     get() = layoutInfo.layoutDirection == LayoutDirection.Rtl
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalComposeUiHostApi::class)
 private fun SemanticsNode.excludeLineAndPageGranularities(): Boolean {
     // text field that is not in focus
     if (
@@ -3593,13 +4128,12 @@ private fun SemanticsNode.excludeLineAndPageGranularities(): Boolean {
         return true
 
     // text nodes that are part of the 'merged' text field, for example hint or label.
-    val ancestor =
-        layoutNode.findClosestParentNode {
-            // looking for text field merging node
-            val ancestorSemanticsConfiguration = it.semanticsConfiguration
-            ancestorSemanticsConfiguration?.isMergingSemanticsOfDescendants == true &&
-                ancestorSemanticsConfiguration.contains(SemanticsProperties.EditableText)
-        }
+    val ancestor = layoutInfo.findClosestParentNode {
+        // looking for text field merging node
+        val ancestorConfig = it.semanticsConfiguration
+        ancestorConfig?.isMergingSemanticsOfDescendants == true &&
+            ancestorConfig.contains(SemanticsProperties.EditableText)
+    }
     return ancestor != null &&
         ancestor.semanticsConfiguration?.getOrNull(SemanticsProperties.Focused) != true
 }
@@ -3627,7 +4161,7 @@ private fun AccessibilityAction<*>.accessibilityEquals(other: Any?): Boolean {
 )
 @Suppress("GetterSetterNames")
 @ExperimentalComposeUiApi
-var DisableContentCapture: Boolean
+public var DisableContentCapture: Boolean
     get() = ContentCaptureManager.isEnabled
     set(value) {
         ContentCaptureManager.isEnabled = value

@@ -20,6 +20,8 @@
  * Please use the task when creating a new project, rather than copying an existing project and
  * modifying its settings.
  */
+
+import androidx.build.KotlinTarget
 import androidx.build.SoftwareType
 import com.google.devtools.ksp.gradle.KspAATask
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -33,7 +35,7 @@ plugins {
 dependencies {
 
     implementation(project(":appfunctions:appfunctions"))
-    implementation(project(":appfunctions:appfunctions-service"))
+    implementation(libs.kotlinCoroutinesAndroid)
     implementation("junit:junit:4.13.2")
     implementation(libs.robolectric)
 
@@ -53,12 +55,8 @@ dependencies {
     kspTest(project(":appfunctions:appfunctions-compiler"))
 }
 
-ksp {
-    arg("appfunctions:aggregateAppFunctions", "true")
-}
-
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     namespace = "androidx.appfunctions.testing"
 }
 
@@ -67,10 +65,15 @@ androidx {
     type = SoftwareType.PUBLISHED_KOTLIN_ONLY_TEST_LIBRARY
     inceptionYear = "2025"
     description = "AppFunctions Testing Library."
+    kotlinTarget = KotlinTarget.KOTLIN_2_3
     enableRobolectric()
 }
 
 // TODO(b/456071824): Remove this workaround
+// Setting `ext["kotlin.incremental"] = "false"` is required in addition to `configureEach` because
+// AGP's built-in Kotlin registers `KotlinCompile` tasks during variant creation and configures
+// `task.incremental` from `kotlin.incremental` after `configureEach` actions run.
+ext["kotlin.incremental"] = "false"
 tasks.withType(KotlinCompile).configureEach {
     incremental = false
 }

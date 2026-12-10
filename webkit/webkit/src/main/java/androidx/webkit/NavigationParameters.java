@@ -19,6 +19,7 @@ package androidx.webkit;
 import androidx.annotation.RequiresFeature;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -34,14 +35,16 @@ public final class NavigationParameters {
 
     private final boolean mShouldReplaceCurrentEntry;
     private final @NonNull Map<String, String> mAdditionalHeaders;
+    private final @Nullable String mReferrer;
 
     private NavigationParameters(@NonNull Builder builder) {
         mShouldReplaceCurrentEntry = builder.mShouldReplaceCurrentEntry;
         mAdditionalHeaders = builder.mAdditionalHeaders;
+        mReferrer = builder.mReferrer;
     }
 
     /**
-     * @return Setting for whether a navigation will replace the current entry,
+     * Returns whether a navigation will replace the current entry,
      * set using {@link NavigationParameters.Builder}.
      */
     public boolean shouldReplaceCurrentEntry() {
@@ -49,10 +52,18 @@ public final class NavigationParameters {
     }
 
     /**
-     * @return The map of the additional headers added using {@link NavigationParameters.Builder}.
+     * Returns the map of the additional headers added using {@link NavigationParameters.Builder}.
      */
     public @NonNull Map<String, String> getAdditionalHeaders() {
         return mAdditionalHeaders;
+    }
+
+    /**
+     * @return The referrer set using {@link NavigationParameters.Builder#setReferrer(String)}, or
+     * {@code null} if it wasn't set.
+     */
+    public @Nullable String getReferrer() {
+        return mReferrer;
     }
 
     /**
@@ -62,6 +73,8 @@ public final class NavigationParameters {
         private boolean mShouldReplaceCurrentEntry;
 
         private final @NonNull Map<String, String> mAdditionalHeaders;
+
+        private @Nullable String mReferrer;
 
         /**
          * Constructor for NavigationParameters builder which sets parameter defaults.
@@ -118,17 +131,40 @@ public final class NavigationParameters {
         }
 
         /**
-         * Use to finish building the NavigationParameters.
+         * Sets the referrer of the navigation.
          *
          * <p>
-         * This method should only be called if
-         * {@link WebViewFeature#isFeatureSupported(String)} returns {@code true} for
-         * {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1}.
+         * The referrer is sent to the server in the {@code Referer} header and exposed to the
+         * page as {@code document.referrer}, subject to the default referrer policy,
+         * {@code strict-origin-when-cross-origin}: only its origin is sent for a cross-origin
+         * navigation, and nothing is sent if it's an {@code https} URL and the navigation is to
+         * an {@code http} URL.
+         *
+         * <p>
+         * Defaults to {@code null}, meaning the navigation has no referrer. A non-null referrer
+         * must be a valid {@code http} or {@code https} URL, otherwise
+         * {@link WebViewCompat#navigate} throws an {@link IllegalArgumentException}.
+         *
+         * <p>
+         * Use this rather than adding a {@code Referer} header with
+         * {@link #addAdditionalHeader(String, String)}, which is ignored.
+         *
+         * <p>
+         * This method is a no-op if {@link WebViewFeature#isFeatureSupported(String)} returns
+         * {@code false} for {@link WebViewFeature#WEBVIEW_NAVIGATE_REFERRER}.
+         */
+        public @NonNull Builder setReferrer(@Nullable String referrer) {
+            mReferrer = referrer;
+            return this;
+        }
+
+        /**
+         * Use to finish building the NavigationParameters.
          *
          * @return built NavigationParameters object.
          * @throws UnsupportedOperationException if the
-         *         {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1}
-         *         feature is not supported.
+         *     {@link WebViewFeature#WEBVIEW_NAVIGATE_EXPERIMENTAL_V1} feature is not supported.
+         *     This should be checked before use with {@link WebViewFeature#isFeatureSupported}.
          */
         @RequiresFeature(name = WebViewFeature.WEBVIEW_NAVIGATE_EXPERIMENTAL_V1,
                 enforcement = "androidx.webkit.WebViewFeature#isFeatureSupported")

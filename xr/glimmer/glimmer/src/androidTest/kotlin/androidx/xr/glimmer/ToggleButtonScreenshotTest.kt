@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +42,7 @@ import org.junit.runners.Parameterized
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class ToggleButtonScreenshotTest(private val parameters: ToggleButtonStates) {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule val screenshotRule = AndroidXScreenshotTestRule(GOLDEN_DIRECTORY)
 
@@ -93,6 +92,81 @@ class ToggleButtonScreenshotTest(private val parameters: ToggleButtonStates) {
         }
         rule.mainClock.advanceTimeBy(10_000)
         rule.assertRootAgainstGolden(goldenName("toggle_button_with_icons"), screenshotRule)
+    }
+
+    @Test
+    fun toggleButton_customColors() {
+        val customCheckedColor = Color(0xFF34E0A1)
+        val customFocusedColor = Color(0xFFE3FF6F)
+        rule.setGlimmerThemeContent {
+            DepthWrapper {
+                ToggleButton(
+                    checked = parameters.checked,
+                    enabled = parameters.enabled,
+                    onCheckedChange = {},
+                    colors =
+                        ToggleButtonDefaults.colors(
+                            focusedBackgroundColor =
+                                ToggleButtonDefaults.calculateFocusedBackgroundColor(
+                                    customFocusedColor
+                                ),
+                            checkedBackgroundColor =
+                                ToggleButtonDefaults.calculateCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                            focusedCheckedBackgroundColor =
+                                ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                        ),
+                    interactionSource = parameters.interactionSource(),
+                ) {
+                    Text("Toggle")
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(10_000)
+        rule.assertRootAgainstGolden(goldenName("toggle_button_custom_colors"), screenshotRule)
+    }
+
+    @Test
+    fun toggleButton_customColors_withIcons() {
+        val customCheckedColor = Color(0xFF34E0A1)
+        val customFocusedColor = Color(0xFFE3FF6F)
+        rule.setGlimmerThemeContent {
+            DepthWrapper {
+                ToggleButton(
+                    checked = parameters.checked,
+                    enabled = parameters.enabled,
+                    onCheckedChange = {},
+                    leadingIcon = { Icon(FavoriteIcon, null) },
+                    trailingIcon = { Icon(FavoriteIcon, null) },
+                    colors =
+                        ToggleButtonDefaults.colors(
+                            focusedBackgroundColor =
+                                ToggleButtonDefaults.calculateFocusedBackgroundColor(
+                                    customFocusedColor
+                                ),
+                            checkedBackgroundColor =
+                                ToggleButtonDefaults.calculateCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                            focusedCheckedBackgroundColor =
+                                ToggleButtonDefaults.calculateFocusedCheckedBackgroundColor(
+                                    customCheckedColor
+                                ),
+                        ),
+                    interactionSource = parameters.interactionSource(),
+                ) {
+                    Text("Toggle")
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(10_000)
+        rule.assertRootAgainstGolden(
+            goldenName("toggle_button_custom_colors_with_icons"),
+            screenshotRule,
+        )
     }
 
     /** Add an extra box with a white background around the button to allow capturing depth. */

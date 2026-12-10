@@ -16,12 +16,15 @@
 package androidx.compose.remote.core;
 
 import androidx.annotation.RestrictTo;
+import androidx.compose.remote.core.events.EventManager;
 import androidx.compose.remote.core.operations.FloatExpression;
 import androidx.compose.remote.core.operations.ShaderData;
 import androidx.compose.remote.core.operations.Theme;
 import androidx.compose.remote.core.operations.Utils;
 import androidx.compose.remote.core.operations.layout.Component;
 import androidx.compose.remote.core.operations.layout.managers.LayoutManager;
+import androidx.compose.remote.core.operations.layout.managers.policies.CompositionalMeasurePolicy;
+import androidx.compose.remote.core.operations.layout.measure.ComponentMeasurePool;
 import androidx.compose.remote.core.operations.layout.utils.DebugLog;
 import androidx.compose.remote.core.operations.utilities.ArrayAccess;
 import androidx.compose.remote.core.operations.utilities.CollectionsAccess;
@@ -48,7 +51,21 @@ public abstract class RemoteContext {
             new RemoteComposeState(); // todo, is this a valid use of RemoteComposeState -- bbade@
     private long mDocLoadTime;
     @Nullable protected PaintContext mPaintContext = null;
+    private final EventManager mEventManager;
     protected float mDensity = Float.NaN;
+
+    // Values that pointer input handlers use to tell gestures apart. The player sets them from
+    // the platform. These are the values used until it does.
+    // TODO(b/585249842): combine these into a single configuration class.
+    /** Touch slop in pixels. */
+    private float mTouchSlop = 8f;
+
+    /** Double tap slop in pixels. */
+    private float mDoubleTapSlop = 100f;
+
+    private long mLongPressTimeoutMillis = 400;
+    private long mDoubleTapTimeoutMillis = 300;
+
     private int mPaintTheme = -3;
     @NonNull ContextMode mMode = ContextMode.UNSET;
 
@@ -74,12 +91,83 @@ public abstract class RemoteContext {
 
     private int mTouchVersion = LayoutManager.DEFAULT_TOUCH_VERSION;
 
+    private final ComponentMeasurePool mComponentMeasurePool = new ComponentMeasurePool();
+    private CompositionalMeasurePolicy.ChainState @NonNull [] mCompositionalChainStatePool =
+            new CompositionalMeasurePolicy.ChainState[8];
+    private int mCompositionalChainStatePoolSize = 0;
+
+    private @Nullable RcResolver mRcResolver;
+
+    /**
+     * Set the host {@link RcResolver} plugin used to resolve embedded RemoteCompose document URLs
+     * into serialized {@code byte[]} buffers.
+     *
+     * @param resolver the {@link RcResolver} plugin, or {@code null} to disable resolution
+     */
+    public void setRcResolver(@Nullable RcResolver resolver) {
+        mRcResolver = resolver;
+    }
+
+    /**
+     * Return the host {@link RcResolver} plugin used to resolve embedded RemoteCompose document
+     * URLs.
+     *
+     * @return the {@link RcResolver} plugin, or {@code null}
+     */
+    public @Nullable RcResolver getRcResolver() {
+        return mRcResolver;
+    }
+
+    public @NonNull ComponentMeasurePool getComponentMeasurePool() {
+        return mComponentMeasurePool;
+    }
+
+    /**
+     * Obtains a reusable {@link CompositionalMeasurePolicy.ChainState} from this context's pool so
+     * compositional measure passes allocate at most {@code O(treeDepth)} states across all
+     * documents loaded into the same player.
+     */
+    public CompositionalMeasurePolicy.@NonNull ChainState obtainCompositionalChainState() {
+        int size = mCompositionalChainStatePoolSize;
+        if (size > 0) {
+            size--;
+            CompositionalMeasurePolicy.ChainState state = mCompositionalChainStatePool[size];
+            mCompositionalChainStatePool[size] = null;
+            mCompositionalChainStatePoolSize = size;
+            return state;
+        }
+        return new CompositionalMeasurePolicy.ChainState();
+    }
+
+    /**
+     * Returns a {@link CompositionalMeasurePolicy.ChainState} to this context's pool, cleared of
+     * any reference it held.
+     */
+    public void recycleCompositionalChainState(
+            CompositionalMeasurePolicy.@NonNull ChainState state) {
+        state.reset();
+        int size = mCompositionalChainStatePoolSize;
+        if (size == mCompositionalChainStatePool.length) {
+            CompositionalMeasurePolicy.ChainState[] grown =
+                    new CompositionalMeasurePolicy.ChainState[size * 2];
+            System.arraycopy(mCompositionalChainStatePool, 0, grown, 0, size);
+            mCompositionalChainStatePool = grown;
+        }
+        mCompositionalChainStatePool[size] = state;
+        mCompositionalChainStatePoolSize = size + 1;
+    }
+
     public RemoteContext() {
         this(RemoteClock.SYSTEM);
     }
 
     public RemoteContext(@NonNull RemoteClock clock) {
-        this.mClock = clock;
+        this(clock, new EventManager());
+    }
+
+    public RemoteContext(@NonNull RemoteClock clock, @NonNull EventManager eventManager) {
+        mClock = clock;
+        mEventManager = eventManager;
         setDocLoadTime();
         mDocument = new CoreDocument(clock); // todo: is this a valid way to initialize? bbade@
     }
@@ -110,6 +198,80 @@ public abstract class RemoteContext {
             mDensity = density;
             loadFloat(ID_DENSITY, density);
         }
+    }
+
+    /**
+     * Returns the distance a pointer can move before the move is a drag.
+     *
+     * @return the touch slop in pixels
+     */
+    public float getTouchSlop() {
+        return mTouchSlop;
+    }
+
+    /**
+     * Sets the distance a pointer can move before the move is a drag.
+     *
+     * @param touchSlop the touch slop of the platform, in pixels
+     */
+    public void setTouchSlop(float touchSlop) {
+        mTouchSlop = touchSlop;
+    }
+
+    /**
+     * Returns the maximum distance between the two taps of a double tap.
+     *
+     * @return the double tap slop in pixels
+     */
+    public float getDoubleTapSlop() {
+        return mDoubleTapSlop;
+    }
+
+    /**
+     * Sets the maximum distance between the two taps of a double tap.
+     *
+     * @param doubleTapSlop the double tap slop of the platform, in pixels
+     */
+    public void setDoubleTapSlop(float doubleTapSlop) {
+        mDoubleTapSlop = doubleTapSlop;
+    }
+
+    /**
+     * Returns the time a pointer has to stay down for a long press.
+     *
+     * @return the long press timeout in milliseconds
+     */
+    public long getLongPressTimeoutMillis() {
+        return mLongPressTimeoutMillis;
+    }
+
+    /**
+     * Sets the time a pointer has to stay down for a long press.
+     *
+     * @param longPressTimeoutMillis the long press timeout of the platform, in milliseconds
+     */
+    public void setLongPressTimeoutMillis(long longPressTimeoutMillis) {
+        mLongPressTimeoutMillis = longPressTimeoutMillis;
+    }
+
+    /**
+     * Returns the maximum time between the first tap going up and the second tap going down for
+     * a double tap.
+     *
+     * @return the double tap timeout in milliseconds
+     */
+    public long getDoubleTapTimeoutMillis() {
+        return mDoubleTapTimeoutMillis;
+    }
+
+    /**
+     * Sets the maximum time between the first tap going up and the second tap going down for a
+     * double tap.
+     *
+     * @param doubleTapTimeoutMillis the double tap timeout of the platform, in milliseconds
+     */
+    public void setDoubleTapTimeoutMillis(long doubleTapTimeoutMillis) {
+        mDoubleTapTimeoutMillis = doubleTapTimeoutMillis;
     }
 
     /**
@@ -367,6 +529,23 @@ public abstract class RemoteContext {
      */
     public abstract void hapticEffect(int type);
 
+    /**
+     * Load sound data for a given sound ID. Accepts WAV-formatted bytes (produced by {@link
+     * androidx.compose.remote.core.operations.utilities.ToneSynthesizer}) or SC-format bytes (from
+     * {@link androidx.compose.remote.core.operations.SoundData}).
+     *
+     * @param soundId the ID under which the sound is registered
+     * @param data WAV or SC-format audio bytes
+     */
+    public void loadSound(int soundId, byte @NonNull [] data) {}
+
+    /**
+     * Trigger playback of a previously loaded sound.
+     *
+     * @param soundId the ID of the sound to play
+     */
+    public void playSound(int soundId) {}
+
     /** Set the repaint flag. This will trigger a repaint of the current document. */
     public void needsRepaint() {
         if (mPaintContext != null) {
@@ -398,6 +577,10 @@ public abstract class RemoteContext {
 
     public void setClock(@NonNull RemoteClock clock) {
         this.mClock = clock;
+    }
+
+    public @NonNull EventManager getEventManager() {
+        return mEventManager;
     }
 
     /**
@@ -537,7 +720,7 @@ public abstract class RemoteContext {
         return mPaintContext;
     }
 
-    public void setPaintContext(@NonNull PaintContext paintContext) {
+    public void setPaintContext(@Nullable PaintContext paintContext) {
         this.mPaintContext = paintContext;
     }
 
@@ -572,9 +755,9 @@ public abstract class RemoteContext {
         mClock = document.getClock();
     }
 
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Operations
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * Set the main information about a document
@@ -595,11 +778,19 @@ public abstract class RemoteContext {
             int height,
             long capabilities,
             @Nullable IntMap<Object> properties) {
-        mRemoteComposeState.setWindowWidth(width);
-        mRemoteComposeState.setWindowHeight(height);
+        int scaledWidth = width;
+        int scaledHeight = height;
+        if (mDocument.getDensityBehavior() == CoreDocument.DENSITY_BEHAVIOR_DP
+                && !Float.isNaN(mDensity)
+                && mDensity > 0f) {
+            scaledWidth = Math.round(width * mDensity);
+            scaledHeight = Math.round(height * mDensity);
+        }
+        mRemoteComposeState.setWindowWidth(scaledWidth);
+        mRemoteComposeState.setWindowHeight(scaledHeight);
         mDocument.setVersion(majorVersion, minorVersion, patchVersion);
-        mDocument.setWidth(width);
-        mDocument.setHeight(height);
+        mDocument.setWidth(scaledWidth);
+        mDocument.setHeight(scaledHeight);
         mDocument.setRequiredCapabilities(capabilities);
         mDocument.setProperties(properties);
     }
@@ -630,9 +821,9 @@ public abstract class RemoteContext {
         mDocument.setContentDescription(contentDescription);
     }
 
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Data handling
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * Mark the variable as dirty
@@ -716,6 +907,7 @@ public abstract class RemoteContext {
      * @param valueId the new value
      */
     public abstract void overrideText(int id, int valueId);
+
 
     /**
      * Load an animated float associated with an id Todo: Remove? cc @hoford
@@ -952,9 +1144,9 @@ public abstract class RemoteContext {
     /** The time in seconds since the epoch. */
     public static final long INT_EPOCH_SECOND = ((long) ID_EPOCH_SECOND) + 0x100000000L;
 
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
     // Click handling
-    ///////////////////////////////////////////////////////////////////////////////////////////////
+    // -------------------------------------- //
 
     /**
      * Is this a time id float
@@ -1010,4 +1202,7 @@ public abstract class RemoteContext {
     public void clearLastOpCount() {
         mOpCount = 0;
     }
+
+    /** Clear variables registered in the context */
+    public void clearVariables() {}
 }

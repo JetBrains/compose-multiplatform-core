@@ -20,6 +20,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -86,7 +88,7 @@ import androidx.compose.ui.unit.toSize
     level = DeprecationLevel.HIDDEN,
 )
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -100,7 +102,7 @@ fun Modifier.graphicsLayer(
     transformOrigin: TransformOrigin = TransformOrigin.Center,
     shape: Shape = RectangleShape,
     clip: Boolean = false,
-) =
+): Modifier =
     graphicsLayer(
         scaleX = scaleX,
         scaleY = scaleY,
@@ -171,7 +173,7 @@ fun Modifier.graphicsLayer(
     level = DeprecationLevel.HIDDEN,
 )
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -186,7 +188,7 @@ fun Modifier.graphicsLayer(
     shape: Shape = RectangleShape,
     clip: Boolean = false,
     renderEffect: RenderEffect? = null,
-) =
+): Modifier =
     graphicsLayer(
         scaleX = scaleX,
         scaleY = scaleY,
@@ -264,7 +266,7 @@ fun Modifier.graphicsLayer(
     level = DeprecationLevel.HIDDEN,
 )
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -281,7 +283,7 @@ fun Modifier.graphicsLayer(
     renderEffect: RenderEffect? = null,
     ambientShadowColor: Color = DefaultShadowColor,
     spotShadowColor: Color = DefaultShadowColor,
-) =
+): Modifier =
     graphicsLayer(
         scaleX,
         scaleY,
@@ -368,7 +370,7 @@ fun Modifier.graphicsLayer(
     level = DeprecationLevel.HIDDEN,
 )
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -386,7 +388,7 @@ fun Modifier.graphicsLayer(
     ambientShadowColor: Color = DefaultShadowColor,
     spotShadowColor: Color = DefaultShadowColor,
     compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
-) =
+): Modifier =
     graphicsLayer(
         scaleX,
         scaleY,
@@ -475,7 +477,7 @@ fun Modifier.graphicsLayer(
     level = DeprecationLevel.HIDDEN,
 )
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -495,7 +497,7 @@ fun Modifier.graphicsLayer(
     compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
     blendMode: BlendMode = BlendMode.SrcOver,
     colorFilter: ColorFilter? = null,
-) =
+): Modifier =
     this then
         GraphicsLayerElement(
             scaleX,
@@ -518,6 +520,7 @@ fun Modifier.graphicsLayer(
             blendMode,
             colorFilter,
             LayerOutsets.Zero,
+            null,
         )
 
 /**
@@ -578,8 +581,20 @@ fun Modifier.graphicsLayer(
  * @param colorFilter see [GraphicsLayerScope.colorFilter]
  * @param outsets see [GraphicsLayerScope.outsets]
  */
+@Deprecated(
+    "Replace with graphicsLayer that consumes a backdrop render effect",
+    replaceWith =
+        ReplaceWith(
+            "Modifier.graphicsLayer(scaleX, scaleY, alpha, translationX, translationY, " +
+                "shadowElevation, rotationX, rotationY, rotationZ, cameraDistance, transformOrigin, " +
+                "shape, clip, renderEffect, ambientShadowColor, spotShadowColor, " +
+                "compositingStrategy, blendMode, colorFilter, outsets, null)",
+            "androidx.compose.ui.graphics",
+        ),
+    level = DeprecationLevel.HIDDEN,
+)
 @Stable
-fun Modifier.graphicsLayer(
+public fun Modifier.graphicsLayer(
     scaleX: Float = 1f,
     scaleY: Float = 1f,
     alpha: Float = 1f,
@@ -600,7 +615,115 @@ fun Modifier.graphicsLayer(
     blendMode: BlendMode = BlendMode.SrcOver,
     colorFilter: ColorFilter? = null,
     outsets: LayerOutsets = LayerOutsets.Zero,
-) =
+): Modifier =
+    graphicsLayer(
+        scaleX = scaleX,
+        scaleY = scaleY,
+        alpha = alpha,
+        translationX = translationX,
+        translationY = translationY,
+        shadowElevation = shadowElevation,
+        rotationX = rotationX,
+        rotationY = rotationY,
+        rotationZ = rotationZ,
+        cameraDistance = cameraDistance,
+        transformOrigin = transformOrigin,
+        shape = shape,
+        clip = clip,
+        renderEffect = renderEffect,
+        ambientShadowColor = ambientShadowColor,
+        spotShadowColor = spotShadowColor,
+        compositingStrategy = compositingStrategy,
+        blendMode = blendMode,
+        colorFilter = colorFilter,
+        outsets = outsets,
+        backdropRenderEffect = null,
+    )
+
+/**
+ * A [Modifier.Element] that makes content draw into a draw layer. The draw layer can be invalidated
+ * separately from parents. A [graphicsLayer] should be used when the content updates independently
+ * from anything above it to minimize the invalidated content.
+ *
+ * [graphicsLayer] can also be used to apply effects to content, such as scaling ([scaleX],
+ * [scaleY]), rotation ([rotationX], [rotationY], [rotationZ]), opacity ([alpha]), shadow
+ * ([shadowElevation], [shape]), clipping ([clip], [shape]), as well as altering the result of the
+ * layer or its backdrop with [RenderEffect] ([renderEffect], [backdropRenderEffect]). Shadow color
+ * and ambient colors can be modified by configuring the [spotShadowColor] and [ambientShadowColor]
+ * respectively.
+ *
+ * [CompositingStrategy] determines whether or not the contents of this layer are rendered into an
+ * offscreen buffer. This is useful in order to optimize alpha usages with
+ * [CompositingStrategy.ModulateAlpha] which will skip the overhead of an offscreen buffer but can
+ * generate different rendering results depending on whether or not the contents of the layer are
+ * overlapping. Similarly leveraging [CompositingStrategy.Offscreen] is useful in situations where
+ * creating an offscreen buffer is preferred usually in conjunction with [BlendMode] usage.
+ *
+ * Note that if you provide a non-zero [shadowElevation] and if the passed [shape] is concave the
+ * shadow will not be drawn on Android versions less than 10.
+ *
+ * Also note that alpha values less than 1.0f will have their contents implicitly clipped to their
+ * bounds unless [CompositingStrategy.ModulateAlpha] is specified or layer outsets are provided.
+ * This is because an intermediate compositing layer is created to render contents into first before
+ * being drawn into the destination with the desired alpha. This layer is sized to the bounds of the
+ * composable this modifier is configured on, and contents outside of these bounds are omitted. To
+ * avoid this implicit clipping, [LayerOutsets] can be used to increase the size of this layer
+ * further from the composable's size. Note that the [clip], [shape], [shadowElevation],
+ * [TransformOrigin] will all still be based on the original size i.e. the bounds of the composable.
+ *
+ * If the layer parameters are backed by a [androidx.compose.runtime.State] or an animated value
+ * prefer an overload with a lambda block on [GraphicsLayerScope] as reading a state inside the
+ * block will only cause the layer properties update without triggering recomposition and relayout.
+ *
+ * @sample androidx.compose.ui.samples.ChangeOpacity
+ * @sample androidx.compose.ui.samples.CompositingStrategyModulateAlpha
+ * @sample androidx.compose.ui.samples.CompositingStrategyOffscreenLayerOutsets
+ * @param scaleX see [GraphicsLayerScope.scaleX]
+ * @param scaleY see [GraphicsLayerScope.scaleY]
+ * @param alpha see [GraphicsLayerScope.alpha]
+ * @param translationX see [GraphicsLayerScope.translationX]
+ * @param translationY see [GraphicsLayerScope.translationY]
+ * @param shadowElevation see [GraphicsLayerScope.shadowElevation]
+ * @param rotationX see [GraphicsLayerScope.rotationX]
+ * @param rotationY see [GraphicsLayerScope.rotationY]
+ * @param rotationZ see [GraphicsLayerScope.rotationZ]
+ * @param cameraDistance see [GraphicsLayerScope.cameraDistance]
+ * @param transformOrigin see [GraphicsLayerScope.transformOrigin]
+ * @param shape see [GraphicsLayerScope.shape]
+ * @param clip see [GraphicsLayerScope.clip]
+ * @param renderEffect see [GraphicsLayerScope.renderEffect]
+ * @param ambientShadowColor see [GraphicsLayerScope.ambientShadowColor]
+ * @param spotShadowColor see [GraphicsLayerScope.spotShadowColor]
+ * @param compositingStrategy see [GraphicsLayerScope.compositingStrategy]
+ * @param blendMode see [GraphicsLayerScope.blendMode]
+ * @param colorFilter see [GraphicsLayerScope.colorFilter]
+ * @param outsets see [GraphicsLayerScope.outsets]
+ * @param backdropRenderEffect see [GraphicsLayerScope.backdropRenderEffect]
+ */
+@Stable
+public fun Modifier.graphicsLayer(
+    scaleX: Float = 1f,
+    scaleY: Float = 1f,
+    alpha: Float = 1f,
+    translationX: Float = 0f,
+    translationY: Float = 0f,
+    shadowElevation: Float = 0f,
+    rotationX: Float = 0f,
+    rotationY: Float = 0f,
+    rotationZ: Float = 0f,
+    cameraDistance: Float = DefaultCameraDistance,
+    transformOrigin: TransformOrigin = TransformOrigin.Center,
+    shape: Shape = RectangleShape,
+    clip: Boolean = false,
+    renderEffect: RenderEffect? = null,
+    ambientShadowColor: Color = DefaultShadowColor,
+    spotShadowColor: Color = DefaultShadowColor,
+    compositingStrategy: CompositingStrategy = CompositingStrategy.Auto,
+    blendMode: BlendMode = BlendMode.SrcOver,
+    colorFilter: ColorFilter? = null,
+    outsets: LayerOutsets = LayerOutsets.Zero,
+    backdropRenderEffect: RenderEffect? = null,
+): Modifier =
     this then
         GraphicsLayerElement(
             scaleX,
@@ -623,6 +746,7 @@ fun Modifier.graphicsLayer(
             blendMode,
             colorFilter,
             outsets,
+            backdropRenderEffect,
         )
 
 private data class GraphicsLayerElement(
@@ -646,6 +770,7 @@ private data class GraphicsLayerElement(
     val blendMode: BlendMode,
     val colorFilter: ColorFilter?,
     val outsets: LayerOutsets,
+    val backdropRenderEffect: RenderEffect?,
 ) : ModifierNodeElement<SimpleGraphicsLayerModifier>() {
     override fun create(): SimpleGraphicsLayerModifier {
         return SimpleGraphicsLayerModifier(
@@ -669,6 +794,7 @@ private data class GraphicsLayerElement(
             blendMode = blendMode,
             colorFilter = colorFilter,
             outsets = outsets,
+            backdropRenderEffect = backdropRenderEffect,
         )
     }
 
@@ -693,6 +819,7 @@ private data class GraphicsLayerElement(
         node.blendMode = blendMode
         node.colorFilter = colorFilter
         node.outsets = outsets
+        node.backdropRenderEffect = backdropRenderEffect
         node.invalidateLayerBlock()
     }
 
@@ -718,6 +845,7 @@ private data class GraphicsLayerElement(
         properties["blendMode"] = blendMode
         properties["colorFilter"] = colorFilter
         properties["outsets"] = outsets
+        properties["backdropRenderEffect"] = backdropRenderEffect
     }
 }
 
@@ -735,10 +863,11 @@ private data class GraphicsLayerElement(
  * minimize work done inside of it. [block] may also be invoked before effects.
  *
  * @sample androidx.compose.ui.samples.AnimateFadeIn
+ * @sample androidx.compose.ui.samples.BackdropRenderEffectSample
  * @param block block on [GraphicsLayerScope] where you define the layer properties.
  */
 @Stable
-fun Modifier.graphicsLayer(block: GraphicsLayerScope.() -> Unit): Modifier =
+public fun Modifier.graphicsLayer(block: GraphicsLayerScope.() -> Unit): Modifier =
     this then BlockGraphicsLayerElement(block)
 
 /**
@@ -747,9 +876,10 @@ fun Modifier.graphicsLayer(block: GraphicsLayerScope.() -> Unit): Modifier =
  */
 @Immutable
 @kotlin.jvm.JvmInline
-value class CompositingStrategy internal constructor(@Suppress("unused") private val value: Int) {
+public value class CompositingStrategy
+internal constructor(@Suppress("unused") private val value: Int) {
 
-    companion object {
+    public companion object {
 
         /**
          * Rendering to an offscreen buffer will be determined automatically by the rest of the
@@ -762,7 +892,8 @@ value class CompositingStrategy internal constructor(@Suppress("unused") private
          * will also render into an intermediate offscreen buffer before being drawn into the
          * destination.
          */
-        val Auto = CompositingStrategy(0)
+        public val Auto: CompositingStrategy
+            get() = CompositingStrategy(0)
 
         /**
          * Rendering of content will always be rendered into an offscreen buffer first then drawn to
@@ -771,7 +902,8 @@ value class CompositingStrategy internal constructor(@Suppress("unused") private
          * the contents can be drawn into this graphics layer and masked out by drawing additional
          * shapes with [BlendMode.Clear]
          */
-        val Offscreen = CompositingStrategy(1)
+        public val Offscreen: CompositingStrategy
+            get() = CompositingStrategy(1)
 
         /**
          * Modulates alpha for each of the drawing instructions recorded within the graphicsLayer.
@@ -782,7 +914,8 @@ value class CompositingStrategy internal constructor(@Suppress("unused") private
          * layer and alpha is applied. This should only be used if the contents of the layer are
          * known well in advance and are expected to not be overlapping.
          */
-        val ModulateAlpha = CompositingStrategy(2)
+        public val ModulateAlpha: CompositingStrategy
+            get() = CompositingStrategy(2)
     }
 }
 
@@ -791,7 +924,7 @@ value class CompositingStrategy internal constructor(@Suppress("unused") private
  * drawn image.
  */
 @Stable
-fun Modifier.toolingGraphicsLayer() =
+public fun Modifier.toolingGraphicsLayer(): Modifier =
     if (isDebugInspectorInfoEnabled) this.then(Modifier.graphicsLayer()) else this
 
 private class BlockGraphicsLayerElement(val block: GraphicsLayerScope.() -> Unit) :
@@ -847,6 +980,26 @@ internal class BlockGraphicsLayerModifier(var layerBlock: GraphicsLayerScope.() 
             placeable.placeWithLayer(0, 0, layerBlock = layerBlock)
         }
     }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int,
+    ): Int = measurable.minIntrinsicWidth(height)
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int = measurable.minIntrinsicHeight(width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int,
+    ): Int = measurable.maxIntrinsicWidth(height)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int = measurable.maxIntrinsicHeight(width)
 
     override fun toString(): String = "BlockGraphicsLayerModifier(" + "block=$layerBlock)"
 
@@ -919,6 +1072,7 @@ private class SimpleGraphicsLayerModifier(
     var blendMode: BlendMode = BlendMode.SrcOver,
     var colorFilter: ColorFilter? = null,
     var outsets: LayerOutsets = LayerOutsets.Zero,
+    var backdropRenderEffect: RenderEffect? = null,
 ) : LayoutModifierNode, SemanticsModifierNode, Modifier.Node() {
 
     /**
@@ -951,6 +1105,7 @@ private class SimpleGraphicsLayerModifier(
         blendMode = this@SimpleGraphicsLayerModifier.blendMode
         colorFilter = this@SimpleGraphicsLayerModifier.colorFilter
         outsets = this@SimpleGraphicsLayerModifier.outsets
+        backdropRenderEffect = this@SimpleGraphicsLayerModifier.backdropRenderEffect
     }
 
     fun invalidateLayerBlock() = updateLayerBlock(layerBlock)
@@ -964,6 +1119,26 @@ private class SimpleGraphicsLayerModifier(
             placeable.placeWithLayer(0, 0, layerBlock = layerBlock)
         }
     }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int,
+    ): Int = measurable.minIntrinsicWidth(height)
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int = measurable.minIntrinsicHeight(width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int,
+    ): Int = measurable.maxIntrinsicWidth(height)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int = measurable.maxIntrinsicHeight(width)
 
     override fun toString(): String =
         "SimpleGraphicsLayerModifier(" +
@@ -985,8 +1160,9 @@ private class SimpleGraphicsLayerModifier(
             "spotShadowColor=$spotShadowColor, " +
             "compositingStrategy=$compositingStrategy, " +
             "blendMode=$blendMode, " +
-            "colorFilter=$colorFilter" +
-            "outsets=$outsets" +
+            "colorFilter=$colorFilter, " +
+            "outsets=$outsets, " +
+            "backdropRenderEffect=$backdropRenderEffect" +
             ")"
 
     override fun SemanticsPropertyReceiver.applySemantics() {

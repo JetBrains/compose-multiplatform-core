@@ -16,10 +16,10 @@
 
 package androidx.ink.brush
 
+import androidx.ink.nativeloader.cinterop.BrushCoatNative_calculateMinimumRequiredVersion
 import androidx.ink.nativeloader.cinterop.BrushCoatNative_create
 import androidx.ink.nativeloader.cinterop.BrushCoatNative_free
 import androidx.ink.nativeloader.cinterop.BrushCoatNative_getBrushPaintPreferencesCount
-import androidx.ink.nativeloader.cinterop.BrushCoatNative_isCompatibleWithMeshFormat
 import androidx.ink.nativeloader.cinterop.BrushCoatNative_newCopyOfBrushPaintPreference
 import androidx.ink.nativeloader.cinterop.BrushCoatNative_newCopyOfBrushTip
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -40,11 +40,6 @@ actual internal object BrushCoatNative {
 
     actual fun free(nativePointer: Long) = BrushCoatNative_free(nativePointer)
 
-    actual fun isCompatibleWithMeshFormat(
-        nativePointer: Long,
-        meshFormatNativePointer: Long,
-    ): Boolean = BrushCoatNative_isCompatibleWithMeshFormat(nativePointer, meshFormatNativePointer)
-
     actual fun newCopyOfBrushTip(nativePointer: Long): Long =
         BrushCoatNative_newCopyOfBrushTip(nativePointer)
 
@@ -53,4 +48,7 @@ actual internal object BrushCoatNative {
 
     actual fun newCopyOfBrushPaintPreference(nativePointer: Long, index: Int): Long =
         BrushCoatNative_newCopyOfBrushPaintPreference(nativePointer, index)
+
+    actual fun calculateMinimumRequiredVersion(nativePointer: Long): Int =
+        BrushCoatNative_calculateMinimumRequiredVersion(nativePointer)
 }

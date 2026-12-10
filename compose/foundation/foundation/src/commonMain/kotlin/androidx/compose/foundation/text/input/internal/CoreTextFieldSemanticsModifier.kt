@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.foundation.text.input.internal
 
 import androidx.compose.foundation.text.LegacyTextFieldState
@@ -120,8 +122,16 @@ internal class CoreTextFieldSemanticsModifierNode(
     var imeOptions: ImeOptions,
     var focusRequester: FocusRequester,
 ) : DelegatingNode(), SemanticsModifierNode {
-    init {
-        manager.requestAutofillAction = { requestAutofill() }
+    private val requestAutofillAction: () -> Unit = { requestAutofill() }
+
+    override fun onAttach() {
+        manager.requestAutofillAction = requestAutofillAction
+    }
+
+    override fun onDetach() {
+        if (manager.requestAutofillAction === requestAutofillAction) {
+            manager.requestAutofillAction = null
+        }
     }
 
     override val shouldMergeDescendantSemantics: Boolean
@@ -201,11 +211,11 @@ internal class CoreTextFieldSemanticsModifierNode(
                     ?: run {
                         val newText =
                             value.text.replaceRange(
-                                value.selection.start,
-                                value.selection.end,
+                                value.selection.min,
+                                value.selection.max,
                                 text,
                             )
-                        val newCursor = TextRange(value.selection.start + text.length)
+                        val newCursor = TextRange(value.selection.min + text.length)
                         state.onValueChange(TextFieldValue(newText, newCursor))
                     }
                 true
@@ -331,7 +341,12 @@ internal class CoreTextFieldSemanticsModifierNode(
         }
 
         if (manager != previousManager) {
-            manager.requestAutofillAction = { requestAutofill() }
+            if (previousManager.requestAutofillAction === requestAutofillAction) {
+                previousManager.requestAutofillAction = null
+            }
+            if (isAttached) {
+                manager.requestAutofillAction = requestAutofillAction
+            }
         }
     }
 

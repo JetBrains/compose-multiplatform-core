@@ -20,7 +20,6 @@ import android.app.Activity
 import android.util.Size
 import androidx.xr.runtime.math.BoundingBox
 import androidx.xr.runtime.math.Matrix4
-import androidx.xr.runtime.math.Matrix4.Companion.fromPose
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
@@ -63,10 +62,10 @@ import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
-import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
@@ -213,7 +212,7 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
     @Test
     fun getActivitySpaceScale_returnsUnitScale() {
         val activitySpaceImpl = activitySpace
-        activitySpaceImpl.setOpenXrReferenceSpaceTransform(Matrix4.fromScale(5f))
+        activitySpaceImpl.setPlatformReferenceSpaceTransform(Matrix4.fromScale(5f))
         assertVector3(activitySpaceImpl.activitySpaceScale, Vector3(1f, 1f, 1f))
     }
 
@@ -255,7 +254,7 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
 
         assertThat(hitTestResult.distance).isEqualTo(distance)
         assertVector3(hitTestResult.hitPosition!!, Vector3(1f, 2f, 3f))
-        assertVector3(hitTestResult.surfaceNormal!!, Vector3(4f, 5f, 6f))
+        assertVector3(hitTestResult.surfaceNormal!!, Vector3(4f, 5f, 6f).toNormalized())
         assertThat(hitTestResult.surfaceType)
             .isEqualTo(HitTestResult.HitTestSurfaceType.HIT_TEST_RESULT_SURFACE_TYPE_PLANE)
     }
@@ -287,6 +286,55 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
         } catch (e: CancellationException) {
             // expected, this is not reached
         }
+    }
+
+    @Test
+    fun hitTestRelativeToActivityPose_transformsHitPositionAndNormal() = runBlocking {
+        val distance = 2.0f
+        val hitPositionInActivity = Vec3(0.0f, 0.0f, 0.0f)
+        val surfaceNormalInActivity = Vec3(0.0f, 0.0f, 1.0f)
+        val surfaceType = com.android.extensions.xr.space.HitTestResult.SURFACE_PANEL
+        @ScenePose.HitTestFilterValue val hitTestFilter = ScenePose.HitTestFilter.SELF_SCENE
+
+        val hitTestResultBuilder =
+            com.android.extensions.xr.space.HitTestResult.Builder(
+                distance,
+                hitPositionInActivity,
+                true,
+                surfaceType,
+            )
+        val extensionsHitTestResult =
+            hitTestResultBuilder.setSurfaceNormal(surfaceNormalInActivity).build()
+        ShadowXrExtensions.extract(xrExtensions).setHitTestResult(activity, extensionsHitTestResult)
+
+        // Create a child entity at (0, 0, 2) rotated 90 degrees around Y with 2x scale
+        val childPose = Pose(Vector3(0f, 0f, 2f), Quaternion.fromEulerAngles(0f, 90f, 0f))
+        val childEntity =
+            testRuntime.createEntity(childPose, "child", activitySpace) as AndroidXrEntity
+        childEntity.setScale(Vector3(2f, 2f, 2f), Space.PARENT)
+
+        val deferredHitTestResult =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                activitySpace.hitTestRelativeToActivityPose(
+                    origin = Vector3(0f, 0f, 0f),
+                    direction = Vector3(0f, 0f, -1f),
+                    hitTestFilter = hitTestFilter,
+                    scenePose = childEntity,
+                )
+            }
+        fakeExecutor.runAll()
+        val hitTestResult = deferredHitTestResult.await()
+
+        assertThat(hitTestResult.distance).isEqualTo(distance)
+        // Hit position (0, 0, 0) in ActivitySpace relative to childEntity at (0, 0, 2) with 90 deg
+        // yaw and 2x scale should be (1, 0, 0)
+        assertVector3(hitTestResult.hitPosition!!, Vector3(1f, 0f, 0f))
+        // Surface normal (0, 0, 1) in ActivitySpace relative to childEntity rotated +90 deg around
+        // Y should be (-1, 0, 0) and remain unit length despite the 2x entity scale
+        assertVector3(hitTestResult.surfaceNormal!!, Vector3(-1f, 0f, 0f))
+        assertThat(hitTestResult.surfaceNormal!!.length).isWithin(1e-5f).of(1.0f)
+        assertThat(hitTestResult.surfaceType)
+            .isEqualTo(HitTestResult.HitTestSurfaceType.HIT_TEST_RESULT_SURFACE_TYPE_PLANE)
     }
 
     private class TestSpatialModeChangeListener : SpatialModeChangeListener {
@@ -514,46 +562,71 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
     }
 
     @Test
-    fun getPoseInOpenXrReferenceSpace_returnsUnscaledPose() {
+    fun getPoseInPlatformReferenceSpace_returnsUnscaledPose() {
         testRuntime = createTestSceneRuntime()
         activitySpace = testRuntime.activitySpace as ActivitySpaceImpl
         val initialRotation = Quaternion.fromEulerAngles(45f, 0f, 0f)
         val newTransform = Matrix4.fromTrs(Vector3.One, initialRotation, Vector3(2f, 2f, 2f))
-        activitySpace.setOpenXrReferenceSpaceTransform(newTransform)
-        val pose = activitySpace.poseInOpenXrReferenceSpace
+        activitySpace.setPlatformReferenceSpaceTransform(newTransform)
+        val pose = activitySpace.poseInPlatformReferenceSpace
         assertThat(pose).isNotNull()
         assertPose(pose!!, Pose(Vector3.One, initialRotation))
     }
 
     @Test
-    override fun zeroTransform_doesNotUpdatePoseOrScaleOrCallOnOriginChanged() {
+    fun setPlatformReferenceSpaceTransform_unscaledGravityAlignedTrue_keepsUnitScale() {
         val systemSpaceEntity = this.systemSpaceEntityImpl
-        val listener = Mockito.mock(Runnable::class.java)
-        val executor = FakeScheduledExecutorService()
-        val expectedPose = Pose(Vector3.One, Quaternion.Identity)
-        val expectedScale = Vector3(4f, 5f, 6f)
-
-        systemSpaceEntity.openXrReferenceSpaceTransform.set(fromPose(expectedPose))
-        systemSpaceEntity._worldSpaceScale = expectedScale
-        systemSpaceEntity.setOnOriginChangedListener(listener, executor)
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(Matrix4.Zero)
-        executor.runAll()
-
-        assertThat(systemSpaceEntity.poseInOpenXrReferenceSpace).isEqualTo(expectedPose)
-        // ActivitySpace always returns Vector3.One
-        assertThat(systemSpaceEntity.worldSpaceScale).isEqualTo(Vector3.One)
-        verify(listener, never()).run()
+        val matrix = Matrix4.fromScale(3.3f)
+        systemSpaceEntity.setPlatformReferenceSpaceTransform(matrix)
+        assertVector3(systemSpaceEntity.activitySpaceScale, Vector3.One)
+        assertVector3(systemSpaceEntity.worldSpaceScale, Vector3.One)
+        assertVector3(systemSpaceEntity.getScale(Space.ACTIVITY), Vector3.One)
+        assertVector3(systemSpaceEntity.getScale(Space.REAL_WORLD), Vector3.One)
     }
 
     @Test
-    override fun setPoseInOpenXrReferenceSpace_updatesScale() {
-        val systemSpaceEntity = this.systemSpaceEntityImpl
-        val matrix = Matrix4.fromScale(3.3f)
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(matrix)
-        assertVector3(systemSpaceEntity.activitySpaceScale, Vector3.One)
-        // ActivitySpace always returns Vector3.One
-        assertVector3(systemSpaceEntity.worldSpaceScale, Vector3.One)
-        assertVector3(systemSpaceEntity.getScale(Space.ACTIVITY), Vector3.One)
+    fun setPlatformReferenceSpaceTransform_unscaledGravityAlignedFalse_updatesWorldSpaceScale() {
+        val scaledActivitySpace =
+            ActivitySpaceImpl(
+                xrExtensions.createNode(),
+                activity,
+                xrExtensions,
+                SceneNodeRegistry(),
+                { xrExtensions.getSpatialState(activity) },
+                fakeExecutor,
+                unscaledGravityAlignedActivitySpace = false,
+            )
+        // Column major, right-handed 4x4 matrix with translation (4, 8, 12), 90 deg Z rotation,
+        // and uniform scale 3.3.
+        val matrix =
+            Matrix4(
+                floatArrayOf(
+                    0f,
+                    3.3f,
+                    0f,
+                    0f,
+                    -3.3f,
+                    0f,
+                    0f,
+                    0f,
+                    0f,
+                    0f,
+                    3.3f,
+                    0f,
+                    4f,
+                    8f,
+                    12f,
+                    1f,
+                )
+            )
+        val expectedScale = Vector3(3.3f, 3.3f, 3.3f)
+
+        scaledActivitySpace.setPlatformReferenceSpaceTransform(matrix)
+
+        assertVector3(scaledActivitySpace.activitySpaceScale, Vector3.One)
+        assertVector3(scaledActivitySpace.worldSpaceScale, expectedScale)
+        assertVector3(scaledActivitySpace.getScale(Space.ACTIVITY), Vector3.One)
+        assertVector3(scaledActivitySpace.getScale(Space.REAL_WORLD), expectedScale)
     }
 
     @Test
@@ -573,7 +646,7 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
     }
 
     @Test
-    fun handleOriginUpdate_handlesIndependentlyOfOpenXrReferenceSpaceTransform() {
+    fun handleOriginUpdate_handlesIndependentlyOfPlatformReferenceSpaceTransform() {
         val handler = TestSpatialModeChangeListener()
         testRuntime = createTestSceneRuntime()
         activitySpace = testRuntime.activitySpace as ActivitySpaceImpl
@@ -586,12 +659,299 @@ class ActivitySpaceImplTest : SystemSpaceEntityImplTest() {
         activitySpace.handleOriginUpdate(newTransform)
         assertThat(handler.updateCount).isEqualTo(1)
 
-        // Asynchronously the underlying OpenXR reference space transform might be updated
+        // Asynchronously the underlying platform reference space transform might be updated
         // by the node transform listener. This should NOT affect handleOriginUpdate's debouncing.
-        activitySpace.setOpenXrReferenceSpaceTransform(anotherTransform)
+        activitySpace.setPlatformReferenceSpaceTransform(anotherTransform)
 
         // Applying the same transform via handleOriginUpdate should be debounced.
         activitySpace.handleOriginUpdate(newTransform)
         assertThat(handler.updateCount).isEqualTo(1)
+    }
+
+    @Test
+    fun isValidSceneParentTransform_acceptsPositiveUniformScale() {
+        val valid = Matrix4.fromTrs(Vector3.Zero, Quaternion.Identity, Vector3(2f, 2f, 2f))
+        assertThat(isValidSceneParentTransform(valid)).isTrue()
+    }
+
+    @Test
+    fun isValidSceneParentTransform_rejectsInvalidTransforms() {
+        assertThat(isValidSceneParentTransform(Matrix4.Zero)).isFalse()
+
+        val negativeScale =
+            Matrix4.fromTrs(Vector3.Zero, Quaternion.Identity, Vector3(-2f, -2f, -2f))
+        assertThat(isValidSceneParentTransform(negativeScale)).isFalse()
+
+        val subEpsilonScale =
+            Matrix4.fromTrs(Vector3.Zero, Quaternion.Identity, Vector3(1e-5f, 1e-5f, 1e-5f))
+        assertThat(isValidSceneParentTransform(subEpsilonScale)).isFalse()
+
+        val nonUniformScale =
+            Matrix4.fromTrs(Vector3.Zero, Quaternion.Identity, Vector3(1f, 1.05f, 1f))
+        assertThat(isValidSceneParentTransform(nonUniformScale)).isFalse()
+
+        val nanData = FloatArray(16) { Float.NaN }
+        val nanMatrix = Matrix4(nanData)
+        assertThat(isValidSceneParentTransform(nanMatrix)).isFalse()
+
+        val partialNanData = Matrix4.Identity.data.clone()
+        partialNanData[12] = Float.NaN
+        val partialNanMatrix = Matrix4(partialNanData)
+        assertThat(isValidSceneParentTransform(partialNanMatrix)).isFalse()
+    }
+
+    @Test
+    fun originCompensation_convertsVectorsDirectionsAndNormals() {
+        val compensation = OriginCompensation(2f, Quaternion.fromEulerAngles(0f, 90f, 0f))
+
+        val position = Vector3(2f, 0f, 0f)
+        val convertedPos = compensation.toActivitySpace(position)
+        assertVector3(convertedPos, Vector3(0f, 0f, 4f))
+
+        val sceneParentPos = compensation.toSceneParentSpace(convertedPos)
+        assertVector3(sceneParentPos, position)
+
+        val direction = Vector3(2f, 0f, 0f)
+        val convertedDirection = compensation.toActivitySpaceDirection(direction)
+        assertVector3(convertedDirection, Vector3(0f, 0f, 1f))
+
+        val sceneParentDirection = compensation.toSceneParentSpaceDirection(convertedDirection)
+        assertVector3(sceneParentDirection, Vector3(1f, 0f, 0f))
+
+        val normal = Vector3(1f, 0f, 0f)
+        val convertedNormal = compensation.toActivitySpaceNormal(normal)
+        assertVector3(convertedNormal, Vector3(0f, 0f, 1f))
+    }
+
+    @Test
+    fun hitTest_withOriginCompensation_compensatesRayAndResult() = runBlocking {
+        val sceneParentScale = Vector3(2f, 2f, 2f)
+        val sceneParentRotation = Quaternion.fromEulerAngles(0f, 90f, 0f)
+        activitySpace.handleOriginUpdate(
+            Matrix4.fromTrs(Vector3.Zero, sceneParentRotation, sceneParentScale)
+        )
+
+        val rawDistance = 2.5f
+        val rawHitPosition = Vec3(2f, 0f, 0f)
+        val rawNormal = Vec3(1f, 0f, 0f)
+        val extensionsHitTestResult =
+            com.android.extensions.xr.space.HitTestResult.Builder(
+                    rawDistance,
+                    rawHitPosition,
+                    true,
+                    com.android.extensions.xr.space.HitTestResult.SURFACE_PANEL,
+                )
+                .setSurfaceNormal(rawNormal)
+                .build()
+        ShadowXrExtensions.extract(xrExtensions).setHitTestResult(activity, extensionsHitTestResult)
+
+        val deferredHitTestResult =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                activitySpace.hitTest(
+                    Vector3(2f, 4f, 6f),
+                    Vector3(0f, 0f, -1f),
+                    ScenePose.HitTestFilter.SELF_SCENE,
+                )
+            }
+        fakeExecutor.runAll()
+        val hitTestResult = deferredHitTestResult.await()
+
+        assertThat(hitTestResult.distance).isWithin(1e-5f).of(rawDistance)
+        assertThat(hitTestResult.hitPosition).isNotNull()
+        assertVector3(hitTestResult.hitPosition!!, Vector3(4f, 0f, 0f))
+        assertThat(hitTestResult.surfaceNormal).isNotNull()
+        assertVector3(hitTestResult.surfaceNormal!!, Vector3(1f, 0f, 0f))
+    }
+
+    @Test
+    fun hitTest_withPitchAndScale_compensatesRayAndResult() = runBlocking {
+        // 45 degree pitch + 2x uniform scale: gravityAlignedRotation is -45 degree pitch.
+        val sceneParentScale = Vector3(2f, 2f, 2f)
+        val sceneParentRotation = Quaternion.fromEulerAngles(45f, 0f, 0f)
+        activitySpace.handleOriginUpdate(
+            Matrix4.fromTrs(Vector3.Zero, sceneParentRotation, sceneParentScale)
+        )
+
+        val rawDistance = 2.0f
+        val rawHitPosition = Vec3(0f, 2f, 0f)
+        val rawNormal = Vec3(0f, 1f, 0f)
+        val extensionsHitTestResult =
+            com.android.extensions.xr.space.HitTestResult.Builder(
+                    rawDistance,
+                    rawHitPosition,
+                    true,
+                    com.android.extensions.xr.space.HitTestResult.SURFACE_PANEL,
+                )
+                .setSurfaceNormal(rawNormal)
+                .build()
+        ShadowXrExtensions.extract(xrExtensions).setHitTestResult(activity, extensionsHitTestResult)
+
+        val deferredResult =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                activitySpace.hitTest(
+                    Vector3(1f, 0f, 0f),
+                    Vector3(0f, 0f, 1f),
+                    ScenePose.HitTestFilter.SELF_SCENE,
+                )
+            }
+        fakeExecutor.runAll()
+        val hitTestResult = deferredResult.await()
+
+        assertThat(hitTestResult.distance).isWithin(1e-5f).of(rawDistance)
+        assertThat(hitTestResult.hitPosition).isNotNull()
+        val expectedY = 2f * kotlin.math.sqrt(2.0).toFloat()
+        val expectedZ = 2f * kotlin.math.sqrt(2.0).toFloat()
+        assertVector3(hitTestResult.hitPosition!!, Vector3(0f, expectedY, expectedZ))
+        assertThat(hitTestResult.surfaceNormal).isNotNull()
+        val expectedNormalY = kotlin.math.sqrt(0.5).toFloat()
+        val expectedNormalZ = kotlin.math.sqrt(0.5).toFloat()
+        assertVector3(hitTestResult.surfaceNormal!!, Vector3(0f, expectedNormalY, expectedNormalZ))
+    }
+
+    @Test
+    fun gravityAlignedYawRotation_cardinalYawAngles_returnsExactYaw() {
+        val testAngles = listOf(0f, 45f, 90f, -90f, 180f)
+        for (expectedYaw in testAngles) {
+            val input = Quaternion.fromEulerAngles(0f, expectedYaw, 0f)
+            val result = gravityAlignedYawRotation(input)
+
+            // Verifying forward facing direction matches the expected yaw rotation precisely
+            val expectedForward = input * Vector3(0f, 0f, -1f)
+            val actualForward = result * Vector3(0f, 0f, -1f)
+            assertVector3(actualForward, expectedForward)
+        }
+    }
+
+    @Test
+    fun gravityAlignedYawRotation_withPitchAndRoll_preservesFacingYaw() {
+        val expectedYaw = 45.0f
+        // Apply +30 deg pitch and -20 deg roll alongside +45 deg yaw
+        val input = Quaternion.fromEulerAngles(30f, expectedYaw, -20f)
+        val result = gravityAlignedYawRotation(input)
+
+        // The extracted gravity-aligned yaw must remain purely around Y without tilt distortion
+        val resultEuler = result.eulerAngles
+        assertThat(resultEuler.x).isWithin(1e-3f).of(0f)
+        assertThat(resultEuler.z).isWithin(1e-3f).of(0f)
+        assertThat(resultEuler.y).isWithin(0.1f).of(expectedYaw)
+    }
+
+    @Test
+    fun gravityAlignedYawRotation_atExactVerticalPoles_returnsValidRotation() {
+        val yawDeg = 60.0f
+        val northPole = Quaternion.fromEulerAngles(90f, yawDeg, 0f)
+        val southPole = Quaternion.fromEulerAngles(-90f, yawDeg, 0f)
+
+        val resultNorth = gravityAlignedYawRotation(northPole)
+        val resultSouth = gravityAlignedYawRotation(southPole)
+
+        // Verify neither extreme vertical orientation produces NaN values in the quaternion
+        assertThat(
+                resultNorth.x.isFinite() &&
+                    resultNorth.y.isFinite() &&
+                    resultNorth.z.isFinite() &&
+                    resultNorth.w.isFinite()
+            )
+            .isTrue()
+        assertThat(
+                resultSouth.x.isFinite() &&
+                    resultSouth.y.isFinite() &&
+                    resultSouth.z.isFinite() &&
+                    resultSouth.w.isFinite()
+            )
+            .isTrue()
+        // Proves Up-vector fallback accurately extracts exact facing yaw at vertical poles
+        assertThat(resultNorth.eulerAngles.y).isWithin(0.1f).of(yawDeg)
+        assertThat(resultSouth.eulerAngles.y).isWithin(0.1f).of(yawDeg)
+        // Verify that zero tilt (0 pitch and 0 roll) is cleanly preserved in the output
+        assertThat(resultNorth.eulerAngles.x).isWithin(1e-3f).of(0f)
+        assertThat(resultSouth.eulerAngles.x).isWithin(1e-3f).of(0f)
+    }
+
+    @Test
+    fun gravityAlignedYawRotation_nearPoleTransition_blendsSmoothlyWithoutDiscontinuity() {
+        val yawDeg = 45.0f
+        val rollDeg = 20.0f
+        var previousForward =
+            gravityAlignedYawRotation(Quaternion.fromEulerAngles(80f, yawDeg, rollDeg)) *
+                Vector3.Forward
+
+        for (step in 1..20) {
+            val pitch = 80f + step * 0.5f // 80.5 to 90.0 degrees
+            val currentRotation =
+                gravityAlignedYawRotation(Quaternion.fromEulerAngles(pitch, yawDeg, rollDeg))
+            val currentForward = currentRotation * Vector3.Forward
+            assertThat(currentForward.dot(previousForward)).isGreaterThan(0.99f)
+            previousForward = currentForward
+        }
+    }
+
+    @Test
+    fun hitTest_withZeroFilter_returnsMissWithoutCallingExtensions() = runBlocking {
+        val extensionsHitTestResult =
+            com.android.extensions.xr.space.HitTestResult.Builder(
+                    2.0f,
+                    Vec3(1f, 2f, 3f),
+                    true,
+                    com.android.extensions.xr.space.HitTestResult.SURFACE_PANEL,
+                )
+                .build()
+        ShadowXrExtensions.extract(xrExtensions).setHitTestResult(activity, extensionsHitTestResult)
+
+        val result = activitySpace.hitTest(Vector3.Zero, Vector3(0f, 0f, -1f), 0)
+
+        assertThat(result.distance).isEqualTo(Float.POSITIVE_INFINITY)
+        assertThat(result.hitPosition).isNull()
+        assertThat(result.surfaceNormal).isNull()
+        assertThat(result.surfaceType)
+            .isEqualTo(HitTestResult.HitTestSurfaceType.HIT_TEST_RESULT_SURFACE_TYPE_UNKNOWN)
+    }
+
+    @Test
+    fun hitTest_otherScenesWithoutOverlayPermission_throwsSecurityException() = runBlocking {
+        var thrown: SecurityException? = null
+        try {
+            activitySpace.hitTest(
+                Vector3.Zero,
+                Vector3(0f, 0f, -1f),
+                ScenePose.HitTestFilter.SELF_SCENE or ScenePose.HitTestFilter.OTHER_SCENES,
+            )
+        } catch (e: SecurityException) {
+            thrown = e
+        }
+
+        assertThat(thrown).isNotNull()
+        assertThat(thrown!!.message).contains("ACCESS_XR_OVERLAY_SPACE")
+    }
+
+    @Test
+    fun hitTest_otherScenesWithOverlayPermission_returnsHitTest() = runBlocking {
+        shadowOf(activity.application)
+            .grantPermissions("com.android.extensions.xr.ACCESS_XR_OVERLAY_SPACE")
+        val distance = 2.0f
+        val extensionsHitTestResult =
+            com.android.extensions.xr.space.HitTestResult.Builder(
+                    distance,
+                    Vec3(0f, 0f, -2f),
+                    true,
+                    com.android.extensions.xr.space.HitTestResult.SURFACE_PANEL,
+                )
+                .setSurfaceNormal(Vec3(0f, 0f, 1f))
+                .build()
+        ShadowXrExtensions.extract(xrExtensions).setHitTestResult(activity, extensionsHitTestResult)
+
+        val deferredResult =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                activitySpace.hitTest(
+                    Vector3.Zero,
+                    Vector3(0f, 0f, -1f),
+                    ScenePose.HitTestFilter.OTHER_SCENES,
+                )
+            }
+        fakeExecutor.runAll()
+        val result = deferredResult.await()
+
+        assertThat(result.distance).isEqualTo(distance)
+        assertVector3(result.hitPosition!!, Vector3(0f, 0f, -2f))
     }
 }

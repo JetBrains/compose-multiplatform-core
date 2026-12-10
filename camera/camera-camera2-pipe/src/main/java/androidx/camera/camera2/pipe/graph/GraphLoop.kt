@@ -102,6 +102,9 @@ internal class GraphLoop(
     var repeatingRequest: Request?
         get() = synchronized(lock) { _repeatingRequest }
         set(value) {
+            require(value?.inputRequest == null) {
+                "Cannot set repeating request $value with an inputRequest!"
+            }
             synchronized(lock) {
                 val previous = _repeatingRequest
                 _repeatingRequest = value
@@ -170,15 +173,22 @@ internal class GraphLoop(
         return true
     }
 
-    fun trigger(parameters: Map<*, Any?>): Boolean {
-        check(repeatingRequest != null) {
-            "Cannot submit parameters without an active repeating request!"
+    fun trigger(parameters: Map<*, Any?>): Boolean =
+        synchronized(lock) {
+            check(_repeatingRequest != null) {
+                "Cannot submit parameters without an active repeating request!"
+            }
+            processingQueue.tryEmit(GraphCommand.Trigger(parameters))
         }
-        return processingQueue.tryEmit(GraphCommand.Trigger(parameters))
-    }
 
     fun abort() {
-        processingQueue.tryEmit(GraphCommand.Abort)
+        synchronized(lock) {
+            _repeatingRequest = null
+            processingQueue.tryEmit(GraphCommand.Abort)
+        }
+        for (i in listeners.indices) {
+            listeners[i].onStopRepeating()
+        }
     }
 
     fun invalidate() {
@@ -367,7 +377,7 @@ internal class GraphLoop(
         command: GraphCommand.Trigger,
     ) {
         // Trigger commands take an existing repeating request, add some one-time parameters to it,
-        // and the submit it exactly once.
+        // and then submit it exactly once.
         val repeatingRequest = currentRepeatingRequest
         if (repeatingRequest == null && idx == 0) {
             commands.removeAt(idx)
@@ -424,8 +434,7 @@ internal class GraphLoop(
         // Repeating request failed, and there is a command in the queue after idx, and we are
         // allowed to attempt capture (Capture can invoke processRepeat, and this avoids loops)
         if (captureAllowed && idx + 1 < commands.size) {
-            val nextCommand = commands[idx + 1]
-            when (nextCommand) {
+            when (val nextCommand = commands[idx + 1]) {
                 is GraphCommand.Capture ->
                     processCapture(commands, idx + 1, nextCommand, repeatAllowed = false)
                 is GraphCommand.Trigger -> processTrigger(commands, idx + 1, nextCommand)
@@ -552,7 +561,7 @@ internal class GraphLoop(
     private suspend fun processShutdown(commands: MutableList<GraphCommand>) {
         currentRepeatingRequest = null
         currentGraphParameters = GraphParameters()
-        currentGraph3AParameters = emptyMap<Any, Any>()
+        currentGraph3AParameters = emptyMap<Any, Any?>()
 
         // Abort and remove all commands during shutdown.
         for (idx in commands.indices) {
@@ -601,6 +610,11 @@ internal class GraphLoop(
      * request-specific listeners.
      */
     private fun abortRequests(requests: List<Request>) {
+        // Close any reprocessing input images owned by aborted requests before invoking listeners.
+        for (rIdx in requests.indices) {
+            requests[rIdx].close()
+        }
+
         // Internal listeners
         for (rIdx in requests.indices) {
             val request = requests[rIdx]
@@ -640,7 +654,7 @@ internal class GraphLoop(
     private fun buildAndSubmit(
         isRepeating: Boolean,
         requests: List<Request>,
-        oneTimeRequiredParameters: Map<*, Any?> = emptyMap<Any, Any>(),
+        oneTimeRequiredParameters: Map<*, Any?> = emptyMap<Any, Any?>(),
     ): Boolean {
         val processor = currentRequestProcessor
         if (processor == null) return false
@@ -688,8 +702,8 @@ internal class GraphLoop(
          * Utility function to remove items by index from a `MutableList` up-to (but not including)
          * the provided index without creating an iterator.
          *
-         * For example, in a list of [1, 2, 3, 4, 5], calling removeUpTo(3) { it % 2 = 1 } will test
-         * [1, 2, 3], and remove "1" and "3", modifying the list to have [2, 4, 5]
+         * For example, in a list of [1, 2, 3, 4, 5], calling removeUpTo(3) { it % 2 == 1 } will
+         * test [1, 2, 3], and remove "1" and "3", modifying the list to have [2, 4, 5]
          */
         private inline fun <T> MutableList<T>.removeUpTo(idx: Int, predicate: (T) -> Boolean) {
             var a = 0

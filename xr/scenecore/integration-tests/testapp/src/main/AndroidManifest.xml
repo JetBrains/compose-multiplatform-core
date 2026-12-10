@@ -34,17 +34,17 @@
         android:theme="@style/Theme.IntegrationTestsApp">
         <activity
             android:name=".handtracking.HandTrackingTest"
-            android:exported="false" />
+            android:exported="true" />
         <activity
             android:name=".sceneviewer.SceneViewerActivity"
-            android:exported="false" />
+            android:exported="true" />
         <activity
             android:name=".environment.EnvironmentActivity"
             android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
-            android:exported="false" />
+            android:exported="true" />
         <activity
             android:name=".spatialuser.SpatialUserActivity"
-            android:exported="false" />
+            android:exported="true" />
         <activity
             android:name=".fsmhsmtransition.FsmHsmTransitionActivity"
             android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
@@ -58,7 +58,7 @@
             android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
             android:exported="true" />
         <activity
-            android:name=".anchorentity.AnchorEntityActivity"
+            android:name=".anchorspace.AnchorSpaceActivity"
             android:exported="true" />
         <activity
             android:name=".fieldofviewvisibility.FieldOfViewVisibilityActivity"
@@ -84,6 +84,7 @@
             android:exported="true" />
         <activity
             android:name=".model.GltfModelMaterialTextureActivity"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
             android:exported="true" />
         <activity
             android:name=".meshentity.MeshEntityActivity"
@@ -91,6 +92,7 @@
             android:exported="true" />
         <activity
             android:name=".model.GltfModelAnimationActivity"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
             android:exported="true" />
         <activity
             android:name=".surfacecustommesh.SurfaceEntityCustomMeshActivity"
@@ -106,6 +108,9 @@
             android:exported="true" />
         <activity
             android:name=".movable.MovableActivity"
+            android:exported="true" />
+        <activity
+            android:name=".rotatable.RotatableActivity"
             android:exported="true" />
         <activity
             android:name=".inputmoveresize.InputMoveResizeTestActivity"
@@ -129,6 +134,10 @@
             android:exported="true" />
         <activity
             android:name=".panelcoordinate.PanelCoordinateActivity"
+            android:exported="true" />
+        <activity
+            android:name=".panelblendmode.PanelBlendModeTestActivity"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
             android:exported="true" />
         <property
             android:name="android.window.PROPERTY_XR_ACTIVITY_START_MODE"

@@ -1,0 +1,81 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * This file was created using the `createProject` gradle task (./gradlew createProject)
+ *
+ * Please use the task when creating a new project, rather than copying an existing project and
+ * modifying its settings.
+ */
+import androidx.build.SoftwareType
+
+plugins {
+    id("AndroidXPlugin")
+    id("com.android.library")
+    id("AndroidXComposePlugin")
+}
+
+dependencies {
+    api(project(":glance:adaptive:adaptive-core"))
+    implementation(project(":compose:remote:remote-creation-compose"))
+    implementation(project(":xr:glimmer:glimmer-remote"))
+    api("androidx.annotation:annotation:1.8.1")
+    api("androidx.compose.runtime:runtime:1.12.0")
+    implementation("androidx.collection:collection:1.4.2")
+    implementation(libs.kotlinCoroutinesCore)
+
+    testImplementation(project(":compose:remote:remote-core"))
+    testImplementation(project(":compose:remote:remote-player-core"))
+    testImplementation(project(":compose:remote:remote-player-view"))
+    testImplementation(libs.testCore)
+    testImplementation(libs.testRules)
+    testImplementation(libs.testRunner)
+    testImplementation(libs.truth)
+    testImplementation(libs.guava)
+    testImplementation(libs.kotlinCoroutinesTest)
+    testImplementation(libs.mockitoCore)
+    testImplementation(libs.mockitoKotlin)
+
+    androidTestImplementation(project(":test:screenshot:screenshot"))
+    androidTestImplementation(libs.testCore)
+    androidTestImplementation(libs.testExtJunit)
+    androidTestImplementation(libs.testRules)
+    androidTestImplementation(libs.testRunner)
+    androidTestImplementation(libs.truth)
+}
+
+tasks.withType(Test).configureEach { test ->
+    // ScreenshotPaletteTest compares the screenshot tests' palette override with the library's.
+    test.inputs
+        .dir("src/androidTest/res")
+        .withPropertyName("screenshotTestResources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+android {
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    resourcePrefix = "glance_adaptive_appwidget_"
+    namespace = "androidx.glance.adaptive.appwidget"
+}
+
+androidx {
+    name = "Glance Adaptive App Widget"
+    type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
+    inceptionYear = "2026"
+    description = "Enable adaptive glanceable widgets for Android AppWidgets"
+    enableRobolectric()
+    addGoldenImageAssets()
+}

@@ -25,13 +25,10 @@ import android.annotation.SuppressLint;
 import androidx.annotation.IntDef;
 import androidx.annotation.RestrictTo;
 import androidx.car.app.annotations.CarProtocol;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.KeepFields;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.constraints.CarIconConstraints;
 import androidx.car.app.model.constraints.CarTextConstraints;
-
-import com.google.errorprone.annotations.CanIgnoreReturnValue;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -44,7 +41,6 @@ import java.util.Objects;
  * A main UI component representing an item in a condensed format.
  */
 @RequiresCarApi(9)
-@ExperimentalCarApi
 @CarProtocol
 @KeepFields
 public final class CondensedItem implements Item {
@@ -52,24 +48,22 @@ public final class CondensedItem implements Item {
      * The type of images supported within condensed items.
      */
     @RestrictTo(LIBRARY)
-    @IntDef(value = {IMAGE_TYPE_ICON, IMAGE_TYPE_SMALL, IMAGE_TYPE_LARGE})
+    @IntDef(value = {IMAGE_TYPE_SMALL, IMAGE_TYPE_MEDIUM, IMAGE_TYPE_LARGE})
     @Retention(RetentionPolicy.SOURCE)
     public @interface CondensedItemImageType {
     }
 
     /**
-     * Represents an icon to be displayed in the condensed item.
-     *
-     * <p>A tint color is expected to be provided via {@link CarIcon.Builder#setTint}. Otherwise, a
-     * default tint color as determined by the host will be applied.
+     * Represents a small icon-sized image to be displayed in the condensed item.
      */
-    public static final int IMAGE_TYPE_ICON = 1;
+    public static final int IMAGE_TYPE_SMALL = 1;
 
     /**
-     * Represents a small image. The host renders it with standard padding and scales
-     * the image to fit within the bounds.
+     * Represents a medium padded 1:1 square image to be displayed in the condensed item.
+     *
+     * <p>The host renders it with standard padding and scales the image to fit within the bounds.
      */
-    public static final int IMAGE_TYPE_SMALL = 2;
+    public static final int IMAGE_TYPE_MEDIUM = 2;
 
     /**
      * Represents a large image. The host renders it edge-to-edge, scaling the image
@@ -112,7 +106,7 @@ public final class CondensedItem implements Item {
     }
 
     /**
-     * Returns the type of the leading image.
+     * Returns the type of the leading image. Defaults to {@link #IMAGE_TYPE_MEDIUM}.
      */
     @CondensedItemImageType
     public int getLeadingImageType() {
@@ -127,7 +121,7 @@ public final class CondensedItem implements Item {
     }
 
     /**
-     * Returns the type of the trailing image.
+     * Returns the type of the trailing image. Defaults to {@link #IMAGE_TYPE_MEDIUM}.
      */
     @CondensedItemImageType
     public int getTrailingImageType() {
@@ -187,8 +181,17 @@ public final class CondensedItem implements Item {
 
     @Override
     public int hashCode() {
-        return Objects.hash(mTitle, mText, mLeadingImage, mLeadingImageType, mTrailingImage,
-                mTrailingImageType, mStyle, mOnClickDelegate, mProgressBar);
+        return Objects.hash(
+                mTitle,
+                mText,
+                mLeadingImage,
+                mLeadingImageType,
+                mTrailingImage,
+                mTrailingImageType,
+                mStyle,
+                mOnClickDelegate == null,
+                mIndexable,
+                mProgressBar);
     }
 
     @Override
@@ -218,9 +221,9 @@ public final class CondensedItem implements Item {
         mTitle = null;
         mText = null;
         mLeadingImage = null;
-        mLeadingImageType = IMAGE_TYPE_SMALL;
+        mLeadingImageType = IMAGE_TYPE_MEDIUM;
         mTrailingImage = null;
-        mTrailingImageType = IMAGE_TYPE_SMALL;
+        mTrailingImageType = IMAGE_TYPE_MEDIUM;
         mStyle = null;
         mOnClickDelegate = null;
         mProgressBar = null;
@@ -229,16 +232,15 @@ public final class CondensedItem implements Item {
 
     /** A builder for {@link CondensedItem}. */
     @RequiresCarApi(9)
-    @ExperimentalCarApi
     public static final class Builder {
         @Nullable CarText mTitle;
         @Nullable CarText mText;
         @Nullable CarIcon mLeadingImage;
         @CondensedItemImageType
-        int mLeadingImageType = IMAGE_TYPE_SMALL;
+        int mLeadingImageType = IMAGE_TYPE_MEDIUM;
         @Nullable CarIcon mTrailingImage;
         @CondensedItemImageType
-        int mTrailingImageType = IMAGE_TYPE_SMALL;
+        int mTrailingImageType = IMAGE_TYPE_MEDIUM;
         @Nullable CondensedItemStyle mStyle;
         @Nullable OnClickDelegate mOnClickDelegate;
         @Nullable CarProgressBar mProgressBar;
@@ -250,7 +252,6 @@ public final class CondensedItem implements Item {
          * @throws NullPointerException     if {@code title} is {@code null}
          * @throws IllegalArgumentException if {@code title} contains unsupported spans
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setTitle(@NonNull CharSequence title) {
             CarText carText = CarText.create(requireNonNull(title));
             CarTextConstraints.TEXT_AND_ICON.validateOrThrow(carText);
@@ -261,12 +262,11 @@ public final class CondensedItem implements Item {
         /**
          * Sets the title of the item.
          *
-         * <p>{@code title} must conform to {@link CarTextConstraints.TEXT_AND_ICON}.
+         * <p>{@code title} must conform to {@link CarTextConstraints#TEXT_AND_ICON}.
          *
          * @throws NullPointerException     if {@code title} is {@code null}
          * @throws IllegalArgumentException if {@code title} contains unsupported spans
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setTitle(@NonNull CarText title) {
             CarTextConstraints.TEXT_AND_ICON.validateOrThrow(requireNonNull(title));
             mTitle = title;
@@ -276,7 +276,7 @@ public final class CondensedItem implements Item {
         /**
          * Sets the text of the item.
          *
-         * <p>{@code text} must conform to {@link CarTextConstraints.TEXT_WITH_COLORS_AND_ICON}.
+         * <p>{@code text} must conform to {@link CarTextConstraints#TEXT_WITH_COLORS_AND_ICON}.
          *
          * <p><strong>Note:</strong> This field is mutually exclusive with {@link #setProgressBar}.
          * If both are set, {@link #build()} will throw an {@link IllegalStateException}.
@@ -284,7 +284,6 @@ public final class CondensedItem implements Item {
          * @throws NullPointerException     if {@code text} is {@code null}
          * @throws IllegalArgumentException if {@code text} contains unsupported spans
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setText(@NonNull CharSequence text) {
             setText(CarText.create(requireNonNull(text)));
             return this;
@@ -293,7 +292,7 @@ public final class CondensedItem implements Item {
         /**
          * Sets the text of the item.
          *
-         * <p>{@code text} must conform to {@link CarTextConstraints.TEXT_WITH_COLORS_AND_ICON}.
+         * <p>{@code text} must conform to {@link CarTextConstraints#TEXT_WITH_COLORS_AND_ICON}.
          *
          * <p><strong>Note:</strong> This field is mutually exclusive with {@link #setProgressBar}.
          * If both are set, {@link #build()} will throw an {@link IllegalStateException}.
@@ -301,7 +300,6 @@ public final class CondensedItem implements Item {
          * @throws NullPointerException     if {@code text} is {@code null}
          * @throws IllegalArgumentException if {@code text} contains unsupported spans
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setText(@NonNull CarText text) {
             CarTextConstraints.TEXT_WITH_COLORS_AND_ICON.validateOrThrow(requireNonNull(text));
             mText = text;
@@ -311,14 +309,14 @@ public final class CondensedItem implements Item {
         /**
          * Sets the leading image of the item.
          *
-         * <p>The leading image will default to {@link #IMAGE_TYPE_SMALL}.
+         * <p>The leading image type defaults to {@link #IMAGE_TYPE_MEDIUM}. Use
+         * {@link #setLeadingImage(CarIcon, int)} to set a different type.
          *
          * @throws NullPointerException     if {@code image} is {@code null}
          * @throws IllegalArgumentException if {@code image} contains unsupported icon types
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setLeadingImage(@NonNull CarIcon image) {
-            return setLeadingImage(requireNonNull(image), IMAGE_TYPE_SMALL);
+            return setLeadingImage(requireNonNull(image), IMAGE_TYPE_MEDIUM);
         }
 
         /**
@@ -329,7 +327,6 @@ public final class CondensedItem implements Item {
          * @throws NullPointerException     if {@code image} is {@code null}
          * @throws IllegalArgumentException if {@code image} contains unsupported icon types
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setLeadingImage(@NonNull CarIcon image,
                 @CondensedItemImageType int imageType) {
             CarIconConstraints.UNCONSTRAINED.validateOrThrow(requireNonNull(image));
@@ -341,14 +338,14 @@ public final class CondensedItem implements Item {
         /**
          * Sets the trailing image of the item.
          *
-         * <p>The trailing image will default to {@link #IMAGE_TYPE_SMALL}.
+         * <p>The trailing image type defaults to {@link #IMAGE_TYPE_MEDIUM}. Use
+         * {@link #setTrailingImage(CarIcon, int)} to set a different type.
          *
          * @throws NullPointerException     if {@code image} is {@code null}
          * @throws IllegalArgumentException if {@code image} contains unsupported icon types
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setTrailingImage(@NonNull CarIcon image) {
-            return setTrailingImage(requireNonNull(image), IMAGE_TYPE_SMALL);
+            return setTrailingImage(requireNonNull(image), IMAGE_TYPE_MEDIUM);
         }
 
         /**
@@ -359,7 +356,6 @@ public final class CondensedItem implements Item {
          * @throws NullPointerException     if {@code image} is {@code null}
          * @throws IllegalArgumentException if {@code image} contains unsupported icon types
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setTrailingImage(@NonNull CarIcon image,
                 @CondensedItemImageType int imageType) {
             CarIconConstraints.UNCONSTRAINED.validateOrThrow(requireNonNull(image));
@@ -373,7 +369,6 @@ public final class CondensedItem implements Item {
          *
          * @throws NullPointerException if {@code style} is {@code null}
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setStyle(@NonNull CondensedItemStyle style) {
             mStyle = requireNonNull(style);
             return this;
@@ -384,7 +379,6 @@ public final class CondensedItem implements Item {
          *
          * @throws NullPointerException if {@code onClickListener} is {@code null}
          */
-        @CanIgnoreReturnValue
         @SuppressLint({"MissingGetterMatchingBuilder", "ExecutorRegistration"})
         public @NonNull Builder setOnClickListener(@NonNull OnClickListener onClickListener) {
             mOnClickDelegate = OnClickDelegateImpl.create(requireNonNull(onClickListener));
@@ -399,7 +393,6 @@ public final class CondensedItem implements Item {
          *
          * @throws NullPointerException if {@code progressBar} is {@code null}
          */
-        @CanIgnoreReturnValue
         public @NonNull Builder setProgressBar(@NonNull CarProgressBar progressBar) {
             mProgressBar = requireNonNull(progressBar);
             return this;

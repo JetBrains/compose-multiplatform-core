@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutKeyIndexMap
 import androidx.compose.foundation.lazy.layout.LazyLayoutMeasureScope
 import androidx.compose.foundation.lazy.layout.LazyLayoutMeasuredItem
 import androidx.compose.foundation.lazy.layout.LazyLayoutMeasuredItemProvider
+import androidx.compose.foundation.lazy.layout.mirroredForRtl
 import androidx.compose.foundation.lazy.layout.placeablesCount
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridLaneInfo.Companion.LaneFullSpan
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridLaneInfo.Companion.LaneUnset
@@ -34,6 +35,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.util.fastAny
@@ -104,6 +106,7 @@ internal fun LazyLayoutMeasureScope.measureStaggeredGrid(
     isLookingAhead: Boolean,
     approachLayoutInfo: LazyStaggeredGridLayoutInfo?,
     graphicsContext: GraphicsContext,
+    cacheWindowLogic: LazyStaggeredGridCacheWindowLogic?,
 ): LazyStaggeredGridMeasureResult {
     val context =
         LazyStaggeredGridMeasureContext(
@@ -125,6 +128,7 @@ internal fun LazyLayoutMeasureScope.measureStaggeredGrid(
             isLookingAhead = isLookingAhead,
             approachVisibleItems = approachLayoutInfo?.visibleItemsInfo,
             graphicsContext = graphicsContext,
+            cacheWindowLogic = cacheWindowLogic,
         )
 
     val initialItemIndices: IntArray
@@ -211,6 +215,7 @@ internal class LazyStaggeredGridMeasureContext(
     val isLookingAhead: Boolean,
     val approachVisibleItems: List<LazyStaggeredGridItemInfo>?,
     val graphicsContext: GraphicsContext,
+    val cacheWindowLogic: LazyStaggeredGridCacheWindowLogic?,
 ) {
     val measuredItemProvider =
         object :
@@ -294,6 +299,9 @@ private fun LazyStaggeredGridMeasureContext.measure(
                 layoutMaxOffset = 0,
                 coroutineScope = coroutineScope,
                 graphicsContext = graphicsContext,
+                layoutDirection = layoutDirection,
+                shouldRunItemAnimation = true,
+                reverseLayout = reverseLayout,
             )
 
             if (!isLookingAhead) {
@@ -325,6 +333,7 @@ private fun LazyStaggeredGridMeasureContext.measure(
                 scrollBackAmount = 0f,
                 coroutineScope = coroutineScope,
                 reverseLayout = reverseLayout,
+                cacheWindowLogic = cacheWindowLogic,
             )
         }
 
@@ -521,7 +530,16 @@ private fun LazyStaggeredGridMeasureContext.measure(
 
             laneInfo.setLane(itemIndex, spanRange.laneInfo)
             val offset = currentItemOffsets.maxInRange(spanRange)
+            val gaps =
+                if (spanRange.isFullSpan) {
+                    laneInfo.getGaps(itemIndex) ?: IntArray(laneCount)
+                } else {
+                    null
+                }
             spanRange.forEach { lane ->
+                if (gaps != null) {
+                    gaps[lane] = offset - currentItemOffsets[lane]
+                }
                 currentItemOffsets[lane] = offset + measuredItem.mainAxisSizeWithSpacings
                 currentItemIndices[lane] = itemIndex
                 measuredItems[lane].addLast(measuredItem)
@@ -539,6 +557,7 @@ private fun LazyStaggeredGridMeasureContext.measure(
             }
 
             if (spanRange.isFullSpan) {
+                laneInfo.setGaps(itemIndex, gaps)
                 // full span items overwrite other slots if we measure it here, so skip measuring
                 // the rest of the slots
                 initialItemsMeasured = laneCount
@@ -609,6 +628,7 @@ private fun LazyStaggeredGridMeasureContext.measure(
             while (laneItems.size > 1 && !laneItems.first().isVisible) {
                 val item = laneItems.removeFirst()
                 val gaps = if (item.span != 1) laneInfo.getGaps(item.index) else null
+                debugLog { "removing item ${item.index}, gaps = ${gaps?.toList()}" }
                 firstItemOffsets[laneIndex] -=
                     item.mainAxisSizeWithSpacings + if (gaps == null) 0 else gaps[laneIndex]
             }
@@ -935,6 +955,9 @@ private fun LazyStaggeredGridMeasureContext.measure(
             layoutMaxOffset = currentItemOffsets.max() + contentPadding,
             coroutineScope = coroutineScope,
             graphicsContext = graphicsContext,
+            layoutDirection = layoutDirection,
+            shouldRunItemAnimation = true,
+            reverseLayout = reverseLayout,
         )
 
         if (!isLookingAhead) {
@@ -974,7 +997,14 @@ private fun LazyStaggeredGridMeasureContext.measure(
                     // animating, to avoid a chasing effect to scrolling.
                     withMotionFrameOfReferencePlacement {
                         positionedItems.fastForEach { item ->
-                            item.place(scope = this, reverseLayout, contentOffset, isLookingAhead)
+                            item.place(
+                                scope = this,
+                                reverseLayout = reverseLayout,
+                                contentOffset = contentOffset,
+                                isLookingAhead = isLookingAhead,
+                                layoutWidth = layoutWidth,
+                                layoutDirection = measureScope.layoutDirection,
+                            )
                         }
                     }
 
@@ -999,6 +1029,7 @@ private fun LazyStaggeredGridMeasureContext.measure(
             density = this,
             coroutineScope = coroutineScope,
             reverseLayout = reverseLayout,
+            cacheWindowLogic = cacheWindowLogic,
         )
     }
 }
@@ -1060,20 +1091,19 @@ private inline fun LazyStaggeredGridMeasureContext.itemsRetainedForLookahead(
         if (approachVisibleItems != null && approachVisibleItems.isNotEmpty()) {
             // Find first item with index > end. Note that `visibleItemsInfo.last()` may not have
             // the largest index as the last few items could be added to animate item placement.
-            val firstItem =
-                approachVisibleItems.run {
-                    var found: LazyStaggeredGridItemInfo? = null
-                    for (i in size - 1 downTo 0) {
-                        if (
-                            this[i].index > lastVisibleItemIndex &&
-                                (i == 0 || this[i - 1].index <= lastVisibleItemIndex)
-                        ) {
-                            found = this[i]
-                            break
-                        }
+            val firstItem = approachVisibleItems.run {
+                var found: LazyStaggeredGridItemInfo? = null
+                for (i in size - 1 downTo 0) {
+                    if (
+                        this[i].index > lastVisibleItemIndex &&
+                            (i == 0 || this[i - 1].index <= lastVisibleItemIndex)
+                    ) {
+                        found = this[i]
+                        break
                     }
-                    found
                 }
+                found
+            }
             val lastVisibleItem = approachVisibleItems.last()
             if (firstItem != null) {
                 for (i in firstItem.index..min(lastVisibleItem.index, itemsCount - 1)) {
@@ -1417,6 +1447,8 @@ internal class LazyStaggeredGridMeasuredItem(
         reverseLayout: Boolean,
         contentOffset: IntOffset,
         isLookingAhead: Boolean,
+        layoutWidth: Int,
+        layoutDirection: LayoutDirection,
     ) {
         requirePrecondition(mainAxisLayoutSize != Unset) { "position() should be called first" }
         with(scope) {
@@ -1457,14 +1489,18 @@ internal class LazyStaggeredGridMeasuredItem(
                     layer = null
                 }
                 if (reverseLayout) {
-                    offset =
-                        offset.copy { mainAxisOffset ->
-                            mainAxisLayoutSize - mainAxisOffset - placeable.mainAxisSize
-                        }
+                    offset = offset.copy { mainAxisOffset ->
+                        mainAxisLayoutSize - mainAxisOffset - placeable.mainAxisSize
+                    }
                 }
                 offset += contentOffset
                 if (!isLookingAhead) {
-                    animation?.placementOffset = offset
+                    animation?.placementOffset =
+                        if (layoutDirection == LayoutDirection.Rtl) {
+                            offset.mirroredForRtl(layoutWidth, placeable.width)
+                        } else {
+                            offset
+                        }
                 }
                 if (layer != null) {
                     placeable.placeRelativeWithLayer(offset, layer)

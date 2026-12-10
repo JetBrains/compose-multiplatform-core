@@ -16,6 +16,9 @@
 
 package androidx.credentials.registry.digitalcredentials.sdjwt
 
+import androidx.credentials.registry.provider.DelegationType
+import androidx.credentials.registry.provider.DelegationTypeAnnotation
+import androidx.credentials.registry.provider.digitalcredentials.DeduplicationInfo
 import androidx.credentials.registry.provider.digitalcredentials.DigitalCredentialEntry
 import androidx.credentials.registry.provider.digitalcredentials.EntryDisplayProperties
 
@@ -31,15 +34,27 @@ import androidx.credentials.registry.provider.digitalcredentials.EntryDisplayPro
  *   style variant
  * @property id the unique identifier of this credential entry, which can be used to identify the
  *   exact credential that the user has chosen
+ * @property deduplicationInfo the deduplication metadata used to deduplicate and order entries
+ *   across providers, if applicable
  * @constructor
  * @throws IllegalArgumentException if [id] length is greater than 64 characters
  */
-public class SdJwtEntry(
+public class SdJwtEntry
+@JvmOverloads
+constructor(
     public val verifiableCredentialType: String,
     public val claims: List<SdJwtClaim>,
     entryDisplayPropertySet: Set<EntryDisplayProperties>,
     id: String,
-) : DigitalCredentialEntry(id = id, entryDisplayPropertySet = entryDisplayPropertySet) {
+    @DelegationTypeAnnotation delegationType: Int = DelegationType.NONE,
+    deduplicationInfo: DeduplicationInfo? = null,
+) :
+    DigitalCredentialEntry(
+        id = id,
+        entryDisplayPropertySet = entryDisplayPropertySet,
+        delegationType = delegationType,
+        deduplicationInfo = deduplicationInfo,
+    ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is SdJwtEntry) return false
@@ -47,7 +62,8 @@ public class SdJwtEntry(
             this.entryDisplayPropertySet == other.entryDisplayPropertySet &&
             this.verifiableCredentialType == other.verifiableCredentialType &&
             this.claims == other.claims &&
-            this.entryDisplayPropertySet == other.entryDisplayPropertySet
+            this.delegationType == other.delegationType &&
+            this.deduplicationInfo == other.deduplicationInfo
     }
 
     override fun hashCode(): Int {
@@ -55,6 +71,8 @@ public class SdJwtEntry(
         result = 31 * result + entryDisplayPropertySet.hashCode()
         result = 31 * result + verifiableCredentialType.hashCode()
         result = 31 * result + claims.hashCode()
+        result = 31 * result + delegationType
+        result = 31 * result + (deduplicationInfo?.hashCode() ?: 0)
         return result
     }
 }

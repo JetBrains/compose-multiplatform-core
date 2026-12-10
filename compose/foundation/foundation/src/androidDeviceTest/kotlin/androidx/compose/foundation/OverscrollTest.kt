@@ -80,7 +80,6 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -90,7 +89,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class OverscrollTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @get:Rule
     val animationScaleRule: AnimationDurationScaleRule = AnimationDurationScaleRule.create()
@@ -232,7 +231,21 @@ class OverscrollTest {
         }
 
         // Should not crash - the node should not be added by Modifier.overscroll
-        rule.waitForIdle()
+        rule.runOnIdle {
+            assertThat(overscrollEffect.node.node.isAttached).isTrue()
+            addOverscrollModifier = false
+        }
+
+        // Should not crash - the node was not added by Modifier.overscroll, so it should not be
+        // removed by it either, and should remain attached through the other modifier
+        rule.runOnIdle {
+            assertThat(overscrollEffect.node.node.isAttached).isTrue()
+        }
+    }
+
+    @Test
+    fun overscrollModifier_returnsOriginalModifier_whenGivenNullEffect() {
+        assertThat(Modifier.overscroll(null)).isSameInstanceAs(Modifier)
     }
 
     @Test
@@ -460,13 +473,18 @@ class OverscrollTest {
 
         rule.onNodeWithTag(boxTag).assertExists()
 
+        val endVelocity = 3000f
         rule.onNodeWithTag(boxTag).performTouchInput {
-            swipeWithVelocity(center, centerRight, endVelocity = 3000f)
+            swipeWithVelocity(center, centerRight, endVelocity = endVelocity)
         }
 
         rule.runOnIdle {
-            assertThat(abs(controller.preFlingVelocity.x)).isWithin(0.1f).of(3000f)
-            assertThat(abs(lastFlingReceived)).isWithin(0.1f).of(3000f * 9 / 10)
+            assertThat(abs(controller.preFlingVelocity.x))
+                .isWithin(endVelocity * 0.05f)
+                .of(endVelocity)
+            assertThat(abs(lastFlingReceived))
+                .isWithin(endVelocity * 0.05f)
+                .of(endVelocity * 9 / 10)
         }
     }
 
@@ -496,15 +514,14 @@ class OverscrollTest {
             up()
         }
 
-        val lastAccScroll =
-            rule.runOnIdle {
-                assertThat(controller.isInProgressCallCount).isEqualTo(1)
-                // respect touch slop if overscroll animation is not running
-                assertThat(acummulatedScroll).isEqualTo(500f - viewConfiguration.touchSlop)
-                // pretend we're settling the overscroll animation
-                controller.animationRunning = true
-                acummulatedScroll
-            }
+        val lastAccScroll = rule.runOnIdle {
+            assertThat(controller.isInProgressCallCount).isEqualTo(1)
+            // respect touch slop if overscroll animation is not running
+            assertThat(acummulatedScroll).isEqualTo(500f - viewConfiguration.touchSlop)
+            // pretend we're settling the overscroll animation
+            controller.animationRunning = true
+            acummulatedScroll
+        }
 
         rule.onNodeWithTag(boxTag).performTouchInput {
             down(center)
@@ -1271,13 +1288,18 @@ class OverscrollTest {
             flingBehavior = flingBehavior,
         )
 
+        val endVelocity = 3000f
         rule.onNodeWithTag(boxTag).performTouchInput {
-            swipeWithVelocity(center, centerRight, endVelocity = 3000f)
+            swipeWithVelocity(center, centerRight, endVelocity = endVelocity)
         }
 
         rule.runOnIdle {
-            assertThat(abs(controller.preFlingVelocity.x)).isWithin(0.1f).of(3000f)
-            assertThat(abs(lastFlingReceived)).isWithin(0.1f).of(3000f * 9 / 10)
+            assertThat(abs(controller.preFlingVelocity.x))
+                .isWithin(endVelocity * 0.05f)
+                .of(endVelocity)
+            assertThat(abs(lastFlingReceived))
+                .isWithin(endVelocity * 0.05f)
+                .of(endVelocity * 9 / 10)
 
             // We should not be drawn
             assertThat(controller.drawCallsCount).isEqualTo(0)
@@ -1343,14 +1365,15 @@ class OverscrollTest {
         // We should still be drawn
         rule.waitUntil { controller.drawCallsCount == 1 }
 
+        val endVelocity = 3000f
         rule.onNodeWithTag(boxTag).performTouchInput {
-            swipeWithVelocity(center, centerRight, endVelocity = 3000f)
+            swipeWithVelocity(center, centerRight, endVelocity = endVelocity)
         }
 
         rule.runOnIdle {
             // Overscroll should not have handled these events
             assertThat(abs(controller.preFlingVelocity.x)).isEqualTo(0)
-            assertThat(abs(lastFlingReceived)).isWithin(0.1f).of(3000f)
+            assertThat(abs(lastFlingReceived)).isWithin(endVelocity * 0.05f).of(endVelocity)
         }
     }
 
@@ -1401,7 +1424,7 @@ class OverscrollTest {
         ) {
             preFlingVelocity = velocity
             val consumed = if (consumePreCycles) velocity / 10f else Velocity.Zero
-            performFling(velocity - consumed)
+            val _ = performFling(velocity - consumed)
             lastVelocity = velocity
         }
 

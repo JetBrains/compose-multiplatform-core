@@ -1,0 +1,2833 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RemoteCompose JSON Document",
+  "description": "Comprehensive JSON Schema for RemoteCompose declarative & procedural documents.",
+  "type": "object",
+  "properties": {
+    "header": {
+      "$ref": "#/$defs/Header"
+    },
+    "resources": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ResourcesObject"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceItem"
+          }
+        }
+      ]
+    },
+    "root": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Component"
+        },
+        {
+          "$ref": "#/$defs/DrawCommand"
+        },
+        {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Component"
+              },
+              {
+                "$ref": "#/$defs/DrawCommand"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "root"
+  ],
+  "$defs": {
+    "Header": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Document canvas width in px/dp"
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Document canvas height in px/dp"
+        },
+        "contentDescription": {
+          "type": "string",
+          "description": "Accessibility description for root document"
+        },
+        "apiLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Minimum required RemoteCompose API level"
+        },
+        "profiles": {
+          "type": "integer",
+          "description": "Capability profile bitmask (e.g. 512=ANDROIDX, 513=EXPERIMENTAL)"
+        },
+        "desiredFPS": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240,
+          "description": "Requested target rendering frame rate"
+        },
+        "fps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240,
+          "description": "Alias for desiredFPS"
+        },
+        "theme": {
+          "type": "integer",
+          "description": "Default theme ID (0=system, 1=light, 2=dark)"
+        },
+        "densityBehavior": {
+          "type": "integer",
+          "description": "Density scaling behavior mode"
+        }
+      },
+      "additionalProperties": true
+    },
+    "ResourceItem": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Resource identifier name"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "color",
+            "variable",
+            "path",
+            "matrix",
+            "font",
+            "bitmap",
+            "dataList"
+          ]
+        },
+        "value": {},
+        "light": {
+          "type": "string",
+          "description": "Light mode color (e.g. #FF112233)"
+        },
+        "dark": {
+          "type": "string",
+          "description": "Dark mode color (e.g. #FF8899AA)"
+        },
+        "export": {
+          "type": "boolean",
+          "description": "Whether variable or color is exported to host"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ResourcesObject": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Custom resource compilation order"
+        },
+        "beginGlobal": {
+          "type": "boolean"
+        },
+        "endGlobal": {
+          "type": "boolean"
+        },
+        "colors": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "Hex color string (e.g. #FF0000)"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  "light": {
+                    "type": "string"
+                  },
+                  "dark": {
+                    "type": "string"
+                  },
+                  "export": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "string",
+                  "object"
+                ]
+              },
+              "commit": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/PathOp"
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "matrices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "fontData": {
+                "type": "string",
+                "description": "Base64 encoded font file data"
+              },
+              "fontWeight": {
+                "type": "integer"
+              },
+              "fontStyle": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "bitmaps": {
+          "description": "PNG images for texture3D. Only PNG is accepted, each dimension at most 65535; each image is written inline as TYPE_PNG_8888.",
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "Map of name to source",
+              "additionalProperties": {
+                "$ref": "#/$defs/BitmapSource"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "description": "Named entry: the source is value, or file, base64 or data next to the name",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "$ref": "#/$defs/BitmapSource"
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "base64": {
+                        "type": "string"
+                      },
+                      "data": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "anyOf": [
+                      {
+                        "required": [
+                          "value"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "file"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "base64"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "data"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "description": "Shorthand {name: source}",
+                    "not": {
+                      "required": [
+                        "name"
+                      ]
+                    },
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "$ref": "#/$defs/BitmapSource"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "BitmapSource": {
+      "description": "A PNG image: a file path, or an object with file, base64 or data",
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "PNG file path; a relative path resolves against the parser's base directory"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "PNG file path"
+            },
+            "base64": {
+              "type": "string",
+              "description": "Base64 PNG bytes"
+            },
+            "data": {
+              "type": "string",
+              "description": "Alias of base64; may be a base64 data: URI"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "file"
+              ]
+            },
+            {
+              "required": [
+                "base64"
+              ]
+            },
+            {
+              "required": [
+                "data"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "FloatOrExpr": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "description": "Float constant, variable ref (@var), or RPN math expression (e.g. '@w / 2.0')"
+        }
+      ]
+    },
+    "ColorOrRef": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "description": "ARGB integer color value"
+        },
+        {
+          "type": "string",
+          "description": "Hex string (#AARRGGBB), or color ref ($colors.name, @colors.name)"
+        }
+      ]
+    },
+    "Vec2": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FloatOrExpr"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "Vec3": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FloatOrExpr"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "MeshExpr": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "description": "Expression over the grid coordinates u and v (e.g. '0.2 * sin(u * 6)')"
+        }
+      ]
+    },
+    "Component": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "column",
+            "row",
+            "box",
+            "flow",
+            "collapsibleColumn",
+            "collapsibleRow",
+            "fitBox",
+            "stateLayout",
+            "text",
+            "spacer",
+            "canvas",
+            "bitmap",
+            "custom",
+            "global",
+            "definepattern",
+            "patternargument",
+            "patternforeach",
+            "patternblock",
+            "patterninflation",
+            "referencedoperations",
+            "include",
+            "resources",
+            "variable",
+            "defineVisibilityAnimation"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Component"
+              },
+              {
+                "$ref": "#/$defs/DrawCommand"
+              }
+            ]
+          }
+        },
+        "modifiers": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "Map of modifier names to parameter values"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "id": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object"
+            }
+          ]
+        },
+        "config": {
+          "type": "string"
+        },
+        "properties": {
+          "type": "array"
+        },
+        "indexId": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "stateId": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "index": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "maxColumns": {
+          "type": "integer"
+        },
+        "maxLines": {
+          "type": "integer"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parameterIndex": {
+          "type": "integer"
+        },
+        "localItem": {
+          "type": "string"
+        },
+        "collection": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "Modifier": {
+      "type": "object",
+      "properties": {
+        "padding": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "number"
+                },
+                "top": {
+                  "type": "number"
+                },
+                "end": {
+                  "type": "number"
+                },
+                "bottom": {
+                  "type": "number"
+                }
+              }
+            }
+          ]
+        },
+        "fillMaxWidth": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "fillMaxHeight": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "fillMaxSize": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "width": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "height": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "size": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        },
+        "background": {
+          "$ref": "#/$defs/ColorOrRef"
+        },
+        "weight": {
+          "type": "number"
+        },
+        "horizontalWeight": {
+          "type": "number"
+        },
+        "verticalWeight": {
+          "type": "number"
+        },
+        "border": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number"
+            },
+            "cornerRadius": {
+              "type": "number"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorOrRef"
+            },
+            "shape": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "width",
+            "cornerRadius",
+            "color"
+          ]
+        },
+        "verticalScroll": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "$ref": "#/$defs/FloatOrExpr"
+                },
+                "notches": {
+                  "type": "integer"
+                }
+              }
+            }
+          ]
+        },
+        "horizontalScroll": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "$ref": "#/$defs/FloatOrExpr"
+                },
+                "notches": {
+                  "type": "integer"
+                }
+              }
+            }
+          ]
+        },
+        "collapsiblePriority": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "orientation": {
+                  "type": "string",
+                  "enum": [
+                    "horizontal",
+                    "vertical"
+                  ]
+                },
+                "priority": {
+                  "type": "number"
+                }
+              }
+            }
+          ]
+        },
+        "clip": {
+          "type": "string"
+        },
+        "onClick": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Action"
+              }
+            }
+          ]
+        },
+        "onTouchDown": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Action"
+              }
+            }
+          ]
+        },
+        "onTouchUp": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Action"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Action"
+              }
+            }
+          ]
+        },
+        "graphicsLayer": {
+          "type": "object",
+          "properties": {
+            "scaleX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "scaleY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "rotationZ": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "translationX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "translationY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "alpha": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          }
+        },
+        "marquee": {
+          "type": "object",
+          "properties": {
+            "iterations": {
+              "type": "integer"
+            },
+            "animationMode": {
+              "type": "integer"
+            },
+            "repeatDelayMillis": {
+              "type": "number"
+            },
+            "initialDelayMillis": {
+              "type": "number"
+            },
+            "spacing": {
+              "type": "number"
+            },
+            "velocity": {
+              "type": "number"
+            }
+          }
+        },
+        "ripple": {
+          "type": "object"
+        },
+        "semantics": {
+          "type": "object",
+          "properties": {
+            "contentDescription": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "text": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "stateDescription": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "clickable": {
+              "type": "boolean"
+            }
+          }
+        },
+        "visibility": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "animationSpec": {
+          "type": "object",
+          "properties": {
+            "animationId": {
+              "type": "integer"
+            },
+            "motionDuration": {
+              "type": "number"
+            },
+            "motionEasingType": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "linear",
+                    "standard",
+                    "accelerate",
+                    "decelerate",
+                    "overshoot",
+                    "bounce"
+                  ]
+                }
+              ]
+            },
+            "visibilityDuration": {
+              "type": "number"
+            },
+            "visibilityEasingType": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "linear",
+                    "standard",
+                    "accelerate",
+                    "decelerate",
+                    "overshoot",
+                    "bounce"
+                  ]
+                }
+              ]
+            },
+            "enterAnimation": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "default",
+                    "fadeIn",
+                    "slideLeft",
+                    "slideRight",
+                    "slideTop",
+                    "slideBottom"
+                  ]
+                }
+              ]
+            },
+            "exitAnimation": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "default",
+                    "fadeOut",
+                    "slideLeft",
+                    "slideRight",
+                    "slideTop",
+                    "slideBottom"
+                  ]
+                }
+              ]
+            },
+            "enterFunction": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "enterFunctionId": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "exitFunction": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "exitFunctionId": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "enterSequence": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "CONCURRENT",
+                    "BEFORE",
+                    "AFTER",
+                    "concurrent",
+                    "before",
+                    "after"
+                  ]
+                }
+              ]
+            },
+            "exitSequence": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "CONCURRENT",
+                    "BEFORE",
+                    "AFTER",
+                    "concurrent",
+                    "before",
+                    "after"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "zIndex": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "offset": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "$ref": "#/$defs/FloatOrExpr"
+                },
+                "y": {
+                  "$ref": "#/$defs/FloatOrExpr"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Action": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "hostAction",
+            "hostNamedAction",
+            "hostMetadataAction",
+            "valueFloatChange",
+            "valueFloatExpressionChange",
+            "valueIntegerChange",
+            "valueIntegerExpressionChange",
+            "valueStringChange"
+          ]
+        },
+        "targetId": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "name": {
+          "type": "string"
+        },
+        "actionId": {
+          "type": "integer"
+        },
+        "actionType": {
+          "type": "integer"
+        },
+        "metadataId": {
+          "type": "integer"
+        },
+        "value": {}
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "DrawCommand": {
+      "type": "object",
+      "properties": {
+        "variable": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "number",
+                "string",
+                "object"
+              ]
+            },
+            "commit": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        "paint": {
+          "type": "object",
+          "properties": {
+            "ops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PaintOp"
+              }
+            },
+            "color": {
+              "$ref": "#/$defs/ColorOrRef"
+            },
+            "alpha": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "style": {
+              "type": "string",
+              "enum": [
+                "fill",
+                "stroke",
+                "fillAndStroke"
+              ]
+            },
+            "strokeWidth": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "strokeCap": {
+              "type": "string",
+              "enum": [
+                "butt",
+                "round",
+                "square"
+              ]
+            },
+            "strokeJoin": {
+              "type": "string",
+              "enum": [
+                "miter",
+                "round",
+                "bevel"
+              ]
+            },
+            "textSize": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "shader": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "agsl": {
+                      "type": "string"
+                    },
+                    "uniforms": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "agsl"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "drawRect": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "left",
+            "top",
+            "right",
+            "bottom"
+          ]
+        },
+        "drawRoundRect": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "rx": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "ry": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "left",
+            "top",
+            "right",
+            "bottom"
+          ]
+        },
+        "drawCircle": {
+          "type": "object",
+          "properties": {
+            "cx": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "cy": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "radius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "cx",
+            "cy",
+            "radius"
+          ]
+        },
+        "drawOval": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "left",
+            "top",
+            "right",
+            "bottom"
+          ]
+        },
+        "drawLine": {
+          "type": "object",
+          "properties": {
+            "x1": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y1": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "x2": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y2": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "x1",
+            "y1",
+            "x2",
+            "y2"
+          ]
+        },
+        "drawArc": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startAngle": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "sweepAngle": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "left",
+            "top",
+            "right",
+            "bottom",
+            "startAngle",
+            "sweepAngle"
+          ]
+        },
+        "drawSector": {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startAngle": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "sweepAngle": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "left",
+            "top",
+            "right",
+            "bottom",
+            "startAngle",
+            "sweepAngle"
+          ]
+        },
+        "drawPath": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/PathOp"
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ]
+        },
+        "drawTextRun": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "start": {
+              "type": "integer"
+            },
+            "end": {
+              "type": "integer"
+            },
+            "x": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "isRtl": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        "drawTextAnchored": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "x": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "flags": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "text",
+            "x",
+            "y"
+          ]
+        },
+        "drawTextOnPath": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "hOffset": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "vOffset": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "text",
+            "path"
+          ]
+        },
+        "drawBitmap": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "image"
+          ]
+        },
+        "drawScaledBitmap": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "srcLeft": {
+              "type": "integer"
+            },
+            "srcTop": {
+              "type": "integer"
+            },
+            "srcRight": {
+              "type": "integer"
+            },
+            "srcBottom": {
+              "type": "integer"
+            },
+            "dstLeft": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dstTop": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dstRight": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dstBottom": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "image"
+          ]
+        },
+        "save": {
+          "type": [
+            "boolean",
+            "object",
+            "array"
+          ]
+        },
+        "restore": {
+          "type": [
+            "boolean",
+            "object"
+          ]
+        },
+        "defineVisibilityAnimation": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "parameters": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DrawCommand"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "commands"
+          ]
+        },
+        "drawComponentContent": {
+          "type": [
+            "boolean",
+            "object"
+          ]
+        },
+        "drawContent": {
+          "type": [
+            "boolean",
+            "object"
+          ]
+        },
+        "createOffscreenBitmap": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "drawComponentToBitmap": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bitmap": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bitmapId": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "color": {
+              "$ref": "#/$defs/ColorOrRef"
+            }
+          },
+          "required": [
+            "bitmap"
+          ]
+        },
+        "translate": {
+          "type": "object",
+          "properties": {
+            "dx": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dy": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "dx",
+            "dy"
+          ]
+        },
+        "rotate": {
+          "type": "object",
+          "properties": {
+            "angle": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "pivotX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "pivotY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "angle"
+          ]
+        },
+        "scale": {
+          "type": "object",
+          "properties": {
+            "sx": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "sy": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "pivotX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "pivotY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "sx",
+            "sy"
+          ]
+        },
+        "skew": {
+          "type": "object",
+          "properties": {
+            "sx": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "sy": {
+              "$ref": "#/$defs/FloatOrExpr"
+            }
+          },
+          "required": [
+            "sx",
+            "sy"
+          ]
+        },
+        "matrixMultiply": {
+          "type": "object",
+          "properties": {
+            "out": {
+              "type": "string"
+            },
+            "operations": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "runtimeShader": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "agsl": {
+              "type": "string",
+              "description": "AGSL runtime shader source code"
+            },
+            "uniforms": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "agsl"
+          ]
+        },
+        "createParticles": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "equations": {
+              "type": "array"
+            }
+          }
+        },
+        "impulseProcess": {
+          "type": [
+            "boolean",
+            "object"
+          ]
+        },
+        "particlesLoop": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          }
+        },
+        "conditionalOperations": {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "type": [
+                "string",
+                "object"
+              ]
+            },
+            "then": {
+              "type": "array"
+            },
+            "else": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "condition",
+            "then"
+          ]
+        },
+        "loop": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "commands": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "count",
+            "commands"
+          ]
+        },
+        "clearDepth3D": {
+          "type": [
+            "boolean",
+            "object"
+          ],
+          "description": "Clear the depth buffer. Needed before the first 3D draw of each frame."
+        },
+        "material3D": {
+          "type": "object",
+          "properties": {
+            "specular": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Specular strength (default 0)"
+            },
+            "shininess": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Specular exponent (default 32)"
+            }
+          }
+        },
+        "depthBias3D": {
+          "type": "object",
+          "description": "Depth bias in window-depth units",
+          "properties": {
+            "constant": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Default 0"
+            },
+            "slope": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Default 0"
+            }
+          }
+        },
+        "camera3D": {
+          "type": "object",
+          "properties": {
+            "projection": {
+              "type": "string",
+              "enum": [
+                "perspective",
+                "ortho",
+                "orthographic"
+              ],
+              "description": "Default perspective; any case"
+            },
+            "fovY": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Perspective vertical field of view in radians (default 0.9)"
+            },
+            "aspect": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Perspective width / height (default 1)"
+            },
+            "near": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Default 0.1"
+            },
+            "far": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Default 100"
+            },
+            "left": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Required for ortho"
+            },
+            "right": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Required for ortho"
+            },
+            "bottom": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Required for ortho"
+            },
+            "top": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Required for ortho"
+            },
+            "eye": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 0, 4]"
+            },
+            "center": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 0, 0]"
+            },
+            "up": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 1, 0]"
+            }
+          }
+        },
+        "lights3D": {
+          "type": "object",
+          "description": "Replaces the whole light set. No lights leaves the default ambient light only.",
+          "properties": {
+            "lights": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "directional",
+                      "dir",
+                      "point",
+                      "ambient"
+                    ],
+                    "description": "Default directional; any case. ambient takes neither dir nor pos."
+                  },
+                  "color": {
+                    "$ref": "#/$defs/ColorOrRef",
+                    "description": "Default #FFFFFFFF"
+                  },
+                  "intensity": {
+                    "$ref": "#/$defs/FloatOrExpr",
+                    "description": "Default 1"
+                  },
+                  "dir": {
+                    "$ref": "#/$defs/Vec3",
+                    "description": "Required for directional: the direction the light travels, in world space"
+                  },
+                  "pos": {
+                    "$ref": "#/$defs/Vec3",
+                    "description": "Required for point: the light position"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "matrix3D": {
+          "type": "object",
+          "description": "Post-multiply the model matrix, or save and restore it (push and pop)",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "translate",
+                "scale",
+                "rotate",
+                "multiply",
+                "push",
+                "pop"
+              ],
+              "description": "Default identity; any case. Required when other keys are present."
+            },
+            "x": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "translate, scale (default 0)"
+            },
+            "y": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "translate, scale (default 0)"
+            },
+            "z": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "translate, scale (default 0)"
+            },
+            "angle": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "rotate: required, in radians"
+            },
+            "axis": {
+              "$ref": "#/$defs/Vec3",
+              "description": "rotate (default [0, 1, 0])"
+            },
+            "m": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "minItems": 16,
+              "maxItems": 16,
+              "description": "multiply: 16 column-major values"
+            }
+          }
+        },
+        "defineMesh3D": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "verts": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "x, y, z per vertex"
+            },
+            "indices": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "description": "3 per triangle, counter-clockwise for the front face"
+            },
+            "normals": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "Optional: x, y, z per vertex"
+            },
+            "uv": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "Optional: u, v per vertex"
+            }
+          },
+          "required": [
+            "id",
+            "verts",
+            "indices"
+          ]
+        },
+        "meshPrimitive3D": {
+          "type": "object",
+          "description": "A mesh the player generates. Each primitive takes its own named keys (see json-parser.md) unless params is given.",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "primitive": {
+              "type": "string",
+              "enum": [
+                "sphere",
+                "cylinder",
+                "cone",
+                "cube",
+                "roundedCube",
+                "sphericalSector",
+                "sphericalDome",
+                "tube",
+                "capTube",
+                "profileTube",
+                "torus",
+                "plane",
+                "extrudeCircle",
+                "extrudeSector",
+                "extrudeSegment",
+                "extrudeArc",
+                "extrudeRoundedRect",
+                "extrudeSquircle",
+                "extrudePath",
+                "lathe",
+                "sweep",
+                "helix",
+                "icosphere",
+                "infinitePlane"
+              ],
+              "description": "Case, _ and - are ignored."
+            },
+            "segments": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Slice or side count, the subdivision level for icosphere; 0 = the primitive's default"
+            },
+            "uv": {
+              "type": "string",
+              "enum": [
+                "none",
+                "uv",
+                "uv2",
+                "uv3"
+              ],
+              "description": "Texture coordinate mode (default none; any case)"
+            },
+            "axis": {
+              "description": "The axis the primitive's built-in axis turns onto (default native)",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "native",
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "description": "Any case"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3
+                }
+              ]
+            },
+            "curvatureDensity": {
+              "type": "boolean",
+              "description": "Place tube rings by curvature; tube, capTube and profileTube only"
+            },
+            "flags": {
+              "type": "integer",
+              "description": "Raw flag bits, OR-ed with the named options. The writer rejects bits 9-31."
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "description": "Positional channel 0; replaces the named keys"
+            },
+            "channels": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/FloatOrExpr"
+                }
+              },
+              "description": "Extra channels, appended in order"
+            },
+            "radius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "height": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "width": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "depth": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dimX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dimY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "dimZ": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "cornerRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "majorRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "minorRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "innerRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "outerRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "exponent": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "coilRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "tubeRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "pitch": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "turns": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "ringsPerSpan": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "bevel": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "extrudePath (default 0)"
+            },
+            "angle": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Radians"
+            },
+            "startAngle": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Radians"
+            },
+            "sweepAngle": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Radians"
+            },
+            "center": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 0, 0]"
+            },
+            "from": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 0, 0]"
+            },
+            "to": {
+              "$ref": "#/$defs/Vec3",
+              "description": "Default [0, 0, 0]"
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Vec3"
+              },
+              "description": "tube, capTube, profileTube: the path"
+            },
+            "radii": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "description": "profileTube"
+            },
+            "legacy": {
+              "type": "boolean",
+              "description": "tube, capTube"
+            },
+            "spline": {
+              "type": "boolean",
+              "description": "tube, capTube"
+            },
+            "capped": {
+              "type": "boolean",
+              "description": "profileTube (default true)"
+            },
+            "closed": {
+              "type": "boolean",
+              "description": "sweep (default true)"
+            },
+            "capStart": {
+              "type": "boolean",
+              "description": "sweep (default true)"
+            },
+            "capEnd": {
+              "type": "boolean",
+              "description": "sweep (default true)"
+            },
+            "section": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Vec2"
+              },
+              "description": "sweep: [x, y] points"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Vec3"
+              },
+              "description": "sweep: [x, y, z] points"
+            },
+            "scales": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "description": "sweep: per-station scales"
+            },
+            "twists": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FloatOrExpr"
+              },
+              "description": "sweep: per-station twists in radians; requires scales"
+            },
+            "contours": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Vec2"
+                }
+              },
+              "description": "extrudePath: rings of [x, y] points"
+            },
+            "profile": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Vec2"
+              },
+              "description": "lathe: [radius, y] points"
+            },
+            "spacing": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "infinitePlane grid spacing (default 0: no grid)"
+            },
+            "lineWidth": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "infinitePlane grid line width in pixels (default 1)"
+            },
+            "lineColor": {
+              "description": "infinitePlane grid line color (default #FF808080). Named and theme colors are not accepted.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+                },
+                {
+                  "type": "integer",
+                  "minimum": -2147483648,
+                  "maximum": 4294967295,
+                  "description": "ARGB integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "[a, r, g, b]: numbers in 0..1 or expressions"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "primitive"
+          ]
+        },
+        "meshExpression3D": {
+          "type": "object",
+          "description": "A mesh the player evaluates over a (u, v) grid",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "surface": {
+              "type": "string",
+              "enum": [
+                "general",
+                "heightField",
+                "sphere",
+                "cylinder"
+              ],
+              "description": "Default general; case and _ are ignored"
+            },
+            "uRange": {
+              "$ref": "#/$defs/Vec2",
+              "description": "general: [min, max]"
+            },
+            "vRange": {
+              "$ref": "#/$defs/Vec2",
+              "description": "general: [min, max]"
+            },
+            "xRange": {
+              "$ref": "#/$defs/Vec2",
+              "description": "heightField: [min, max]"
+            },
+            "zRange": {
+              "$ref": "#/$defs/Vec2",
+              "description": "heightField: [min, max]"
+            },
+            "yRange": {
+              "$ref": "#/$defs/Vec2",
+              "description": "heightField: clamps the height (default [-1e6, 1e6])"
+            },
+            "uCount": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Grid count along u"
+            },
+            "vCount": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Grid count along v"
+            },
+            "radius": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "sphere, cylinder"
+            },
+            "height": {
+              "$ref": "#/$defs/MeshExpr",
+              "description": "heightField: the height expression; cylinder: the height"
+            },
+            "x": {
+              "$ref": "#/$defs/MeshExpr",
+              "description": "general"
+            },
+            "y": {
+              "$ref": "#/$defs/MeshExpr",
+              "description": "general"
+            },
+            "z": {
+              "$ref": "#/$defs/MeshExpr",
+              "description": "general"
+            },
+            "displacement": {
+              "$ref": "#/$defs/MeshExpr",
+              "description": "sphere, cylinder: radial displacement (default 0)"
+            },
+            "normal": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MeshExpr"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "nx, ny, nz: replaces the generated normals"
+            },
+            "uv": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MeshExpr"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "u, v: replaces the generated texture coordinates"
+            },
+            "flipWinding": {
+              "type": "boolean",
+              "description": "Reverse the triangles and the generated normals"
+            },
+            "flipNormals": {
+              "type": "boolean",
+              "description": "Reverse every normal and keep the winding"
+            },
+            "flags": {
+              "type": "integer",
+              "description": "Raw flag bits: 1 = flip winding, 2 = flip normals. The writer rejects bits 2-31."
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "texture3D": {
+          "type": "object",
+          "description": "Texture for later draws; only meshes with texture coordinates show it",
+          "properties": {
+            "bitmap": {
+              "description": "Absent, null or 0 clears the texture",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "resources.bitmaps name: @name, $name or name"
+                },
+                {
+                  "type": "integer",
+                  "description": "Bitmap id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "drawMesh3D": {
+          "type": "object",
+          "properties": {
+            "mesh": {
+              "type": "integer"
+            },
+            "mode": {
+              "description": "Engine and shading (default software-flat). An engine a player lacks falls back to software.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "software-flat",
+                    "software-smooth",
+                    "canvas-flat",
+                    "canvas-smooth",
+                    "drawmesh-flat",
+                    "drawmesh-smooth",
+                    "gl-flat",
+                    "gl-smooth",
+                    "drawmesh-zbuf-flat",
+                    "drawmesh-zbuf-smooth",
+                    "canvas-zbuf-flat",
+                    "canvas-zbuf-smooth",
+                    "flat",
+                    "smooth"
+                  ],
+                  "description": "Any case"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "wireframe": {
+              "type": "boolean",
+              "description": "Hidden-line edges in the paint color; forces the software engine"
+            },
+            "edges": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "description": "With wireframe: the edges to draw: 0 (v0-v1), 1 (v1-v2), 2 (v2-v0)"
+            },
+            "transparent": {
+              "type": "boolean",
+              "description": "Blend over the scene without writing depth"
+            },
+            "gpu": {
+              "type": "boolean",
+              "description": "GPU engine hint"
+            },
+            "pbr": {
+              "type": "boolean",
+              "description": "PBR material hint"
+            },
+            "doubleSided": {
+              "type": "boolean",
+              "description": "No back-face culling"
+            },
+            "frontFace": {
+              "type": "string",
+              "enum": [
+                "ccw",
+                "cw"
+              ],
+              "description": "Default ccw; any case. cw makes clockwise triangles front-facing."
+            }
+          },
+          "required": [
+            "mesh"
+          ]
+        },
+        "touchExpression": {
+          "type": "object",
+          "description": "A float that accumulates touch movement",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Variable name for @name references"
+            },
+            "expression": {
+              "description": "Maps the raw touch to the value (default touchX())",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/FloatOrExpr"
+                  }
+                }
+              ]
+            },
+            "defaultValue": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Initial value (default 0)"
+            },
+            "min": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Absent: the value wraps around max instead of clamping"
+            },
+            "max": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Default 1"
+            },
+            "stopMode": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "A number, a numeric string, or gently, instantly, ends, notchesEven, notchesPercents, notchesAbsolute, absolutePos or notchesSingleEven (case and _ ignored). Default 0."
+            },
+            "touchMode": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "Alias of stopMode"
+            },
+            "velocityId": {
+              "$ref": "#/$defs/FloatOrExpr",
+              "description": "Variable that receives the velocity"
+            },
+            "touchEffects": {
+              "type": "integer",
+              "description": "Haptic effects"
+            },
+            "touchSpec": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "easingSpec": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "PaintOp": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/ColorOrRef"
+        },
+        "alpha": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "fill",
+            "stroke",
+            "fillAndStroke"
+          ]
+        },
+        "width": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "strokeCap": {
+          "type": "string",
+          "enum": [
+            "butt",
+            "round",
+            "square"
+          ]
+        },
+        "strokeJoin": {
+          "type": "string",
+          "enum": [
+            "miter",
+            "round",
+            "bevel"
+          ]
+        },
+        "textSize": {
+          "$ref": "#/$defs/FloatOrExpr"
+        },
+        "linearGradient": {
+          "type": "object",
+          "properties": {
+            "x1": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y1": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "x2": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "y2": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "colors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColorOrRef"
+              }
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "tileMode": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": [
+            "colors"
+          ]
+        },
+        "radialGradient": {
+          "type": "object",
+          "description": "Single-circle form (centerX, centerY, radius) or two-circle focal form (startX/startY/startR plus endX/endY/endR, or focalX/focalY/focalR layered on centerX/centerY/radius). The two-circle form requires API 31 on the player.",
+          "properties": {
+            "centerX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "centerY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "radius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startR": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "startRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "endX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "endY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "endR": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "endRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "focalX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "focalY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "focalR": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "focalRadius": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "colors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColorOrRef"
+              }
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "tileMode": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": [
+            "colors"
+          ]
+        },
+        "sweepGradient": {
+          "type": "object",
+          "properties": {
+            "centerX": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "centerY": {
+              "$ref": "#/$defs/FloatOrExpr"
+            },
+            "colors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColorOrRef"
+              }
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": [
+            "centerX",
+            "centerY",
+            "colors"
+          ]
+        },
+        "pathEffect": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "shader": {
+          "type": "integer"
+        }
+      }
+    },
+    "PathOp": {
+      "type": "object",
+      "properties": {
+        "moveTo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FloatOrExpr"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lineTo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FloatOrExpr"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "quadTo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FloatOrExpr"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "cubicTo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FloatOrExpr"
+          },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "close": {
+          "type": [
+            "boolean",
+            "object"
+          ]
+        }
+      }
+    }
+  }
+}

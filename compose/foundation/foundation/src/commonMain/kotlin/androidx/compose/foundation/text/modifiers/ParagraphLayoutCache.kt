@@ -17,6 +17,8 @@
 package androidx.compose.foundation.text.modifiers
 
 import androidx.annotation.VisibleForTesting
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.ceilToIntPx
 import androidx.compose.ui.text.AnnotatedString
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -50,6 +53,7 @@ internal class ParagraphLayoutCache(
     private var text: String,
     private var style: TextStyle,
     private var fontFamilyResolver: FontFamily.Resolver,
+    private var defaultLocaleList: LocaleList,
     private var overflow: TextOverflow = TextOverflow.Clip,
     private var softWrap: Boolean = true,
     private var maxLines: Int = Int.MAX_VALUE,
@@ -184,6 +188,7 @@ internal class ParagraphLayoutCache(
 
         paragraph =
             layoutText(finalConstraints, layoutDirection).also {
+                isParagraphStale = false
                 prevConstraints = finalConstraints
                 val localSize =
                     finalConstraints.constrain(
@@ -209,6 +214,7 @@ internal class ParagraphLayoutCache(
                     style,
                     density!!,
                     fontFamilyResolver,
+                    defaultLocaleList,
                 )
                 .also { mMinLinesConstrainer = it }
         return localMin.coerceMinLines(inConstraints = constraints, minLines = minLines)
@@ -217,8 +223,15 @@ internal class ParagraphLayoutCache(
     /** The natural height of text at [width] in [layoutDirection] */
     fun intrinsicHeight(width: Int, layoutDirection: LayoutDirection): Int {
         val localWidth = cachedIntrinsicHeightInputWidth
-        val localHeght = cachedIntrinsicHeight
-        if (width == localWidth && localWidth != -1) return localHeght
+        val localHeight = cachedIntrinsicHeight
+        if (
+            width == localWidth &&
+                localWidth != -1 &&
+                layoutDirection == intrinsicsLayoutDirection &&
+                paragraphIntrinsics?.hasStaleResolvedFonts != true
+        ) {
+            return localHeight
+        }
         val constraints = Constraints(0, width, 0, Constraints.Infinity)
         val finalConstraints =
             if (minLines > 1) {
@@ -242,6 +255,7 @@ internal class ParagraphLayoutCache(
         text: String,
         style: TextStyle,
         fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
         overflow: TextOverflow,
         softWrap: Boolean,
         maxLines: Int,
@@ -250,6 +264,7 @@ internal class ParagraphLayoutCache(
         this.text = text
         this.style = style
         this.fontFamilyResolver = fontFamilyResolver
+        this.defaultLocaleList = defaultLocaleList
         this.overflow = overflow
         this.softWrap = softWrap
         this.maxLines = maxLines
@@ -259,10 +274,17 @@ internal class ParagraphLayoutCache(
     }
 
     /**
-     * Minimum information required to compute [MultiParagraphIntrinsics].
+     * Forces text layout recalculation on next measure pass after font resolution or layout
+     * direction change.
+     */
+    private var isParagraphStale: Boolean = false
+
+    /**
+     * Minimum information required to compute [ParagraphIntrinsics].
      *
      * After calling paragraphIntrinsics is cached.
      */
+    @OptIn(ExperimentalFoundationApi::class)
     private fun setLayoutDirection(layoutDirection: LayoutDirection): ParagraphIntrinsics {
         val localIntrinsics = paragraphIntrinsics
         val intrinsics =
@@ -271,13 +293,26 @@ internal class ParagraphLayoutCache(
                     layoutDirection != intrinsicsLayoutDirection ||
                     localIntrinsics.hasStaleResolvedFonts
             ) {
+                val shouldMarkParagraphStale =
+                    if (ComposeFoundationFlags.isParagraphLayoutCacheStaleDirectionFixEnabled) {
+                        paragraph != null
+                    } else {
+                        localIntrinsics?.hasStaleResolvedFonts == true
+                    }
+                if (shouldMarkParagraphStale) {
+                    isParagraphStale = true
+                }
                 intrinsicsLayoutDirection = layoutDirection
+                cachedIntrinsicHeightInputWidth = -1
+                cachedIntrinsicHeight = -1
+                mMinLinesConstrainer = null
                 ParagraphIntrinsics(
                     text = text,
                     style = resolveDefaults(style, layoutDirection),
                     annotations = listOf(),
                     density = density!!,
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = defaultLocaleList,
                     placeholders = listOf(),
                     softWrap = softWrap,
                 )
@@ -324,6 +359,8 @@ internal class ParagraphLayoutCache(
         val localParagraphIntrinsics = paragraphIntrinsics ?: return true
         // no layout yet
 
+        if (isParagraphStale) return true
+
         // async typeface changes
         if (localParagraphIntrinsics.hasStaleResolvedFonts) return true
 
@@ -352,6 +389,7 @@ internal class ParagraphLayoutCache(
         intrinsicsLayoutDirection = null
         cachedIntrinsicHeightInputWidth = -1
         cachedIntrinsicHeight = -1
+        isParagraphStale = false
         prevConstraints = Constraints.fixed(0, 0)
         layoutSize = IntSize(0, 0)
         didOverflow = false
@@ -371,7 +409,16 @@ internal class ParagraphLayoutCache(
         val annotatedString = AnnotatedString(text)
         paragraph ?: return null
         paragraphIntrinsics ?: return null
-        val finalConstraints = prevConstraints.copyMaxDimensions()
+        val intrinsics =
+            MultiParagraphIntrinsics(
+                annotatedString = annotatedString,
+                style = resolveDefaults(style, localLayoutDirection),
+                placeholders = emptyList(),
+                density = localDensity,
+                fontFamilyResolver = fontFamilyResolver,
+                softWrap = softWrap,
+                defaultLocaleList = defaultLocaleList,
+            )
 
         // and redo layout with MultiParagraph
         return TextLayoutResult(
@@ -385,20 +432,20 @@ internal class ParagraphLayoutCache(
                 localDensity,
                 localLayoutDirection,
                 fontFamilyResolver,
-                finalConstraints,
+                defaultLocaleList,
+                prevConstraints,
             ),
             MultiParagraph(
-                MultiParagraphIntrinsics(
-                    annotatedString = annotatedString,
-                    style = style,
-                    placeholders = emptyList(),
-                    density = localDensity,
-                    fontFamilyResolver = fontFamilyResolver,
-                    softWrap = softWrap,
-                ),
-                finalConstraints,
-                maxLines,
-                overflow,
+                intrinsics = intrinsics,
+                constraints =
+                    finalConstraints(
+                        prevConstraints,
+                        softWrap,
+                        overflow,
+                        intrinsics.maxIntrinsicWidth,
+                    ),
+                maxLines = finalMaxLines(softWrap, overflow, maxLines),
+                overflow = overflow,
             ),
             layoutSize,
         )
@@ -419,12 +466,71 @@ internal class ParagraphLayoutCache(
             "lastDensity=$lastDensity, history=$historyFlag, constraints=$)"
 }
 
+@Suppress("NOTHING_TO_INLINE")
+@JvmInline
+internal value class PhaseInvalidations private constructor(val mask: Int) {
+    inline val layoutChanged: Boolean
+        get() = (mask and LayoutMask) != 0
+
+    inline val drawChanged: Boolean
+        get() = (mask and DrawMask) != 0
+
+    inline infix fun or(other: PhaseInvalidations): PhaseInvalidations =
+        PhaseInvalidations(mask or other.mask)
+
+    inline operator fun plus(other: PhaseInvalidations): PhaseInvalidations =
+        PhaseInvalidations(mask or other.mask)
+
+    inline operator fun contains(other: PhaseInvalidations): Boolean =
+        (mask and other.mask) == other.mask && other.mask != 0
+
+    override fun toString(): String = buildString {
+        append("PhaseInvalidations(")
+        var first = true
+        if (layoutChanged) {
+            append("Layout")
+            first = false
+        }
+        if (drawChanged) {
+            if (!first) append(", ")
+            append("Draw")
+            first = false
+        }
+        if (first) append("None")
+        append(")")
+    }
+
+    companion object {
+        private const val LayoutMask = 1 shl 0
+        private const val DrawMask = 1 shl 1
+
+        inline val None
+            get() = PhaseInvalidations(0)
+
+        inline val Layout
+            get() = PhaseInvalidations(LayoutMask)
+
+        inline val Draw
+            get() = PhaseInvalidations(DrawMask)
+
+        inline val All
+            get() = PhaseInvalidations(LayoutMask or DrawMask)
+    }
+}
+
 @JvmInline
 internal value class LayoutCacheOperation private constructor(val flag: Long) {
     companion object {
-        val MarkDirtyStyle = LayoutCacheOperation(0b00)
-        val MarkDirtyDensity = LayoutCacheOperation(0b01)
-        val MarkDirtyNode = LayoutCacheOperation(0b10)
-        val LayoutWithConstraints = LayoutCacheOperation(0b11)
+        inline val MarkDirtyStyle
+            get() = LayoutCacheOperation(0b00)
+
+        inline val MarkDirtyDensity
+            get() = LayoutCacheOperation(0b01)
+
+        inline val MarkDirtyNode
+            get() = LayoutCacheOperation(0b10)
+
+        inline val LayoutWithConstraints
+            get() = LayoutCacheOperation(0b11)
     }
 }

@@ -44,6 +44,13 @@
             </intent-filter>
         </service>
         <service
+            android:name="androidx.mediarouter.media.StubNonAndroidXMediaRoute2ProviderService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.media.MediaRoute2ProviderService"/>
+            </intent-filter>
+        </service>
+        <service
             android:name="androidx.mediarouter.media.StubDynamicMediaRouteProviderService"
             android:exported="true">
             <intent-filter>
@@ -65,6 +72,10 @@
                 <action android:name="android.media.MediaRouteProviderService"/>
             </intent-filter>
         </service>
+        <service
+            android:name="androidx.mediarouter.media.RegisteredMediaRouteProviderTest$RemoteBadDescriptorService"
+            android:exported="false"
+            android:process=":remote_bad_provider" />
     </application>
 
 </manifest>

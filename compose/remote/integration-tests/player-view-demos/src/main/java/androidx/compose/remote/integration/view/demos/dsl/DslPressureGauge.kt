@@ -16,20 +16,7 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
-import androidx.compose.remote.creation.dsl.Modifier
-import androidx.compose.remote.creation.dsl.RcConditionOp
-import androidx.compose.remote.creation.dsl.RcPaintStyle
-import androidx.compose.remote.creation.dsl.RcProfile
-import androidx.compose.remote.creation.dsl.RcStrokeCap
-import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
-import androidx.compose.remote.creation.dsl.background
-import androidx.compose.remote.creation.dsl.cos
-import androidx.compose.remote.creation.dsl.createRcBuffer
-import androidx.compose.remote.creation.dsl.fillMaxSize
-import androidx.compose.remote.creation.dsl.min
-import androidx.compose.remote.creation.dsl.sin
+import androidx.compose.remote.creation.dsl.*
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 
 /**
@@ -48,11 +35,10 @@ import androidx.compose.remote.creation.profile.RcPlatformProfiles
 @Suppress("RestrictedApiAndroidX")
 public fun dslDemoPressureGauge(): ByteArray {
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 500),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 500),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Pressure Gauge"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(500),
+        RcHeaderTag.docHeight(500),
+        RcHeaderTag.contentDescription("Pressure Gauge"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF4A6DA7.toInt())) {
             val w = componentWidth()
@@ -71,7 +57,7 @@ public fun dslDemoPressureGauge(): ByteArray {
                 textSize((density * 24f).toFloat())
             }
             val labelId = remoteText("PRESSURE")
-            drawTextAnchored(labelId, 50f, 40f, -1f, 1f, 0)
+            drawTextAnchored(labelId, 50f, 40f, -1f, 1f)
 
             paint {
                 style(RcPaintStyle.Stroke)
@@ -123,7 +109,7 @@ public fun dslDemoPressureGauge(): ByteArray {
 
             // Draw the indicator needle.
             paint {
-                raw.setShader(0)
+                clearShader()
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Stroke)
                 strokeWidth((density * 8f).toFloat())
@@ -136,7 +122,7 @@ public fun dslDemoPressureGauge(): ByteArray {
 
             // Pressure-text style.
             paint {
-                raw.setShader(0)
+                clearShader()
                 textSize((density * 64f).toFloat())
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
@@ -144,13 +130,13 @@ public fun dslDemoPressureGauge(): ByteArray {
             }
 
             // Draw the correct arrow based on the pressure direction.
-            conditionalOperations(RcConditionOp.Lt, 0f.rf, deltaPressure) {
+            ifTrue(0f.rf lt deltaPressure) {
                 val up = remoteText("↑")
-                drawTextAnchored(up, cx, dialY, 0f.rf, (-3f).rf, 0)
+                drawTextAnchored(up, cx, dialY, 0f.rf, (-3f).rf)
             }
-            conditionalOperations(RcConditionOp.Gte, 0f.rf, deltaPressure) {
+            ifTrue(0f.rf gte deltaPressure) {
                 val down = remoteText("↓")
-                drawTextAnchored(down, cx, dialY, 0f.rf, (-3f).rf, 0)
+                drawTextAnchored(down, cx, dialY, 0f.rf, (-3f).rf)
             }
 
             // Draw the formatted pressure text.
@@ -161,12 +147,12 @@ public fun dslDemoPressureGauge(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padAfter = RcTextFromFloatSpec.PadAfter.Zero),
                 )
-            drawTextAnchored(textId, cx, dialY, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(textId, cx, dialY, 0f.rf, 0f.rf)
 
             // Labels.
             paint { textSize((density * 32f).toFloat()) }
             val mmhg = remoteText("mmHg")
-            drawTextAnchored(mmhg, cx, dialY, 0f.rf, 4f.rf, 0)
+            drawTextAnchored(mmhg, cx, dialY, 0f.rf, 4f.rf)
 
             val low = remoteText("Low")
             drawTextAnchored(
@@ -175,7 +161,6 @@ public fun dslDemoPressureGauge(): ByteArray {
                 dialY + dialRadius * 0.9f,
                 0f.rf,
                 0f.rf,
-                0,
             )
             val high = remoteText("High")
             drawTextAnchored(
@@ -184,7 +169,6 @@ public fun dslDemoPressureGauge(): ByteArray {
                 dialY + dialRadius * 0.9f,
                 0f.rf,
                 0f.rf,
-                0,
             )
         }
     }

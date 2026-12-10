@@ -13,18 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_210
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
 
 internal object MenuTokens {
-    val ContainerColor = ColorSchemeKeyTokens.SurfaceContainer
-    val ContainerElevation = ElevationTokens.Level2
-    val ContainerShape = ShapeKeyTokens.CornerExtraSmall
-    val FocusIndicatorColor = ColorSchemeKeyTokens.Secondary
-    val ListItemSelectedContainerColor = ColorSchemeKeyTokens.SecondaryContainer
-    val ListItemSelectedLabelTextColor = ColorSchemeKeyTokens.OnSecondaryContainer
-    val ListItemSelectedLeadingTrailingIconColor = ColorSchemeKeyTokens.OnSecondaryContainer
-    val MenuListItemLeadingIconColor = ColorSchemeKeyTokens.OnSecondaryContainer
+    // References
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.SurfaceContainer
+
+    inline val ContainerShape: ShapeToken
+        get() = ShapeKeyTokens.CornerExtraSmall
+
+    // Values
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level2
 }

@@ -18,6 +18,7 @@ package androidx.transition
 
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.window.BackEvent
 import androidx.activity.BackEventCompat
 import androidx.lifecycle.Lifecycle
@@ -27,6 +28,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.testutils.waitForExecution
 import androidx.testutils.withActivity
 import androidx.testutils.withUse
@@ -34,13 +36,35 @@ import androidx.transition.test.R
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import leakcanary.DetectLeaksAfterTestSuccess
+import leakcanary.LeakCanary
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import shark.AndroidReferenceMatchers
 
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class FragmentTransitionSeekingTest {
+
+    @get:Rule val leakRule = DetectLeaksAfterTestSuccess()
+
+    @Before
+    fun setup() {
+        LeakCanary.config =
+            LeakCanary.config.copy(
+                referenceMatchers =
+                    AndroidReferenceMatchers.appDefaults + MockitoLeaks.OngoingStubbing
+            )
+
+        // Other tests still leak animators if they don't fully finish a seekable transition;
+        // Reset the ThreadLocal to prevent LeakCanary picking those up
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            Transition.getRunningAnimators().clear()
+        }
+    }
 
     @Test
     fun replaceOperationWithTransitionsThenGestureBack() {
@@ -394,6 +418,88 @@ class FragmentTransitionSeekingTest {
             assertThat(fragment2.requireView()).isNotNull()
 
             assertThat(transitionEndCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+        }
+    }
+
+    @Test
+    fun cancelledBackTransitionIsNotResumedOnPop() {
+        withUse(ActivityScenario.launch(FragmentTransitionTestActivity::class.java)) {
+            val fm1 = withActivity { supportFragmentManager }
+            val startedEnterCountDownLatch = CountDownLatch(1)
+            val fragment1 = StrictViewFragment(R.layout.scene1)
+            val transitionEndCountDownLatch = CountDownLatch(1)
+            fragment1.reenterTransition =
+                (Fade().apply {
+                    duration = 300
+                    addListener(
+                        object : TransitionListenerAdapter() {
+                            override fun onTransitionStart(transition: Transition) {
+                                startedEnterCountDownLatch.countDown()
+                            }
+
+                            override fun onTransitionCancel(transition: Transition) {
+                                transitionEndCountDownLatch.countDown()
+                            }
+                        }
+                    )
+                })
+
+            fm1.beginTransaction()
+                .replace(R.id.fragmentContainer, fragment1, "1")
+                .setReorderingAllowed(true)
+                .addToBackStack(null)
+                .commit()
+            waitForExecution()
+
+            var startedExitCountDownLatch = CountDownLatch(1)
+            val fragment2 = StrictViewFragment()
+            var wasResumed = false
+            fragment2.returnTransition =
+                (Fade().apply {
+                    duration = 300
+                    addListener(
+                        object : TransitionListenerAdapter() {
+                            override fun onTransitionStart(transition: Transition) {
+                                startedExitCountDownLatch.countDown()
+                            }
+
+                            override fun onTransitionResume(transition: Transition) {
+                                wasResumed = true
+                            }
+                        }
+                    )
+                })
+
+            fm1.beginTransaction()
+                .replace(R.id.fragmentContainer, fragment2, "2")
+                .setReorderingAllowed(true)
+                .addToBackStack(null)
+                .commit()
+            waitForExecution()
+
+            val dispatcher = withActivity { onBackPressedDispatcher }
+            withActivity {
+                dispatcher.dispatchOnBackStarted(
+                    BackEventCompat(0.1F, 0.1F, 0.1F, BackEvent.EDGE_LEFT)
+                )
+                dispatcher.dispatchOnBackProgressed(
+                    BackEventCompat(0.2F, 0.2F, 0.2F, BackEvent.EDGE_LEFT)
+                )
+            }
+
+            assertThat(startedEnterCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+            assertThat(startedExitCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+
+            withActivity { dispatcher.dispatchOnBackCancelled() }
+            executePendingTransactions()
+
+            startedExitCountDownLatch = CountDownLatch(1)
+
+            fm1.popBackStack()
+            executePendingTransactions()
+
+            assertThat(startedExitCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+            assertThat(wasResumed).isFalse()
         }
     }
 
@@ -976,6 +1082,69 @@ class FragmentTransitionSeekingTest {
     }
 
     @Test
+    fun gestureBackWithNonSeekableSharedElementAndReenterTransitionCancelled() {
+        withUse(ActivityScenario.launch(FragmentTransitionTestActivity::class.java)) {
+            val fm1 = withActivity { supportFragmentManager }
+
+            val exitEndLatch = CountDownLatch(1)
+            val fragment1 = StrictViewFragment(R.layout.scene1)
+            fragment1.exitTransition =
+                Fade().apply {
+                    duration = 50
+                    addListener(
+                        object : TransitionListenerAdapter() {
+                            override fun onTransitionEnd(transition: Transition) {
+                                exitEndLatch.countDown()
+                            }
+                        }
+                    )
+                }
+            fragment1.reenterTransition = Fade().apply { duration = 50 }
+
+            fm1.beginTransaction()
+                .replace(R.id.fragmentContainer, fragment1, "1")
+                .setReorderingAllowed(true)
+                .addToBackStack(null)
+                .commit()
+            waitForExecution()
+
+            val fragment2 = StrictViewFragment(R.layout.scene6)
+            fragment2.sharedElementEnterTransition = ChangeBounds().apply { duration = 50 }
+            fragment2.sharedElementReturnTransition = ChangeBounds().apply { duration = 50 }
+
+            val greenSquare = fragment1.requireView().findViewById<View>(R.id.greenSquare)
+
+            fm1.beginTransaction()
+                .replace(R.id.fragmentContainer, fragment2, "2")
+                .addSharedElement(greenSquare, "green")
+                .setReorderingAllowed(true)
+                .addToBackStack(null)
+                .commit()
+            waitForExecution()
+
+            assertThat(exitEndLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+
+            val dispatcher = withActivity { onBackPressedDispatcher }
+            withActivity {
+                dispatcher.dispatchOnBackStarted(
+                    BackEventCompat(0.1F, 0.1F, 0.1F, BackEvent.EDGE_LEFT)
+                )
+            }
+
+            withActivity { dispatcher.dispatchOnBackCancelled() }
+            executePendingTransactions()
+
+            assertThat(fragment1.isAdded).isFalse()
+            assertThat(fragment1.view).isNull()
+            assertThat(fm1.findFragmentByTag("2")).isEqualTo(fragment2)
+            assertThat(fragment2.requireView().parent).isNotNull()
+
+            val container = withActivity { findViewById<ViewGroup>(R.id.fragmentContainer) }
+            assertThat(container.childCount).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun gestureBackWithNonSeekableSharedElementCancelInterruptedBack() {
         withUse(ActivityScenario.launch(FragmentTransitionTestActivity::class.java)) {
             val fm1 = withActivity { supportFragmentManager }
@@ -991,7 +1160,18 @@ class FragmentTransitionSeekingTest {
 
             val fragment2 = TransitionFragment(R.layout.scene6)
             fragment2.setEnterTransition(Fade())
-            fragment2.setReturnTransition(Fade())
+            val fragment2ReturnCountDownLatch = CountDownLatch(1)
+            fragment2.setReturnTransition(
+                Fade().apply {
+                    addListener(
+                        object : TransitionListenerAdapter() {
+                            override fun onTransitionEnd(transition: Transition) {
+                                fragment2ReturnCountDownLatch.countDown()
+                            }
+                        }
+                    )
+                }
+            )
 
             val greenSquare = fragment1.requireView().findViewById<View>(R.id.greenSquare)
 
@@ -1016,6 +1196,9 @@ class FragmentTransitionSeekingTest {
 
             withActivity { dispatcher.dispatchOnBackCancelled() }
             executePendingTransactions()
+
+            assertThat(fragment2ReturnCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+            waitForExecution()
 
             assertThat(fragment2.isAdded).isFalse()
             assertThat(fm1.findFragmentByTag("1")).isNotNull()
@@ -1105,6 +1288,7 @@ class FragmentTransitionSeekingTest {
             // so we wouldn't actually have run the animation until the back press was completed.
             assertThat(fragment2.lifecycle.currentState).isEqualTo(Lifecycle.State.CREATED)
             assertThat(fragment3EnterCountDownLatch.await(1000, TimeUnit.MILLISECONDS)).isTrue()
+            waitForExecution()
 
             // Make sure that fragment 2 does not have a view
             assertThat(fragment2.view).isNull()

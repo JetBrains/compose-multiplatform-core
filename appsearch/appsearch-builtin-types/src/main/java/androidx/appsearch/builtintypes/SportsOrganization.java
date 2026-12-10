@@ -41,21 +41,28 @@ public class SportsOrganization extends Organization {
     @Document.LongProperty(serializer = ColorAsLongSerializer.class)
     private @Nullable Color mAccentColor;
 
+    /**
+     * Constructor for {@link SportsOrganization}.
+     *
+     * @param builder The builder to construct the {@link SportsOrganization} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    SportsOrganization(
-        @NonNull String namespace, @NonNull String id, int documentScore,
-        long creationTimestampMillis, long documentTtlMillis,
-        @Nullable String name, @Nullable List<String> alternateNames,
-        @Nullable String description, @Nullable String image,
-        @Nullable String url, @NonNull List<PotentialAction> potentialActions,
-        @Nullable ImageObject logo,
-        @NonNull String sport,
-        @Nullable Color accentColor) {
-        super(namespace, id, documentScore, creationTimestampMillis,
-            documentTtlMillis, name, alternateNames, description, image, url,
-            potentialActions, logo);
-        this.mSport = sport;
-        this.mAccentColor = accentColor;
+    SportsOrganization(@NonNull Builder builder) {
+        super(builder.mOrganizationBuilder);
+        this.mSport = builder.mSport;
+        this.mAccentColor = builder.mAccentColor;
+    }
+
+    /**
+     * Copy constructor for {@link SportsOrganization}.
+     *
+     * @param sportsOrganization The existing {@link SportsOrganization} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public SportsOrganization(@NonNull SportsOrganization sportsOrganization) {
+        super(Preconditions.checkNotNull(sportsOrganization));
+        this.mSport = sportsOrganization.mSport;
+        this.mAccentColor = sportsOrganization.mAccentColor;
     }
 
     /**
@@ -73,8 +80,14 @@ public class SportsOrganization extends Organization {
         return mAccentColor;
     }
 
+    /**
+     * Builder for {@link SportsOrganization}.
+     */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
+    public static final class Builder {
+        private final Organization.Builder mOrganizationBuilder;
+        private final @NonNull String mSport;
+        private @Nullable Color mAccentColor;
 
         /**
          * Constructor for {@link SportsOrganization.Builder}.
@@ -83,67 +96,175 @@ public class SportsOrganization extends Organization {
          * {@link Document.Namespace}.
          * @param id The unique identifier for the Document.
          * @param sport The sport of the sports organization.
-         **/
-        public Builder(@NonNull String namespace, @NonNull String id, @NonNull String sport) {
-            super(namespace, id, sport);
-        }
-
-        /**
-         * Constructor with all the existing values.
          */
-        public Builder(@NonNull SportsOrganization sportsOrganization) {
-            super(sportsOrganization);
-        }
-    }
-
-    /**
-     * Builder for {@link SportsOrganization}.
-     */
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<T extends BuilderImpl<T>> extends Organization.BuilderImpl<T> {
-        protected @NonNull String mSport;
-        protected @Nullable Color mAccentColor;
-
-        BuilderImpl(@NonNull String namespace, @NonNull String id,
-            @NonNull String sport) {
-            super(namespace, id);
+        public Builder(@NonNull String namespace, @NonNull String id,
+                @NonNull String sport) {
+            mOrganizationBuilder = new Organization.Builder(namespace, id);
             mSport = Preconditions.checkNotNull(sport);
         }
 
-        BuilderImpl(@NonNull SportsOrganization sportsOrganization) {
-            super(new Organization.Builder(sportsOrganization).build());
+        /**
+         * Constructor for {@link SportsOrganization.Builder} with all the existing values.
+         *
+         * @param sportsOrganization The existing {@link SportsOrganization} to copy values from.
+         */
+        public Builder(@NonNull SportsOrganization sportsOrganization) {
+            mOrganizationBuilder = new Organization.Builder(sportsOrganization);
             mSport = sportsOrganization.getSport();
             mAccentColor = sportsOrganization.getAccentColor();
         }
 
         /**
-          * Sets the accent color of the sports organization as
-          * a {@link Color}.
-          *
-          * @param accentColor The accent color of the sports organization.
-          */
-        public @NonNull T setAccentColor(@Nullable Color accentColor) {
-            this.mAccentColor = accentColor;
-            return (T) this;
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.Score} for more information on
+         * score.
+         */
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mOrganizationBuilder.setDocumentScore(documentScore);
+            return this;
         }
 
-        @Override
-        public @NonNull SportsOrganization build() {
-            return new SportsOrganization(
-                mNamespace,
-                mId,
-                mDocumentScore,
-                mCreationTimestampMillis,
-                mDocumentTtlMillis,
-                mName,
-                mAlternateNames,
-                mDescription,
-                mImage,
-                mUrl,
-                mPotentialActions,
-                mLogo,
-                mSport,
-                mAccentColor);
+        /**
+         * Sets the creation timestamp for the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mOrganizationBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
         }
-      }
+
+        /**
+         * Sets the time-to-live (TTL) for the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mOrganizationBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mOrganizationBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mOrganizationBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mOrganizationBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases, if any, for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mOrganizationBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets the description for the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mOrganizationBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets the URL for an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mOrganizationBuilder.setImage(image);
+            return this;
+        }
+
+        /**
+         * Sets the deeplink URL of the item.
+         *
+         * <p>If this item can be displayed by any system UI surface, or can be read by another
+         * Android package, through one of the
+         * {@link androidx.appsearch.app.SetSchemaRequest.Builder} methods, this {@code url}
+         * should act as a deeplink into the activity that can open it. Callers should be able to
+         * construct an {@link android.content.Intent#ACTION_VIEW} intent with the {@code url} as
+         * the {@link android.content.Intent#setData(android.net.Uri)} to view the item inside your
+         * application.
+         *
+         * <p>See <a href="//training/basics/intents/filters">Allowing Other Apps to Start Your
+         * Activity</a> for more details on how to make activities in your app open for use by other
+         * apps by defining intent filters.
+         */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mOrganizationBuilder.setUrl(url);
+            return this;
+        }
+
+        /**
+         * Add a new action to the list of potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction newPotentialAction) {
+            mOrganizationBuilder.addPotentialAction(newPotentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for this document. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> newPotentialActions) {
+            mOrganizationBuilder.setPotentialActions(newPotentialActions);
+            return this;
+        }
+
+        /**
+         * Clear all the potential actions for this document.
+         */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mOrganizationBuilder.clearPotentialActions();
+            return this;
+        }
+
+        /**
+         * Sets the logo of the organization.
+         */
+        public @NonNull Builder setLogo(@Nullable ImageObject logo) {
+            mOrganizationBuilder.setLogo(logo);
+            return this;
+        }
+
+        /**
+         * Sets the accent color of the sports organization as
+         * a {@link Color}.
+         *
+         * @param accentColor The accent color of the sports organization.
+         */
+        public @NonNull Builder setAccentColor(@Nullable Color accentColor) {
+            this.mAccentColor = accentColor;
+            return this;
+        }
+
+        /** Builds the {@link SportsOrganization}. */
+        public @NonNull SportsOrganization build() {
+            return new SportsOrganization(this);
+        }
+    }
 }

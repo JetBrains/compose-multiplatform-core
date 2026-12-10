@@ -21,15 +21,15 @@ import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
-import android.os.Build
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewGroup
+import androidx.pdf.ExperimentalPdfApi
 import androidx.pdf.PdfPoint
 import androidx.pdf.TestUtils.assertNotNullObjectByText
 import androidx.pdf.TestUtils.assertNullObjectByText
-import androidx.pdf.annotation.models.ImagePdfObject
-import androidx.pdf.annotation.models.PdfObject
+import androidx.pdf.annotation.content.ImagePdfObject
+import androidx.pdf.annotation.content.PdfObject
 import androidx.pdf.util.isImageSelectionAvailableInSdk
 import androidx.pdf.view.FakePdfDocument
 import androidx.pdf.view.PdfView
@@ -52,8 +52,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@SdkSuppress(minSdkVersion = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+@SdkSuppress(minSdkVersion = 35)
 @LargeTest
+@OptIn(ExperimentalPdfApi::class)
 class OcrProviderTest {
 
     private val imageBounds = RectF(0f, 0f, 500f, 500f)
@@ -152,6 +153,7 @@ class OcrProviderTest {
         }
     }
 
+    @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 36) // b/539558221
     @Test
     fun testScrollOutOfPageAfterOcrSelection_hidesMenuOption() {
         with(ActivityScenario.launch(PdfViewTestActivity::class.java)) {

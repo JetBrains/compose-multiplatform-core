@@ -35,7 +35,6 @@ import androidx.window.area.WindowAreaCapability.Status.Companion.WINDOW_AREA_ST
 import androidx.window.area.WindowAreaControllerImpl.Companion.REAR_DISPLAY_WINDOW_AREA_TOKEN
 import androidx.window.area.adapter.WindowAreaAdapter
 import androidx.window.core.BuildConfig
-import androidx.window.core.ExperimentalWindowApi
 import androidx.window.core.ExtensionsUtil
 import androidx.window.core.VerificationMode
 import androidx.window.extensions.area.ExtensionWindowAreaStatus
@@ -69,7 +68,7 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         WINDOW_AREA_STATUS_UNKNOWN
 
     private var activeWindowAreaSession: Boolean = false
-    private var presentationSessionActive: Boolean = false
+    private var presentationSessionActiveWindowAreaToken: WindowAreaToken? = null
 
     private val lock = Any()
 
@@ -145,7 +144,7 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         currentRearDisplayPresentationStatus =
             WindowAreaAdapter.translate(
                 extensionWindowAreaStatus.windowAreaStatus,
-                presentationSessionActive,
+                presentationSessionActiveWindowAreaToken != null,
             )
         val rearDisplayWindowMetrics = getRearDisplayMetrics(windowAreaComponent)
 
@@ -236,13 +235,22 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         }
     }
 
-    @ExperimentalWindowApi
     override fun presentContentOnWindowArea(
         windowAreaToken: WindowAreaToken,
         activity: Activity,
         executor: Executor,
         windowAreaPresentationSessionCallback: WindowAreaPresentationSessionCallback,
     ) {
+        if (presentationSessionActiveWindowAreaToken == windowAreaToken) {
+            executor.execute {
+                windowAreaPresentationSessionCallback.onSessionEnded(
+                    IllegalStateException(
+                        "Pending presentation session on this window area " + "already in progress"
+                    )
+                )
+            }
+        }
+
         val windowArea = synchronized(lock) { currentWindowAreaMap[windowAreaToken] }
 
         if (windowArea?.type != TYPE_REAR_FACING) {
@@ -254,7 +262,16 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
             return
         }
 
-        startRearDisplayPresentationMode(activity, executor, windowAreaPresentationSessionCallback)
+        try {
+            startRearDisplayPresentationMode(
+                windowAreaToken,
+                activity,
+                executor,
+                windowAreaPresentationSessionCallback,
+            )
+        } catch (e: Exception) {
+            windowAreaPresentationSessionCallback.onSessionEnded(e)
+        }
     }
 
     private fun startRearDisplayMode(activity: Activity) {
@@ -278,11 +295,29 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
 
         activeWindowAreaSession = true
         rearDisplaySessionConsumer = RearDisplaySessionConsumer()
-        windowAreaComponent.startRearDisplaySession(activity, rearDisplaySessionConsumer)
+        try {
+            windowAreaComponent.startRearDisplaySession(activity, rearDisplaySessionConsumer)
+        } catch (e: RuntimeException) {
+            activeWindowAreaSession = false
+            // End the session to work around a platform bug where an exception during
+            // startRearDisplaySession leaves the process unable to start future sessions.
+            try {
+                windowAreaComponent.endRearDisplaySession()
+            } catch (endException: Exception) {
+                // Log and ignore any exception from ending the session so we can rethrow the
+                // original exception.
+                Log.w(
+                    TAG,
+                    "Failed to end rear display session after startRearDisplaySession failed",
+                    endException,
+                )
+            }
+            throw e
+        }
     }
 
-    @ExperimentalWindowApi
     private fun startRearDisplayPresentationMode(
+        windowAreaToken: WindowAreaToken,
         activity: Activity,
         executor: Executor,
         windowAreaPresentationSessionCallback: WindowAreaPresentationSessionCallback,
@@ -296,7 +331,7 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
             return
         }
 
-        presentationSessionActive = true
+        presentationSessionActiveWindowAreaToken = windowAreaToken
         windowAreaComponent.startRearDisplayPresentationSession(
             activity,
             RearDisplayPresentationSessionConsumer(
@@ -307,7 +342,6 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         )
     }
 
-    @ExperimentalWindowApi
     override fun getActivePresentationSession(
         windowAreaToken: WindowAreaToken
     ): WindowAreaSessionPresenter? {
@@ -323,7 +357,6 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         return null
     }
 
-    @ExperimentalWindowApi
     private fun createRearFacingPresentationSession(): WindowAreaSessionPresenter {
         return RearDisplayPresentationSessionPresenterImpl(
             windowAreaComponent,
@@ -369,7 +402,6 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
         }
     }
 
-    @ExperimentalWindowApi
     internal inner class RearDisplayPresentationSessionConsumer(
         private val executor: Executor,
         private val windowAreaPresentationSessionCallback: WindowAreaPresentationSessionCallback,
@@ -405,7 +437,7 @@ internal class WindowAreaControllerImpl(private val windowAreaComponent: WindowA
                     SESSION_STATE_CONTENT_VISIBLE ->
                         windowAreaPresentationSessionCallback.onContainerVisibilityChanged(true)
                     SESSION_STATE_INACTIVE -> {
-                        presentationSessionActive = false
+                        presentationSessionActiveWindowAreaToken = null
                         windowAreaPresentationSessionCallback.onSessionEnded(null)
                     }
                     else -> {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.tokens.ShapeKeyTokens
+import androidx.compose.material3.tokens.ShapeToken
 import androidx.compose.material3.tokens.ShapeTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -36,20 +37,22 @@ import androidx.compose.ui.graphics.Shape
  * square to fully circular.
  *
  * There are different sizes of shapes:
+ * - None
  * - Extra Small
  * - Small
  * - Medium
  * - Large, Large Increased
  * - Extra Large, Extra Large Increased
  * - Extra Extra Large
+ * - Full
  *
  * You can customize the shape system for all components in the [MaterialTheme] or you can do it on
  * a per component basis.
  *
  * You can change the shape that a component has by overriding the shape parameter for that
- * component. For example, by default, buttons use the shape style “full.” If your product requires
- * a smaller amount of roundedness, you can override the shape parameter with a different shape
- * value like [Shapes.small] of [MaterialTheme.shapes].
+ * component. For example, by default, buttons use the shape style [Shapes.full]. If your product
+ * requires a smaller amount of roundedness, you can override the shape parameter with a different
+ * shape value like [Shapes.small] of [MaterialTheme.shapes].
  *
  * To learn more about shapes, see
  * [Material Design shapes](https://m3.material.io/styles/shape/overview).
@@ -74,82 +77,63 @@ import androidx.compose.ui.graphics.Shape
  *   [Shapes.extraLarge].
  * @param extraExtraLarge A shape style with 4 same-sized corners whose size are bigger than
  *   [Shapes.extraLarge] and smaller than [CircleShape].
+ * @param full A shape style with fully rounded corners, such as [CircleShape]. By default buttons,
+ *   icon buttons, badges, switches, sliders, and search bars use this shape.
+ * @param none A non-rounded shape style, such as [RectangleShape]. By default bottom app bars and
+ *   expanded full-screen search bars use this shape.
  */
 // TODO: Update new shape descriptions to list what components leverage them by default.
 // TODO(b/368578382): Update 'increased' variant kdocs to reference design documentation.
 @Immutable
-class Shapes
-@Material3ExpressiveApi
-constructor(
-    // Shapes None and Full are omitted as None is a RectangleShape and Full is a CircleShape.
-    val extraSmall: CornerBasedShape = ShapeDefaults.ExtraSmall,
-    val small: CornerBasedShape = ShapeDefaults.Small,
-    val medium: CornerBasedShape = ShapeDefaults.Medium,
-    val large: CornerBasedShape = ShapeDefaults.Large,
-    val extraLarge: CornerBasedShape = ShapeDefaults.ExtraLarge,
+public class Shapes(
+    public val extraSmall: CornerBasedShape = ShapeDefaults.ExtraSmall,
+    public val small: CornerBasedShape = ShapeDefaults.Small,
+    public val medium: CornerBasedShape = ShapeDefaults.Medium,
+    public val large: CornerBasedShape = ShapeDefaults.Large,
+    public val extraLarge: CornerBasedShape = ShapeDefaults.ExtraLarge,
     largeIncreased: CornerBasedShape = ShapeDefaults.LargeIncreased,
     extraLargeIncreased: CornerBasedShape = ShapeDefaults.ExtraLargeIncreased,
     extraExtraLarge: CornerBasedShape = ShapeDefaults.ExtraExtraLarge,
+    full: CornerBasedShape = ShapeDefaults.Full,
+    none: Shape = ShapeDefaults.None,
 ) {
     /**
      * A shape style with 4 same-sized corners whose size are bigger than [Shapes.medium] and
      * smaller than [Shapes.extraLarge]. Slightly larger variant to [Shapes.large].
      */
-    @Material3ExpressiveApi val largeIncreased = largeIncreased
+    public val largeIncreased: CornerBasedShape = largeIncreased
 
     /**
      * A shape style with 4 same-sized corners whose size are bigger than [Shapes.large] and smaller
      * than [Shapes.extraExtraLarge]. Slightly larger variant to [Shapes.extraLarge].
      */
-    @Material3ExpressiveApi val extraLargeIncreased = extraLargeIncreased
+    public val extraLargeIncreased: CornerBasedShape = extraLargeIncreased
 
     /**
      * A shape style with 4 same-sized corners whose size are bigger than [Shapes.extraLarge] and
      * smaller than [CircleShape].
      */
-    @Material3ExpressiveApi val extraExtraLarge = extraExtraLarge
+    public val extraExtraLarge: CornerBasedShape = extraExtraLarge
+
+    // TODO(b/243851370): Some components still hardcode CircleShape / ShapeTokens.CornerFull
+    //  instead of reading `full` from the theme: ButtonGroupDefaults.connectedButtonCheckedShape,
+    //  SplitButtonDefaults.OuterCornerSize, TimePicker side controls, and DatePicker
+    //  YearPickerMenuButton.
+    /** A shape style with fully rounded corners, such as [CircleShape]. */
+    public val full: CornerBasedShape = full
 
     /**
-     * Material surfaces can be displayed in different shapes. Shapes direct attention, identify
-     * components, communicate state, and express brand.
-     *
-     * The shape scale defines the style of container corners, offering a range of roundedness from
-     * square to fully circular.
-     *
-     * There are different sizes of shapes:
-     * - Extra Small
-     * - Small
-     * - Medium
-     * - Large, Large Increased
-     * - Extra Large, Extra Large Increased
-     * - Extra Extra Large
-     *
-     * You can customize the shape system for all components in the [MaterialTheme] or you can do it
-     * on a per component basis.
-     *
-     * You can change the shape that a component has by overriding the shape parameter for that
-     * component. For example, by default, buttons use the shape style “full.” If your product
-     * requires a smaller amount of roundedness, you can override the shape parameter with a
-     * different shape value like [Shapes.small] of [MaterialTheme.shapes].
-     *
-     * To learn more about shapes, see
-     * [Material Design shapes](https://m3.material.io/styles/shape/overview).
-     *
-     * @param extraSmall A shape style with 4 same-sized corners whose size are bigger than
-     *   [RectangleShape] and smaller than [Shapes.small]. By default autocomplete menu, select
-     *   menu, snackbars, standard menu, and text fields use this shape.
-     * @param small A shape style with 4 same-sized corners whose size are bigger than
-     *   [Shapes.extraSmall] and smaller than [Shapes.medium]. By default chips use this shape.
-     * @param medium A shape style with 4 same-sized corners whose size are bigger than
-     *   [Shapes.small] and smaller than [Shapes.large]. By default cards and small FABs use this
-     *   shape.
-     * @param large A shape style with 4 same-sized corners whose size are bigger than
-     *   [Shapes.medium] and smaller than [Shapes.extraLarge]. By default extended FABs, FABs, and
-     *   navigation drawers use this shape.
-     * @param extraLarge A shape style with 4 same-sized corners whose size are bigger than
-     *   [Shapes.large] and smaller than [CircleShape]. By default large FABs use this shape.
+     * A non-rounded shape style, such as [RectangleShape]. Typed as [Shape] rather than
+     * [CornerBasedShape] to preserve [RectangleShape] identity for rendering fast paths and match
+     * the underlying token.
      */
-    constructor(
+    public val none: Shape = none
+
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public constructor(
         extraSmall: CornerBasedShape = ShapeDefaults.ExtraSmall,
         small: CornerBasedShape = ShapeDefaults.Small,
         medium: CornerBasedShape = ShapeDefaults.Medium,
@@ -164,10 +148,68 @@ constructor(
         largeIncreased = ShapeDefaults.LargeIncreased,
         extraLargeIncreased = ShapeDefaults.ExtraLargeIncreased,
         extraExtraLarge = ShapeDefaults.ExtraExtraLarge,
+        full = ShapeDefaults.Full,
+        none = ShapeDefaults.None,
     )
 
     /** Returns a copy of this Shapes, optionally overriding some of the values. */
-    fun copy(
+    public fun copy(
+        extraSmall: CornerBasedShape = this.extraSmall,
+        small: CornerBasedShape = this.small,
+        medium: CornerBasedShape = this.medium,
+        large: CornerBasedShape = this.large,
+        extraLarge: CornerBasedShape = this.extraLarge,
+        largeIncreased: CornerBasedShape = this.largeIncreased,
+        extraLargeIncreased: CornerBasedShape = this.extraLargeIncreased,
+        extraExtraLarge: CornerBasedShape = this.extraExtraLarge,
+        full: CornerBasedShape = this.full,
+        none: Shape = this.none,
+    ): Shapes =
+        Shapes(
+            extraSmall = extraSmall,
+            small = small,
+            medium = medium,
+            large = large,
+            extraLarge = extraLarge,
+            largeIncreased = largeIncreased,
+            extraLargeIncreased = extraLargeIncreased,
+            extraExtraLarge = extraExtraLarge,
+            full = full,
+            none = none,
+        )
+
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public constructor(
+        extraSmall: CornerBasedShape = ShapeDefaults.ExtraSmall,
+        small: CornerBasedShape = ShapeDefaults.Small,
+        medium: CornerBasedShape = ShapeDefaults.Medium,
+        large: CornerBasedShape = ShapeDefaults.Large,
+        extraLarge: CornerBasedShape = ShapeDefaults.ExtraLarge,
+        largeIncreased: CornerBasedShape = ShapeDefaults.LargeIncreased,
+        extraLargeIncreased: CornerBasedShape = ShapeDefaults.ExtraLargeIncreased,
+        extraExtraLarge: CornerBasedShape = ShapeDefaults.ExtraExtraLarge,
+    ) : this(
+        extraSmall = extraSmall,
+        small = small,
+        medium = medium,
+        large = large,
+        extraLarge = extraLarge,
+        largeIncreased = largeIncreased,
+        extraLargeIncreased = extraLargeIncreased,
+        extraExtraLarge = extraExtraLarge,
+        full = ShapeDefaults.Full,
+        none = ShapeDefaults.None,
+    )
+
+    /** Returns a copy of this Shapes, optionally overriding some of the values. */
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public fun copy(
         extraSmall: CornerBasedShape = this.extraSmall,
         small: CornerBasedShape = this.small,
         medium: CornerBasedShape = this.medium,
@@ -186,10 +228,16 @@ constructor(
             largeIncreased = largeIncreased,
             extraLargeIncreased = extraLargeIncreased,
             extraExtraLarge = extraExtraLarge,
+            full = this.full,
+            none = this.none,
         )
 
     /** Returns a copy of this Shapes, optionally overriding some of the values. */
-    fun copy(
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public fun copy(
         extraSmall: CornerBasedShape = this.extraSmall,
         small: CornerBasedShape = this.small,
         medium: CornerBasedShape = this.medium,
@@ -202,6 +250,11 @@ constructor(
             medium = medium,
             large = large,
             extraLarge = extraLarge,
+            largeIncreased = this.largeIncreased,
+            extraLargeIncreased = this.extraLargeIncreased,
+            extraExtraLarge = this.extraExtraLarge,
+            full = this.full,
+            none = this.none,
         )
 
     override fun equals(other: Any?): Boolean {
@@ -215,6 +268,8 @@ constructor(
         if (largeIncreased != other.largeIncreased) return false
         if (extraLargeIncreased != other.extraLargeIncreased) return false
         if (extraExtraLarge != other.extraExtraLarge) return false
+        if (full != other.full) return false
+        if (none != other.none) return false
         return true
     }
 
@@ -227,6 +282,8 @@ constructor(
         result = 31 * result + largeIncreased.hashCode()
         result = 31 * result + extraLargeIncreased.hashCode()
         result = 31 * result + extraExtraLarge.hashCode()
+        result = 31 * result + full.hashCode()
+        result = 31 * result + none.hashCode()
         return result
     }
 
@@ -238,8 +295,10 @@ constructor(
             "large=$large, " +
             "largeIncreased=$largeIncreased, " +
             "extraLarge=$extraLarge, " +
-            "extralargeIncreased=$extraLargeIncreased, " +
-            "extraExtraLarge=$extraExtraLarge)"
+            "extraLargeIncreased=$extraLargeIncreased, " +
+            "extraExtraLarge=$extraExtraLarge, " +
+            "full=$full, " +
+            "none=$none)"
     }
 
     /** Cached shapes used in components */
@@ -276,33 +335,39 @@ constructor(
 }
 
 /** Contains the default values used by [Shapes] */
-object ShapeDefaults {
+public object ShapeDefaults {
     /** Extra small sized corner shape */
-    val ExtraSmall: CornerBasedShape = ShapeTokens.CornerExtraSmall
+    public val ExtraSmall: CornerBasedShape = ShapeTokens.CornerExtraSmall
 
     /** Small sized corner shape */
-    val Small: CornerBasedShape = ShapeTokens.CornerSmall
+    public val Small: CornerBasedShape = ShapeTokens.CornerSmall
 
     /** Medium sized corner shape */
-    val Medium: CornerBasedShape = ShapeTokens.CornerMedium
+    public val Medium: CornerBasedShape = ShapeTokens.CornerMedium
 
     /** Large sized corner shape */
-    val Large: CornerBasedShape = ShapeTokens.CornerLarge
+    public val Large: CornerBasedShape = ShapeTokens.CornerLarge
 
     /** Large sized corner shape, slightly larger than [Large] */
-    @get:Material3ExpressiveApi
-    val LargeIncreased: CornerBasedShape = ShapeTokens.CornerLargeIncreased
+    public val LargeIncreased: CornerBasedShape = ShapeTokens.CornerLargeIncreased
 
     /** Extra large sized corner shape */
-    val ExtraLarge: CornerBasedShape = ShapeTokens.CornerExtraLarge
+    public val ExtraLarge: CornerBasedShape = ShapeTokens.CornerExtraLarge
 
     /** Extra large sized corner shape, slightly larger than [ExtraLarge] */
-    @get:Material3ExpressiveApi
-    val ExtraLargeIncreased: CornerBasedShape = ShapeTokens.CornerExtraLargeIncreased
+    public val ExtraLargeIncreased: CornerBasedShape = ShapeTokens.CornerExtraLargeIncreased
 
     /** An extra extra large (XXL) sized corner shape */
-    @get:Material3ExpressiveApi
-    val ExtraExtraLarge: CornerBasedShape = ShapeTokens.CornerExtraExtraLarge
+    public val ExtraExtraLarge: CornerBasedShape = ShapeTokens.CornerExtraExtraLarge
+
+    /** Fully rounded corner shape */
+    public val Full: CornerBasedShape = ShapeTokens.CornerFull
+
+    /**
+     * Non-rounded corner shape. Typed as [Shape] rather than [CornerBasedShape] to preserve
+     * [RectangleShape] identity for rendering fast paths and match the underlying token.
+     */
+    public val None: Shape = ShapeTokens.CornerNone
 
     // TODO(b/368578382): Update 'increased' variant kdocs to reference design documentation.
     /** A non-rounded corner size */
@@ -369,11 +434,10 @@ internal fun CornerBasedShape.end(
 }
 
 /**
- * Helper function for component shape tokens. Here is an example on how to use component color
+ * Helper function for component shape tokens. Here is an example on how to use component shape
  * tokens: ``MaterialTheme.shapes.fromToken(FabPrimarySmallTokens.ContainerShape)``
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-internal fun Shapes.fromToken(value: ShapeKeyTokens): Shape {
+internal fun Shapes.fromToken(value: ShapeToken): Shape {
     return when (value) {
         ShapeKeyTokens.CornerExtraLarge -> extraLarge
         ShapeKeyTokens.CornerExtraLargeIncreased -> extraLargeIncreased
@@ -381,23 +445,19 @@ internal fun Shapes.fromToken(value: ShapeKeyTokens): Shape {
         ShapeKeyTokens.CornerExtraLargeTop -> extraLarge.top()
         ShapeKeyTokens.CornerExtraSmall -> extraSmall
         ShapeKeyTokens.CornerExtraSmallTop -> extraSmall.top()
-        ShapeKeyTokens.CornerFull -> CircleShape
+        ShapeKeyTokens.CornerFull -> full
         ShapeKeyTokens.CornerLarge -> large
         ShapeKeyTokens.CornerLargeIncreased -> largeIncreased
         ShapeKeyTokens.CornerLargeEnd -> large.end()
         ShapeKeyTokens.CornerLargeTop -> large.top()
         ShapeKeyTokens.CornerMedium -> medium
-        ShapeKeyTokens.CornerNone -> RectangleShape
         ShapeKeyTokens.CornerSmall -> small
         ShapeKeyTokens.CornerLargeStart -> large.start()
+        else -> none
     }
 }
 
-/**
- * Converts a shape token key to the local shape provided by the theme The color is subscribed to
- * [LocalShapes] changes
- */
-internal val ShapeKeyTokens.value: Shape
+internal val ShapeToken.value: Shape
     @Composable @ReadOnlyComposable get() = MaterialTheme.shapes.fromToken(this)
 
 /** CompositionLocal used to specify the default shapes for the surfaces. */

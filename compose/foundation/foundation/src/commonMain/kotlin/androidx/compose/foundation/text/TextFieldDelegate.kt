@@ -39,6 +39,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.EditProcessor
+import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.OffsetMapping
@@ -46,12 +47,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TextInputService
 import androidx.compose.ui.text.input.TextInputSession
 import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.util.fastAll
 import kotlin.jvm.JvmStatic
 import kotlin.math.max
 import kotlin.math.min
@@ -76,9 +79,18 @@ internal fun computeSizeForDefaultText(
     style: TextStyle,
     density: Density,
     fontFamilyResolver: FontFamily.Resolver,
+    defaultLocaleList: LocaleList,
     lines: Int = 1,
 ): IntSize {
-    val paragraph = paragraphForDefaultText(style, density, fontFamilyResolver, lines, lines > 1)
+    val paragraph =
+        paragraphForDefaultText(
+            style,
+            density,
+            fontFamilyResolver,
+            defaultLocaleList,
+            lines,
+            lines > 1,
+        )
     return IntSize(paragraph.minIntrinsicWidth.ceilToIntPx(), paragraph.height.ceilToIntPx())
 }
 
@@ -87,6 +99,7 @@ internal fun paragraphForDefaultText(
     style: TextStyle,
     density: Density,
     fontFamilyResolver: FontFamily.Resolver,
+    defaultLocaleList: LocaleList,
     lines: Int,
     softWrap: Boolean,
 ) =
@@ -95,6 +108,7 @@ internal fun paragraphForDefaultText(
             text = (0..<lines).joinToString("\n") { EmptyTextReplacement },
             style = style,
             fontFamilyResolver = fontFamilyResolver,
+            defaultLocaleList = defaultLocaleList,
             annotations = emptyList(),
             placeholders = listOf(),
             density = density,
@@ -234,6 +248,7 @@ internal class TextFieldDelegate {
                             textDelegate.style,
                             textDelegate.density,
                             textDelegate.fontFamilyResolver,
+                            textDelegate.defaultLocaleList,
                         )
                     },
                 )
@@ -293,6 +308,12 @@ internal class TextFieldDelegate {
             onValueChange: (TextFieldValue) -> Unit,
             session: TextInputSession?,
         ) {
+            if (
+                editProcessor.toTextFieldValue().composition == null &&
+                    ops.fastAll { it is FinishComposingTextCommand }
+            ) {
+                return
+            }
             val newValue = editProcessor.apply(ops)
 
             // Android: Some IME calls getTextBeforeCursor API just after the setComposingText. The

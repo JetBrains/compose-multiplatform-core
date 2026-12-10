@@ -33,6 +33,7 @@ import androidx.xr.runtime.math.Vector3
 import com.google.common.truth.Truth.assertThat
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -49,6 +50,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class HandTest {
     @Rule @JvmField val arCoreTestRule = ArCoreTestRule()
 
@@ -60,7 +62,7 @@ class HandTest {
     private lateinit var mockContentResolver: ContentResolver
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         testDispatcher = StandardTestDispatcher()
         testScope = TestScope(testDispatcher)
         activityController = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -84,7 +86,6 @@ class HandTest {
         arCoreTestRule.rightHandTester.isVisible = false
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun left_returnsLeftHand() =
         runTest(testDispatcher) {
@@ -119,7 +120,6 @@ class HandTest {
         assertFailsWith<IllegalStateException> { Hand.left(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun right_returnsRightHand() =
         runTest(testDispatcher) {
@@ -154,7 +154,6 @@ class HandTest {
         assertFailsWith<IllegalStateException> { Hand.right(session) }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun update_stateMatchesRuntimeHand() =
         runTest(testDispatcher) {

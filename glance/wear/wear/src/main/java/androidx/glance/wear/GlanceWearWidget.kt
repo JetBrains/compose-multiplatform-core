@@ -24,22 +24,24 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.MainThread
+import androidx.annotation.RequiresApi
+import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
-import androidx.compose.remote.creation.compose.RemoteComposeCreationComposeFlags
 import androidx.glance.wear.cache.WearWidgetCache
 import androidx.glance.wear.cache.WearWidgetCache.WidgetCacheMissException
 import androidx.glance.wear.core.ActiveWearWidgetHandle
-import androidx.glance.wear.core.RendererVersion
 import androidx.glance.wear.core.WearWidgetEvent
 import androidx.glance.wear.core.WearWidgetParams
 import androidx.glance.wear.core.WearWidgetRawContent
 import androidx.glance.wear.core.WearWidgetUpdateRequest
 import androidx.glance.wear.core.WidgetInstanceId
+import androidx.glance.wear.parcel.WearWidgetCapture
 import androidx.glance.wear.parcel.WidgetUpdateClient
 import androidx.glance.wear.parcel.WidgetUpdateClientImpl
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -66,6 +68,7 @@ internal constructor(
      *
      * @param context the context from which this method is called
      * @param params the parameters that describe the widget for which the data is being provided.
+     * @return the widget data for this Widget.
      */
     @MainThread
     public abstract suspend fun provideWidgetData(
@@ -74,25 +77,26 @@ internal constructor(
     ): WearWidgetData
 
     /**
-     * Internal method to provide widget data as raw content, based on [provideWidgetData] and
-     * [WearWidgetData.captureRawContent].
+     * Provides widget data as raw content, based on [provideWidgetData] and
+     * [WearWidgetData.captureRawContent], and checks that it can be sent to the Host.
      *
      * @param context the context from which this method is called.
      * @param params the parameters that describe the widget for which the data is being provided.
+     * @param isInspectionMode whether the capture is in inspection mode (e.g., for IDE previews).
      * @return the widget data as raw content.
+     * @throws WearWidgetContentTooLargeException if the raw content exceeds the maximum size that
+     *   can be sent to the Host in a single Binder transaction.
      */
-    @SuppressLint("RestrictedApiAndroidX")
-    @OptIn(androidx.compose.remote.creation.compose.ExperimentalRemoteCreationComposeApi::class)
-    internal suspend fun provideWidgetDataAsRawContentInternal(
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public suspend fun provideWidgetDataAsRawContent(
         context: Context,
         params: WearWidgetParams,
+        isInspectionMode: Boolean = false,
     ): WearWidgetRawContent {
-        // We need this flag to be false (meaning empty axis won't be send and default normal weight
-        // would be used, for the 1.6 renderer and the player that has a bug in it.
-        RemoteComposeCreationComposeFlags.allowSendingEmptyFontAxis =
-            RendererVersion.fromPlHostPackage(context) > RendererVersion(1, 6, 0)
         val widgetContent = provideWidgetData(context, params)
-        return widgetContent.captureRawContent(context, params)
+        val rawContent = widgetContent.captureRawContent(context, params, isInspectionMode)
+        WearWidgetCapture.checkContentSize(rawContent.rcDocument.size)
+        return rawContent
     }
 
     /**
@@ -116,14 +120,14 @@ internal constructor(
      * This method is called from the main thread.
      *
      * @param context the context from which this method is called
-     * @param widgetHandle the handle of the widget.
+     * @param widgetHandle the handle of the active widget.
      */
     @MainThread
     public open suspend fun onRemoved(context: Context, widgetHandle: ActiveWearWidgetHandle) {}
 
     /**
      * Called when the system sends a batch of interaction events. The time between calls to this
-     * method may vary, do not depend on it for time-sensitive or critical tasks.
+     * method may vary; do not depend on it for time-sensitive or critical tasks.
      *
      * Interaction events represent user direct interaction with a widget, for example when a widget
      * was visible.
@@ -134,13 +138,13 @@ internal constructor(
      * This method is called from the main thread.
      *
      * @param context the context from which this method is called
-     * @param events A list [WearWidgetEvent] representing interactions that occurred.
+     * @param events A list of [WearWidgetEvent] representing interactions that occurred.
      */
     @MainThread public open suspend fun onEvents(context: Context, events: List<WearWidgetEvent>) {}
 
     /**
      * Triggers a content update for the given widget [instanceId], resulting in a call to
-     * [provideWidgetData], after which the results to the Host.
+     * [provideWidgetData], after which the results are pushed to the Host.
      *
      * All [WidgetInstanceId] for active widgets associated with this class can be retrieved from
      * [GlanceWearWidgetManager.fetchActiveWidgets(KClass)].
@@ -151,8 +155,13 @@ internal constructor(
      * @param instanceId the ID of the widget instance to update.
      * @throws [IllegalArgumentException] if the provided [WidgetInstanceId] is invalid or not owned
      *   by the calling application.
+     * @throws [WearWidgetContentTooLargeException] if the widget content exceeds the maximum size
+     *   that can be sent to the Host in a single Binder transaction.
      */
     public suspend fun triggerUpdate(context: Context, instanceId: WidgetInstanceId) {
+        if (context.isDebuggableBuild()) {
+            updateClient.sendUpdateBroadcast(context, instanceId = instanceId)
+        }
         triggerUpdateInternal(context, instanceId, cachedHandle = null)
     }
 
@@ -164,36 +173,59 @@ internal constructor(
      * being called.
      *
      * @param context the context from which this method is called.
+     * @throws [WearWidgetContentTooLargeException] if the content of any widget instance exceeds
+     *   the maximum size that can be sent to the Host in a single Binder transaction. Other widget
+     *   instances are still updated. If several instances fail, the exceptions for the others are
+     *   attached to the thrown one as [suppressed exceptions][Throwable.suppressedExceptions].
      */
     @SuppressLint("ListIterator") // Not running inside Compose code.
     public suspend fun triggerUpdateAll(context: Context) {
-        // In debugging mode (such as Emulator), we would always trigger a pull update instead of
-        // trying to use push mechanism.
-        if (context.isDebuggingEnabled()) {
-            GlanceWearWidgetManager(context).getProviderForWidget(this::class)?.let {
-                triggerPullUpdate(context, it, instanceId = null)
-                return@triggerUpdateAll
+        val isDebuggable = context.isDebuggableBuild()
+        val useLegacyDevModePull = context.shouldUseLegacyDeveloperModePull()
+        if (isDebuggable || useLegacyDevModePull) {
+            GlanceWearWidgetManager(context).getProviderForWidget(this::class)?.let { provider ->
+                if (isDebuggable) {
+                    updateClient.sendUpdateBroadcast(context, provider = provider)
+                }
+                // On API 37 and below, in developer mode (such as Emulator), we always trigger a
+                // pull update instead of trying to use the push mechanism.
+                if (useLegacyDevModePull) {
+                    triggerPullUpdate(context, provider, instanceId = null)
+                    return@triggerUpdateAll
+                }
             }
         }
 
         val activeWidgets = fetchActiveWidgets(context)
         if (activeWidgets.isEmpty()) {
-            Log.i(TAG, "No active instances found to update.")
+            Log.i(TAG, "No active instances found in the system to update.")
             return
         }
-        coroutineScope {
-            for (handle in activeWidgets) {
-                launch {
-                    try {
-                        triggerUpdateInternal(context, handle.instanceId, cachedHandle = handle)
-                    } catch (ex: IllegalArgumentException) {
-                        Log.i(
-                            TAG,
-                            "WidgetInstanceId is no longer valid. It may have been removed after the update was triggered: ${handle.instanceId}",
-                        )
+        val contentTooLargeExceptions = coroutineScope {
+            activeWidgets
+                .map { handle ->
+                    async {
+                        try {
+                            triggerUpdateInternal(context, handle.instanceId, cachedHandle = handle)
+                            null
+                        } catch (ex: IllegalArgumentException) {
+                            Log.i(
+                                TAG,
+                                "WidgetInstanceId is no longer valid. It may have been removed after the update was triggered: ${handle.instanceId}",
+                            )
+                            null
+                        } catch (ex: WearWidgetContentTooLargeException) {
+                            // Don't cancel the updates of other instances. This is rethrown below.
+                            ex
+                        }
                     }
                 }
-            }
+                .awaitAll()
+                .filterNotNull()
+        }
+        contentTooLargeExceptions.firstOrNull()?.let { first ->
+            contentTooLargeExceptions.drop(1).forEach { first.addSuppressed(it) }
+            throw first
         }
     }
 
@@ -202,18 +234,14 @@ internal constructor(
         instanceId: WidgetInstanceId,
         cachedHandle: ActiveWearWidgetHandle? = null,
     ) {
-        if (context.isDebuggableBuild()) {
-            updateClient.sendUpdateBroadcast(context, instanceId = instanceId)
-        }
-
-        if (context.isDebuggingEnabled()) {
+        if (context.shouldUseLegacyDeveloperModePull()) {
             GlanceWearWidgetManager(context).getProviderForWidget(this::class)?.let {
                 triggerPullUpdate(context, it, instanceId)
                 return@triggerUpdateInternal
             }
         }
 
-        if (isAtLeastC()) {
+        if (Build.VERSION.SDK_INT >= 37) {
             try {
                 pushUpdate(context, instanceId)
                 return
@@ -256,7 +284,7 @@ internal constructor(
      * @throws [WearWidgetCache.WidgetCacheMissException] if any required cache entry cannot be
      *   found.
      */
-    // TODO: b/446828899 - Add RequiresApi(37) annotation.
+    @RequiresApi(37)
     private suspend fun pushUpdate(context: Context, instanceId: WidgetInstanceId) {
         val cache = widgetCache ?: WearWidgetCache(context)
         val containerType = cache.getContainerTypeForInstance(instanceId)
@@ -264,7 +292,7 @@ internal constructor(
 
         val rawContent =
             withContext(Dispatchers.Main.immediate) {
-                provideWidgetDataAsRawContentInternal(context, params)
+                provideWidgetDataAsRawContent(context, params)
             }
 
         updateClient.pushUpdate(context, WearWidgetUpdateRequest(instanceId), rawContent)
@@ -288,12 +316,27 @@ internal constructor(
             (this.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
         /**
-         * Returns whether debugging is enabled for the device.
+         * Returns whether to use the legacy developer-mode pull update workaround.
          *
-         * Debugging is enabled if the device is an emulator or if the developer settings are
+         * Applies only on API 37 release builds and below; pre-release builds targeting API 38+ and
+         * finalized API 38+ builds use the standard active-widget push update path even in
+         * developer mode or on emulators.
+         */
+        private fun Context.shouldUseLegacyDeveloperModePull(): Boolean =
+            isAtMostApi37Release() && isDeveloperModeEnabled()
+
+        // TODO(b/546603582): Clean up the CODENAME check once API 38 is finalized.
+        private fun isAtMostApi37Release(): Boolean =
+            Build.VERSION.SDK_INT < 37 ||
+                (Build.VERSION.SDK_INT == 37 && Build.VERSION.CODENAME == "REL")
+
+        /**
+         * Returns whether developer mode is enabled for the device.
+         *
+         * Developer mode is enabled if the device is an emulator or if the developer settings are
          * enabled.
          */
-        internal fun Context.isDebuggingEnabled(): Boolean =
+        private fun Context.isDeveloperModeEnabled(): Boolean =
             isEmulator() ||
                 Settings.Global.getInt(
                     contentResolver,
@@ -301,23 +344,10 @@ internal constructor(
                     0,
                 ) == 1
 
-        private fun Context.isEmulator(): Boolean =
+        private fun isEmulator(): Boolean =
             Build.HARDWARE.contains("goldfish") ||
                 Build.HARDWARE.contains("ranchu") ||
                 Build.HARDWARE.contains("cutf_cvm") ||
                 Build.HARDWARE.contains("starfish")
-
-        /**
-         * Robolectric does not support SDK 37 version, so we need to force the SDK version to 37 to
-         * test the logic that checks for 37 features.
-         */
-        // TODO: b/446828899 - Remove once we have 37 in robolectric.
-        @VisibleForTesting var forceIsAtLeast37ForTesting: Boolean? = null
-
-        fun isAtLeastC(): Boolean =
-            forceIsAtLeast37ForTesting
-                ?: (Build.VERSION.SDK_INT >= 37 ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
-                        Build.VERSION.CODENAME.startsWith("C", ignoreCase = true)))
     }
 }

@@ -17,23 +17,23 @@
 package androidx.camera.camera2.pipe.graph
 
 import android.content.Context
-import android.hardware.camera2.CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL
-import android.hardware.camera2.CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL
+import android.hardware.camera2.params.OutputConfiguration
 import android.os.Build
 import android.util.Size
 import androidx.camera.camera2.pipe.CameraBackendFactory
 import androidx.camera.camera2.pipe.CameraController
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.isHardwareLevelExternal
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.isHardwareLevelLegacy
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.isHardwareLevelLimited
 import androidx.camera.camera2.pipe.CameraStream
 import androidx.camera.camera2.pipe.ImageSourceConfig
+import androidx.camera.camera2.pipe.MemoryEstimator
 import androidx.camera.camera2.pipe.OutputStream
 import androidx.camera.camera2.pipe.StreamFormat
+import androidx.camera.camera2.pipe.StreamGraph
 import androidx.camera.camera2.pipe.internal.CameraBackendsImpl
 import androidx.camera.camera2.pipe.internal.CameraPipeLifetime
 import androidx.camera.camera2.pipe.media.ImageSources
@@ -46,7 +46,9 @@ import androidx.camera.camera2.pipe.testing.FakeImageReaders
 import androidx.camera.camera2.pipe.testing.FakeImageSources
 import androidx.camera.camera2.pipe.testing.FakeSurfaces
 import androidx.camera.camera2.pipe.testing.FakeThreads
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
+import androidx.camera.common.CameraId
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import javax.inject.Provider
@@ -65,10 +67,7 @@ internal class StreamGraphImplTest {
     private val testScope = TestScope()
 
     private val context = ApplicationProvider.getApplicationContext() as Context
-    private val metadata =
-        FakeCameraMetadata(
-            mapOf(INFO_SUPPORTED_HARDWARE_LEVEL to INFO_SUPPORTED_HARDWARE_LEVEL_FULL)
-        )
+    private val metadata = FakeCameraMetadata.fromTemplate(HighEndDeviceTemplate)
     private val config = FakeGraphConfigs
     private val fakeGraphProcessor = FakeGraphProcessor()
 
@@ -115,9 +114,14 @@ internal class StreamGraphImplTest {
         imageSources: ImageSources,
         cameraControllerProvider: Provider<CameraController>,
     ): StreamGraphImpl =
-        StreamGraphImpl(cameraMetadata, graphConfig, imageSources, cameraControllerProvider).also {
-            streamGraphs.add(it)
-        }
+        StreamGraphImpl(
+                cameraMetadata,
+                graphConfig,
+                imageSources,
+                cameraControllerProvider,
+                MemoryEstimator.create(),
+            )
+            .also { streamGraphs.add(it) }
 
     @After
     fun tearDown() {
@@ -125,6 +129,7 @@ internal class StreamGraphImplTest {
             streamGraph.close()
         }
         imageSources.checkImageSourcesClosed()
+        fakeSurfaces.close()
     }
 
     @Test
@@ -770,17 +775,134 @@ internal class StreamGraphImplTest {
     }
 
     @Test
-    fun testGetOutputLatency() {
+    @Config(minSdk = 34)
+    fun testDefaultAndPropagatedUseReadoutTimestamp() {
+        val unsetConfig = CameraStream.Config.create(Size(640, 480), StreamFormat.YUV_420_888)
+        val explicitFalseConfig =
+            CameraStream.Config.create(
+                Size(640, 480),
+                StreamFormat.YUV_420_888,
+                useReadoutTimestamp = false,
+            )
         val streamGraph =
             createStreamGraphImpl(
                 config.fakeMetadata,
-                config.graphConfig,
+                CameraGraph.Config(
+                    camera = config.fakeMetadata.camera,
+                    streams = listOf(unsetConfig, explicitFalseConfig),
+                ),
                 imageSources,
                 cameraControllerProvider,
             )
         cameraController.streamGraph = streamGraph
-        val stream1 = streamGraph[config.streamConfig1]!!
-        assertThat(streamGraph.getOutputLatency(stream1.id)).isNull()
+
+        val unsetOutput = streamGraph[unsetConfig]!!.outputs.single()
+        assertThat(unsetOutput.useReadoutTimestamp).isFalse()
+        assertThat(streamGraph.outputConfigMap[unsetOutput]!!.useReadoutTimestamp).isNull()
+
+        val explicitFalseOutput = streamGraph[explicitFalseConfig]!!.outputs.single()
+        assertThat(explicitFalseOutput.useReadoutTimestamp).isFalse()
+        assertThat(streamGraph.outputConfigMap[explicitFalseOutput]!!.useReadoutTimestamp).isFalse()
+    }
+
+    @Test
+    @Config(minSdk = 34)
+    fun testUseReadoutTimestampAboveApi34() {
+        val surface = fakeSurfaces.createFakeSurface()
+        val preEnabledOutputConfiguration =
+            OutputConfiguration(surface).apply { setReadoutTimestampEnabled(true) }
+        val defaultOutputConfiguration = OutputConfiguration(surface)
+
+        val explicitTrueConfig =
+            CameraStream.Config.create(
+                Size(640, 480),
+                StreamFormat.YUV_420_888,
+                useReadoutTimestamp = true,
+            )
+        val externalPreEnabledConfig =
+            CameraStream.Config.create(
+                OutputStream.Config.external(
+                    Size(640, 480),
+                    StreamFormat.YUV_420_888,
+                    externalOutputConfig = preEnabledOutputConfiguration,
+                    streamUseHint = null,
+                )
+            )
+        val externalDefaultConfig =
+            CameraStream.Config.create(
+                OutputStream.Config.external(
+                    Size(640, 480),
+                    StreamFormat.YUV_420_888,
+                    externalOutputConfig = defaultOutputConfiguration,
+                    streamUseHint = null,
+                )
+            )
+        val streamGraph =
+            createStreamGraphImpl(
+                config.fakeMetadata,
+                CameraGraph.Config(
+                    camera = config.fakeMetadata.camera,
+                    streams =
+                        listOf(explicitTrueConfig, externalPreEnabledConfig, externalDefaultConfig),
+                ),
+                imageSources,
+                cameraControllerProvider,
+            )
+        cameraController.streamGraph = streamGraph
+
+        val explicitTrueOutput = streamGraph[explicitTrueConfig]!!.outputs.single()
+        assertThat(explicitTrueOutput.useReadoutTimestamp).isTrue()
+        assertThat(streamGraph.outputConfigMap[explicitTrueOutput]!!.useReadoutTimestamp).isTrue()
+
+        val externalPreEnabledOutput = streamGraph[externalPreEnabledConfig]!!.outputs.single()
+        assertThat(externalPreEnabledOutput.useReadoutTimestamp).isTrue()
+        assertThat(streamGraph.outputConfigMap[externalPreEnabledOutput]!!.useReadoutTimestamp)
+            .isTrue()
+
+        val externalDefaultOutput = streamGraph[externalDefaultConfig]!!.outputs.single()
+        assertThat(externalDefaultOutput.useReadoutTimestamp).isFalse()
+        assertThat(streamGraph.outputConfigMap[externalDefaultOutput]!!.useReadoutTimestamp)
+            .isFalse()
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun testUseReadoutTimestampBelowApi34() {
+        val surface = fakeSurfaces.createFakeSurface()
+        val externalConfig =
+            CameraStream.Config.create(
+                OutputStream.Config.external(
+                    Size(640, 480),
+                    StreamFormat.YUV_420_888,
+                    externalOutputConfig = OutputConfiguration(surface),
+                    streamUseHint = null,
+                )
+            )
+        val streamGraph =
+            createStreamGraphImpl(
+                config.fakeMetadata,
+                CameraGraph.Config(
+                    camera = config.fakeMetadata.camera,
+                    streams = listOf(externalConfig),
+                ),
+                imageSources,
+                cameraControllerProvider,
+            )
+        cameraController.streamGraph = streamGraph
+
+        val externalOutput = streamGraph[externalConfig]!!.outputs.single()
+        assertThat(externalOutput.useReadoutTimestamp).isFalse()
+        assertThat(streamGraph.outputConfigMap[externalOutput]!!.useReadoutTimestamp).isNull()
+    }
+
+    @Test
+    fun testGetOutputLatency() {
+        val streamGraph =
+            createStreamGraphImpl(metadata, graphConfig, imageSources, cameraControllerProvider)
+        cameraController.streamGraph = streamGraph
+        val stream1 = streamGraph[stream1Config]!!
+        assertThat(streamGraph.getOutputLatency(stream1.id))
+            .isEqualTo(StreamGraph.OutputLatency(0, 0))
         cameraController.simulateOutputLatency()
         assertThat(
                 streamGraph.getOutputLatency(stream1.id)?.equals(cameraController.outputLatencySet)

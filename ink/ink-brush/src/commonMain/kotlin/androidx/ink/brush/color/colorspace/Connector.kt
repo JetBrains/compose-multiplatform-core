@@ -14,14 +14,17 @@
  * limitations under the License.
  */
 
+@file:OptIn(InkInternalOnlyApi::class)
+
 package androidx.ink.brush.color.colorspace
 
 import androidx.annotation.RestrictTo
 import androidx.annotation.Size
-import androidx.collection.mutableIntObjectMapOf
+import androidx.collection.intObjectMapOf
 import androidx.ink.brush.color.Color
 import androidx.ink.brush.color.unpackFloat1
 import androidx.ink.brush.color.unpackFloat2
+import androidx.ink.nativeloader.InkInternalOnlyApi
 
 /**
  * A connector transforms colors from a source color space to a destination color space.
@@ -44,17 +47,17 @@ import androidx.ink.brush.color.unpackFloat2
  *     val p3 = connector.transform(1.0f, 0.0f, 0.0f);
  *     // p3 contains { 0.9473, 0.2740, 0.2076 }
  *
+ * @constructor To connect between color spaces, we might need to use adapted transforms. This
+ *   should be transparent to the user so this constructor takes the original source and
+ *   destinations (returned by the getters), as well as possibly adapted color spaces used by
+ *   transform().
  * @see Adaptation
  * @see ColorSpace.adapt
  * @see ColorSpace.connect
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) // NonPublicApi
+@InkInternalOnlyApi
 public open class Connector
-/**
- * To connect between color spaces, we might need to use adapted transforms. This should be
- * transparent to the user so this constructor takes the original source and destinations (returned
- * by the getters), as well as possibly adapted color spaces used by transform().
- */
 internal constructor(
     /**
      * Returns the source color space this connector will convert from.
@@ -79,7 +82,7 @@ internal constructor(
      * @return A non-null [RenderIntent]
      * @see RenderIntent
      */
-    public val renderIntent: RenderIntent,
+    @property:Suppress("ValueClassUsageWithoutJvmName") public val renderIntent: RenderIntent,
     private val transform: FloatArray?,
 ) {
     /**
@@ -313,13 +316,15 @@ internal constructor(
 }
 
 internal val Connectors =
-    mutableIntObjectMapOf(
-        connectorKey(ColorSpaces.Srgb.id, ColorSpaces.Srgb.id, RenderIntent.Perceptual),
-        Connector.identity(ColorSpaces.Srgb),
-        connectorKey(ColorSpaces.Srgb.id, ColorSpaces.Oklab.id, RenderIntent.Perceptual),
-        Connector(ColorSpaces.Srgb, ColorSpaces.Oklab, RenderIntent.Perceptual),
-        connectorKey(ColorSpaces.Oklab.id, ColorSpaces.Srgb.id, RenderIntent.Perceptual),
-        Connector(ColorSpaces.Oklab, ColorSpaces.Srgb, RenderIntent.Perceptual),
+    CopyOnWriteIntObjectMap(
+        intObjectMapOf(
+            connectorKey(ColorSpaces.Srgb.id, ColorSpaces.Srgb.id, RenderIntent.Perceptual),
+            Connector.identity(ColorSpaces.Srgb),
+            connectorKey(ColorSpaces.Srgb.id, ColorSpaces.Oklab.id, RenderIntent.Perceptual),
+            Connector(ColorSpaces.Srgb, ColorSpaces.Oklab, RenderIntent.Perceptual),
+            connectorKey(ColorSpaces.Oklab.id, ColorSpaces.Srgb.id, RenderIntent.Perceptual),
+            Connector(ColorSpaces.Oklab, ColorSpaces.Srgb, RenderIntent.Perceptual),
+        )
     )
 
 // See [ColorSpace.MaxId], the id is encoded on 6 bits

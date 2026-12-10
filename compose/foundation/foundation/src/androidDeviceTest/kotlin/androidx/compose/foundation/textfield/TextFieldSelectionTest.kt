@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.foundation.textfield
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,10 +24,9 @@ import androidx.compose.foundation.text.FocusedWindowTest
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.contextmenu.test.assertShown
+import androidx.compose.foundation.text.contextmenu.test.withNewContextMenuDisabled
 import androidx.compose.foundation.text.selection.ReducedVisualTransformation
 import androidx.compose.foundation.text.selection.isSelectionHandle
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,19 +35,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -60,16 +68,16 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.roundToInt
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-@RunWith(ContextMenuFlagFlipperRunner::class)
+@RunWith(AndroidJUnit4::class)
 class TextFieldSelectionTest : FocusedWindowTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val testTag = "text field"
 
@@ -159,9 +167,8 @@ class TextFieldSelectionTest : FocusedWindowTest {
         rule.onNode(isSelectionHandle(Handle.Cursor)).assertIsDisplayed()
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_tapsCursorHandle_showsTextToolbar() {
+    fun textField_tapsCursorHandle_showsTextToolbar() = withNewContextMenuDisabled {
         val textFieldValue = mutableStateOf(TextFieldValue("text"))
         lateinit var textToolbar: TextToolbar
 
@@ -190,9 +197,8 @@ class TextFieldSelectionTest : FocusedWindowTest {
         assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_dragsCursorHandle() {
+    fun textField_dragsCursorHandle() = withNewContextMenuDisabled {
         textField_dragsCursorHandle(
             text = "text text text",
             visualTransformation = VisualTransformation.None,
@@ -200,19 +206,18 @@ class TextFieldSelectionTest : FocusedWindowTest {
         )
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_dragsCursorHandle_withPasswordVisualTransformation() {
-        textField_dragsCursorHandle(
-            text = "text text text",
-            visualTransformation = PasswordVisualTransformation(),
-            expectedCursorPositions = (0..14).toList(),
-        )
-    }
+    fun textField_dragsCursorHandle_withPasswordVisualTransformation() =
+        withNewContextMenuDisabled {
+            textField_dragsCursorHandle(
+                text = "text text text",
+                visualTransformation = PasswordVisualTransformation(),
+                expectedCursorPositions = (0..14).toList(),
+            )
+        }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_dragsCursorHandle_withReducedVisualTransformation() {
+    fun textField_dragsCursorHandle_withReducedVisualTransformation() = withNewContextMenuDisabled {
         textField_dragsCursorHandle(
             text = "text".repeat(10),
             visualTransformation = ReducedVisualTransformation(),
@@ -220,9 +225,8 @@ class TextFieldSelectionTest : FocusedWindowTest {
         )
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_noSelectionHandles_whenWindowLosesFocus() {
+    fun textField_noSelectionHandles_whenWindowLosesFocus() = withNewContextMenuDisabled {
         val textFieldValue = mutableStateOf(TextFieldValue("texttexttext"))
         val focusWindow = mutableStateOf(true)
         val windowInfo =
@@ -264,48 +268,48 @@ class TextFieldSelectionTest : FocusedWindowTest {
         assertHandlesNotExist()
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = true)
     @Test
-    fun textField_redisplaysSelectionHandlesAndToolbar_whenWindowRegainsFocus() {
-        val textFieldValue = mutableStateOf(TextFieldValue("texttexttext"))
-        val focusWindow = mutableStateOf(true)
-        val windowInfo =
-            object : WindowInfo {
-                override val isWindowFocused: Boolean
-                    get() = focusWindow.value
-            }
-        lateinit var textToolbar: TextToolbar
+    fun textField_redisplaysSelectionHandlesAndToolbar_whenWindowRegainsFocus() =
+        withNewContextMenuDisabled {
+            val textFieldValue = mutableStateOf(TextFieldValue("texttexttext"))
+            val focusWindow = mutableStateOf(true)
+            val windowInfo =
+                object : WindowInfo {
+                    override val isWindowFocused: Boolean
+                        get() = focusWindow.value
+                }
+            lateinit var textToolbar: TextToolbar
 
-        rule.setTextFieldTestContent {
-            textToolbar = LocalTextToolbar.current
-            CompositionLocalProvider(LocalWindowInfo provides windowInfo) {
-                BasicTextField(
-                    value = textFieldValue.value,
-                    onValueChange = { textFieldValue.value = it },
-                    modifier = Modifier.testTag(testTag),
-                )
+            rule.setTextFieldTestContent {
+                textToolbar = LocalTextToolbar.current
+                CompositionLocalProvider(LocalWindowInfo provides windowInfo) {
+                    BasicTextField(
+                        value = textFieldValue.value,
+                        onValueChange = { textFieldValue.value = it },
+                        modifier = Modifier.testTag(testTag),
+                    )
+                }
             }
+
+            // make selection
+            rule.onNodeWithTag(testTag).performTouchInput { longClick() }
+            rule.waitForIdle()
+
+            // window lost focus, make sure handles and toolbar disappeared
+            rule.runOnIdle { focusWindow.value = false }
+            rule.waitForIdle()
+
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden)
+            rule.onAllNodes(isPopup()).assertCountEquals(0)
+            assertHandlesNotExist()
+
+            // regain window focus
+            rule.runOnIdle { focusWindow.value = true }
+            rule.waitForIdle()
+
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
+            assertHandlesDisplayed()
         }
-
-        // make selection
-        rule.onNodeWithTag(testTag).performTouchInput { longClick() }
-        rule.waitForIdle()
-
-        // window lost focus, make sure handles and toolbar disappeared
-        rule.runOnIdle { focusWindow.value = false }
-        rule.waitForIdle()
-
-        assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden)
-        rule.onAllNodes(isPopup()).assertCountEquals(0)
-        assertHandlesNotExist()
-
-        // regain window focus
-        rule.runOnIdle { focusWindow.value = true }
-        rule.waitForIdle()
-
-        assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
-        assertHandlesDisplayed()
-    }
 
     private fun textField_dragsCursorHandle(
         text: String,
@@ -349,7 +353,6 @@ class TextFieldSelectionTest : FocusedWindowTest {
         assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden)
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun textField_tapsCursorHandle_showsTextToolbar_newContextMenu() {
         val textFieldValue = mutableStateOf(TextFieldValue("text"))
@@ -383,7 +386,6 @@ class TextFieldSelectionTest : FocusedWindowTest {
         spyTextActionModeCallback.assertShown(shown = true)
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun textField_dragsCursorHandle_newContextMenu() {
         textField_dragsCursorHandle_newContextMenu(
@@ -393,7 +395,6 @@ class TextFieldSelectionTest : FocusedWindowTest {
         )
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun textField_dragsCursorHandle_withPasswordVisualTransformation_newContextMenu() {
         textField_dragsCursorHandle_newContextMenu(
@@ -403,7 +404,6 @@ class TextFieldSelectionTest : FocusedWindowTest {
         )
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun textField_dragsCursorHandle_withReducedVisualTransformation_newContextMenu() {
         textField_dragsCursorHandle_newContextMenu(
@@ -413,7 +413,63 @@ class TextFieldSelectionTest : FocusedWindowTest {
         )
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
+    @Test
+    fun textField_noCursorHandleInKeyboardInputMode() {
+        val textFieldValue = mutableStateOf("text text text")
+        val inputModeManager =
+            object : InputModeManager {
+                override val inputMode = InputMode.Keyboard
+
+                override fun requestInputMode(inputMode: InputMode): Boolean = false
+            }
+
+        rule.setTextFieldTestContent {
+            CompositionLocalProvider(LocalInputModeManager provides inputModeManager) {
+                BasicTextField(
+                    value = textFieldValue.value,
+                    onValueChange = { textFieldValue.value = it },
+                    modifier = Modifier.testTag(testTag),
+                )
+            }
+        }
+
+        rule.onNode(hasSetTextAction()).apply {
+            performSemanticsAction(SemanticsActions.RequestFocus)
+            assertIsFocused()
+        }
+        rule.waitForIdle()
+
+        rule.onNode(isSelectionHandle(Handle.Cursor)).assertDoesNotExist()
+    }
+
+    @Test
+    fun textField_noSelectionHandlesInKeyboardInputMode() {
+        val textFieldValue = mutableStateOf(TextFieldValue("text", TextRange(0, 4)))
+        val inputModeManager =
+            object : InputModeManager {
+                override val inputMode = InputMode.Keyboard
+
+                override fun requestInputMode(inputMode: InputMode): Boolean = false
+            }
+        rule.setTextFieldTestContent {
+            CompositionLocalProvider(LocalInputModeManager provides inputModeManager) {
+                BasicTextField(
+                    value = textFieldValue.value,
+                    onValueChange = { textFieldValue.value = it },
+                    modifier = Modifier.testTag(testTag),
+                )
+            }
+        }
+
+        rule.onNode(hasSetTextAction()).apply {
+            performSemanticsAction(SemanticsActions.RequestFocus)
+            assertIsFocused()
+        }
+        rule.waitForIdle()
+
+        assertHandlesNotExist()
+    }
+
     @Test
     fun textField_noSelectionHandles_whenWindowLosesFocus_newContextMenu() {
         val textFieldValue = mutableStateOf(TextFieldValue("texttexttext"))
@@ -460,7 +516,6 @@ class TextFieldSelectionTest : FocusedWindowTest {
         assertHandlesNotExist()
     }
 
-    @ContextMenuFlagSuppress(suppressedFlagValue = false)
     @Test
     fun textField_redisplaysSelectionHandlesAndToolbar_whenWindowRegainsFocus_newContextMenu() {
         val textFieldValue = mutableStateOf(TextFieldValue("texttexttext"))

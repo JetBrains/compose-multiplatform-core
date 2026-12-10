@@ -28,21 +28,30 @@ plugins {
 }
 
 dependencies {
+    api(project(":xr:projected:projected"))
+
     implementation(libs.junit)
-    implementation(libs.testCoreKtx)
+    implementation("androidx.test:core-ktx:1.7.0")
     implementation(libs.robolectric)
-    implementation(libs.mockitoCore4)
-    implementation(libs.mockitoKotlin4)
     implementation("androidx.annotation:annotation:1.8.1")
     implementation(project(":xr:projected:projected-binding"))
-    implementation(project(":xr:projected:projected"))
-
     // Forcing this upgrade due to CVE-2026-0636. For more information, see b/504795306
     implementation("org.bouncycastle:bcprov-jdk18on:1.84")
+
+    testImplementation(libs.kotlinTest)
+    testImplementation(libs.truth)
+}
+
+dependencies {
+    constraints {
+        implementation(libs.guava) {
+            because("b/584867264 - upgrading to fix vulns")
+        }
+    }
 }
 
 android {
-    compileSdk { version = release(37) }
+    compileSdk { version = release(36) }
     namespace = "androidx.xr.projected.testing"
 }
 

@@ -20,24 +20,44 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
+import kotlin.math.abs
+import kotlin.math.ceil
 
 /** Convert the [android.graphics.RenderEffect] instance into a Compose-compatible [RenderEffect] */
-fun android.graphics.RenderEffect.asComposeRenderEffect(): RenderEffect = AndroidRenderEffect(this)
+public fun android.graphics.RenderEffect.asComposeRenderEffect(): RenderEffect =
+    AndroidRenderEffect(this)
 
 @Immutable
-actual sealed class RenderEffect {
+public actual sealed class RenderEffect {
 
     private var internalRenderEffect: android.graphics.RenderEffect? = null
 
     /** Obtain a [android.graphics.RenderEffect] from the compose [RenderEffect] */
     @RequiresApi(Build.VERSION_CODES.S)
-    fun asAndroidRenderEffect(): android.graphics.RenderEffect =
+    public fun asAndroidRenderEffect(): android.graphics.RenderEffect =
         internalRenderEffect ?: createRenderEffect().also { internalRenderEffect = it }
 
     @RequiresApi(Build.VERSION_CODES.S)
     protected abstract fun createRenderEffect(): android.graphics.RenderEffect
 
-    actual open fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    public actual open fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    /**
+     * Extra margin (in pixels) that backdrop capture expands around the layer bounds so a uniform
+     * [TileMode.Decal] blur fades out outside the layer instead of exposing unblurred backdrop.
+     */
+    internal open val backdropCaptureMarginPx: Int
+        get() = 0
+
+    /**
+     * Returns the [RenderEffect] to apply on the backdrop capture layer. Spatially-varying
+     * [TileMode.Decal] blurs cannot expand by a uniform margin and clamp their edges instead.
+     */
+    internal open fun forBackdropCapture(): RenderEffect = this
+
+    /** True when this effect produces visible filtering and requires backdrop capture. */
+    internal open val isBackdropCaptureRequired: Boolean
+        get() = true
 }
 
 @Immutable
@@ -47,13 +67,36 @@ internal class AndroidRenderEffect(val androidRenderEffect: android.graphics.Ren
 }
 
 @Immutable
-actual class BlurEffect
-actual constructor(
+public actual class BlurEffect
+public actual constructor(
     private val renderEffect: RenderEffect?,
     private val radiusX: Float,
     private val radiusY: Float,
     private val edgeTreatment: TileMode,
 ) : RenderEffect() {
+
+    override val backdropCaptureMarginPx: Int
+        get() {
+            val hasBlur = radiusX > 0f || radiusY > 0f
+            val innerMargin = renderEffect?.backdropCaptureMarginPx ?: 0
+            if (!hasBlur) return innerMargin
+            if (edgeTreatment != TileMode.Decal) return 0
+            val ownMargin = decalBlurMarginPx(maxOf(radiusX, radiusY))
+            return (ownMargin + innerMargin).coerceAtMost(MaxDecalBlurMarginPx.toInt())
+        }
+
+    override fun forBackdropCapture(): RenderEffect {
+        val inner = renderEffect ?: return this
+        val adapted = inner.forBackdropCapture()
+        return if (adapted === inner) {
+            this
+        } else {
+            BlurEffect(adapted, radiusX, radiusY, edgeTreatment)
+        }
+    }
+
+    override val isBackdropCaptureRequired: Boolean
+        get() = renderEffect != null || radiusX > 0f || radiusY > 0f
 
     @RequiresApi(Build.VERSION_CODES.S)
     override fun createRenderEffect(): android.graphics.RenderEffect =
@@ -91,9 +134,30 @@ actual constructor(
 }
 
 @Immutable
-actual class OffsetEffect
-actual constructor(private val renderEffect: RenderEffect?, private val offset: Offset) :
+public actual class OffsetEffect
+public actual constructor(private val renderEffect: RenderEffect?, private val offset: Offset) :
     RenderEffect() {
+
+    override val backdropCaptureMarginPx: Int
+        get() {
+            val innerMargin = renderEffect?.backdropCaptureMarginPx ?: 0
+            if (innerMargin <= 0) return 0
+            val shift =
+                if (offset.x.isFinite() && offset.y.isFinite()) {
+                    ceil(maxOf(abs(offset.x), abs(offset.y)))
+                        .coerceAtMost(MaxDecalBlurMarginPx)
+                        .toInt()
+                } else {
+                    0
+                }
+            return (innerMargin + shift).coerceAtMost(MaxDecalBlurMarginPx.toInt())
+        }
+
+    override fun forBackdropCapture(): RenderEffect {
+        val inner = renderEffect ?: return this
+        val adapted = inner.forBackdropCapture()
+        return if (adapted === inner) this else OffsetEffect(adapted, offset)
+    }
 
     @RequiresApi(Build.VERSION_CODES.S)
     override fun createRenderEffect(): android.graphics.RenderEffect =
@@ -165,3 +229,11 @@ private object RenderEffectVerificationHelper {
             )
         }
 }
+
+/** 3-sigma fade-out reach of a uniform [TileMode.Decal] blur (`sigma = 0.57735 * r + 0.5`). */
+internal fun decalBlurMarginPx(radiusPx: Float): Int {
+    if (radiusPx.isNaN() || radiusPx <= 0f) return 0
+    return ceil(3f * (0.57735f * radiusPx + 0.5f)).coerceAtMost(MaxDecalBlurMarginPx).toInt()
+}
+
+private const val MaxDecalBlurMarginPx = 2048f

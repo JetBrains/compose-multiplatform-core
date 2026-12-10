@@ -16,6 +16,7 @@
 
 package androidx.exifinterface.media;
 
+import static androidx.exifinterface.media.ExifInterfaceTestUtil.countOccurrences;
 import static androidx.test.core.app.ApplicationProvider.getApplicationContext;
 
 import static com.google.common.base.Preconditions.checkState;
@@ -58,6 +59,7 @@ import org.junit.runner.RunWith;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -66,10 +68,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -79,6 +89,7 @@ import java.util.concurrent.atomic.AtomicReference;
 // TODO: Add NEF test file from CTS after reducing file size in order to test uncompressed thumbnail
 // image.
 @RunWith(AndroidJUnit4.class)
+@SuppressWarnings("deprecation")
 public class ExifInterfaceTest {
     private static final String TAG = ExifInterface.class.getSimpleName();
     private static final boolean VERBOSE = false;  // lots of logging
@@ -286,6 +297,45 @@ public class ExifInterfaceTest {
 
     @Test
     @LargeTest
+    public void testJpegWithXmpInTwoSegments_setNullRemovesBoth() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_xmp_in_exif_first_then_separate_app1,
+                        "jpeg_with_xmp_in_exif_first_then_separate_app1.jpg");
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        checkState(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES) == 2);
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+        assertThat(exifInterface.hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)).isNull();
+
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(0);
+        byte[] xmpApp1SegmentMarker = "http://ns.adobe.com/xap/1.0/\0".getBytes(Charsets.US_ASCII);
+        assertThat(countOccurrences(imageBytes, xmpApp1SegmentMarker)).isEqualTo(0);
+        assertThat(new ExifInterface(imageFile).hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+
+        // Re-adding XMP after clearing writes to a standalone APP1 segment.
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, xmpApp1SegmentMarker)).isEqualTo(1);
+        assertThat(
+                        new String(
+                                new ExifInterface(imageFile)
+                                        .getAttributeBytes(ExifInterface.TAG_XMP),
+                                Charsets.UTF_8))
+                .isEqualTo(TEST_XMP);
+    }
+
+    @Test
+    @LargeTest
     public void testJpeg_noXmp_addXmp_writtenInSeparateSegment() throws Throwable {
         File imageFile =
                 copyFromResourceToFile(
@@ -338,6 +388,129 @@ public class ExifInterfaceTest {
     }
 
     @Test
+    @SmallTest
+    public void testCorruptJpeg_saveAttributesThrowsAndPreservesFile() throws Throwable {
+        // Valid JPEG SOI + 0xFF marker prefix, then truncated before marker length:
+        // saveJpegAttributes buffers a new Exif APP1 segment before throwing EOFException.
+        byte[] corruptJpegBytes = new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00};
+        File imageFile = tempFolder.newFile("corrupt_jpeg.jpg");
+        Files.write(corruptJpegBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        IOException thrown = assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(thrown).hasCauseThat().isInstanceOf(EOFException.class);
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptJpegBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testCorruptJpegViaFileDescriptor_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        byte[] corruptJpegBytes = new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00};
+        File imageFile = tempFolder.newFile("corrupt_jpeg_fd.jpg");
+        Files.write(corruptJpegBytes, imageFile);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDWR, OsConstants.S_IRWXU);
+        IOException thrown;
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+            thrown = assertThrows(IOException.class, exifInterface::saveAttributes);
+        } finally {
+            closeQuietly(fd);
+        }
+
+        assertThat(thrown).hasCauseThat().isInstanceOf(EOFException.class);
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptJpegBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testSaveAttributes_readOnlyFileDescriptorSmallImage_throwsIoException()
+            throws Throwable {
+        // webp_without_exif.webp is < 8 KB, so saveWebpAttributes's output fits in
+        // BufferedOutputStream's buffer and the write error occurs on flush.
+        File imageFile = copyFromResourceToFile(R.raw.webp_without_exif, "readonly_small.webp");
+        byte[] originalBytes = Files.toByteArray(imageFile);
+        checkState(originalBytes.length < 8192);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDONLY, OsConstants.S_IRWXU);
+        IOException thrown;
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+            thrown = assertThrows(IOException.class, exifInterface::saveAttributes);
+        } finally {
+            closeQuietly(fd);
+        }
+
+        // Verify the primary save failure came from flushing the write (IOException) rather than
+        // Os.ftruncate (ErrnoException), and the restore failure is attached as suppressed.
+        assertThat(thrown).hasCauseThat().isInstanceOf(IOException.class);
+        assertThat(thrown.getSuppressed()).hasLength(1);
+        assertThat(thrown.getSuppressed()[0]).isInstanceOf(IOException.class);
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(originalBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testCorruptJpegViaReadOnlyFileDescriptor_saveAttributesPreservesCauseAndSuppressed()
+            throws Throwable {
+        byte[] corruptJpegBytes = new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00};
+        File imageFile = tempFolder.newFile("corrupt_jpeg_readonly_fd.jpg");
+        Files.write(corruptJpegBytes, imageFile);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDONLY, OsConstants.S_IRWXU);
+        IOException thrown;
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+            thrown = assertThrows(IOException.class, exifInterface::saveAttributes);
+        } finally {
+            closeQuietly(fd);
+        }
+
+        assertThat(thrown).hasCauseThat().isInstanceOf(EOFException.class);
+        assertThat(thrown.getSuppressed()).hasLength(1);
+        assertThat(thrown.getSuppressed()[0]).isInstanceOf(IOException.class);
+        assertThat(thrown.getSuppressed()[0]).isNotInstanceOf(EOFException.class);
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptJpegBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testSaveAttributesViaFileDescriptor_shrinkingFileTruncatesTrailingBytes()
+            throws Throwable {
+        File imageFile = copyFromResourceToFile(R.raw.webp_with_exif_and_xmp, "shrink_fd.webp");
+        byte[] originalBytes = Files.toByteArray(imageFile);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDWR, OsConstants.S_IRWXU);
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+            exifInterface.saveAttributes();
+        } finally {
+            closeQuietly(fd);
+        }
+
+        byte[] savedBytes = Files.toByteArray(imageFile);
+        int riffFileSize = ByteBuffer.wrap(savedBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4) + 8;
+        assertThat(savedBytes.length).isEqualTo(riffFileSize);
+        assertThat(savedBytes.length).isLessThan(originalBytes.length);
+        assertThat(countOccurrences(savedBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(0);
+        ExifInterface reloaded = new ExifInterface(imageFile);
+        assertThat(reloaded.getAttribute(ExifInterface.TAG_XMP)).isNull();
+        assertThat(reloaded.getAttribute(ExifInterface.TAG_MAKE))
+                .isEqualTo(ExpectedAttributes.WEBP_WITH_EXIF_AND_XMP.make);
+    }
+
+    @Test
     @LargeTest
     public void testJpegWithFill1Byte() throws Throwable {
         // One fill bytes added before each marker
@@ -365,6 +538,20 @@ public class ExifInterfaceTest {
         File imageFile =
                 copyFromResourceToFile(R.raw.dng_with_exif_with_xmp, "dng_with_exif_with_xmp.dng");
         readFromFilesWithExif(imageFile, ExpectedAttributes.DNG_WITH_EXIF_WITH_XMP);
+    }
+
+    @Test
+    @SmallTest
+    public void testDngWithXmp_setNullClearsAttribute() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(R.raw.dng_with_exif_with_xmp, "dng_with_exif_with_xmp.dng");
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+        checkState(exifInterface.hasAttribute(ExifInterface.TAG_XMP));
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+        assertThat(exifInterface.hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)).isNull();
     }
 
     @Test
@@ -473,6 +660,71 @@ public class ExifInterfaceTest {
 
     @Test
     @LargeTest
+    public void testPngWithXmpInBothExifAndItxt_setNullRemovesBoth() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.png_with_xmp_in_both_exif_and_itxt,
+                        "png_with_xmp_in_both_exif_and_itxt.png");
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        checkState(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES) == 2);
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+        assertThat(exifInterface.hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)).isNull();
+
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(0);
+        assertThat(countOccurrences(imageBytes, PNG_ITXT_XMP_CHUNK_PREFIX)).isEqualTo(0);
+        assertThat(new ExifInterface(imageFile).hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+
+        // Re-adding XMP after clearing writes to a standalone iTXt chunk.
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, PNG_ITXT_XMP_CHUNK_PREFIX)).isEqualTo(1);
+        assertThat(
+                        new String(
+                                new ExifInterface(imageFile)
+                                        .getAttributeBytes(ExifInterface.TAG_XMP),
+                                Charsets.UTF_8))
+                .isEqualTo(TEST_XMP);
+    }
+
+    @Test
+    @SmallTest
+    public void testPngWithItxtXmp_failedSavePreservesSeparateXmpMarkerFlag() throws Throwable {
+        File imageFile = tempFolder.newFile("small_png_with_xmp.png");
+        try (FileOutputStream out = new FileOutputStream(imageFile)) {
+            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                    .compress(Bitmap.CompressFormat.PNG, /* quality= */ 100, out);
+        }
+        ExifInterface setupExif = new ExifInterface(imageFile);
+        setupExif.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        setupExif.saveAttributes();
+        checkState(imageFile.length() < 8192);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDONLY, OsConstants.S_IRWXU);
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            checkState(exifInterface.mFileOnDiskContainsSeparateXmpMarker);
+            exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+            assertThrows(IOException.class, exifInterface::saveAttributes);
+
+            assertThat(exifInterface.mFileOnDiskContainsSeparateXmpMarker).isTrue();
+        } finally {
+            closeQuietly(fd);
+        }
+    }
+
+    @Test
+    @LargeTest
     public void testPngWithExif_doesntDuplicateXmp() throws Throwable {
         File imageFile =
                 copyFromResourceToFile(
@@ -525,6 +777,226 @@ public class ExifInterfaceTest {
         testWritingExif(imageFile, ExpectedAttributes.WEBP_WITH_EXIF);
     }
 
+    @Test
+    @LargeTest
+    public void testWebpWithExifAndXmp() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(R.raw.webp_with_exif_and_xmp, "webp_with_exif_and_xmp.webp");
+        readFromFilesWithExif(imageFile, ExpectedAttributes.WEBP_WITH_EXIF_AND_XMP);
+        testWritingExif(imageFile, ExpectedAttributes.WEBP_WITH_EXIF_AND_XMP);
+    }
+
+    /**
+     * Old versions of {@link ExifInterface} used to only read and write XMP from inside the {@code
+     * 'EXIF'} WebP chunk (stored under IFD tag 700), instead of the standalone {@code 'XMP '}
+     * chunk.
+     *
+     * <p>The <a href="https://developers.google.com/speed/webp/docs/riff_container">WebP Container
+     * Specification</a> describes the standalone {@code 'XMP '} chunk as the location for XMP
+     * metadata.
+     *
+     * <p>This test ensures that if a file contains only XMP in Exif, it will still be read and
+     * written from there (for compatibility with previous versions of the library).
+     */
+    @Test
+    @LargeTest
+    public void testWebpWithXmpInsideExif() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.webp_with_xmp_inside_exif, "webp_with_xmp_inside_exif.webp");
+
+        // Check the file has the properties we expect before we run the test (XMP but no 'XMP '
+        // chunk).
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(Bytes.indexOf(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(-1);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isFalse();
+
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+
+        String actualXmp =
+                new String(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP), Charsets.UTF_8);
+        String expectedXmp =
+                ExpectedAttributes.WEBP_WITH_EXIF_AND_XMP.getXmp(
+                        getApplicationContext().getResources());
+        assertThat(actualXmp).isEqualTo(expectedXmp);
+
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(0);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isFalse();
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        // Re-open the file so it gets re-parsed.
+        exifInterface = new ExifInterface(imageFile);
+
+        actualXmp =
+                new String(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP), Charsets.UTF_8);
+        assertThat(actualXmp).isEqualTo(TEST_XMP);
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(0);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isFalse();
+    }
+
+    /**
+     * Old versions of {@link ExifInterface} used to only read and write XMP from inside the {@code
+     * 'EXIF'} WebP chunk (stored under IFD tag 700), instead of the standalone {@code 'XMP '}
+     * chunk.
+     *
+     * <p>The <a href="https://developers.google.com/speed/webp/docs/riff_container">WebP Container
+     * Specification</a> describes the standalone {@code 'XMP '} chunk as the location for XMP
+     * metadata.
+     *
+     * <p>This test ensures that if a file contains XMP in both Exif and in {@code 'XMP '}, only the
+     * XMP in {@code 'XMP '} is exposed (and modified) via {@link ExifInterface#TAG_XMP}, but saving
+     * the file persists both.
+     *
+     * <p>{@code webp_with_xmp_in_both_exif_and_xmp_chunk.webp} contains the {@code 'XMP '} chunk
+     * from {@code webp_with_exif_and_xmp.webp}, with XMP in its {@code 'EXIF'} chunk similar to
+     * {@link #TEST_XMP} but with {@code photoshop:DateCreated} set to {@code 2024-11-11T17:44:18}.
+     */
+    @Test
+    @LargeTest
+    public void testWebpWithXmpInBothExifAndXmpChunk_xmpChunkPreferred_bothPersisted()
+            throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.webp_with_xmp_in_both_exif_and_xmp_chunk,
+                        "webp_with_xmp_in_both_exif_and_xmp_chunk.webp");
+        // Check the file has the properties we expect before we run the test.
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(2);
+        assertThat(Bytes.indexOf(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isNotEqualTo(-1);
+
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+        String actualXmp =
+                new String(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP), Charsets.UTF_8);
+        String expectedXmp =
+                ExpectedAttributes.WEBP_WITH_EXIF_AND_XMP.getXmp(
+                        getApplicationContext().getResources());
+        assertThat(actualXmp).isEqualTo(expectedXmp);
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        // Re-open the file so it gets re-parsed
+        exifInterface = new ExifInterface(imageFile);
+
+        actualXmp =
+                new String(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP), Charsets.UTF_8);
+        assertThat(actualXmp).isEqualTo(TEST_XMP);
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(2);
+        assertThat(countOccurrences(imageBytes, TEST_XMP.getBytes(Charsets.UTF_8))).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, "2024-11-11T17:44:18".getBytes(Charsets.UTF_8)))
+                .isEqualTo(1);
+        int xmpChunkIndex = Bytes.indexOf(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP);
+        assertThat(xmpChunkIndex).isNotEqualTo(-1);
+        assertThat(exifInterface.getAttributeRange(ExifInterface.TAG_XMP)[0])
+                .isEqualTo(
+                        xmpChunkIndex
+                                + ExifInterface.WEBP_CHUNK_TYPE_XMP.length
+                                + 4 /* chunk size */);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isTrue();
+    }
+
+    @Test
+    @LargeTest
+    public void testWebpWithXmpInBothExifAndXmpChunk_setNullRemovesBoth() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.webp_with_xmp_in_both_exif_and_xmp_chunk,
+                        "webp_with_xmp_in_both_exif_and_xmp_chunk.webp");
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        checkState(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES) == 2);
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+
+        assertThat(exifInterface.hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)).isNull();
+
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(0);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(0);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isFalse();
+        assertThat(new ExifInterface(imageFile).hasAttribute(ExifInterface.TAG_XMP)).isFalse();
+
+        // Re-adding XMP after clearing writes to a standalone 'XMP ' chunk.
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(1);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isTrue();
+        assertThat(
+                        new String(
+                                new ExifInterface(imageFile)
+                                        .getAttributeBytes(ExifInterface.TAG_XMP),
+                                Charsets.UTF_8))
+                .isEqualTo(TEST_XMP);
+    }
+
+    // https://issuetracker.google.com/580289629
+    @Test
+    @LargeTest
+    public void testWebpWithExifAndXmp_doesntDuplicateXmp() throws Throwable {
+        File imageFile =
+                copyFromResourceToFile(R.raw.webp_with_exif_and_xmp, "webp_with_exif_and_xmp.webp");
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(1);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isTrue();
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, null);
+        exifInterface.saveAttributes();
+
+        imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(0);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(0);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isFalse();
+    }
+
+    @Test
+    @LargeTest
+    public void testWebp_noXmp_addXmp_writtenInSeparateChunk() throws Throwable {
+        File imageFile = copyFromResourceToFile(R.raw.webp_without_exif, "webp_without_exif.webp");
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+        checkState(!exifInterface.hasAttribute(ExifInterface.TAG_XMP));
+
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        exifInterface = new ExifInterface(imageFile);
+        String actualXmp =
+                new String(exifInterface.getAttributeBytes(ExifInterface.TAG_XMP), Charsets.UTF_8);
+        assertThat(actualXmp).isEqualTo(TEST_XMP);
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(imageBytes, XMP_XPACKET_BEGIN_BYTES)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP)).isEqualTo(1);
+        int xmpChunkIndex = Bytes.indexOf(imageBytes, ExifInterface.WEBP_CHUNK_TYPE_XMP);
+        assertThat(exifInterface.getAttributeRange(ExifInterface.TAG_XMP)[0])
+                .isEqualTo(
+                        xmpChunkIndex
+                                + ExifInterface.WEBP_CHUNK_TYPE_XMP.length
+                                + 4 /* chunk size */);
+        assertThat(hasVp8xXmpFlag(imageBytes)).isTrue();
+    }
+
     // https://issuetracker.google.com/281638358
     @Test
     @LargeTest
@@ -533,8 +1005,322 @@ public class ExifInterfaceTest {
                 copyFromResourceToFile(
                         R.raw.invalid_webp_with_jpeg_app1_marker,
                         "invalid_webp_with_jpeg_app1_marker.webp");
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttributeRange(ExifInterface.TAG_ORIENTATION))
+                .isEqualTo(new long[] {12444, 2});
+        assertThat(Arrays.copyOfRange(Files.toByteArray(imageFile), 12444, 12446))
+                .isEqualTo(exifInterface.getAttributeBytes(ExifInterface.TAG_ORIENTATION));
         readFromFilesWithExif(imageFile, ExpectedAttributes.INVALID_WEBP_WITH_JPEG_APP1_MARKER);
         testWritingExif(imageFile, ExpectedAttributes.INVALID_WEBP_WITH_JPEG_APP1_MARKER);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithInvalidRiffSize_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        // Corrupt RIFF header size (-1 / 0xFFFFFFFF): loadAttributes swallows the parse error,
+        // and saveAttributes() must reject the corrupt RIFF size and preserve the file.
+        byte[] corruptRiffBytes =
+                Files.toByteArray(copyFromResourceToFile(R.raw.webp_with_exif, "webp_source.webp"));
+        ByteBuffer.wrap(corruptRiffBytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, -1);
+        File imageFile = tempFolder.newFile("corrupt_riff_size.webp");
+        Files.write(corruptRiffBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptRiffBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithInvalidTrailingChunkSize_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        // Corrupt trailing chunk size (-1) after Exif: getWebpAttributes parses Exif before hitting
+        // the corrupt 'JUNK' chunk (whose IOException is swallowed by loadAttributes), and
+        // saveAttributes() must reject the corrupt chunk and preserve the file.
+        byte[] validWebpBytes =
+                Files.toByteArray(copyFromResourceToFile(R.raw.webp_with_exif, "webp_source.webp"));
+        int validRiffSize =
+                ByteBuffer.wrap(validWebpBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4);
+        byte[] corruptTrailingBytes =
+                ByteBuffer.allocate(validWebpBytes.length + 8)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(validWebpBytes)
+                        .put(new byte[] {'J', 'U', 'N', 'K'})
+                        .putInt(-1)
+                        .putInt(4, validRiffSize + 8)
+                        .array();
+        File imageFile = tempFolder.newFile("corrupt_trailing_chunk.webp");
+        Files.write(corruptTrailingBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("SAMSUNG");
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptTrailingBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithUnexpectedFirstChunkType_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        byte[] unexpectedFirstChunkBytes =
+                ByteBuffer.allocate(20)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'R', 'I', 'F', 'F'})
+                        .putInt(12)
+                        .put(new byte[] {'W', 'E', 'B', 'P', 'J', 'U', 'N', 'K'})
+                        .putInt(0)
+                        .array();
+        File imageFile = tempFolder.newFile("unexpected_first_chunk.webp");
+        Files.write(unexpectedFirstChunkBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(unexpectedFirstChunkBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithInvalidVp8xChunkSize_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        byte[] invalidVp8xBytes =
+                ByteBuffer.allocate(30)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'R', 'I', 'F', 'F'})
+                        .putInt(0x70000000)
+                        .put(new byte[] {'W', 'E', 'B', 'P', 'V', 'P', '8', 'X'})
+                        .putInt(0x6FFFFFF0)
+                        .array();
+        File imageFile = tempFolder.newFile("invalid_vp8x_size.webp");
+        Files.write(invalidVp8xBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(invalidVp8xBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithInvalidRiffSizeViaFileDescriptor_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        byte[] corruptRiffBytes =
+                Files.toByteArray(copyFromResourceToFile(R.raw.webp_with_exif, "webp_source.webp"));
+        ByteBuffer.wrap(corruptRiffBytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, -1);
+        File imageFile = tempFolder.newFile("corrupt_riff_size_fd.webp");
+        Files.write(corruptRiffBytes, imageFile);
+        FileDescriptor fd =
+                Os.open(imageFile.getAbsolutePath(), OsConstants.O_RDWR, OsConstants.S_IRWXU);
+        try {
+            ExifInterface exifInterface = new ExifInterface(fd);
+            exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+            assertThrows(IOException.class, exifInterface::saveAttributes);
+        } finally {
+            closeQuietly(fd);
+        }
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(corruptRiffBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithAnimatedVp8xWithoutAnmf_saveAttributesThrowsAndPreservesFile()
+            throws Throwable {
+        // Animated VP8X chunk (animation flag bit 1 set) followed by ANIM and no ANMF chunks.
+        byte[] animatedWithoutAnmfBytes =
+                ByteBuffer.allocate(44)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'R', 'I', 'F', 'F'})
+                        .putInt(36)
+                        .put(new byte[] {'W', 'E', 'B', 'P', 'V', 'P', '8', 'X'})
+                        .putInt(10)
+                        .put((byte) (1 << 1)) // Animation flag
+                        .put(new byte[9])
+                        .put(new byte[] {'A', 'N', 'I', 'M'})
+                        .putInt(6)
+                        .put(new byte[6])
+                        .array();
+        File imageFile = tempFolder.newFile("animated_without_anmf.webp");
+        Files.write(animatedWithoutAnmfBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(animatedWithoutAnmfBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithAnimatedExifBetweenAnimAndAnmf_saveAttributesMovesAndUpdatesExif()
+            throws Throwable {
+        byte[] animBytes =
+                Files.toByteArray(
+                        copyFromResourceToFile(
+                                R.raw.webp_with_anim_without_exif, "anim_source.webp"));
+        byte[] exifSourceBytes =
+                Files.toByteArray(copyFromResourceToFile(R.raw.webp_with_exif, "exif_source.webp"));
+        byte[] exifFourCc = "EXIF".getBytes(Charsets.US_ASCII);
+        byte[] anmfFourCc = "ANMF".getBytes(Charsets.US_ASCII);
+        int firstAnmfStart = Bytes.indexOf(animBytes, anmfFourCc);
+        int exifChunkStart = Bytes.indexOf(exifSourceBytes, exifFourCc);
+        byte[] exifChunk =
+                Arrays.copyOfRange(exifSourceBytes, exifChunkStart, exifSourceBytes.length);
+        int animRiffSize = ByteBuffer.wrap(animBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4);
+        byte[] exifBeforeAnmfBytes =
+                ByteBuffer.allocate(animBytes.length + exifChunk.length)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(animBytes, 0, firstAnmfStart)
+                        .put(exifChunk)
+                        .put(animBytes, firstAnmfStart, animBytes.length - firstAnmfStart)
+                        .putInt(4, animRiffSize + exifChunk.length)
+                        .array();
+        // Set the VP8X Exif flag (bit 3) at offset 20.
+        exifBeforeAnmfBytes[20] = (byte) (exifBeforeAnmfBytes[20] | (1 << 3));
+        File imageFile = tempFolder.newFile("anim_exif_before_anmf.webp");
+        Files.write(exifBeforeAnmfBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("SAMSUNG");
+
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+        exifInterface.saveAttributes();
+
+        byte[] savedBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(savedBytes, exifFourCc)).isEqualTo(1);
+        assertThat(countOccurrences(savedBytes, anmfFourCc))
+                .isEqualTo(countOccurrences(animBytes, anmfFourCc));
+        int exifIndex = Bytes.indexOf(savedBytes, exifFourCc);
+        assertThat(exifIndex).isGreaterThan(Bytes.indexOf(savedBytes, anmfFourCc));
+        assertThat(
+                        countOccurrences(
+                                Arrays.copyOfRange(savedBytes, exifIndex, savedBytes.length),
+                                anmfFourCc))
+                .isEqualTo(0);
+        assertThat(new ExifInterface(imageFile).getAttribute(ExifInterface.TAG_MAKE))
+                .isEqualTo("abc");
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithAnimatedExifAndXmpBetweenAnmfChunks_saveAttributesMovesMetadata()
+            throws Throwable {
+        byte[] animBytes =
+                Files.toByteArray(
+                        copyFromResourceToFile(
+                                R.raw.webp_with_anim_without_exif, "anim_source.webp"));
+        byte[] metadataSourceBytes =
+                Files.toByteArray(
+                        copyFromResourceToFile(
+                                R.raw.webp_with_exif_and_xmp, "metadata_source.webp"));
+        byte[] exifFourCc = "EXIF".getBytes(Charsets.US_ASCII);
+        byte[] xmpFourCc = "XMP ".getBytes(Charsets.US_ASCII);
+        byte[] anmfFourCc = "ANMF".getBytes(Charsets.US_ASCII);
+        ByteBuffer animBuffer = ByteBuffer.wrap(animBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int firstAnmfStart = Bytes.indexOf(animBytes, anmfFourCc);
+        int firstAnmfSize = animBuffer.getInt(firstAnmfStart + anmfFourCc.length);
+        int secondAnmfStart =
+                firstAnmfStart + anmfFourCc.length + 4 + firstAnmfSize + (firstAnmfSize % 2);
+        int secondAnmfSize = animBuffer.getInt(secondAnmfStart + anmfFourCc.length);
+        int thirdAnmfStart =
+                secondAnmfStart + anmfFourCc.length + 4 + secondAnmfSize + (secondAnmfSize % 2);
+        int exifChunkStart = Bytes.indexOf(metadataSourceBytes, exifFourCc);
+        int xmpChunkStart = Bytes.indexOf(metadataSourceBytes, xmpFourCc);
+        byte[] exifChunk = Arrays.copyOfRange(metadataSourceBytes, exifChunkStart, xmpChunkStart);
+        byte[] xmpChunk =
+                Arrays.copyOfRange(metadataSourceBytes, xmpChunkStart, metadataSourceBytes.length);
+        int animRiffSize = animBuffer.getInt(4);
+        byte[] interleavedBytes =
+                ByteBuffer.allocate(animBytes.length + exifChunk.length + xmpChunk.length)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(animBytes, 0, secondAnmfStart)
+                        .put(exifChunk)
+                        .put(animBytes, secondAnmfStart, thirdAnmfStart - secondAnmfStart)
+                        .put(xmpChunk)
+                        .put(animBytes, thirdAnmfStart, animBytes.length - thirdAnmfStart)
+                        .putInt(4, animRiffSize + exifChunk.length + xmpChunk.length)
+                        .array();
+        // Set the VP8X Exif (bit 3) and XMP (bit 2) flags at offset 20.
+        interleavedBytes[20] = (byte) (interleavedBytes[20] | (1 << 3) | (1 << 2));
+        File imageFile = tempFolder.newFile("anim_interleaved_exif_xmp.webp");
+        Files.write(interleavedBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("SAMSUNG");
+        assertThat(exifInterface.hasAttribute(ExifInterface.TAG_XMP)).isTrue();
+
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+        exifInterface.setAttribute(ExifInterface.TAG_XMP, TEST_XMP);
+        exifInterface.saveAttributes();
+
+        byte[] savedBytes = Files.toByteArray(imageFile);
+        assertThat(countOccurrences(savedBytes, exifFourCc)).isEqualTo(1);
+        assertThat(countOccurrences(savedBytes, xmpFourCc)).isEqualTo(1);
+        assertThat(countOccurrences(savedBytes, anmfFourCc))
+                .isEqualTo(countOccurrences(animBytes, anmfFourCc));
+        int exifIndex = Bytes.indexOf(savedBytes, exifFourCc);
+        int xmpIndex = Bytes.indexOf(savedBytes, xmpFourCc);
+        assertThat(exifIndex).isGreaterThan(Bytes.indexOf(savedBytes, anmfFourCc));
+        assertThat(xmpIndex).isGreaterThan(exifIndex);
+        assertThat(
+                        countOccurrences(
+                                Arrays.copyOfRange(savedBytes, exifIndex, savedBytes.length),
+                                anmfFourCc))
+                .isEqualTo(0);
+        ExifInterface reloadedExifInterface = new ExifInterface(imageFile);
+        assertThat(reloadedExifInterface.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("abc");
+        assertThat(reloadedExifInterface.getAttributeBytes(ExifInterface.TAG_XMP))
+                .isEqualTo(TEST_XMP.getBytes(Charsets.UTF_8));
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithNonKeyframeVp8_saveAttributesThrowsAndPreservesFile() throws Throwable {
+        assertInvalidVp8HeaderThrowsAndPreservesFile(
+                /* frameTagFirstByte= */ (byte) 1, /* width= */ 1, /* height= */ 1);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithZeroVp8Width_saveAttributesThrowsAndPreservesFile() throws Throwable {
+        assertInvalidVp8HeaderThrowsAndPreservesFile(
+                /* frameTagFirstByte= */ (byte) 0, /* width= */ 0, /* height= */ 1);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithZeroVp8Height_saveAttributesThrowsAndPreservesFile() throws Throwable {
+        assertInvalidVp8HeaderThrowsAndPreservesFile(
+                /* frameTagFirstByte= */ (byte) 0, /* width= */ 1, /* height= */ 0);
+    }
+
+    private void assertInvalidVp8HeaderThrowsAndPreservesFile(
+            byte frameTagFirstByte, int width, int height) throws Throwable {
+        byte[] invalidVp8Bytes =
+                ByteBuffer.allocate(30)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'R', 'I', 'F', 'F'})
+                        .putInt(22)
+                        .put(new byte[] {'W', 'E', 'B', 'P', 'V', 'P', '8', ' '})
+                        .putInt(10)
+                        .put(new byte[] {frameTagFirstByte, 0, 0}) // VP8 frame tag
+                        .put(new byte[] {(byte) 0x9d, (byte) 0x01, (byte) 0x2a}) // VP8 signature
+                        .putInt(width | (height << 16))
+                        .array();
+        File imageFile = tempFolder.newFile("invalid_vp8.webp");
+        Files.write(invalidVp8Bytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+
+        assertThrows(IOException.class, exifInterface::saveAttributes);
+
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(invalidVp8Bytes);
     }
 
     @Test
@@ -547,7 +1333,7 @@ public class ExifInterfaceTest {
     // https://issuetracker.google.com/342697059
     @Test
     @LargeTest
-    @SdkSuppress(minSdkVersion = 24) // Parsing the large image causes OOM on API 23 FTL emulators.
+    @SdkSuppress(minSdkVersion = 25) // Parsing the large image causes OOM on API 24 FTL emulators.
     public void testWebpWithoutExifHeight8192px() throws Throwable {
         File imageFile =
                 copyFromResourceToFile(
@@ -564,6 +1350,145 @@ public class ExifInterfaceTest {
                         R.raw.webp_with_anim_without_exif, WEBP_WITHOUT_EXIF_WITH_ANIM_DATA);
         testWritingExif(imageFile, /* expectedAttributes= */ null);
     }
+
+    @Test
+    @SmallTest
+    public void testWebpWithAnimAndTrailingUnknownChunk_preservesTrailingChunkInLittleEndian()
+            throws Throwable {
+        byte[] animBytes =
+                Files.toByteArray(
+                        copyFromResourceToFile(
+                                R.raw.webp_with_anim_without_exif, "anim_source.webp"));
+        int originalRiffSize = ByteBuffer.wrap(animBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4);
+        byte[] trailingTestChunk =
+                ByteBuffer.allocate(12)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'T', 'E', 'S', 'T'})
+                        .putInt(4)
+                        .put(new byte[] {1, 2, 3, 4})
+                        .array();
+        byte[] animWithTestChunkBytes =
+                ByteBuffer.allocate(animBytes.length + trailingTestChunk.length)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(animBytes)
+                        .put(trailingTestChunk)
+                        .putInt(4, originalRiffSize + trailingTestChunk.length)
+                        .array();
+        File imageFile = tempFolder.newFile("anim_with_test_chunk.webp");
+        Files.write(animWithTestChunkBytes, imageFile);
+
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+        exifInterface.saveAttributes();
+
+        byte[] savedBytes = Files.toByteArray(imageFile);
+        assertThat(
+                        Arrays.copyOfRange(
+                                savedBytes,
+                                savedBytes.length - trailingTestChunk.length,
+                                savedBytes.length))
+                .isEqualTo(trailingTestChunk);
+
+        ExifInterface reloadedExif = new ExifInterface(imageFile);
+        assertThat(reloadedExif.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("abc");
+        reloadedExif.saveAttributes();
+        byte[] secondSavedBytes = Files.toByteArray(imageFile);
+        assertThat(
+                        Arrays.copyOfRange(
+                                secondSavedBytes,
+                                secondSavedBytes.length - trailingTestChunk.length,
+                                secondSavedBytes.length))
+                .isEqualTo(trailingTestChunk);
+
+        new ExifInterface(imageFile).saveAttributes();
+        assertThat(Files.toByteArray(imageFile)).isEqualTo(secondSavedBytes);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpWithOddSizedExifBeforeVp8_saveAttributesMovesAndUpdatesExif()
+            throws Throwable {
+        File sourceFile = copyFromResourceToFile(R.raw.webp_with_exif, "webp_source.webp");
+        byte[] sourceBytes = Files.toByteArray(sourceFile);
+        ByteBuffer sourceBuffer = ByteBuffer.wrap(sourceBytes).order(ByteOrder.LITTLE_ENDIAN);
+        int vp8xEnd = 12 + 8 + sourceBuffer.getInt(16);
+        int vp8Size = sourceBuffer.getInt(vp8xEnd + 4);
+        int vp8End = vp8xEnd + 8 + vp8Size + (vp8Size % 2);
+        int exifSize = sourceBuffer.getInt(vp8End + 4);
+        byte[] vp8xChunk = Arrays.copyOfRange(sourceBytes, 12, vp8xEnd);
+        byte[] vp8Chunk = Arrays.copyOfRange(sourceBytes, vp8xEnd, vp8End);
+        byte[] exifPayload = Arrays.copyOfRange(sourceBytes, vp8End + 8, vp8End + 8 + exifSize);
+        // Append 1 zero byte so the Exif chunk payload has an odd length (plus 1 RIFF pad byte).
+        int oddExifSize = exifPayload.length + 1;
+        int riffPayloadSize = 4 + vp8xChunk.length + 8 + oddExifSize + 1 + vp8Chunk.length;
+        byte[] reorderedBytes =
+                ByteBuffer.allocate(8 + riffPayloadSize)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(new byte[] {'R', 'I', 'F', 'F'})
+                        .putInt(riffPayloadSize)
+                        .put(new byte[] {'W', 'E', 'B', 'P'})
+                        .put(vp8xChunk)
+                        .put(new byte[] {'E', 'X', 'I', 'F'})
+                        .putInt(oddExifSize)
+                        .put(exifPayload)
+                        .put((byte) 0) // extra byte making Exif payload odd-sized
+                        .put((byte) 0) // RIFF padding byte for odd chunk size
+                        .put(vp8Chunk)
+                        .array();
+        File imageFile = tempFolder.newFile("odd_exif_before_vp8.webp");
+        Files.write(reorderedBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_MAKE)).isEqualTo("SAMSUNG");
+
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "abc");
+        exifInterface.saveAttributes();
+
+        byte[] savedBytes = Files.toByteArray(imageFile);
+        byte[] exifFourCc = "EXIF".getBytes(Charsets.US_ASCII);
+        byte[] vp8FourCc = "VP8 ".getBytes(Charsets.US_ASCII);
+        assertThat(countOccurrences(savedBytes, exifFourCc)).isEqualTo(1);
+        assertThat(Bytes.indexOf(savedBytes, vp8FourCc))
+                .isLessThan(Bytes.indexOf(savedBytes, exifFourCc));
+        assertThat(new ExifInterface(imageFile).getAttribute(ExifInterface.TAG_MAKE))
+                .isEqualTo("abc");
+        expectBitmapsEquivalent(sourceFile, imageFile);
+    }
+
+    @Test
+    @SmallTest
+    public void testWebpLosslessWithExifAndThumbnail_saveAttributesPreservesThumbnail()
+            throws Throwable {
+        byte[] losslessBytes =
+                Files.toByteArray(
+                        copyFromResourceToFile(
+                                R.raw.webp_lossless_alpha_without_exif, "lossless_source.webp"));
+        byte[] exifSourceBytes =
+                Files.toByteArray(copyFromResourceToFile(R.raw.webp_with_exif, "exif_source.webp"));
+        int exifChunkStart = Bytes.indexOf(exifSourceBytes, "EXIF".getBytes(Charsets.US_ASCII));
+        byte[] exifChunk =
+                Arrays.copyOfRange(exifSourceBytes, exifChunkStart, exifSourceBytes.length);
+        int losslessRiffSize =
+                ByteBuffer.wrap(losslessBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4);
+        // Simple VP8L file with an appended 'EXIF' chunk (non-compliant, but exercises VP8L -> VP8X
+        // conversion when a thumbnail is already present).
+        byte[] losslessWithExifBytes =
+                ByteBuffer.allocate(losslessBytes.length + exifChunk.length)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .put(losslessBytes)
+                        .put(exifChunk)
+                        .putInt(4, losslessRiffSize + exifChunk.length)
+                        .array();
+        File imageFile = tempFolder.newFile("lossless_with_exif.webp");
+        Files.write(losslessWithExifBytes, imageFile);
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+        byte[] originalThumbnail = exifInterface.getThumbnailBytes();
+        checkState(originalThumbnail != null);
+
+        exifInterface.saveAttributes();
+
+        assertThat(exifInterface.getThumbnailBytes()).isEqualTo(originalThumbnail);
+    }
+
     @Test
     @LargeTest
     public void testWebpWithoutExifWithLosslessEncoding() throws Throwable {
@@ -689,6 +1614,32 @@ public class ExifInterfaceTest {
 
     @Test
     @SmallTest
+    public void testIsSupportedMimeType() {
+        assertThrows(NullPointerException.class, () -> ExifInterface.isSupportedMimeType(null));
+        assertThat(ExifInterface.isSupportedMimeType("image/jpeg")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-adobe-dng")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-canon-cr2")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-nikon-nef")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-nikon-nrw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-sony-arw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-panasonic-rw2")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-olympus-orf")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-pentax-pef")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-samsung-srw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-fuji-raf")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/heic"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 28);
+        assertThat(ExifInterface.isSupportedMimeType("image/heif"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 28);
+        assertThat(ExifInterface.isSupportedMimeType("image/avif"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 31);
+        assertThat(ExifInterface.isSupportedMimeType("image/png")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/webp")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/gif")).isFalse();
+    }
+
+    @Test
+    @SmallTest
     public void testDoNotFailOnCorruptedImage() throws Throwable {
         Random random = new Random(/* seed= */ 0);
         byte[] bytes = new byte[8096];
@@ -711,6 +1662,32 @@ public class ExifInterfaceTest {
         ExifInterface exifInterface = new ExifInterface(new ByteArrayInputStream(bytes));
         exifInterface.getAttribute(ExifInterface.TAG_ARTIST);
         // Test will fail if the ExifInterface constructor or getter throw an exception.
+    }
+
+    @Test
+    @SmallTest
+    public void testDoNotFailOnCorruptedWebpImage() throws Throwable {
+        int[][] invalidRiffAndChunkSizes = {
+            /* {riffSize, exifChunkSize} */
+            {0, 0}, // fileSize (8) < 12-byte WebP header
+            {-1, 0}, // negative riffSize (fileSize = 7 < 12)
+            {Integer.MAX_VALUE, 0}, // riffSize + 8 overflows negative
+            {12, -1}, // negative chunkSize
+            {12, Integer.MAX_VALUE}, // chunkSize + 1 padding overflows negative
+            {12, 100}, // chunkSize exceeds remaining RIFF fileSize
+        };
+        for (int[] sizes : invalidRiffAndChunkSizes) {
+            byte[] bytes =
+                    ByteBuffer.allocate(32)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .put(new byte[] {'R', 'I', 'F', 'F'})
+                            .putInt(sizes[0])
+                            .put(new byte[] {'W', 'E', 'B', 'P', 'E', 'X', 'I', 'F'})
+                            .putInt(sizes[1])
+                            .array();
+            ExifInterface exifInterface = new ExifInterface(new ByteArrayInputStream(bytes));
+            assertThat(exifInterface.getAttribute(ExifInterface.TAG_ARTIST)).isNull();
+        }
     }
 
     @Test
@@ -944,6 +1921,112 @@ public class ExifInterfaceTest {
         assertThat(exif.getAttribute(ExifInterface.TAG_DATETIME))
                 .isEqualTo(modifiedNewDateTimeStringValue);
         assertThat(exif.getDateTime()).isEqualTo(newDateTimeLongValue);
+    }
+
+    @Test
+    @SmallTest
+    public void testGetSetDateTimeConcurrent() throws Exception {
+        final int numThreads = 8;
+        final int numIterations = 100;
+        final long baseTimestamp = 1577836800000L; // 2020-01-01T00:00:00.000Z
+        final long secondaryExpectedDatetime =
+                1454027547000L /* "2016-01-29 18:32:27" */
+                + 100L /* "100000" */
+                + 32400000L /* "+09:00" */;
+        final File secondaryFormatFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_datetime_tag_secondary_format,
+                        "jpeg_with_datetime_tag_secondary_format_concurrent.jpg");
+
+        final List<ExifInterface> primaryExifs = new ArrayList<>(numThreads);
+        final List<ExifInterface> secondaryExifs = new ArrayList<>(numThreads);
+        for (int i = 0; i < numThreads; i++) {
+            primaryExifs.add(createTestExifInterface());
+            secondaryExifs.add(new ExifInterface(secondaryFormatFile.getAbsolutePath()));
+        }
+
+        final ExecutorService executor = Executors.newFixedThreadPool(numThreads);
+        final CountDownLatch startLatch = new CountDownLatch(1);
+        final List<Future<Void>> futures = new ArrayList<>(numThreads);
+
+        try {
+            for (int t = 0; t < numThreads; t++) {
+                final int threadIndex = t;
+                final ExifInterface exif = primaryExifs.get(t);
+                final ExifInterface secondaryExif = secondaryExifs.get(t);
+                futures.add(
+                        executor.submit(
+                                new Callable<Void>() {
+                                    @Override
+                                    public Void call() throws Exception {
+                                        startLatch.await();
+                                        for (int i = 0; i < numIterations; i++) {
+                                            long timestamp =
+                                                    baseTimestamp
+                                                            + (threadIndex * 86400000L)
+                                                            + (i * 61000L)
+                                                            + (threadIndex * 100L + (i % 100));
+                                            exif.setDateTime(timestamp);
+                                            assertThat(exif.getDateTime()).isEqualTo(timestamp);
+
+                                            String formattedDateTime =
+                                                    exif.getAttribute(ExifInterface.TAG_DATETIME);
+                                            String formattedSubsec =
+                                                    exif.getAttribute(
+                                                            ExifInterface.TAG_SUBSEC_TIME);
+                                            exif.setAttribute(
+                                                    ExifInterface.TAG_DATETIME_ORIGINAL,
+                                                    formattedDateTime);
+                                            exif.setAttribute(
+                                                    ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+                                                    formattedSubsec);
+                                            exif.setAttribute(
+                                                    ExifInterface.TAG_DATETIME_DIGITIZED,
+                                                    formattedDateTime);
+                                            exif.setAttribute(
+                                                    ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+                                                    formattedSubsec);
+                                            assertThat(exif.getDateTimeOriginal())
+                                                    .isEqualTo(timestamp);
+                                            assertThat(exif.getDateTimeDigitized())
+                                                    .isEqualTo(timestamp);
+
+                                            long gpsTimestamp = (timestamp / 1000L) * 1000L;
+                                            Location location = new Location("ExifInterfaceTest");
+                                            location.setLatitude(37.4219999);
+                                            location.setLongitude(-122.0840575);
+                                            location.setAltitude(10.0);
+                                            location.setSpeed(5.0f);
+                                            location.setTime(gpsTimestamp);
+                                            exif.setGpsInfo(location);
+                                            assertThat(exif.getGpsDateTime())
+                                                    .isEqualTo(gpsTimestamp);
+
+                                            // Also exercise secondary formatter parsing.
+                                            assertThat(secondaryExif.getDateTime())
+                                                    .isEqualTo(secondaryExpectedDatetime);
+                                            assertThat(secondaryExif.getDateTimeOriginal())
+                                                    .isEqualTo(secondaryExpectedDatetime);
+                                            assertThat(secondaryExif.getDateTimeDigitized())
+                                                    .isEqualTo(secondaryExpectedDatetime);
+                                            secondaryExif.setAttribute(
+                                                    ExifInterface.TAG_GPS_DATESTAMP, "2020-01-01");
+                                            secondaryExif.setAttribute(
+                                                    ExifInterface.TAG_GPS_TIMESTAMP, "00:00:00");
+                                            assertThat(secondaryExif.getGpsDateTime())
+                                                    .isEqualTo(baseTimestamp);
+                                        }
+                                        return null;
+                                    }
+                                }));
+            }
+            startLatch.countDown();
+            for (Future<Void> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -1228,6 +2311,51 @@ public class ExifInterfaceTest {
 
         assertThat(exifInterface.getAttribute(ExifInterface.TAG_GPS_TIMESTAMP))
                 .isEqualTo(ExpectedAttributes.JPEG_WITH_EXIF_WITH_XMP.gpsTimestamp);
+    }
+
+    @Test
+    @SmallTest
+    public void testSetUndefinedFormatAttribute() throws Exception {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_exif_byte_order_ii, "jpeg_with_exif_byte_order_ii.jpg");
+        ExifInterface exifInterface = new ExifInterface(imageFile);
+
+        exifInterface.setAttribute(ExifInterface.TAG_EXIF_VERSION, "0232");
+        exifInterface.setAttribute(ExifInterface.TAG_FLASHPIX_VERSION, "0101");
+
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_EXIF_VERSION)).isEqualTo("0232");
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_EXIF_VERSION))
+                .isEqualTo(new byte[] {'0', '2', '3', '2'});
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_FLASHPIX_VERSION))
+                .isEqualTo("0101");
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_FLASHPIX_VERSION))
+                .isEqualTo(new byte[] {'0', '1', '0', '1'});
+
+        exifInterface.saveAttributes();
+
+        // Verify the raw little-endian TIFF IFD entries use format 7 (IFD_FORMAT_UNDEFINED)
+        // and component count 4 (with no trailing NUL byte).
+        byte[] imageBytes = Files.toByteArray(imageFile);
+        byte[] expectedExifVersionEntry =
+                new byte[] {
+                    0x00, (byte) 0x90, 0x07, 0x00, 0x04, 0x00, 0x00, 0x00, '0', '2', '3', '2'
+                };
+        byte[] expectedFlashpixVersionEntry =
+                new byte[] {
+                    0x00, (byte) 0xA0, 0x07, 0x00, 0x04, 0x00, 0x00, 0x00, '0', '1', '0', '1'
+                };
+        assertThat(countOccurrences(imageBytes, expectedExifVersionEntry)).isEqualTo(1);
+        assertThat(countOccurrences(imageBytes, expectedFlashpixVersionEntry)).isEqualTo(1);
+
+        exifInterface = new ExifInterface(imageFile);
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_EXIF_VERSION)).isEqualTo("0232");
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_EXIF_VERSION))
+                .isEqualTo(new byte[] {'0', '2', '3', '2'});
+        assertThat(exifInterface.getAttribute(ExifInterface.TAG_FLASHPIX_VERSION))
+                .isEqualTo("0101");
+        assertThat(exifInterface.getAttributeBytes(ExifInterface.TAG_FLASHPIX_VERSION))
+                .isEqualTo(new byte[] {'0', '1', '0', '1'});
     }
 
     @Test
@@ -1861,6 +2989,118 @@ public class ExifInterfaceTest {
         expect.that(result.denominator).isEqualTo(1);
     }
 
+    @Test
+    @SmallTest
+    public void testByteOrderedDataOutputStream_writeMethodsIncrementSize() throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ExifInterface.ByteOrderedDataOutputStream stream =
+                new ExifInterface.ByteOrderedDataOutputStream(baos, ByteOrder.LITTLE_ENDIAN);
+
+        stream.write(0x2f);
+        stream.write(new byte[] {1, 2});
+        stream.write(new byte[] {3, 4, 5}, 1, 2);
+        stream.writeByte(6);
+        stream.writeShort((short) 0x0807);
+        stream.writeUnsignedShort(0x0a09);
+        stream.writeInt(0x0e0d0c0b);
+        stream.writeUnsignedInt(0x1211100fL);
+
+        assertThat(stream.mOutputStream.size()).isEqualTo(18);
+        assertThat(baos.toByteArray())
+                .isEqualTo(
+                        new byte[] {
+                            0x2f, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+                        });
+    }
+
+    @Test
+    @SmallTest
+    public void testSaveAttributes_sortsIfdEntriesByTagNumber() throws Exception {
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_exif_byte_order_ii, "jpeg_with_exif_byte_order_ii.jpg");
+
+        ExifInterface exifInterface = new ExifInterface(imageFile.getAbsolutePath());
+        // Set multiple attributes in IFD0 and Exif SubIFD with tag numbers that are not in
+        // alphabetical order or natural hash order to ensure sorting is exercised.
+        exifInterface.setAttribute(ExifInterface.TAG_MAKE, "CustomMake");
+        exifInterface.setAttribute(ExifInterface.TAG_MODEL, "CustomModel");
+        exifInterface.setAttribute(ExifInterface.TAG_SOFTWARE, "CustomSoftware");
+        exifInterface.setAttribute(ExifInterface.TAG_ARTIST, "CustomArtist");
+        exifInterface.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, "CustomDesc");
+        exifInterface.setAttribute(ExifInterface.TAG_DATETIME, "2026:01:01 00:00:00");
+        exifInterface.setAttribute(ExifInterface.TAG_COPYRIGHT, "CustomCopyright");
+        exifInterface.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, "0.001");
+        exifInterface.setAttribute(ExifInterface.TAG_F_NUMBER, "2.8");
+        exifInterface.setAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS, "100");
+        exifInterface.setAttribute(ExifInterface.TAG_USER_COMMENT, "CustomComment");
+        exifInterface.saveAttributes();
+
+        byte[] bytes = Files.toByteArray(imageFile);
+
+        // Find APP1 marker (0xFF, 0xE1) and verify "Exif\0\0"
+        int app1Offset = -1;
+        for (int i = 0; i < bytes.length - 10; i++) {
+            if (bytes[i] == (byte) 0xFF
+                    && bytes[i + 1] == (byte) 0xE1
+                    && bytes[i + 4] == 'E'
+                    && bytes[i + 5] == 'x'
+                    && bytes[i + 6] == 'i'
+                    && bytes[i + 7] == 'f'
+                    && bytes[i + 8] == 0
+                    && bytes[i + 9] == 0) {
+                app1Offset = i;
+                break;
+            }
+        }
+        assertThat(app1Offset).isAtLeast(0);
+
+        int tiffOffset = app1Offset + 10;
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        if (bytes[tiffOffset] == 'I' && bytes[tiffOffset + 1] == 'I') {
+            buffer.order(ByteOrder.LITTLE_ENDIAN);
+        } else if (bytes[tiffOffset] == 'M' && bytes[tiffOffset + 1] == 'M') {
+            buffer.order(ByteOrder.BIG_ENDIAN);
+        } else {
+            fail("Unexpected byte order: " + bytes[tiffOffset] + ", " + bytes[tiffOffset + 1]);
+        }
+
+        // Verify TIFF magic number 42
+        assertThat(buffer.getShort(tiffOffset + 2) & 0xFFFF).isEqualTo(42);
+
+        int ifd0Offset = buffer.getInt(tiffOffset + 4);
+        int ifd0AbsOffset = tiffOffset + ifd0Offset;
+        int ifd0EntryCount = buffer.getShort(ifd0AbsOffset) & 0xFFFF;
+        assertThat(ifd0EntryCount).isGreaterThan(1);
+
+        int previousTagNumber = -1;
+        int exifSubIfdOffset = -1;
+        for (int i = 0; i < ifd0EntryCount; i++) {
+            int entryOffset = ifd0AbsOffset + 2 + i * 12;
+            int tagNumber = buffer.getShort(entryOffset) & 0xFFFF;
+            assertThat(tagNumber).isGreaterThan(previousTagNumber);
+            previousTagNumber = tagNumber;
+
+            if (tagNumber == 0x8769) { // TAG_EXIF_IFD_POINTER
+                exifSubIfdOffset = buffer.getInt(entryOffset + 8);
+            }
+        }
+
+        // Verify Exif SubIFD directory entries are also sorted
+        assertThat(exifSubIfdOffset).isGreaterThan(0);
+        int subIfdAbsOffset = tiffOffset + exifSubIfdOffset;
+        int subIfdEntryCount = buffer.getShort(subIfdAbsOffset) & 0xFFFF;
+        assertThat(subIfdEntryCount).isGreaterThan(1);
+
+        int previousSubTagNumber = -1;
+        for (int i = 0; i < subIfdEntryCount; i++) {
+            int entryOffset = subIfdAbsOffset + 2 + i * 12;
+            int tagNumber = buffer.getShort(entryOffset) & 0xFFFF;
+            assertThat(tagNumber).isGreaterThan(previousSubTagNumber);
+            previousSubTagNumber = tagNumber;
+        }
+    }
+
     private void printExifTagsAndValues(String fileName, ExifInterface exifInterface) {
         // Prints thumbnail information.
         if (exifInterface.hasThumbnail()) {
@@ -2007,8 +3247,8 @@ public class ExifInterfaceTest {
         // * PNG (table 9)
         // * HEIF (as MP4, section 1.2.7.1)
         //
-        // The WebP spec doesn't seem to specify the character encoding for XMP, but none of the
-        // current test assets have XMP-in-WebP so we assume UTF-8 here too.
+        // The WebP spec doesn't seem to specify the character encoding for XMP, so we assume UTF-8
+        // here too.
         String xmp =
                 exifInterface.hasAttribute(ExifInterface.TAG_XMP)
                         ? new String(
@@ -2202,7 +3442,7 @@ public class ExifInterfaceTest {
             compareWithExpectedAttributes(exifInterface, expectedAttributes, verboseTag);
         }
         expectBitmapsEquivalent(srcFile, imageFile);
-        expectSecondSaveProducesSameSizeFile(imageFile);
+        assertSecondSaveProducesIdenticalFile(imageFile);
     }
 
     private void expectSavingPersistsModifications(
@@ -2413,13 +3653,13 @@ public class ExifInterfaceTest {
     }
 
     /**
-     * Asserts (using {@link #expect}) that saving the file the second time (without modifying any
-     * attributes) produces exactly the same length file as the first save. The first save (with no
-     * modifications) is expected to (possibly) change the file length because {@link ExifInterface}
-     * may move/reformat the Exif block within the file, but the second save should not make further
+     * Asserts that saving the file the second time (without modifying any attributes) produces
+     * exactly the same bytes as the first save. The first save (with no modifications) is
+     * expected to (possibly) change the file bytes because {@link ExifInterface} may
+     * move/reformat the Exif block within the file, but the second save should not make further
      * modifications.
      */
-    private void expectSecondSaveProducesSameSizeFile(File imageFileAfterOneSave)
+    private void assertSecondSaveProducesIdenticalFile(File imageFileAfterOneSave)
             throws IOException {
         File imageFileAfterTwoSaves = clone(imageFileAfterOneSave);
         ExifInterface exifInterface = new ExifInterface(imageFileAfterTwoSaves.getAbsolutePath());
@@ -2431,11 +3671,17 @@ public class ExifInterfaceTest {
             File imageFileAfterThreeSaves = clone(imageFileAfterTwoSaves);
             exifInterface = new ExifInterface(imageFileAfterThreeSaves.getAbsolutePath());
             exifInterface.saveAttributes();
-            expect.that(imageFileAfterThreeSaves.length())
-                    .isEqualTo(imageFileAfterTwoSaves.length());
+            assertFileContentsEqual(imageFileAfterTwoSaves, imageFileAfterThreeSaves);
         } else {
-            expect.that(imageFileAfterTwoSaves.length()).isEqualTo(imageFileAfterOneSave.length());
+            assertFileContentsEqual(imageFileAfterOneSave, imageFileAfterTwoSaves);
         }
+    }
+
+    private void assertFileContentsEqual(File expectedImageFile, File actualImageFile)
+            throws IOException {
+        byte[] expectedBytes = Files.toByteArray(expectedImageFile);
+        byte[] actualBytes = Files.toByteArray(actualImageFile);
+        assertThat(actualBytes).isEqualTo(expectedBytes);
     }
 
     private File clone(File original) throws IOException {
@@ -2446,42 +3692,22 @@ public class ExifInterfaceTest {
 
     private File copyFromResourceToFile(int resourceId, String filename) throws IOException {
         File file = tempFolder.newFile(filename);
-        try (InputStream inputStream =
-                        getApplicationContext().getResources().openRawResource(resourceId);
-                FileOutputStream outputStream = new FileOutputStream(file)) {
-            ByteStreams.copy(inputStream, outputStream);
-        }
+        ExifInterfaceTestUtil.copyFromResourceToFile(resourceId, file);
         return file;
     }
 
     /**
-     * Returns the number of times {@code pattern} appears in {@code source}.
-     *
-     * <p>Overlapping occurrences are counted multiple times, e.g. {@code countOccurrences([0, 1, 0,
-     * 1, 0], [0, 1, 0])} will return 2.
+     * Returns whether the given extended-format WebP file has the XMP flag (bit 2) set in its
+     * {@code 'VP8X'} chunk.
      */
-    private static int countOccurrences(byte[] source, byte[] pattern) {
-        int count = 0;
-        for (int i = 0; i < source.length - pattern.length; i++) {
-            if (containsAtIndex(source, i, pattern)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    /**
-     * Returns {@code true} if {@code source} contains {@code pattern} starting at {@code index}.
-     *
-     * @throws IndexOutOfBoundsException if {@code source.length < index + pattern.length}.
-     */
-    private static boolean containsAtIndex(byte[] source, int index, byte[] pattern) {
-        for (int i = 0; i < pattern.length; i++) {
-            if (pattern[i] != source[index + i]) {
-                return false;
-            }
-        }
-        return true;
+    private static boolean hasVp8xXmpFlag(byte[] imageBytes) {
+        // Offset 12 is the first chunk FourCC (after the 12-byte RIFF/WEBP header). Offset 20 is
+        // the flags byte of the 'VP8X' chunk (after its 8-byte chunk header), where bit 2
+        // indicates the presence of an 'XMP ' chunk.
+        return imageBytes.length > 20
+                && Arrays.equals(
+                        Arrays.copyOfRange(imageBytes, 12, 16), "VP8X".getBytes(Charsets.US_ASCII))
+                && (imageBytes[20] & ExifInterface.WEBP_VP8X_XMP_FLAG) != 0;
     }
 
     /**

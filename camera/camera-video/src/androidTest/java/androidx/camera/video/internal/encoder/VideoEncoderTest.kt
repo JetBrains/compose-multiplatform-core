@@ -20,9 +20,6 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaFormat.KEY_CAPTURE_RATE
-import android.media.MediaFormat.KEY_OPERATING_RATE
-import android.media.MediaFormat.KEY_PRIORITY
 import android.os.SystemClock
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraXConfig
@@ -30,7 +27,6 @@ import androidx.camera.core.DynamicRange
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.impl.CameraInfoInternal
-import androidx.camera.core.impl.SessionConfig.SESSION_TYPE_REGULAR
 import androidx.camera.core.impl.Timebase
 import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.core.internal.CameraUseCaseAdapter
@@ -45,12 +41,22 @@ import androidx.camera.video.internal.compat.quirk.ExtraSupportedResolutionQuirk
 import androidx.concurrent.futures.ResolvableFuture
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
+import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -66,6 +72,7 @@ import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.timeout
 import org.mockito.Mockito.verify
 import org.mockito.invocation.InvocationOnMock
@@ -181,7 +188,7 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
         initVideoEncoder()
         videoEncoder.start()
         var inOrder = inOrder(videoEncoderCallback)
-        inOrder.verify(videoEncoderCallback, timeout(5000L)).onEncodeStart()
+        inOrder.verify(videoEncoderCallback, timeout(15000L)).onEncodeStart()
         inOrder.verify(videoEncoderCallback, timeout(15000L).atLeast(5)).onEncodedData(any())
         videoEncoder.stop()
         inOrder.verify(videoEncoderCallback, timeout(5000L)).onEncodeStop()
@@ -192,7 +199,7 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
 
         // Assert.
         inOrder = inOrder(videoEncoderCallback)
-        inOrder.verify(videoEncoderCallback, timeout(5000L)).onEncodeStart()
+        inOrder.verify(videoEncoderCallback, timeout(15000L)).onEncodeStart()
         inOrder.verify(videoEncoderCallback, timeout(15000L).atLeast(5)).onEncodedData(any())
 
         // Act.
@@ -222,43 +229,6 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
     }
 
     @Test
-    fun canPauseStopStartVideoEncoder() {
-        initVideoEncoder()
-
-        videoEncoder.start()
-
-        verify(videoEncoderCallback, timeout(15000L).atLeast(5)).onEncodedData(any())
-
-        videoEncoder.pause()
-
-        verify(videoEncoderCallback, timeout(5000L)).onEncodePaused()
-
-        videoEncoder.stop()
-
-        verify(videoEncoderCallback, timeout(5000L)).onEncodeStop()
-
-        clearInvocations(videoEncoderCallback)
-
-        videoEncoder.start()
-
-        verify(videoEncoderCallback, timeout(15000L).atLeast(5)).onEncodedData(any())
-    }
-
-    @Test
-    fun canRestartPauseVideoEncoder() {
-        initVideoEncoder()
-
-        videoEncoder.start()
-        verify(videoEncoderCallback, timeout(15000L).atLeast(5)).onEncodedData(any())
-
-        videoEncoder.stop()
-        videoEncoder.start()
-        videoEncoder.pause()
-
-        verify(videoEncoderCallback, timeout(10000L)).onEncodePaused()
-    }
-
-    @Test
     fun pauseResumeVideoEncoder_getChronologicalData() {
         initVideoEncoder()
 
@@ -285,7 +255,7 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
 
         videoEncoder.start()
         val captor = ArgumentCaptor.forClass(EncodedData::class.java)
-        verify(videoEncoderCallback, timeout(5000L).atLeastOnce()).onEncodedData(captor.capture())
+        verify(videoEncoderCallback, timeout(15000L).atLeastOnce()).onEncodedData(captor.capture())
 
         assertThat(isKeyFrame(captor.allValues.first().bufferInfo)).isTrue()
 
@@ -355,38 +325,143 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
     }
 
     @Test
-    fun setDifferentCaptureEncodeFrameRates_shouldContainAdditionalKeyValues() {
-        val captureFrameRate = FRAME_RATE
-        val encodeFrameRate = FRAME_RATE / 2
-        initVideoEncoder(captureFrameRate = captureFrameRate, encodeFrameRate = encodeFrameRate)
+    fun releaseVideoEncoderWithoutStart_doesNotLeakCodecThread() {
+        // See b/573671138: releasing a surface-input codec that was never started may leak a
+        // native codec thread.
+        val config = createVideoEncoderConfig()
+        val baseline = countLeakProneCodecThreads()
 
-        val format = videoEncoder.mMediaFormat
-        assertThat(format.getInteger(KEY_CAPTURE_RATE)).isEqualTo(captureFrameRate)
-        assertThat(format.getInteger(KEY_OPERATING_RATE)).isEqualTo(captureFrameRate)
-        assertThat(format.getInteger(KEY_PRIORITY)).isEqualTo(0)
+        repeat(3) {
+            // The encoder is configured with a surface input but never started.
+            val encoder = EncoderImpl(encoderExecutor, config)
+            encoder.release()
+            encoder.releasedFuture.get(5, TimeUnit.SECONDS)
+        }
+
+        // The native thread exits asynchronously after the codec is released.
+        assertThat(awaitLeakProneCodecThreadCount(baseline)).isEqualTo(baseline)
     }
 
-    private fun initVideoEncoder(
-        captureFrameRate: Int = FRAME_RATE,
-        encodeFrameRate: Int = FRAME_RATE,
-    ) {
-        // init video encoder
+    @Test
+    fun releaseStartedVideoEncoder_waitsForOutstandingEncodedDataToBeClosed() {
+        // Arrange: hold the first encoded data without closing it.
+        initVideoEncoder()
+        val heldEncodedData = holdFirstEncodedData()
+        videoEncoder.start()
+        val encodedData = heldEncodedData.get(15, TimeUnit.SECONDS)
+
+        try {
+            // Act: release the started encoder while the encoded data is still held.
+            videoEncoder.release()
+
+            // Assert: the codec is not released until the encoded data is closed.
+            assertThrows(TimeoutException::class.java) {
+                videoEncoder.releasedFuture.get(500, TimeUnit.MILLISECONDS)
+            }
+        } finally {
+            // Act: close the held encoded data. Always close it so that the codec is released
+            // even if the assertion fails.
+            encodedData.close()
+        }
+
+        // Assert: the output buffer is returned to the codec before it is released.
+        encodedData.closedFuture.get(5, TimeUnit.SECONDS)
+        videoEncoder.releasedFuture.get(5, TimeUnit.SECONDS)
+    }
+
+    /**
+     * Makes the encoder callback hold the first encoded data without closing it, and closes the
+     * rest.
+     *
+     * @return a future that completes with the held encoded data.
+     */
+    private fun holdFirstEncodedData(): ResolvableFuture<EncodedData> {
+        val heldEncodedData = ResolvableFuture.create<EncodedData>()
+        doAnswer { args: InvocationOnMock ->
+                val encodedData: EncodedData = args.getArgument(0)
+                if (!heldEncodedData.set(encodedData)) {
+                    encodedData.close()
+                }
+                null
+            }
+            .`when`(videoEncoderCallback)
+            .onEncodedData(any())
+        return heldEncodedData
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun startVideoEncoderAfterFramesQueuedWhileConfigured_dropsPreStartFramesAndEncodes() {
+        initVideoEncoder(inputTimebase = (camera.cameraInfo as CameraInfoInternal).timebase)
+        val firstBatchLatch = CountDownLatch(4)
+        val secondBatchLatch = CountDownLatch(30)
+        val frameCount = AtomicInteger(0)
+        val preStartCutoffTimeUs = AtomicLong(0L)
+        instrumentation.runOnMainSync {
+            preview.surfaceProvider =
+                SurfaceTextureProvider.createAutoDrainingSurfaceTextureProvider {
+                    val count = frameCount.incrementAndGet()
+                    if (count <= 4) {
+                        if (count == 4) {
+                            preStartCutoffTimeUs.set(
+                                TimeUnit.NANOSECONDS.toMicros(System.nanoTime())
+                            )
+                        }
+                        firstBatchLatch.countDown()
+                    } else {
+                        secondBatchLatch.countDown()
+                    }
+                }
+        }
+        // Wait for camera frames to reach the configured encoder's input surface while it is
+        // still in CONFIGURED state.
+        assertThat(firstBatchLatch.await(15, TimeUnit.SECONDS)).isTrue()
+        // Wait for 30 additional camera frames (exceeding deep camera HAL lookahead pipelines such
+        // as EIS/LLV) so pre-start frames reach the suspended encoder surface and no frame with
+        // sensor timestamp < preStartCutoffTimeUs remains in flight when start() resumes it.
+        assertThat(secondBatchLatch.await(15, TimeUnit.SECONDS)).isTrue()
+
+        // Start from timestamp 0 so EncoderImpl does not filter pre-start frames by
+        // mStartStopTimeRangeUs; only suspending the input surface while CONFIGURED drops them.
+        videoEncoder.start(0L)
+        val inOrder = inOrder(videoEncoderCallback)
+        inOrder.verify(videoEncoderCallback, timeout(15000L)).onEncodeStart()
+        val captor = ArgumentCaptor.forClass(EncodedData::class.java)
+        inOrder
+            .verify(videoEncoderCallback, timeout(15000L).atLeast(5))
+            .onEncodedData(captor.capture())
+        assertThat(captor.allValues.first().presentationTimeUs)
+            .isAtLeast(preStartCutoffTimeUs.get())
+        assertThat(captor.allValues.first().isKeyFrame).isTrue()
+
+        videoEncoder.stop()
+        inOrder.verify(videoEncoderCallback, timeout(5000L)).onEncodeStop()
+        verify(videoEncoderCallback, never()).onEncodeError(any())
+    }
+
+    private fun createVideoEncoderConfig(
+        inputTimebase: Timebase = INPUT_TIMEBASE
+    ): VideoEncoderConfig {
         val cameraInfo = camera.cameraInfo as CameraInfoInternal
         val quality = Quality.LOWEST
         val videoCapabilities = Recorder.getVideoCapabilities(cameraInfo)
         val resolution = videoCapabilities.getResolution(quality, dynamicRange)!!
 
-        videoEncoderConfig =
-            VideoEncoderConfig.builder()
-                .setInputTimebase(INPUT_TIMEBASE)
-                .setBitrate(BIT_RATE)
-                .setColorFormat(COLOR_FORMAT)
-                .setCaptureFrameRate(captureFrameRate)
-                .setEncodeFrameRate(encodeFrameRate)
-                .setIFrameInterval(I_FRAME_INTERVAL)
-                .setMimeType(MIME_TYPE)
-                .setResolution(resolution)
-                .build()
+        return VideoEncoderConfig.builder()
+            .setInputTimebase(inputTimebase)
+            .setBitrate(BIT_RATE)
+            .setColorFormat(COLOR_FORMAT)
+            .setCaptureFrameRate(FRAME_RATE)
+            .setEncodeFrameRate(FRAME_RATE)
+            .setIFrameInterval(I_FRAME_INTERVAL)
+            .setMimeType(MIME_TYPE)
+            .setResolution(resolution)
+            .build()
+    }
+
+    private fun initVideoEncoder(inputTimebase: Timebase = INPUT_TIMEBASE) {
+        // init video encoder
+        videoEncoderConfig = createVideoEncoderConfig(inputTimebase)
 
         videoEncoderCallback = mock(EncoderCallback::class.java)
         doAnswer { args: InvocationOnMock ->
@@ -397,7 +472,7 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
             .`when`(videoEncoderCallback)
             .onEncodedData(any())
 
-        videoEncoder = EncoderImpl(encoderExecutor, videoEncoderConfig, SESSION_TYPE_REGULAR)
+        videoEncoder = EncoderImpl(encoderExecutor, videoEncoderConfig)
 
         videoEncoder.setEncoderCallback(videoEncoderCallback, CameraXExecutors.directExecutor())
 
@@ -425,4 +500,20 @@ class VideoEncoderTest(private val implName: String, private val cameraConfig: C
     private fun isKeyFrame(bufferInfo: MediaCodec.BufferInfo): Boolean {
         return bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
     }
+
+    private fun awaitLeakProneCodecThreadCount(expected: Int): Int = runBlocking {
+        withTimeoutOrNull(2_000L) {
+            while (countLeakProneCodecThreads() > expected) {
+                delay(50L)
+            }
+        }
+        countLeakProneCodecThreads()
+    }
+
+    /** Counts the codec threads leaked by b/573671138 (named C2OMXNode on older versions). */
+    private fun countLeakProneCodecThreads(): Int =
+        File("/proc/self/task").listFiles().orEmpty().count { task ->
+            runCatching { File(task, "comm").readText().trim() }.getOrDefault("") in
+                setOf("C2NodeImpl", "C2OMXNode")
+        }
 }

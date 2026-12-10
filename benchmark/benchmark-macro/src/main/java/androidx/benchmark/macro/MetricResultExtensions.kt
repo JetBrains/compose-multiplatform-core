@@ -30,7 +30,7 @@ import kotlin.math.abs
  * @throws AssertionError
  */
 @ExperimentalMetricApi
-fun assertEqualMeasurements(
+public fun assertEqualMeasurements(
     expected: List<Metric.Measurement>,
     observed: List<Metric.Measurement>,
     threshold: Double,
@@ -47,31 +47,32 @@ fun assertEqualMeasurements(
     }
 
     var errorString = ""
-    expectedSorted.zip(observedSorted) { expectedMeasurement, observedMeasurement ->
-        val name = expectedMeasurement.name
-        if (expectedMeasurement.requireSingleValue != observedMeasurement.requireSingleValue) {
-            errorString +=
-                "expected value of requireSingleValue " +
-                    "(${expectedMeasurement.requireSingleValue}) does not match observed " +
-                    "value ${observedMeasurement.requireSingleValue}\n"
-        }
+    val _ =
+        expectedSorted.zip(observedSorted) { expectedMeasurement, observedMeasurement ->
+            val name = expectedMeasurement.name
+            if (expectedMeasurement.requireSingleValue != observedMeasurement.requireSingleValue) {
+                errorString +=
+                    "expected value of requireSingleValue " +
+                        "(${expectedMeasurement.requireSingleValue}) does not match observed " +
+                        "value ${observedMeasurement.requireSingleValue}\n"
+            }
 
-        val expectedSamples = expectedMeasurement.data
-        val observedSamples = observedMeasurement.data
-        if (expectedSamples.size != observedSamples.size) {
-            errorString +=
-                "$name expected ${expectedSamples.size} samples," +
-                    " observed ${observedSamples.size}\n"
-        } else {
-            expectedSamples.zip(observedSamples).forEachIndexed { index, pair ->
-                if (abs(pair.first - pair.second) > threshold) {
-                    errorString +=
-                        "$name sample $index observed ${pair.second}, which is" +
-                            " more than $threshold from expected ${pair.first}\n"
+            val expectedSamples = expectedMeasurement.data
+            val observedSamples = observedMeasurement.data
+            if (expectedSamples.size != observedSamples.size) {
+                errorString +=
+                    "$name expected ${expectedSamples.size} samples," +
+                        " observed ${observedSamples.size}\n"
+            } else {
+                expectedSamples.zip(observedSamples).forEachIndexed { index, pair ->
+                    if (abs(pair.first - pair.second) > threshold) {
+                        errorString +=
+                            "$name sample $index observed ${pair.second}, which is" +
+                                " more than $threshold from expected ${pair.first}\n"
+                    }
                 }
             }
         }
-    }
 
     if (errorString.isNotBlank()) {
         throw AssertionError(errorString)
@@ -124,21 +125,20 @@ internal fun List<Map<String, Double>>.mergeToSingleMetricResults(): List<Metric
     val setOfAllKeys = flatMap { it.keys }.toSet()
 
     // build Map<String, List<Long>>
-    val listResults: Map<String, List<Double>> =
-        setOfAllKeys.associateWith { key ->
-            mapIndexedNotNull { iteration, resultMap ->
-                if (resultMap.keys != setOfAllKeys) {
-                    // TODO: assert that metrics are always captured (b/193827052)
-                    Log.d(
-                        TAG,
-                        "Skipping results from iter $iteration, it didn't capture all metrics",
-                    )
-                    null
-                } else {
-                    resultMap[key] ?: error("Metric $key not observed in iteration")
-                }
+    val listResults: Map<String, List<Double>> = setOfAllKeys.associateWith { key ->
+        mapIndexedNotNull { iteration, resultMap ->
+            if (resultMap.keys != setOfAllKeys) {
+                // TODO: assert that metrics are always captured (b/193827052)
+                Log.d(
+                    TAG,
+                    "Skipping results from iter $iteration, it didn't capture all metrics",
+                )
+                null
+            } else {
+                resultMap[key] ?: error("Metric $key not observed in iteration")
             }
         }
+    }
 
     // transform to List<MetricResult>, sorted by metric name
     return listResults
@@ -151,13 +151,12 @@ internal fun List<Map<String, List<Double>>>.mergeToSampledMetricResults(): List
     val setOfAllKeys = flatMap { it.keys }.toSet()
 
     // build Map<String, List<List<Long>>>
-    val listResults =
-        setOfAllKeys.associateWith { key ->
-            mapIndexed { index: Int, iterationSamples: Map<String, List<Double>> ->
-                iterationSamples[key]
-                    ?: throw IllegalStateException("Iteration $index didn't capture metric $key")
-            }
+    val listResults = setOfAllKeys.associateWith { key ->
+        mapIndexed { index: Int, iterationSamples: Map<String, List<Double>> ->
+            iterationSamples[key]
+                ?: throw IllegalStateException("Iteration $index didn't capture metric $key")
         }
+    }
 
     // transform to List<MetricResult>, sorted by metric name
     return listResults

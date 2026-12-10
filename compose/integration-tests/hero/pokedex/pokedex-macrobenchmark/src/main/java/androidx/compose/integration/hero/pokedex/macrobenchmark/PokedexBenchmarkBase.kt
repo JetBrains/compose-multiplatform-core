@@ -18,10 +18,13 @@ package androidx.compose.integration.hero.pokedex.macrobenchmark
 
 import android.content.Intent
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexCacheCleanupRule
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_API_URL
+import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_ENABLE_SCROLLBAR
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_ENABLE_SHARED_ELEMENT_TRANSITIONS
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_ENABLE_SHARED_TRANSITION_SCOPE
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_START_DESTINATION
+import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_TRACK_ACTIVE_GRID_ITEMS
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexDatabaseCleanupRule
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexMockServerRule
 import org.junit.Rule
@@ -31,21 +34,29 @@ abstract class PokedexBenchmarkBase {
     val benchmarkRule = MacrobenchmarkRule()
     val mockServerRule = PokedexMockServerRule()
     internal val databaseCleanupRule = PokedexDatabaseCleanupRule()
+    internal val cacheCleanupRule = PokedexCacheCleanupRule()
 
     @get:Rule
     val pokedexBenchmarkRuleChain: RuleChain =
-        RuleChain.outerRule(databaseCleanupRule).around(mockServerRule).around(benchmarkRule)
+        RuleChain.outerRule(databaseCleanupRule)
+            .around(cacheCleanupRule)
+            .around(mockServerRule)
+            .around(benchmarkRule)
 
     fun Intent.configure(
         action: String,
         enableSharedTransitionScope: Boolean,
         enableSharedElementTransitions: Boolean,
+        enableScrollbar: Boolean = true,
+        trackActiveGridItems: Boolean = true,
         startDestination: String? = null,
     ): Intent =
         this.apply {
             setAction(action)
             putExtra(POKEDEX_ENABLE_SHARED_TRANSITION_SCOPE, enableSharedTransitionScope)
             putExtra(POKEDEX_ENABLE_SHARED_ELEMENT_TRANSITIONS, enableSharedElementTransitions)
+            putExtra(POKEDEX_ENABLE_SCROLLBAR, enableScrollbar)
+            putExtra(POKEDEX_TRACK_ACTIVE_GRID_ITEMS, trackActiveGridItems)
             if (startDestination != null) {
                 putExtra(POKEDEX_START_DESTINATION, startDestination)
             }

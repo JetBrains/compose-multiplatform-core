@@ -25,10 +25,10 @@ import androidx.annotation.RestrictTo
 public class InsertRecordsResponse
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 constructor(
-    /*
-     * Contains
-     * [androidx.health.connect.client.metadata.Metadata.recordId] of inserted [Record] in same order as
-     * passed to [androidx.health.connect.client.HealthDataClient.insertRecords].
+    /**
+     * Contains [androidx.health.connect.client.records.metadata.Metadata.id] of inserted
+     * [androidx.health.connect.client.records.Record] in same order as passed to
+     * [androidx.health.connect.client.HealthConnectClient.insertRecords].
      */
-    val recordIdsList: List<String>
+    public val recordIdsList: List<String>
 )

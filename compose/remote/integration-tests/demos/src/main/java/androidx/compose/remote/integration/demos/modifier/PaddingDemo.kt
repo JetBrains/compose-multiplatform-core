@@ -18,6 +18,7 @@ package androidx.compose.remote.integration.demos.modifier
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.remote.core.CoreDocument
 import androidx.compose.remote.creation.compose.layout.RemoteBox
 import androidx.compose.remote.creation.compose.layout.RemoteColumn
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
@@ -27,7 +28,9 @@ import androidx.compose.remote.creation.compose.modifier.background
 import androidx.compose.remote.creation.compose.modifier.fillMaxSize
 import androidx.compose.remote.creation.compose.modifier.padding
 import androidx.compose.remote.creation.compose.modifier.size
+import androidx.compose.remote.creation.compose.state.rc
 import androidx.compose.remote.creation.compose.state.rdp
+import androidx.compose.remote.creation.compose.state.rs
 import androidx.compose.remote.integration.demos.common.RemoteDemo
 import androidx.compose.remote.tooling.preview.RemoteComponentPreview
 import androidx.compose.runtime.Composable
@@ -35,43 +38,44 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress("RestrictedApiAndroidX") // Referring to RemoteComponentPreview
 @Composable
-fun PaddingDemo() {
-    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp)) { PaddingDemoContent() }
+fun PaddingDemo(onDocument: (CoreDocument) -> Unit = {}) {
+    RemoteDemo(modifier = Modifier.fillMaxSize().padding(16.dp), onDocument = onDocument) {
+        PaddingDemoContent()
+    }
 }
 
-@Suppress("RestrictedApiAndroidX")
 @RemoteComponentPreview
 @Composable
 @RemoteComposable
 private fun PaddingDemoContent() {
     RemoteColumn(modifier = RemoteModifier.fillMaxSize()) {
-        RemoteText("Padding Start: 20dp")
+        RemoteText("Padding Start: 20dp".rs)
         RemoteBox(
             modifier =
                 RemoteModifier.size(100.rdp)
-                    .background(Color.Red)
+                    .background(Color.Red.rc)
                     .padding(start = 20.rdp)
-                    .background(Color.Blue)
+                    .background(Color.Blue.rc)
         )
 
-        RemoteText("Padding End: 20dp")
+        RemoteText("Padding End: 20dp".rs)
         RemoteBox(
             modifier =
                 RemoteModifier.size(100.rdp)
-                    .background(Color.Red)
+                    .background(Color.Red.rc)
                     .padding(end = 20.rdp)
-                    .background(Color.Blue)
+                    .background(Color.Blue.rc)
         )
 
-        RemoteText("Padding Horizontal: 20dp, Vertical: 10dp")
+        RemoteText("Padding Horizontal: 20dp, Vertical: 10dp".rs)
         RemoteBox(
             modifier =
                 RemoteModifier.size(100.rdp)
-                    .background(Color.Red)
+                    .background(Color.Red.rc)
                     .padding(horizontal = 20.rdp, vertical = 10.rdp)
-                    .background(Color.Blue)
+                    .background(Color.Blue.rc)
         )
     }
 }

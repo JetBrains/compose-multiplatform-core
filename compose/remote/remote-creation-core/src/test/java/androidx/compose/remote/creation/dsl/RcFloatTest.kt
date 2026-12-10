@@ -22,6 +22,7 @@ import androidx.compose.remote.creation.Rc
 import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.profile.Profile
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** Test of RcFloat class verifying internal consistency and expression generation. */
@@ -98,6 +99,73 @@ class RcFloatTest {
             assertArrayEquals(
                 floatArrayOf(5.0f, 10.0f, 2.0f, Rc.FloatExpression.MUL, Rc.FloatExpression.ADD),
                 res.toArray(),
+                0.0001f,
+            )
+        }
+    }
+
+    @Test
+    fun equalsAndHashCode_invariantAcrossFlush() {
+        val writer = RemoteComposeWriter(testProfile)
+        val scope = RcScopeImpl(writer)
+        scope.apply {
+            val expr1 = 10.rf + 5.rf
+            val expr2 = 10.rf + 5.rf
+            val initialHash = expr1.hashCode()
+            assertEquals(expr1, expr2)
+            assertEquals(initialHash, expr2.hashCode())
+
+            // Flushing mutates internal `id` and `isEvaluated` cache fields, but equality and
+            // hashCode must remain stable.
+            expr1.flush()
+            assertEquals(initialHash, expr1.hashCode())
+            assertEquals(expr1, expr2)
+        }
+    }
+
+    @Test
+    fun renamedMathAndArrayHelpers() {
+        val angle = RcFloat(180f)
+        assertArrayEquals(
+            floatArrayOf(180.0f, Rc.FloatExpression.RAD),
+            toRadians(angle).toArray(),
+            0.0001f,
+        )
+        assertArrayEquals(
+            floatArrayOf(3.14f, Rc.FloatExpression.DEG),
+            toDegrees(RcFloat(3.14f)).toArray(),
+            0.0001f,
+        )
+        assertArrayEquals(
+            floatArrayOf(3.0f, 4.0f, Rc.FloatExpression.MAX),
+            RcFloat(3f).max(4f).toArray(),
+            0.0001f,
+        )
+        assertArrayEquals(
+            floatArrayOf(3.0f, 4.0f, Rc.FloatExpression.MAX),
+            RcFloat(3f).max(RcFloat(4f)).toArray(),
+            0.0001f,
+        )
+
+        assertArrayEquals(
+            floatArrayOf(3.0f, 4.0f, Rc.FloatExpression.SQUARE_SUM),
+            squareSum(RcFloat(3f), RcFloat(4f)).toArray(),
+            0.0001f,
+        )
+
+        val writer = RemoteComposeWriter(testProfile)
+        val scope = RcScopeImpl(writer)
+        scope.apply {
+            val arr = remoteFloatArray(floatArrayOf(1f, 2f, 3f))
+            val arrId = arr.toFloat()
+            assertArrayEquals(
+                floatArrayOf(arrId, Rc.FloatExpression.A_SUM_SQR),
+                arraySumSqr(arr).toArray(),
+                0.0001f,
+            )
+            assertArrayEquals(
+                floatArrayOf(arrId, 0.5f, Rc.FloatExpression.A_SPLINE),
+                arraySpline(arr, 0.5f).toArray(),
                 0.0001f,
             )
         }

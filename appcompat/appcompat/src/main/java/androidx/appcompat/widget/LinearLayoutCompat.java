@@ -215,7 +215,7 @@ public class LinearLayoutCompat extends ViewGroup {
     }
 
     /**
-     * @return A flag set indicating how dividers should be shown around items.
+     * Returns a flag set indicating how dividers should be shown around items.
      * @see #setShowDividers(int)
      */
     @Attribute(value = "androidx.appcompat:showDividers", intMapping = {
@@ -230,7 +230,7 @@ public class LinearLayoutCompat extends ViewGroup {
     }
 
     /**
-     * @return the divider Drawable that will divide each item.
+     * Returns the divider Drawable that will divide each item.
      *
      * @see #setDividerDrawable(Drawable)
      */
@@ -492,7 +492,7 @@ public class LinearLayoutCompat extends ViewGroup {
     }
 
     /**
-     * @return The index of the child that will be used if this layout is
+     * Returns the index of the child that will be used if this layout is
      *   part of a larger layout that is baseline aligned, or -1 if none has
      *   been set.
      */
@@ -1802,14 +1802,23 @@ public class LinearLayoutCompat extends ViewGroup {
     public static class LayoutParams extends LinearLayout.LayoutParams {
 
         /**
-         * {@inheritDoc}
+         * Creates a new set of layout parameters with the specified context and attributes.
+         *
+         * @param c the application environment
+         * @param attrs the set of attributes from which to extract the layout
+         *              parameters' values
          */
         public LayoutParams(Context c, AttributeSet attrs) {
             super(c, attrs);
         }
 
         /**
-         * {@inheritDoc}
+         * Creates a new set of layout parameters with the specified width and height.
+         *
+         * @param width the width, either {@link #MATCH_PARENT},
+         *        {@link #WRAP_CONTENT} or a fixed size in pixels
+         * @param height the height, either {@link #MATCH_PARENT},
+         *        {@link #WRAP_CONTENT} or a fixed size in pixels
          */
         public LayoutParams(int width, int height) {
             super(width, height);

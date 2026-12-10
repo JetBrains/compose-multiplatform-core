@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import androidx.build.AndroidXConfig
 import androidx.build.ApkCopyHelperKt
 
 plugins {
@@ -25,7 +24,7 @@ plugins {
 
 android {
     namespace = "androidx.xr.compose.testapp"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk { version = release(34) }
     }
@@ -38,11 +37,12 @@ android {
     }
 }
 
+
 dependencies {
     // Project dependencies
-    implementation(project(":compose:material3:material3"))
-    implementation(project(":datastore:datastore"))
-    implementation(project(":datastore:datastore-preferences"))
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.datastore:datastore:1.3.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation(project(":xr:compose:compose"))
     implementation(project(":xr:assets"))
     implementation(project(":xr:compose:material3:material3"))
@@ -54,17 +54,19 @@ dependencies {
     implementation(project(":xr:arcore:arcore"))
 
     // Compose projects (replacing binary references to fix conflicts)
-    implementation(project(":compose:ui:ui"))
-    implementation(project(":compose:ui:ui-tooling-preview"))
-    implementation(project(":compose:runtime:runtime"))
-    implementation(project(":compose:foundation:foundation"))
+    implementation("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")
+    implementation("androidx.compose.runtime:runtime:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.fragment:fragment-compose:1.9.1")
 
     // External dependencies (Binary)
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.fragment:fragment-ktx:1.8.1")
     implementation("androidx.media3:media3-exoplayer:1.6.0")
     implementation("androidx.media3:media3-ui:1.5.0")
@@ -77,8 +79,8 @@ dependencies {
     compileOnly(libs.androidExtensionsXr)
 
     // Test dependencies
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.7.0")
-    androidTestImplementation("androidx.compose.ui:ui-test:1.7.0")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.13.0")
+    androidTestImplementation("androidx.compose.ui:ui-test:1.13.0")
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.testExtJunit)
     androidTestImplementation(libs.testRules)
@@ -87,18 +89,7 @@ dependencies {
     androidTestImplementation(project(":test:screenshot:screenshot"))
     androidTestImplementation(project(":xr:testutils"))
 
-    // Recommended project dependencies for tests to fix AOSP presubmit
-    androidTestImplementation(project(":compose:runtime:runtime-annotation"))
-    androidTestImplementation(project(":compose:runtime:runtime-saveable"))
-    androidTestImplementation(project(":compose:runtime:runtime"))
-    androidTestImplementation(project(":compose:ui:ui-geometry"))
-    androidTestImplementation(project(":compose:ui:ui-graphics"))
-    androidTestImplementation(project(":compose:ui:ui-text"))
-    androidTestImplementation(project(":compose:ui:ui-unit"))
-    androidTestImplementation(project(":compose:ui:ui-util"))
-    androidTestImplementation(project(":compose:ui:ui"))
-
-    androidTestImplementation(project(":tracing:tracing"))
+    androidTestImplementation("androidx.tracing:tracing:2.0.1")
 
     androidTestUtil(libs.testOrchestrator)
 }
@@ -106,3 +97,11 @@ dependencies {
 // Making this APK available via Android Build so the QA team can
 // access it in a convenient manner.
 ApkCopyHelperKt.setupAppApkCopy(project, "release")
+
+androidx {
+    deviceTests {
+        maxShardCount = 1
+    }
+    additionalDeviceTestTags.add("xr_optin")
+}
+

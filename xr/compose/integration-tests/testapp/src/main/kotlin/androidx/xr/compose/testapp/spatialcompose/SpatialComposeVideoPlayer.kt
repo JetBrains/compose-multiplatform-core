@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -53,7 +54,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ExperimentalComposeApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -65,6 +65,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
@@ -73,8 +75,9 @@ import androidx.media3.common.MediaItem.DrmConfiguration
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.xr.compose.spatial.ContentEdge
 import androidx.xr.compose.spatial.Orbiter
+import androidx.xr.compose.spatial.OrbiterPosition
+import androidx.xr.compose.spatial.OrbiterPosition.EdgeAlignment
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialBox
 import androidx.xr.compose.subspace.SpatialColumn
@@ -95,14 +98,17 @@ import androidx.xr.compose.subspace.layout.SpatialInputEvent
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.fillMaxSize
 import androidx.xr.compose.subspace.layout.height
+import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.offset
-import androidx.xr.compose.subspace.layout.transformingMovable
-import androidx.xr.compose.subspace.layout.transformingResizable
+import androidx.xr.compose.subspace.layout.requiredSizeIn
+import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
+import androidx.xr.compose.subspace.media.PointSourceExoplayerAudioOutput
+import androidx.xr.compose.subspace.media.spatializedAudioOutput
 import androidx.xr.compose.testapp.common.isDrmSupported
 import androidx.xr.compose.testapp.common.isMvHevcSupported
 import androidx.xr.compose.testapp.ui.components.CommonTestScaffold
-import androidx.xr.compose.unit.Meter
+import androidx.xr.compose.unit.DpVolumeOffset
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.Session
@@ -114,6 +120,7 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.InputEvent.Action
 import androidx.xr.scenecore.MovableComponent
+import androidx.xr.scenecore.PointSourceParams
 import androidx.xr.scenecore.SurfaceEntity
 import androidx.xr.scenecore.scene
 import java.io.File
@@ -123,7 +130,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
     private val TAG = "SpatialComposeVideoPlayer"
     private lateinit var mediaPlayer: MediaPlayer
 
-    private val session by lazy { (Session.create(context = this) as SessionCreateSuccess).session }
+    private lateinit var session: Session
 
     private var surfaceEntity: SurfaceEntity? = null
     private var movableComponent: MovableComponent? = null
@@ -170,8 +177,9 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        session.configure(Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build())
-        session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
+
+        // For a transparent SpatialMainPanel.
+        window.setBackgroundDrawableResource(android.R.color.transparent)
 
         val file = File(defaultVideoUri)
         if (file.exists()) {
@@ -187,23 +195,48 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                 .show()
         }
 
-        // For a transparent SpatialMainPanel.
-        window.setBackgroundDrawableResource(android.R.color.transparent)
-
         setContent {
-            Box(
-                modifier =
-                    Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.25f))
-                        .padding(16.dp)
-            ) {
-                Button(onClick = { videoPlayingState.value = false }) { Text("Close") }
+            var sessionCreated by remember { mutableStateOf(false) }
+
+            if (sessionCreated) {
+                Box(
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.25f))
+                            .padding(16.dp)
+                ) {
+                    Button(onClick = { releaseMediaPlayer() }) { Text("Close") }
+                }
+
+                Subspace(
+                    modifier =
+                        SubspaceModifier.requiredSizeIn(
+                            maxWidth = Dp.Infinity,
+                            maxHeight = Dp.Infinity,
+                            maxDepth = Dp.Infinity,
+                        )
+                ) {
+                    VideoOptionsContent(session)
+                }
             }
 
-            Subspace(allowUnboundedSubspace = true) { VideoOptionsContent(session) }
+            LaunchedEffect(Unit) {
+                val sessionResult = Session.create(context = this@SpatialComposeVideoPlayer)
+                if (sessionResult is SessionCreateSuccess) {
+                    session = sessionResult.session
+                    session.configure(
+                        Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()
+                    )
+                    session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
+                    sessionCreated = true
+                } else {
+                    finish()
+                }
+            }
         }
     }
 
+    @Suppress("DEPRECATION")
     @OptIn(ExperimentalComposeApi::class)
     @Composable
     private fun VideoOptionsContent(session: Session) {
@@ -233,20 +266,25 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
 
         if (videoPlaying && surfaceType == SpatialExternalSurfaceType.HEMISPHERE) {
             SpatialBox {
+                val density = LocalDensity.current
+                val pixelDensity = session.scene.virtualPixelDensity
                 // Simple animation to verify radius recomposition is efficient.
                 val animatedRadius = remember { Animatable(500f) }
                 val animatedOffset = remember { Animatable(initialValue = -1000f) }
                 LaunchedEffect(Unit) {
                     animatedRadius.animateTo(
-                        targetValue = Meter(15f).toDp().value,
-                        animationSpec = tween(durationMillis = 2000, easing = FastOutLinearInEasing),
+                        targetValue =
+                            with(density) { pixelDensity.convertMetersToPixels(15f).toDp().value },
+                        animationSpec =
+                            tween(durationMillis = 2000, easing = FastOutLinearInEasing),
                     )
                 }
                 // An initial offset is necessary to perceive the radius animation.
                 LaunchedEffect(Unit) {
                     animatedOffset.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(durationMillis = 2000, easing = FastOutLinearInEasing),
+                        animationSpec =
+                            tween(durationMillis = 2000, easing = FastOutLinearInEasing),
                     )
                 }
                 SpatialExternalSurfaceHemisphere(
@@ -279,7 +317,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                         },
                 ) {
                     onSurfaceCreated {
-                        val player = ExoPlayer.Builder(this@SpatialComposeVideoPlayer).build()
+                        val player = ExoPlayer.Builder(applicationContext).build()
                         exoPlayer = player
                         player.setVideoSurface(it)
                         player.setMediaItem(getMediaItem())
@@ -323,7 +361,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                         },
                 ) {
                     onSurfaceCreated {
-                        val player = ExoPlayer.Builder(this@SpatialComposeVideoPlayer).build()
+                        val player = ExoPlayer.Builder(applicationContext).build()
                         exoPlayer = player
                         player.setVideoSurface(it)
                         player.setMediaItem(getMediaItem())
@@ -340,9 +378,8 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                 SphereVideoControlPanel(isVideoHovered)
             }
         } else {
-
             SpatialColumn {
-                SpatialPanel(SubspaceModifier.height(600.dp).width(600.dp).transformingMovable()) {
+                SpatialPanel(SubspaceModifier.height(600.dp).width(600.dp).movable()) {
                     CommonTestScaffold(
                         title = "Video Player Tests",
                         showBottomBar = true,
@@ -350,7 +387,8 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                     ) { padding ->
                         Column(
                             modifier =
-                                Modifier.background(Color.LightGray).fillMaxSize().padding(padding)
+                                Modifier.background(Color.LightGray).fillMaxSize().padding(padding),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             BackHandler {
                                 Log.i(
@@ -369,7 +407,6 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                         }
 
                                         Button(
-                                            modifier = Modifier.padding(vertical = 8.dp),
                                             enabled = videoUri != null,
                                             onClick = {
                                                 menuState.value =
@@ -380,7 +417,6 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                         }
 
                                         Button(
-                                            modifier = Modifier.padding(bottom = 8.dp),
                                             enabled = videoUri != null,
                                             onClick = {
                                                 menuState.value =
@@ -406,7 +442,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                     Column(modifier = Modifier.padding(24.dp)) {
                                         Button(
                                             onClick = {
-                                                videoPlayingState.value = false
+                                                releaseMediaPlayer()
                                                 menuState.value = VideoMenuState.HOME
                                             }
                                         ) {
@@ -414,7 +450,13 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                         }
 
                                         Button(
-                                            onClick = { videoPlayingState.value = !videoPlaying }
+                                            onClick = {
+                                                if (videoPlaying) {
+                                                    releaseMediaPlayer()
+                                                } else {
+                                                    videoPlayingState.value = true
+                                                }
+                                            }
                                         ) {
                                             if (videoPlaying) {
                                                 Text("Stop Video")
@@ -434,7 +476,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                     ) {
                                         Button(
                                             onClick = {
-                                                videoPlayingState.value = false
+                                                releaseMediaPlayer()
                                                 menuState.value = VideoMenuState.HOME
                                             }
                                         ) {
@@ -442,7 +484,13 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                                         }
 
                                         Button(
-                                            onClick = { videoPlayingState.value = !videoPlaying }
+                                            onClick = {
+                                                if (videoPlaying) {
+                                                    releaseMediaPlayer()
+                                                } else {
+                                                    videoPlayingState.value = true
+                                                }
+                                            }
                                         ) {
                                             if (videoPlaying) {
                                                 Text("Stop Video")
@@ -735,20 +783,34 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
 
     @Composable
     fun VideoInSpatialPanel() {
-        SpatialPanel(
-            modifier = SubspaceModifier.width(600.dp).height(600.dp).transformingMovable()
-        ) {
-            DisposableEffect(Unit) { onDispose { exoPlayer?.release() } }
+        val audioOutput = remember { PointSourceExoplayerAudioOutput(session, PointSourceParams()) }
 
+        SpatialPanel(
+            modifier =
+                SubspaceModifier.width(600.dp)
+                    .height(600.dp)
+                    .movable()
+                    .spatializedAudioOutput(audioOutput)
+        ) {
             AndroidExternalSurface {
                 onSurface { surface, _, _ ->
-                    val player = ExoPlayer.Builder(this@SpatialComposeVideoPlayer).build()
+                    val player =
+                        ExoPlayer.Builder(applicationContext)
+                            .setAudioOutputProvider(audioOutput.audioOutputProvider)
+                            .build()
                     exoPlayer = player
                     player.setVideoSurface(surface)
                     player.setMediaItem(getMediaItem())
                     player.repeatMode = Player.REPEAT_MODE_ONE
                     player.playWhenReady = true
                     player.prepare()
+
+                    surface.onDestroyed {
+                        player.release()
+                        if (exoPlayer === player) {
+                            exoPlayer = null
+                        }
+                    }
                 }
             }
         }
@@ -801,7 +863,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    Button(onClick = { videoPlayingState.value = false }) { Text("End Video") }
+                    Button(onClick = { releaseMediaPlayer() }) { Text("End Video") }
                 }
             }
         }
@@ -839,7 +901,7 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                     check(width >= 0 && height >= 0) { "Video dimensions must be positive" }
                     // Resize the canvas to match the video aspect ratio - accounting for the stereo
                     // mode.
-                    var dimensions = getCanvasAspectRatio(surfaceEntity!!.stereoMode, width, height)
+                    val dimensions = getCanvasAspectRatio(surfaceEntity!!.stereoMode, width, height)
                     surfaceEntity!!.shape = SurfaceEntity.Shape.Quad(dimensions)
 
                     // Resize the MovableComponent to match the canvas dimensions.
@@ -875,6 +937,11 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
             )
         oldFeatheringType = featheringType
 
+        val audioOutput =
+            remember(useDrmState.value) {
+                PointSourceExoplayerAudioOutput(session, PointSourceParams())
+            }
+
         // The resizable modifier overrides the automatic width/height resizing logic when switching
         // stereo modes.
         SpatialExternalSurface(
@@ -885,8 +952,9 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                     .height(
                         if (stereoMode == StereoMode.TopBottom) videoHeight / 2 else videoHeight
                     )
-                    .transformingMovable()
-                    .transformingResizable(),
+                    .spatializedAudioOutput(audioOutput)
+                    .movable()
+                    .resizable(),
             interactionPolicy =
                 InteractionPolicy.clickable {
                     if (isPaused) exoPlayer?.play() else exoPlayer?.pause()
@@ -898,7 +966,10 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                 else SpatialExternalSurfaceProtection.None,
         ) {
             onSurfaceCreated {
-                val player = ExoPlayer.Builder(this@SpatialComposeVideoPlayer).build()
+                val player =
+                    ExoPlayer.Builder(applicationContext)
+                        .setAudioOutputProvider(audioOutput.audioOutputProvider)
+                        .build()
                 exoPlayer = player
                 player.setVideoSurface(it)
                 player.setMediaItem(getMediaItem())
@@ -937,18 +1008,22 @@ class SpatialComposeVideoPlayer : ComponentActivity() {
                     alignment = SpatialAlignment.TopEnd,
                 ) {
                     SpatialPanel(SubspaceModifier.offset(z = 30.dp)) {
-                        Button(onClick = { videoPlayingState.value = false }) { Text("Close") }
+                        Button(onClick = { releaseMediaPlayer() }) { Text("Close") }
                     }
                 }
             }
 
             // Offset avoids depth perception issues when playing stereoscopic video.
-            Orbiter(position = ContentEdge.Bottom, offset = 48.dp) {
+            Orbiter(
+                position =
+                    OrbiterPosition.BottomCenter(
+                        EdgeAlignment.Outside,
+                        offset = DpVolumeOffset(y = -48.dp),
+                    )
+            ) {
                 Button(
-                    onClick = {
-                        if (isPaused) exoPlayer?.play() else exoPlayer?.pause()
-                        isPaused = !isPaused
-                    }
+                    modifier = Modifier.width(150.dp),
+                    onClick = { if (isPaused) exoPlayer?.play() else exoPlayer?.pause() },
                 ) {
                     Text(text = if (isPaused) "Play" else "Pause")
                 }

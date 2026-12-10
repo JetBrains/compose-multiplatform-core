@@ -46,18 +46,28 @@ public class WebPage extends Thing {
     @Document.StringProperty(indexingType = INDEXING_TYPE_EXACT_TERMS)
     private final @Nullable String mSource;
 
+    /**
+     * Constructor for {@link WebPage}.
+     *
+     * @param builder The builder to construct the {@link WebPage} from.
+     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    WebPage(@NonNull String namespace, @NonNull String id, int documentScore,
-            long creationTimestampMillis, long documentTtlMillis, @Nullable String name,
-            @Nullable List<String> alternateNames,
-            @Nullable String description,
-            @Nullable String image, @Nullable String url,
-            @Nullable List<PotentialAction> potentialActions, @Nullable ImageObject favicon,
-            @Nullable String source) {
-        super(namespace, id, documentScore, creationTimestampMillis, documentTtlMillis, name,
-                alternateNames, description, image, url, potentialActions);
-        mFavicon = favicon;
-        mSource = source;
+    WebPage(@NonNull Builder builder) {
+        super(builder.mThingBuilder);
+        mFavicon = builder.mFavicon;
+        mSource = builder.mSource;
+    }
+
+    /**
+     * Copy constructor for {@link WebPage}.
+     *
+     * @param webPage The existing {@link WebPage} to copy values from.
+     */
+    @ExperimentalAppSearchApi
+    public WebPage(@NonNull WebPage webPage) {
+        super(Preconditions.checkNotNull(webPage));
+        mFavicon = webPage.mFavicon;
+        mSource = webPage.mSource;
     }
 
     /**
@@ -77,71 +87,168 @@ public class WebPage extends Thing {
 
     /** Builder for {@link WebPage}. */
     @Document.BuilderProducer
-    public static final class Builder extends BuilderImpl<Builder> {
-
-        /** Constructs {@link WebPage.Builder} with given {@code namespace} and {@code id} */
-        public Builder(@NonNull String namespace, @NonNull String id) {
-            super(namespace, id);
-        }
-
-        /** Constructs {@link WebPage.Builder} from existing values in given {@link WebPage}. */
-        public Builder(@NonNull WebPage webpage) {
-            super(webpage);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static class BuilderImpl<Self extends BuilderImpl<Self>> extends Thing.BuilderImpl<Self> {
-
-        protected ImageObject mFavicon;
+    public static final class Builder {
+        private final Thing.Builder mThingBuilder;
+        private ImageObject mFavicon;
         @ExperimentalAppSearchApi
-        protected String mSource;
+        private String mSource;
 
-        BuilderImpl(@NonNull String namespace, @NonNull String id) {
-            super(namespace, id);
+        /**
+         * Constructs {@link WebPage.Builder} with given {@code namespace} and {@code id}
+         *
+         * @param namespace Namespace for the Document. See
+         *                  {@link Document.Namespace}.
+         * @param id        Unique identifier for the Document. See {@link Document.Id}.
+         */
+        public Builder(@NonNull String namespace, @NonNull String id) {
+            mThingBuilder = new Thing.Builder(namespace, id);
         }
 
+        /**
+         * Constructs {@link WebPage.Builder} from existing values in given {@link WebPage}.
+         *
+         * @param webPage The existing {@link WebPage} to copy values from.
+         */
         @OptIn(markerClass = ExperimentalAppSearchApi.class)
-        BuilderImpl(@NonNull WebPage webPage) {
-            super(new Thing.Builder(Preconditions.checkNotNull(webPage)).build());
+        public Builder(@NonNull WebPage webPage) {
+            mThingBuilder = new Thing.Builder(Preconditions.checkNotNull(webPage));
             mFavicon = webPage.getFavicon();
             mSource = webPage.getSource();
         }
 
         /**
+         * Sets the user-provided opaque document score of the current AppSearch document, which can
+         * be used for ranking using
+         * {@link androidx.appsearch.app.SearchSpec.RankingStrategy#RANKING_STRATEGY_DOCUMENT_SCORE}.
+         *
+         * <p>See {@link Document.Score} for more information on score.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setDocumentScore(int documentScore) {
+            mThingBuilder.setDocumentScore(documentScore);
+            return this;
+        }
+
+        /**
+         * Sets the creation timestamp of the current AppSearch entity, in milliseconds using the
+         * {@link System#currentTimeMillis()} time base.
+         *
+         * <p>This timestamp refers to the creation time of the AppSearch entity, not when the
+         * document is written into AppSearch.
+         *
+         * <p>If not set, then the current timestamp will be used.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.CreationTimestampMillis} for more
+         * information on creation timestamp.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setCreationTimestampMillis(long creationTimestampMillis) {
+            mThingBuilder.setCreationTimestampMillis(creationTimestampMillis);
+            return this;
+        }
+
+        /**
+         * Sets the time-to-live (TTL) of the current AppSearch document as a duration in
+         * milliseconds.
+         *
+         * <p>The document will be automatically deleted when the TTL expires.
+         *
+         * <p>If not set, then the document will never expire.
+         *
+         * <p>See {@link androidx.appsearch.annotation.Document.TtlMillis} for more information on
+         * TTL.
+         */
+        @SuppressWarnings("MissingGetterMatchingBuilder")
+        public @NonNull Builder setDocumentTtlMillis(long documentTtlMillis) {
+            mThingBuilder.setDocumentTtlMillis(documentTtlMillis);
+            return this;
+        }
+
+        /** Sets the name of the item. */
+        public @NonNull Builder setName(@Nullable String name) {
+            mThingBuilder.setName(name);
+            return this;
+        }
+
+        /** Adds an alias for the item. */
+        public @NonNull Builder addAlternateName(@NonNull String alternateName) {
+            mThingBuilder.addAlternateName(alternateName);
+            return this;
+        }
+
+        /** Sets a list of aliases for the item. */
+        public @NonNull Builder setAlternateNames(@Nullable List<String> alternateNames) {
+            mThingBuilder.setAlternateNames(alternateNames);
+            return this;
+        }
+
+        /** Clears the aliases for the item. */
+        public @NonNull Builder clearAlternateNames() {
+            mThingBuilder.clearAlternateNames();
+            return this;
+        }
+
+        /** Sets a description of the item. */
+        public @NonNull Builder setDescription(@Nullable String description) {
+            mThingBuilder.setDescription(description);
+            return this;
+        }
+
+        /** Sets an image of the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setImage(@Nullable String image) {
+            mThingBuilder.setImage(image);
+            return this;
+        }
+
+        /** Sets the URL of the item. */
+        public @NonNull Builder setUrl(@Nullable String url) {
+            mThingBuilder.setUrl(url);
+            return this;
+        }
+
+        /** Adds a potential action for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder addPotentialAction(@NonNull PotentialAction potentialAction) {
+            mThingBuilder.addPotentialAction(potentialAction);
+            return this;
+        }
+
+        /** Sets a list of potential actions for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder setPotentialActions(
+                @Nullable List<PotentialAction> potentialActions) {
+            mThingBuilder.setPotentialActions(potentialActions);
+            return this;
+        }
+
+        /** Clears the potential actions for the item. */
+        @ExperimentalAppSearchApi
+        public @NonNull Builder clearPotentialActions() {
+            mThingBuilder.clearPotentialActions();
+            return this;
+        }
+
+        /**
          * Sets the favicon that represents the web page.
          */
-        public @NonNull Self setFavicon(@Nullable ImageObject favicon) {
+        public @NonNull Builder setFavicon(@Nullable ImageObject favicon) {
             mFavicon = favicon;
-            return (Self) this;
+            return this;
         }
 
         /**
          * Sets the source of how the web page was accessed in CamelCase. (e.g. Tab, CustomTab)
          */
         @ExperimentalAppSearchApi
-        public @NonNull Self setSource(@Nullable String type) {
+        public @NonNull Builder setSource(@Nullable String type) {
             mSource = type;
-            return (Self) this;
+            return this;
         }
 
         /** Builds the {@link WebPage}. */
-        @OptIn(markerClass = ExperimentalAppSearchApi.class)
-        @Override
         public @NonNull WebPage build() {
-            return new WebPage(
-                    mNamespace,
-                    mId,
-                    mDocumentScore,
-                    mCreationTimestampMillis,
-                    mDocumentTtlMillis,
-                    mName,
-                    mAlternateNames,
-                    mDescription,
-                    mImage,
-                    mUrl,
-                    mPotentialActions,
-                    mFavicon, mSource);
+            return new WebPage(this);
         }
     }
 }

@@ -18,6 +18,7 @@
 
 package androidx.xr.scenecore.testing
 
+import android.net.Uri
 import androidx.annotation.RestrictTo
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.math.BoundingBox
@@ -86,11 +87,21 @@ public class FakeRenderingRuntime(
         return FakeGltfModelResource(0, internalRuntime.loadGltfByAssetName(assetName))
     }
 
+    @Deprecated(
+        message =
+            "Use loadGltfByByteArray(assetData) instead, which always loads a new resource " +
+                "without caching by assetKey.",
+        replaceWith = ReplaceWith("loadGltfByByteArray(assetData)"),
+    )
     override suspend fun loadGltfByByteArray(
         assetData: ByteArray,
         assetKey: String,
     ): FakeGltfModelResource {
         return FakeGltfModelResource(0, internalRuntime.loadGltfByByteArray(assetData, assetKey))
+    }
+
+    override suspend fun loadGltfByByteArray(assetData: ByteArray): FakeGltfModelResource {
+        return FakeGltfModelResource(0, internalRuntime.loadGltfByByteArray(assetData))
     }
 
     override fun destroyGltfModel(gltfModel: GltfModelResource) {}
@@ -102,6 +113,12 @@ public class FakeRenderingRuntime(
         )
     }
 
+    @Deprecated(
+        message =
+            "Use loadExrImageByByteArray(assetData) instead, which always loads a new resource " +
+                "without caching by assetKey.",
+        replaceWith = ReplaceWith("loadExrImageByByteArray(assetData)"),
+    )
     override suspend fun loadExrImageByByteArray(
         assetData: ByteArray,
         assetKey: String,
@@ -113,12 +130,25 @@ public class FakeRenderingRuntime(
         )
     }
 
+    override suspend fun loadExrImageByByteArray(assetData: ByteArray): ExrImageResource {
+        return FakeExrImageResource(
+            1,
+            internalRuntime.loadExrImageByByteArray(assetData) as InternalFakeExrImageResource,
+        )
+    }
+
     override fun destroyExrImage(exrImage: ExrImageResource) {}
 
     override suspend fun loadTexture(assetName: String): TextureResource =
         FakeTexture(internalRuntime.loadTexture(assetName) as InternalFakeTexture).apply {
             this.assetName = assetName
         }
+
+    override suspend fun loadTextureByUri(uri: Uri): TextureResource =
+        FakeTexture(internalRuntime.loadTextureByUri(uri) as InternalFakeTexture)
+
+    override suspend fun loadTextureByByteArray(assetData: ByteArray): TextureResource =
+        FakeTexture(internalRuntime.loadTextureByByteArray(assetData) as InternalFakeTexture)
 
     /**
      * For test purposes only.
@@ -136,8 +166,9 @@ public class FakeRenderingRuntime(
                 FakeTexture.wrap(it as TextureResource) as FakeTexture
             }
         set(value) {
-            internalRuntime.reflectionTexture =
-                value?.let { FakeTexture.unwrap(it as TextureResource) as InternalFakeTexture }
+            internalRuntime.reflectionTexture = value?.let {
+                FakeTexture.unwrap(it as TextureResource) as InternalFakeTexture
+            }
         }
 
     override fun borrowReflectionTexture(): TextureResource? {
@@ -580,11 +611,13 @@ public class FakeRenderingRuntime(
 
         val surfaceFeature = FakeSurfaceFeature(nodeHolder, InternalFakeSurfaceFeature(nodeHolder))
         surfaceFeature.stereoMode = stereoMode
+        surfaceFeature.mediaBlendingMode = mediaBlendingMode
         surfaceFeature.shape = shape
 
         // TODO: FakeSurfaceEntity didn't wrap FakeSurfaceFeature
         val surfaceEntity = entityFactory.createSurfaceEntity(surfaceFeature, pose, parentEntity)
         surfaceEntity.stereoMode = stereoMode
+        surfaceEntity.mediaBlendingMode = mediaBlendingMode
         surfaceEntity.shape = shape
         return surfaceEntity
     }
@@ -607,6 +640,23 @@ public class FakeRenderingRuntime(
 
     override fun destroyMeshBuffer(meshBuffer: MeshBufferResource) {}
 
+    override fun updateMeshBufferVertexData(
+        meshBuffer: MeshBufferResource,
+        bufferIndex: Int,
+        vertexData: ByteBuffer,
+        vertexDataOffset: Int,
+        vertexDataSize: Int,
+        destOffsetInBytes: Int,
+    ) {}
+
+    override fun updateMeshBufferIndexData(
+        meshBuffer: MeshBufferResource,
+        indexData: ByteBuffer,
+        indexDataOffset: Int,
+        indexDataSize: Int,
+        destOffsetInBytes: Int,
+    ) {}
+
     override fun createCustomMesh(
         meshBuffer: MeshBufferResource,
         subsetOffsets: IntArray,
@@ -622,6 +672,8 @@ public class FakeRenderingRuntime(
 
     override fun getCustomMeshBoundingBox(customMesh: CustomMeshResource): BoundingBox =
         BoundingBox.fromMinMax(Vector3(0f, 0f, 0f), Vector3(0f, 0f, 0f))
+
+    override fun setCustomMeshBoundingBox(customMesh: CustomMeshResource, bounds: BoundingBox) {}
 
     override fun destroyCustomMesh(customMesh: CustomMeshResource) {}
 

@@ -16,7 +16,8 @@
 
 package androidx.xr.compose.subspace.node
 
-import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.unit.Density
+import androidx.xr.compose.subspace.semantics.SubspaceSemanticsConfiguration
 import androidx.xr.compose.unit.IntVolumeSize
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Component
@@ -37,6 +38,9 @@ public sealed interface SubspaceSemanticsInfo {
     /** The dimensions of the 3D bounding box for this node. */
     public val size: IntVolumeSize
 
+    /** The density of this node. */
+    public val density: Density
+
     /** The pose of this node relative to its parent layout node in the Compose hierarchy. */
     public val pose: Pose
 
@@ -48,8 +52,7 @@ public sealed interface SubspaceSemanticsInfo {
      *
      * This includes all properties attached as modifiers to the current layout node.
      */
-    public val semanticsConfiguration: SemanticsConfiguration
-
+    public val semanticsConfiguration: SubspaceSemanticsConfiguration?
     /** The children of this node in the semantics tree. */
     public val childrenInfo: List<SubspaceSemanticsInfo>
 

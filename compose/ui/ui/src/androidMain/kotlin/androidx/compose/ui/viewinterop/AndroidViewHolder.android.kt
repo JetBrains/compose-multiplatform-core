@@ -14,17 +14,20 @@
  * limitations under the License.
  */
 
+@file:OptIn(ExperimentalComposeUiHostApi::class)
+
 package androidx.compose.ui.viewinterop
 
 import android.content.Context
 import android.graphics.Rect as AndroidRect
 import android.graphics.Region
-import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import androidx.compose.runtime.ComposeNodeLifecycleCallback
 import androidx.compose.runtime.CompositionContext
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.AndroidComposeUiFlags
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
@@ -33,7 +36,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toComposeRect
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
@@ -41,6 +43,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.internal.checkPrecondition
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Measurable
@@ -50,12 +53,14 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.AndroidOwner
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObservationTarget
 import androidx.compose.ui.node.Owner
-import androidx.compose.ui.node.OwnerScope
 import androidx.compose.ui.node.OwnerSnapshotObserver
-import androidx.compose.ui.platform.AndroidComposeView
+import androidx.compose.ui.platform.ComposeUiHost
+import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.composeToViewOffset
 import androidx.compose.ui.platform.compositionContext
@@ -83,12 +88,24 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.launch
 
 /**
- * A base class used to host a [View] inside Compose. This API is not designed to be used directly,
- * but rather using the [AndroidView] and `AndroidViewBinding` APIs, which are built on top of
- * [AndroidViewHolder].
+ * Hosts an Android [View] inside a Compose UI hierarchy.
  *
- * @param view The view hosted by this holder.
- * @param owner The [Owner] of the composition that this holder lives in.
+ * Internal backing wrapper for [AndroidView] and `AndroidViewBinding`.
+ * - Bridges [layoutNode] to [view]: Compose drives measurement via [onMeasure], placement via
+ *   [layoutAccordingTo], and drawing via [ComposeUiHost.drawAndroidView].
+ * - Registers itself with the active [ComposeUiHost] through [ComposeUiHost.addAndroidView] when
+ *   [layoutNode] attaches and unregisters through [ComposeUiHost.removeAndroidView] on detach.
+ * - Invalidates [layoutNode] directly from [requestLayout] (measurement) and
+ *   [onDescendantInvalidated]/[invalidateChildInParent] (draw).
+ * - Exposes [remeasure] and [relayout] so Compose can re-apply the last Compose-driven
+ *   [View.MeasureSpec]s and bounds after a forced layout pass such as [View.forceLayout].
+ *
+ * @param context Android [Context] for this wrapper [ViewGroup]
+ * @param parentContext parent [CompositionContext] propagated to nested Compose views, or `null`
+ * @param compositeKeyHash composite key hash assigned to [layoutNode]
+ * @param dispatcher [NestedScrollDispatcher] bridging nested scroll with Compose
+ * @property view embedded Android [View] hosted by this wrapper
+ * @param owner [Owner] of the Compose hierarchy containing this wrapper
  */
 internal open class AndroidViewHolder(
     context: Context,
@@ -101,8 +118,14 @@ internal open class AndroidViewHolder(
     ViewGroup(context),
     NestedScrollingParent3,
     ComposeNodeLifecycleCallback,
-    OwnerScope,
+    ObservationTarget,
     OnApplyWindowInsetsListener {
+
+    /**
+     * `true` once [layoutNode] is constructed; prevents [getDescendantFocusability] and
+     * [requestLayout] from reading it before [layoutNode] is initialized.
+     */
+    private var isLayoutNodeInitialized = false
 
     init {
         // Any [Abstract]ComposeViews that are descendants of this view will host
@@ -222,7 +245,10 @@ internal open class AndroidViewHolder(
 
     private val location = IntArray(2)
 
+    /** Last Compose-driven width [MeasureSpec] applied to [view], or [Unmeasured]. */
     private var lastWidthMeasureSpec: Int = Unmeasured
+
+    /** Last Compose-driven height [MeasureSpec] applied to [view], or [Unmeasured]. */
     private var lastHeightMeasureSpec: Int = Unmeasured
 
     private val nestedScrollingParentHelper: NestedScrollingParentHelper =
@@ -230,11 +256,11 @@ internal open class AndroidViewHolder(
 
     private var isDrawing = false
 
-    override val isValidOwnerScope: Boolean
+    override val isObservationValid: Boolean
         get() = isAttachedToWindow
 
     override fun getAccessibilityClassName(): CharSequence {
-        return javaClass.name
+        return "androidx.compose.ui.viewinterop.AndroidViewHolder"
     }
 
     override fun onReuse() {
@@ -257,6 +283,14 @@ internal open class AndroidViewHolder(
         release()
     }
 
+    /** Invalidates [layoutNode] measurement when [view] requests a layout. */
+    override fun requestLayout() {
+        super.requestLayout()
+        if (isLayoutNodeInitialized && parent != null && isLayoutRequested) {
+            layoutNode.requestRemeasure()
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         if (view.parent !== this) {
             setMeasuredDimension(
@@ -265,6 +299,8 @@ internal open class AndroidViewHolder(
             )
             return
         }
+        lastWidthMeasureSpec = widthMeasureSpec
+        lastHeightMeasureSpec = heightMeasureSpec
         if (view.visibility == GONE) {
             setMeasuredDimension(0, 0)
             return
@@ -272,21 +308,36 @@ internal open class AndroidViewHolder(
 
         view.measure(widthMeasureSpec, heightMeasureSpec)
         setMeasuredDimension(view.measuredWidth, view.measuredHeight)
-        lastWidthMeasureSpec = widthMeasureSpec
-        lastHeightMeasureSpec = heightMeasureSpec
     }
 
+    /**
+     * Remeasures this holder using the last Compose-driven [MeasureSpec]s, or no-ops if Compose has
+     * not measured it yet.
+     */
     fun remeasure() {
         if (lastWidthMeasureSpec == Unmeasured || lastHeightMeasureSpec == Unmeasured) {
-            // This should never happen: it means that the views handler was measured without
-            // the AndroidComposeView having been measured.
+            // Forced layout ran before Compose measured this holder; wait for the first Compose
+            // measure.
             return
         }
         measure(lastWidthMeasureSpec, lastHeightMeasureSpec)
     }
 
+    /**
+     * Re-applies this holder's current bounds to clear forced-layout state, or no-ops if Compose
+     * has not measured it yet.
+     */
+    fun relayout() {
+        if (lastWidthMeasureSpec == Unmeasured || lastHeightMeasureSpec == Unmeasured) {
+            return
+        }
+        layout(left, top, right, bottom)
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        view.layout(0, 0, r - l, b - t)
+        if (view.parent === this) {
+            view.layout(0, 0, r - l, b - t)
+        }
     }
 
     override fun getLayoutParams(): LayoutParams? {
@@ -349,14 +400,12 @@ internal open class AndroidViewHolder(
         }
     }
 
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(visibility)
-        // On Lollipop, when the Window becomes visible, child Views need to be explicitly
-        // invalidated for some reason.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && visibility == View.VISIBLE) {
-            layoutNode.invalidateLayer()
+    override fun getDescendantFocusability(): Int =
+        if (isLayoutNodeInitialized && layoutNode.isInUserInteractionDisabledSubtree()) {
+            FOCUS_BLOCK_DESCENDANTS
+        } else {
+            super.getDescendantFocusability()
         }
-    }
 
     // Always mark the region of the View to not be transparent to disable an optimisation which
     // would otherwise cause certain buggy drawing scenarios. For example, Compose drawing on top
@@ -393,10 +442,12 @@ internal open class AndroidViewHolder(
                     drawIntoCanvas { canvas ->
                         if (view.visibility != GONE) {
                             isDrawing = true
-                            (layoutNode.owner as? AndroidComposeView)?.drawAndroidView(
-                                this@AndroidViewHolder,
-                                canvas.nativeCanvas,
-                            )
+                            layoutNode.owner
+                                ?.composeHost
+                                ?.drawAndroidView(
+                                    this@AndroidViewHolder,
+                                    canvas,
+                                )
                             isDrawing = false
                         }
                     }
@@ -443,7 +494,7 @@ internal open class AndroidViewHolder(
         onDensityChanged = { layoutNode.density = it }
 
         layoutNode.onAttach = { owner ->
-            (owner as? AndroidComposeView)?.addAndroidView(this, layoutNode)
+            owner.composeHost?.addAndroidView(this, layoutNode)
             if (view.parent !== this) addView(view)
         }
         layoutNode.onDetach = { owner ->
@@ -451,7 +502,7 @@ internal open class AndroidViewHolder(
             if (ComposeUiFlags.isViewFocusFixEnabled && hasFocus()) {
                 owner.focusOwner.clearFocus(true)
             }
-            (owner as? AndroidComposeView)?.removeAndroidView(this)
+            owner.composeHost?.removeAndroidView(this)
             removeAllViewsInLayout()
         }
 
@@ -526,6 +577,10 @@ internal open class AndroidViewHolder(
         layoutNode
     }
 
+    init {
+        isLayoutNodeInitialized = true
+    }
+
     /**
      * Intersects [Constraints] and [View] LayoutParams to obtain the suitable [View.MeasureSpec]
      * for measuring the [View].
@@ -583,7 +638,13 @@ internal open class AndroidViewHolder(
         type: Int,
         consumed: IntArray,
     ) {
-        if (!isNestedScrollingEnabled) return
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (
+            !AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled &&
+                !isNestedScrollingEnabled
+        ) {
+            return
+        }
         val consumedByParent =
             dispatcher.dispatchPostScroll(
                 consumed = Offset(dxConsumed.toComposeOffset(), dyConsumed.toComposeOffset()),
@@ -592,6 +653,9 @@ internal open class AndroidViewHolder(
             )
         consumed[0] = composeToViewOffset(consumedByParent.x)
         consumed[1] = composeToViewOffset(consumedByParent.y)
+        if (type == ViewCompat.TYPE_TOUCH && consumedByParent != Offset.Zero) {
+            flushPendingMeasureAndLayout()
+        }
     }
 
     override fun onNestedScroll(
@@ -602,16 +666,32 @@ internal open class AndroidViewHolder(
         dyUnconsumed: Int,
         type: Int,
     ) {
-        if (!isNestedScrollingEnabled) return
-        dispatcher.dispatchPostScroll(
-            consumed = Offset(dxConsumed.toComposeOffset(), dyConsumed.toComposeOffset()),
-            available = Offset(dxUnconsumed.toComposeOffset(), dyUnconsumed.toComposeOffset()),
-            source = toNestedScrollSource(type),
-        )
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (
+            !AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled &&
+                !isNestedScrollingEnabled
+        ) {
+            return
+        }
+        val consumedByParent =
+            dispatcher.dispatchPostScroll(
+                consumed = Offset(dxConsumed.toComposeOffset(), dyConsumed.toComposeOffset()),
+                available = Offset(dxUnconsumed.toComposeOffset(), dyUnconsumed.toComposeOffset()),
+                source = toNestedScrollSource(type),
+            )
+        if (type == ViewCompat.TYPE_TOUCH && consumedByParent != Offset.Zero) {
+            flushPendingMeasureAndLayout()
+        }
     }
 
     override fun onNestedPreScroll(target: View, dx: Int, dy: Int, consumed: IntArray, type: Int) {
-        if (!isNestedScrollingEnabled) return
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (
+            !AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled &&
+                !isNestedScrollingEnabled
+        ) {
+            return
+        }
         val consumedByParent =
             dispatcher.dispatchPreScroll(
                 available = Offset(dx.toComposeOffset(), dy.toComposeOffset()),
@@ -619,6 +699,25 @@ internal open class AndroidViewHolder(
             )
         consumed[0] = composeToViewOffset(consumedByParent.x)
         consumed[1] = composeToViewOffset(consumedByParent.y)
+        if (type == ViewCompat.TYPE_TOUCH && consumedByParent != Offset.Zero) {
+            flushPendingMeasureAndLayout()
+        }
+    }
+
+    /**
+     * Synchronously flushes pending snapshot state changes and remeasures/relayouts the Compose
+     * hierarchy so that any movement of this [AndroidViewHolder] caused by a parent
+     * [NestedScrollConnection] is reflected in its window location before returning to
+     * [androidx.core.view.NestedScrollingChildHelper].
+     */
+    private fun flushPendingMeasureAndLayout() {
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (AndroidComposeUiFlags.isNestedScrollInteropMeasureAndLayoutEnabled) {
+            if (!Snapshot.isInSnapshot && Snapshot.current.hasPendingChanges()) {
+                Snapshot.sendApplyNotifications()
+                owner.measureAndLayout(sendPointerUpdate = false)
+            }
+        }
     }
 
     override fun onNestedFling(
@@ -627,7 +726,13 @@ internal open class AndroidViewHolder(
         velocityY: Float,
         consumed: Boolean,
     ): Boolean {
-        if (!isNestedScrollingEnabled) return false
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (
+            !AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled &&
+                !isNestedScrollingEnabled
+        ) {
+            return false
+        }
         val viewVelocity = Velocity(velocityX.toComposeVelocity(), velocityY.toComposeVelocity())
         dispatcher.coroutineScope.launch {
             if (!consumed) {
@@ -640,12 +745,20 @@ internal open class AndroidViewHolder(
     }
 
     override fun onNestedPreFling(target: View, velocityX: Float, velocityY: Float): Boolean {
-        if (!isNestedScrollingEnabled) return false
+        @OptIn(ExperimentalComposeUiApi::class)
+        if (
+            !AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled &&
+                !isNestedScrollingEnabled
+        ) {
+            return false
+        }
         val toBeConsumed = Velocity(velocityX.toComposeVelocity(), velocityY.toComposeVelocity())
         dispatcher.coroutineScope.launch { dispatcher.dispatchPreFling(toBeConsumed) }
         return false
     }
 
+    // TODO(b/541378736): Remove once
+    //  AndroidComposeUiFlags.isNestedScrollInteropViewHolderFixEnabled is removed.
     override fun isNestedScrollingEnabled(): Boolean {
         return view.isNestedScrollingEnabled
     }
@@ -712,6 +825,7 @@ private fun View.layoutAccordingTo(layoutNode: LayoutNode) {
     layout(x, y, x + measuredWidth, y + measuredHeight)
 }
 
+/** Sentinel for a [View.MeasureSpec] that Compose has not yet measured. */
 private const val Unmeasured = Int.MIN_VALUE
 
 /**
@@ -780,3 +894,6 @@ private class BringIntoViewNode(var onRequesterReady: OnRequesterReady) : Modifi
         }
     }
 }
+
+private val Owner.composeHost: ComposeUiHost?
+    get() = (this as? AndroidOwner)?.composeUiHost

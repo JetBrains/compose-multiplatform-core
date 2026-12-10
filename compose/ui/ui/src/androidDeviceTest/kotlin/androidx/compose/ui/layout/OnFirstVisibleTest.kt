@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import kotlin.math.roundToInt
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +48,7 @@ import org.junit.runner.RunWith
 @MediumTest
 @RunWith(AndroidJUnit4::class)
 class OnFirstVisibleTest {
-    @get:Rule val rule = createAndroidComposeRule<TestActivity>(StandardTestDispatcher())
+    @get:Rule val rule = createAndroidComposeRule<TestActivity>()
 
     @Test
     fun testOneMinFraction() {
@@ -260,7 +259,7 @@ class OnFirstVisibleTest {
             rule.onNodeWithTag("lazy").fetchSemanticsNode().config[ScrollBy].action
                 ?: error("No scrollByAction found")
         val scrollDistance = with(rule.density) { 300.dp.toPx() } // 3 rows
-        scrollBy(0f, scrollDistance)
+        val _ = scrollBy(0f, scrollDistance)
         rule.runOnIdle {
             val dpHeight = (view.height.toFloat() / rule.density.density).roundToInt()
             val rowsPerScreen = dpHeight / 100

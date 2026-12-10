@@ -55,8 +55,8 @@ class CondensedItemTest {
     @Test
     fun setLeadingImage_invalidIcon_throws() {
         assertThrows(IllegalArgumentException::class.java) {
-            val icon = CarIcon.Builder(IconCompat.createWithData(ByteArray(0), 0, 0)).build()
-            CondensedItem.Builder().setLeadingImage(icon, CondensedItem.IMAGE_TYPE_ICON)
+            val icon = CarIcon.createOriginalIcon(IconCompat.createWithData(ByteArray(0), 0, 0))
+            CondensedItem.Builder().setLeadingImage(icon, CondensedItem.IMAGE_TYPE_SMALL)
         }
     }
 
@@ -76,7 +76,7 @@ class CondensedItemTest {
         val icon = CarIcon.BACK
         val item = CondensedItem.Builder().setTitle("Title").setLeadingImage(icon).build()
         assertThat(item.leadingImage).isEqualTo(icon)
-        assertThat(item.leadingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_SMALL)
+        assertThat(item.leadingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_MEDIUM)
     }
 
     @Test
@@ -84,7 +84,7 @@ class CondensedItemTest {
         val icon = CarIcon.BACK
         val item = CondensedItem.Builder().setTitle("Title").setTrailingImage(icon).build()
         assertThat(item.trailingImage).isEqualTo(icon)
-        assertThat(item.trailingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_SMALL)
+        assertThat(item.trailingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_MEDIUM)
     }
 
     @Test
@@ -93,10 +93,10 @@ class CondensedItemTest {
         val item =
             CondensedItem.Builder()
                 .setTitle("Title")
-                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_ICON)
+                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_MEDIUM)
                 .build()
         assertThat(item.leadingImage).isEqualTo(icon)
-        assertThat(item.leadingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_ICON)
+        assertThat(item.leadingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_MEDIUM)
     }
 
     @Test
@@ -109,6 +109,13 @@ class CondensedItemTest {
                 .build()
         assertThat(item.trailingImage).isEqualTo(icon)
         assertThat(item.trailingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_SMALL)
+    }
+
+    @Test
+    fun imageTypes_noImages_defaultToMedium() {
+        val item = CondensedItem.Builder().setTitle("Title").build()
+        assertThat(item.leadingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_MEDIUM)
+        assertThat(item.trailingImageType).isEqualTo(CondensedItem.IMAGE_TYPE_MEDIUM)
     }
 
     @Test
@@ -153,14 +160,14 @@ class CondensedItemTest {
             CondensedItem.Builder()
                 .setTitle("Title")
                 .setText("Text")
-                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_ICON)
+                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_SMALL)
                 .setStyle(itemStyle)
                 .build()
         val item2 =
             CondensedItem.Builder()
                 .setTitle("Title")
                 .setText("Text")
-                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_ICON)
+                .setLeadingImage(icon, CondensedItem.IMAGE_TYPE_SMALL)
                 .setStyle(itemStyle)
                 .build()
         val item3 = CondensedItem.Builder().setTitle("Title").setText("Other Text").build()
@@ -175,5 +182,26 @@ class CondensedItemTest {
         val item2 = CondensedItem.Builder().setTitle("Title").build()
 
         assertThat(item1.hashCode()).isEqualTo(item2.hashCode())
+    }
+
+    @Test
+    fun equals_withClickListeners_hashCodeMatches() {
+        val item1 = CondensedItem.Builder().setTitle("Title").setOnClickListener {}.build()
+        val item2 = CondensedItem.Builder().setTitle("Title").setOnClickListener {}.build()
+
+        assertThat(item1).isEqualTo(item2)
+        assertThat(item1.hashCode()).isEqualTo(item2.hashCode())
+    }
+
+    @Test
+    fun equalsAndHashCode_indexable_consistent() {
+        val nonIndexable1 = CondensedItem.Builder().setTitle("Title").setIndexable(false).build()
+        val nonIndexable2 = CondensedItem.Builder().setTitle("Title").setIndexable(false).build()
+        val indexable = CondensedItem.Builder().setTitle("Title").setIndexable(true).build()
+
+        assertThat(nonIndexable1).isEqualTo(nonIndexable2)
+        assertThat(nonIndexable1.hashCode()).isEqualTo(nonIndexable2.hashCode())
+        assertThat(nonIndexable1).isNotEqualTo(indexable)
+        assertThat(nonIndexable1.hashCode()).isNotEqualTo(indexable.hashCode())
     }
 }

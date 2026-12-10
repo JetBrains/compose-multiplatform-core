@@ -28,7 +28,6 @@ import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
 import androidx.car.app.Screen;
 import androidx.car.app.annotations.CarProtocol;
-import androidx.car.app.annotations.ExperimentalCarApi;
 import androidx.car.app.annotations.KeepFields;
 import androidx.car.app.annotations.RequiresCarApi;
 import androidx.car.app.model.constraints.CarIconConstraints;
@@ -46,16 +45,19 @@ import java.util.Objects;
  */
 @CarProtocol
 @KeepFields
-@OptIn(markerClass = ExperimentalCarApi.class)
 public final class GridItem implements Item {
     /**
      * The type of images supported within grid items.
+     *
+     * @deprecated Use {@link Builder#setImage(CarIcon)} instead. Tint is controlled directly by
+     *     {@link CarIcon}, and image size is controlled by the parent template or section (e.g.
+     *     {@link GridSection.Builder#setItemSize(int)}).
      */
+    @Deprecated
     @RestrictTo(LIBRARY)
     @IntDef(value = {IMAGE_TYPE_ICON, IMAGE_TYPE_LARGE})
     @Retention(RetentionPolicy.SOURCE)
-    public @interface GridItemImageType {
-    }
+    public @interface GridItemImageType {}
 
     /**
      * Represents an icon to be displayed in the grid item.
@@ -64,9 +66,19 @@ public final class GridItem implements Item {
      * icons targeting a 128 x 128 dp bounding box. If necessary, the icon will be scaled down while
      * preserving its aspect ratio.
      *
-     * <p>A tint color is expected to be provided via {@link CarIcon.Builder#setTint}. Otherwise, a
-     * default tint color as determined by the host will be applied.
+     * <p>A tint color is expected to be provided via {@link
+     * CarIcon#createTintedIcon(androidx.core.graphics.drawable.IconCompat, CarColor)
+     * CarIcon.createTintedIcon(IconCompat, CarColor)} or {@link CarIconStyle.Builder#setTint}
+     * passed to {@link
+     * CarIcon.Builder#Builder(androidx.core.graphics.drawable.IconCompat, CarIconStyle)
+     * CarIcon.Builder(IconCompat, CarIconStyle)}. Otherwise, a default tint color as determined by
+     * the host will be applied.
+     *
+     * @deprecated Use {@link Builder#setImage(CarIcon)} instead. Tint is controlled directly by
+     *     {@link CarIcon}, and image size is controlled by the parent template or section (e.g.
+     *     {@link GridSection.Builder#setItemSize(int)}).
      */
+    @Deprecated
     public static final int IMAGE_TYPE_ICON = (1 << 0);
 
     /**
@@ -75,7 +87,12 @@ public final class GridItem implements Item {
      * <p>To minimize scaling artifacts across a wide range of car screens, apps should provide
      * images targeting a 128 x 128 dp bounding box. If necessary, the image will be scaled down
      * while preserving its aspect ratio.
+     *
+     * @deprecated Use {@link Builder#setImage(CarIcon)} instead. Image size is controlled by the
+     *     parent template or section (e.g. {@link GridSection.Builder#setItemSize(int)}), and tint
+     *     is controlled directly by {@link CarIcon}.
      */
+    @Deprecated
     public static final int IMAGE_TYPE_LARGE = (1 << 1);
 
     private final boolean mIsLoading;
@@ -167,7 +184,6 @@ public final class GridItem implements Item {
      * @see Builder#setProgressBar(CarProgressBar)
      */
     @RequiresCarApi(9)
-    @ExperimentalCarApi
     public @Nullable CarProgressBar getProgressBar() {
         return mProgressBar;
     }
@@ -278,8 +294,8 @@ public final class GridItem implements Item {
         /**
          * Sets the title of the {@link GridItem}.
          *
-         * <p>{@code title} must conform to {@link CarTextConstraints.TEXT_ONLY} in Car API 7 and
-         * below, and {@link CarTextConstraints.TEXT_AND_ICON} in Car API 8 and above.
+         * <p>{@code title} must conform to {@link CarTextConstraints#TEXT_ONLY} in Car API 7 and
+         * below, and {@link CarTextConstraints#TEXT_AND_ICON} in Car API 8 and above.
          *
          * @throws IllegalArgumentException if {@code title} contains unsupported spans
          */
@@ -297,8 +313,8 @@ public final class GridItem implements Item {
         /**
          * Sets the title of the {@link GridItem}, with support for multiple length variants.
          *
-         * <p>{@code title} must conform to {@link CarTextConstraints.TEXT_ONLY} in Car API 7 and
-         * below, and {@link CarTextConstraints.TEXT_AND_ICON} in Car API 8 and above.
+         * <p>{@code title} must conform to {@link CarTextConstraints#TEXT_ONLY} in Car API 7 and
+         * below, and {@link CarTextConstraints#TEXT_AND_ICON} in Car API 8 and above.
          *
          * @throws IllegalArgumentException if {@code title} contains unsupported spans
          */
@@ -315,8 +331,8 @@ public final class GridItem implements Item {
         /**
          * Sets a secondary text string to the grid item that is displayed below the title.
          *
-         * <p>{@code text} must conform to {@link CarTextConstraints.TEXT_WITH_COLORS} in Car API
-         * 7 and below, and {@link CarTextConstraints.TEXT_WITH_COLORS_AND_ICON} in Car API 8 and
+         * <p>{@code text} must conform to {@link CarTextConstraints#TEXT_WITH_COLORS} in Car API
+         * 7 and below, and {@link CarTextConstraints#TEXT_WITH_COLORS_AND_ICON} in Car API 8 and
          * above.
          *
          * <h2>Text Wrapping</h2>
@@ -338,8 +354,8 @@ public final class GridItem implements Item {
          * Sets a secondary text string to the grid item that is displayed below the title, with
          * support for multiple length variants.
          *
-         * <p>{@code text} must conform to {@link CarTextConstraints.TEXT_WITH_COLORS} in Car API
-         * 7 and below, and {@link CarTextConstraints.TEXT_WITH_COLORS_AND_ICON} in Car API 8 and
+         * <p>{@code text} must conform to {@link CarTextConstraints#TEXT_WITH_COLORS} in Car API
+         * 7 and below, and {@link CarTextConstraints#TEXT_WITH_COLORS_AND_ICON} in Car API 8 and
          * above.
          *
          * <h2>Text Wrapping</h2>
@@ -387,19 +403,22 @@ public final class GridItem implements Item {
         }
 
         /**
-         * Sets an image to show in the grid item with the given {@code imageType} and given
-         * {@link Badge} to be displayed over the image.
+         * Sets an image to show in the grid item with the given {@code imageType} and given {@link
+         * Badge} to be displayed over the image.
          *
-         * <p>A dot badge denotes a call to action or notification and is
-         * displayed in the upper right corner of the image. An icon badge gives additional
-         * context about the image and is displayed in the lower right corner.
+         * <p>A dot badge denotes a call to action or notification and is displayed in the upper
+         * right corner of the image. An icon badge gives additional context about the image and is
+         * displayed in the lower right corner.
          *
          * @throws NullPointerException if {@code image} or {@code badge} is {@code null}
-         * @see #setImage(CarIcon, int)
+         * @deprecated Use {@link #setImage(CarIcon, Badge)} instead. Tint is controlled directly by
+         *     {@link CarIcon}, and image size is controlled by the parent template or section (e.g.
+         *     {@link GridSection.Builder#setItemSize(int)}).
          */
+        @Deprecated
         @RequiresCarApi(8)
-        public @NonNull Builder setImage(@NonNull CarIcon image, @GridItemImageType int imageType,
-                @NonNull Badge badge) {
+        public @NonNull Builder setImage(
+                @NonNull CarIcon image, @GridItemImageType int imageType, @NonNull Badge badge) {
             requireNonNull(badge);
             mBadge = badge;
             return setImage(requireNonNull(image), imageType);
@@ -409,23 +428,27 @@ public final class GridItem implements Item {
          * Sets an image to show in the grid item with the given {@code imageType}.
          *
          * <p>For a custom {@link CarIcon}, its {@link androidx.core.graphics.drawable.IconCompat}
-         * instance can be of {@link androidx.core.graphics.drawable.IconCompat#TYPE_BITMAP},
-         * {@link androidx.core.graphics.drawable.IconCompat#TYPE_RESOURCE}, or
-         * {@link androidx.core.graphics.drawable.IconCompat#TYPE_URI}.
+         * instance can be of {@link androidx.core.graphics.drawable.IconCompat#TYPE_BITMAP}, {@link
+         * androidx.core.graphics.drawable.IconCompat#TYPE_RESOURCE}, or {@link
+         * androidx.core.graphics.drawable.IconCompat#TYPE_URI}.
          *
          * <h4>Image Sizing Guidance</h4>
          *
          * <p>If the input image's size exceeds the sizing requirements for the given image type in
-         * either one of the dimensions, it will be scaled down to be centered inside the
-         * bounding box while preserving its aspect ratio.
+         * either one of the dimensions, it will be scaled down to be centered inside the bounding
+         * box while preserving its aspect ratio.
          *
          * <p>See {@link CarIcon} for more details related to providing icon and image resources
          * that work with different car screen pixel densities.
          *
-         * @param image     the {@link CarIcon} to display
+         * @param image the {@link CarIcon} to display
          * @param imageType one of {@link #IMAGE_TYPE_ICON} or {@link #IMAGE_TYPE_LARGE}
          * @throws NullPointerException if {@code image} is {@code null}
+         * @deprecated Use {@link #setImage(CarIcon)} instead. Tint is controlled directly by
+         *     {@link CarIcon}, and image size is controlled by the parent template or section (e.g.
+         *     {@link GridSection.Builder#setItemSize(int)}).
          */
+        @Deprecated
         public @NonNull Builder setImage(@NonNull CarIcon image, @GridItemImageType int imageType) {
             CarIconConstraints.UNCONSTRAINED.validateOrThrow(requireNonNull(image));
             mImage = image;
@@ -484,7 +507,6 @@ public final class GridItem implements Item {
          * @throws NullPointerException if {@code progressBar} is {@code null}
          */
         @RequiresCarApi(9)
-        @ExperimentalCarApi
         public @NonNull Builder setProgressBar(@NonNull CarProgressBar progressBar) {
             mProgressBar = requireNonNull(progressBar);
             return this;

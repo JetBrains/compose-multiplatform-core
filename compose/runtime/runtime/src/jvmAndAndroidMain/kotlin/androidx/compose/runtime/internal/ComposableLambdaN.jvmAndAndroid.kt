@@ -127,7 +127,7 @@ internal class ComposableLambdaNImpl(
                 Array<Any?>(args.size - realParams - 2) { index ->
                     updateChangedFlags(args[realParams + 2 + index] as Int)
                 }
-            this(*params, nc, changed or 0b1, *changedN)
+            val _ = this(*params, nc, changed or 0b1, *changedN)
         }
         return result
     }
@@ -168,8 +168,10 @@ public fun rememberComposableLambdaN(
     tracked: Boolean,
     arity: Int,
     block: Any,
-): ComposableLambdaN =
-    remember { ComposableLambdaNImpl(key, tracked, arity) }.also { it.update(block) }
+): ComposableLambdaN = remember {
+    ComposableLambdaNImpl(key, tracked, arity)
+}
+    .also { it.update(block) }
 
 @Suppress("unused")
 @ComposeCompilerApi

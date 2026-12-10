@@ -20,10 +20,8 @@ import androidx.annotation.Sampled
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalGridApi
 import androidx.compose.foundation.layout.Grid
 import androidx.compose.foundation.layout.GridFlow
-import androidx.compose.foundation.layout.GridScope.Companion.GridIndexUnspecified
 import androidx.compose.foundation.layout.GridTrackSize
 import androidx.compose.foundation.layout.GridTrackSize.Companion.Fixed
 import androidx.compose.foundation.layout.columns
@@ -32,7 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.rows
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.Text
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +39,6 @@ import androidx.compose.ui.unit.dp
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun SimpleGrid() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -107,7 +104,6 @@ fun SimpleGrid() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithSpanningItems() {
     Grid(
         config = {
@@ -132,7 +128,6 @@ fun GridWithSpanningItems() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithAutoPlacement() {
     Grid(
         config = {
@@ -151,7 +146,6 @@ fun GridWithAutoPlacement() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridConfigurationDslSample() {
     Grid(
         config = {
@@ -186,7 +180,6 @@ fun GridConfigurationDslSample() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithConstraints() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -217,7 +210,6 @@ fun GridWithConstraints() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithLazyList() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -269,7 +261,6 @@ fun GridWithLazyList() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithNamedAreas() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -324,7 +315,6 @@ fun GridWithNamedAreas() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithAreaRanges() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -347,7 +337,6 @@ fun GridWithAreaRanges() {
 
 @Sampled
 @Composable
-@OptIn(ExperimentalGridApi::class)
 fun GridWithOneDimensionalAreas() {
     Grid(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -362,11 +351,11 @@ fun GridWithOneDimensionalAreas() {
             gap(8.dp)
 
             // 2. Define 1-Dimensional Areas
-            // Explicitly set column to GridIndexUnspecified so items flow horizontally
-            area("header", row = 1, column = GridIndexUnspecified)
+            // 1D Area: Fix the row, leave column unspecified
+            area("header", row = 1)
 
-            // Explicitly set row to GridIndexUnspecified so items flow vertically
-            area("sidebar", row = GridIndexUnspecified, column = 1)
+            // 1D Area: Fix the column, leave row unspecified
+            area("sidebar", column = 1)
 
             // Fully specified 2D area
             area("content", row = 2, column = 2)

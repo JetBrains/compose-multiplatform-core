@@ -15,29 +15,23 @@
  */
 package androidx.xr.scenecore.spatial.core
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Rect
-import android.util.Log
 import androidx.annotation.GuardedBy
 import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.PanelEntity
 import androidx.xr.scenecore.runtime.PixelDimensions
+import androidx.xr.scenecore.runtime.requiresApiLevel
 import com.android.extensions.xr.XrExtensionResult
 import com.android.extensions.xr.XrExtensions
 import com.android.extensions.xr.node.Node
-import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * MainPanelEntity is a special instance of a PanelEntity that is backed by the WindowLeash CPM
  * node. The content of this PanelEntity is assumed to have been previously defined and associated
  * with the Window Leash Node.
  */
-@SuppressLint("NewApi") // TODO: b/413661481 - Remove this suppression prior to JXR stable release.
 internal class MainPanelEntityImpl(
     activity: Activity,
     node: Node,
@@ -47,11 +41,6 @@ internal class MainPanelEntityImpl(
 ) : BasePanelEntity(activity, node, extensions, sceneNodeRegistry, executor), PanelEntity {
     // Note that we expect the Node supplied here to be the WindowLeash node.
     init {
-        // Read the Pixel dimensions for the primary panel off the Activity's WindowManager. Note
-        // that this requires MinAPI 30.
-        // TODO(b/352827267): Enforce minSDK API strategy - go/androidx-api-guidelines#compat-newapi
-        super.sizeInPixels =
-            PixelDimensions(boundsFromWindowManager.width(), boundsFromWindowManager.height())
         val cornerRadius = defaultCornerRadiusInMeters
         extensions.createNodeTransaction().use { transaction ->
             transaction.setCornerRadius(node, cornerRadius).apply()
@@ -59,75 +48,27 @@ internal class MainPanelEntityImpl(
         super.cornerRadiusValue = cornerRadius
     }
 
-    private val resizeCompleteListeners = AtomicReference<Map<Runnable, Executor>>(emptyMap())
-
-    /**
-     * Registers a callback to be invoked after an asynchronous set size operation completes.
-     *
-     * The callback is guaranteed to be invoked whether the underlying IPC call succeeds or fails
-     * (e.g., throws an exception), ensuring listeners can safely recover their state.
-     *
-     * The listener will be executed on the provided [executor].
-     *
-     * @param executor The executor on which to run the listener.
-     * @param listener The task to execute upon completion.
-     */
-    internal fun addOnSetSizeCompleteListener(executor: Executor, listener: Runnable) {
-        resizeCompleteListeners.updateAndGet { it + (listener to executor) }
-    }
-
-    /**
-     * Unregisters a previously added size-change listener. The provided `listener` must be the same
-     * instance used for registration to prevent memory leaks.
-     *
-     * @param listener The listener instance to unregister.
-     */
-    internal fun removeOnSetSizeCompleteListener(listener: Runnable) {
-        resizeCompleteListeners.updateAndGet { it - listener }
-    }
-
-    private fun notifyOnSetSizeComplete() {
-        val currentListeners = resizeCompleteListeners.get()
-        for ((listener, executor) in currentListeners) {
-            try {
-                executor.execute(listener)
-            } catch (e: RejectedExecutionException) {
-                // Catch this exception to prevent the loop from terminating early,
-                // ensuring subsequent listeners are still notified.
-                Log.e(
-                    TAG,
-                    "Internal Error: Failed to notify OnSetSizeCompleteListener. " +
-                        "The internal executor rejected the task. Listener: $listener",
-                    e,
-                )
-            } catch (e: RuntimeException) {
-                Log.e(
-                    TAG,
-                    "Internal Error: Unexpected exception thrown by an internal OnSetSizeCompleteListener. " +
-                        "Listener: $listener",
-                    e,
-                )
-            }
-        }
-    }
-
-    private val isSetSizePending = AtomicBoolean(false)
-
-    internal fun isWaitingForSetSize(): Boolean = isSetSizePending.get()
-
     private val resizeLock = Any()
 
-    /** Indicates if the asynchronous IPC call to set the window size is currently in-flight. */
-    @GuardedBy("resizeLock") private var isExecutingSetMainWindowSizeAsync = false
+    /**
+     * Tracks the target [PixelDimensions] of the active asynchronous resize, or `null` when idle.
+     *
+     * Set when a user drags the main panel's resize handle via
+     * [androidx.xr.scenecore.runtime.ResizableComponent] or triggers a UI layout change that
+     * updates [sizeInPixels] or [size]. Remains non-null while [XrExtensions.setMainWindowSize]
+     * asynchronously resizes the [Activity] window, and resets to `null` (or advances to
+     * [latestDeferredPixelSizeRequest]) in [handleSetSizeComplete].
+     */
+    @GuardedBy("resizeLock") private var inFlightTargetSize: PixelDimensions? = null
 
     /**
-     * Holds the most recent size request received while an operation is in-flight. Older pending
-     * requests are overwritten to ensure we only process the latest state.
+     * Stores the latest [PixelDimensions] requested while [inFlightTargetSize] is non-null,
+     * overwriting older pending requests so only the most recent size runs next.
      */
     @GuardedBy("resizeLock") private var latestDeferredPixelSizeRequest: PixelDimensions? = null
 
     private val boundsFromWindowManager: Rect
-        get() = activity!!.windowManager.currentWindowMetrics.bounds
+        get() = requiresApiLevel(30) { activity!!.windowManager.currentWindowMetrics.bounds }
 
     override var size: Dimensions
         get() {
@@ -153,22 +94,29 @@ internal class MainPanelEntityImpl(
             )
         }
         set(value) {
-            // TODO: b/376126162 - Consider calling setPixelDimensions() either when
-            // setMainWindowSize's callback is called, or when the next spatial state callback with
-            // the expected size is called.
-            if (value == super.sizeInPixels) {
-                return
-            }
-            super.sizeInPixels = value
-            isSetSizePending.set(true)
-
             var shouldExecuteNow = false
-            // Execute immediately, or overwrite the pending request if already busy.
             synchronized(resizeLock) {
-                if (isExecutingSetMainWindowSizeAsync) {
+                if (inFlightTargetSize != null) {
+                    // An asynchronous resize IPC is already in-flight. Compare against the latest
+                    // pending target size (either a previously deferred request, or the currently
+                    // executing in-flight target) to ignore redundant duplicate requests;
+                    // otherwise, coalesce by overwriting the deferred request to be sent once the
+                    // current IPC completes.
+                    val targetInProgress = latestDeferredPixelSizeRequest ?: inFlightTargetSize
+                    if (value == targetInProgress) {
+                        return
+                    }
                     latestDeferredPixelSizeRequest = value
                 } else {
-                    isExecutingSetMainWindowSizeAsync = true
+                    // No resize is in-flight. Compare directly against live WindowManager bounds
+                    // (rather than a cached value, which can become stale if the system resizes the
+                    // window externally) and skip the IPC if the window is already at the requested
+                    // size.
+                    if (value == sizeInPixels) {
+                        return
+                    }
+                    inFlightTargetSize = value
+                    isSetSizePending.set(true)
                     shouldExecuteNow = true
                 }
             }
@@ -189,7 +137,7 @@ internal class MainPanelEntityImpl(
             )
         } catch (e: Exception) {
             synchronized(resizeLock) {
-                isExecutingSetMainWindowSizeAsync = false
+                inFlightTargetSize = null
                 latestDeferredPixelSizeRequest = null
             }
             isSetSizePending.set(false)
@@ -208,9 +156,10 @@ internal class MainPanelEntityImpl(
         synchronized(resizeLock) {
             if (latestDeferredPixelSizeRequest != null) {
                 nextSizeToExecute = latestDeferredPixelSizeRequest
+                inFlightTargetSize = nextSizeToExecute
                 latestDeferredPixelSizeRequest = null
             } else {
-                isExecutingSetMainWindowSizeAsync = false
+                inFlightTargetSize = null
             }
         }
 
@@ -220,9 +169,5 @@ internal class MainPanelEntityImpl(
             isSetSizePending.set(false)
             notifyOnSetSizeComplete()
         }
-    }
-
-    private companion object {
-        const val TAG = "MainPanelEntityImpl"
     }
 }

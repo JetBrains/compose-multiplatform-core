@@ -29,16 +29,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * Registry where all views implementing [ViewRootForTest] should be registered while they are
  * attached to the window. This registry is used by the testing library to query the roots' state.
  */
+@Suppress("VisibleForTests")
 internal class ComposeRootRegistry {
 
     private val lock = makeSynchronizedObject()
@@ -46,19 +44,42 @@ internal class ComposeRootRegistry {
     private val resumedRoots = mutableSetOf<ViewRootForTest>()
     private val registryListeners = mutableSetOf<OnRegistrationChangedListener>()
 
+    /**
+     * Set of [ViewRootForTest]s that were registered right before [tearDownRegistry] was called.
+     */
+    private var registeredComposeRootsBeforeTearDown: Set<ViewRootForTest> = emptySet()
+
+    /**
+     * Returns the set of [ViewRootForTest]s currently registered, or the snapshot captured before
+     * teardown if the registry is no longer set up.
+     */
+    internal fun getCurrentOrPreTearDownRoots(): Set<ViewRootForTest> {
+        return synchronized(lock) {
+            if (isSetUp) {
+                resumedRoots.toSet().ifEmpty { getCreatedComposeRoots() }
+            } else {
+                registeredComposeRootsBeforeTearDown
+            }
+        }
+    }
+
     /** Returns if the registry is setup to receive registrations from [ViewRootForTest]s */
     val isSetUp: Boolean
         get() = ViewRootForTest.onViewCreatedCallback == ::onViewRootCreated
 
     /** Sets up this registry to be notified of any [ViewRootForTest] created */
     private fun setupRegistry() {
-        ViewRootForTest.onViewCreatedCallback = ::onViewRootCreated
+        synchronized(lock) {
+            registeredComposeRootsBeforeTearDown = emptySet()
+            ViewRootForTest.onViewCreatedCallback = ::onViewRootCreated
+        }
     }
 
     /** Cleans up the changes made by [setupRegistry]. Call this after your test has run. */
     @VisibleForTesting
     internal fun tearDownRegistry() {
         synchronized(lock) {
+            registeredComposeRootsBeforeTearDown = getRegisteredComposeRoots()
             // Stop accepting new roots
             ViewRootForTest.onViewCreatedCallback = null
             // Unregister the world
@@ -68,6 +89,11 @@ internal class ComposeRootRegistry {
             resumedRoots.clear()
             registryListeners.clear()
         }
+    }
+
+    /** Clears the captured roots to avoid leaking View hierarchies after the test completes. */
+    internal fun clearRegisteredComposeRootsBeforeTearDown() {
+        synchronized(lock) { registeredComposeRootsBeforeTearDown = emptySet() }
     }
 
     private fun onViewRootCreated(root: ViewRootForTest) {
@@ -246,76 +272,46 @@ private fun ComposeRootRegistry.ensureComposeRootRegistryIsSetUp() {
     }
 }
 
-// TODO(b/356129837): This won't work on Robolectric, where nothing happens while the latch is
-//  awaited. The impact seems limited though, as having to wait for a compose root is quite rare.
-internal fun ComposeRootRegistry.waitForComposeRoots(atLeastOneRootExpected: Boolean) {
+/**
+ * Waits until a compose root is registered, e.g. while an Activity is starting.
+ *
+ * @param atLeastOneRootExpected whether to wait for up to 2 seconds, instead of 500 milliseconds
+ * @param runMainThreadWork runs the main thread's due work while waiting on the main thread
+ */
+internal fun ComposeRootRegistry.waitForComposeRoots(
+    atLeastOneRootExpected: Boolean,
+    runMainThreadWork: () -> Unit = ::runEspressoOnIdle,
+) {
     ensureComposeRootRegistryIsSetUp()
 
     if (!hasComposeRoots) {
-        val latch = CountDownLatch(1)
-        val listener =
-            object : ComposeRootRegistry.OnRegistrationChangedListener {
-                override fun onRegistrationChanged(
-                    composeRoot: ViewRootForTest,
-                    registered: Boolean,
-                ) {
-                    if (hasComposeRoots) {
-                        latch.countDown()
-                    }
-                }
-            }
-        try {
-            addOnRegistrationChangedListener(listener)
-            if (!hasComposeRoots) {
-                if (atLeastOneRootExpected) {
-                    latch.await(2, TimeUnit.SECONDS)
-                } else {
-                    latch.await(500, TimeUnit.MILLISECONDS)
-                }
-            }
-        } finally {
-            removeOnRegistrationChangedListener(listener)
-        }
+        val timeoutMillis =
+            if (atLeastOneRootExpected) RootExpectedTimeoutMillis else NoRootExpectedTimeoutMillis
+        waitUntilKeepingMainThreadRunning(timeoutMillis, runMainThreadWork) { hasComposeRoots }
     }
 }
 
-// TODO(b/356129837): This won't work on Robolectric, where nothing happens while we're suspended.
-//  The impact seems limited though, as having to wait for a compose root is quite rare.
-internal suspend fun ComposeRootRegistry.awaitComposeRoots() {
+/**
+ * Suspends until a compose root is registered, for at most 2 seconds, e.g. while an Activity is
+ * starting. Checks for coroutine cancellation while waiting.
+ *
+ * @param runMainThreadWork runs the main thread's due work while waiting on the main thread
+ */
+internal suspend fun ComposeRootRegistry.awaitComposeRoots(
+    runMainThreadWork: () -> Unit = ::runEspressoOnIdle
+) {
     ensureComposeRootRegistryIsSetUp()
 
+    val coroutineContext = currentCoroutineContext()
+    coroutineContext.ensureActive()
     if (!hasComposeRoots) {
-        suspendCancellableCoroutine<Unit> { continuation ->
-            // Make sure we only resume once
-            val didResume = AtomicBoolean(false)
-            fun resume(listener: ComposeRootRegistry.OnRegistrationChangedListener) {
-                if (didResume.compareAndSet(false, true)) {
-                    removeOnRegistrationChangedListener(listener)
-                    continuation.resume(Unit)
-                }
-            }
-
-            // Usually we resume if a compose root is registered while the listener is added
-            val listener =
-                object : ComposeRootRegistry.OnRegistrationChangedListener {
-                    override fun onRegistrationChanged(
-                        composeRoot: ViewRootForTest,
-                        registered: Boolean,
-                    ) {
-                        if (hasComposeRoots) {
-                            resume(this)
-                        }
-                    }
-                }
-
-            addOnRegistrationChangedListener(listener)
-            continuation.invokeOnCancellation { removeOnRegistrationChangedListener(listener) }
-
-            // But sometimes the compose root was registered before we added
-            // the listener, in which case we missed our signal
-            if (hasComposeRoots) {
-                resume(listener)
-            }
+        waitUntilKeepingMainThreadRunning(RootExpectedTimeoutMillis, runMainThreadWork) {
+            coroutineContext.ensureActive()
+            hasComposeRoots
         }
+        coroutineContext.ensureActive()
     }
 }
+
+private const val RootExpectedTimeoutMillis = 2_000L
+private const val NoRootExpectedTimeoutMillis = 500L

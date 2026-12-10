@@ -145,6 +145,63 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
     }
 
     @Test
+    fun customDaoReturnType_provided() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+                import kotlinx.coroutines.runBlocking
+
+                @DaoReturnTypeConverters(FooReturnTypeConverter::class)
+                @Dao
+                interface MyDao {
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getFooSingleColumn(): Foo<MyEntity>
+
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getFooList(): Foo<List<MyEntity>>
+
+                  @Query("SELECT * FROM MyEntity")
+                  fun getBlockingFooList(): Foo<List<MyEntity>>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+
+                open class Bar<T>(val data: T)
+                class Foo<T>(data: T): Bar<T>(data)
+
+                @ProvidedDaoReturnTypeConverter
+                class FooReturnTypeConverter(val default: String) {
+                    @DaoReturnTypeConverter([OperationType.READ, OperationType.WRITE])
+                    suspend fun <T> convert(
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                        return Foo(executeAndConvert.invoke())
+                    }
+
+                    @DaoReturnTypeConverter([OperationType.READ, OperationType.WRITE])
+                    fun <T> convertBlocking(
+                        executeAndConvert: suspend () -> T,
+                    ): Foo<T> {
+                        return runBlocking {
+                            Foo(executeAndConvert.invoke())
+                        }
+                    }
+
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src, databaseSrc),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+            compiledFiles = compileFiles(listOf()),
+        )
+    }
+
+    @Test
     fun customDaoReturnType_optionalParams() {
         val src =
             Source.kotlin(
@@ -163,6 +220,15 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
 
                   @Query("SELECT * FROM MyEntity")
                   suspend fun getC(): C<MyEntity>
+
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getD(): D<MyEntity>
+
+                  @Query("SELECT * FROM MyEntity WHERE pk = :id")
+                  suspend fun getE(id: Int): E<MyEntity>
+
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getF(): E<MyEntity>
                 }
 
                 @Entity
@@ -171,6 +237,8 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 class A<T>
                 class B<T>
                 class C<T>
+                class D<T>
+                class E<T>
 
                 class LettersReturnTypeConverter {
                     @DaoReturnTypeConverter([OperationType.READ])
@@ -202,6 +270,24 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                     ): C<T> {
                         executeAndConvert.invoke()
                         return C()
+                    }
+
+                    @DaoReturnTypeConverter([OperationType.READ])
+                    suspend fun <T> convertD(
+                        query: RoomRawQuery,
+                        executeAndConvert: suspend () -> T,
+                    ): D<T> {
+                        executeAndConvert.invoke()
+                        return D()
+                    }
+
+                    @DaoReturnTypeConverter([OperationType.READ])
+                    suspend fun <T> convertE(
+                        args: Map<String, Any?>,
+                        executeAndConvert: suspend () -> T,
+                    ): E<T> {
+                        executeAndConvert.invoke()
+                        return E()
                     }
                 }
                 """
@@ -438,6 +524,108 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
     }
 
     @Test
+    fun customDaoReturnType_daoOverridesDatabase() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Database(entities = [MyEntity::class], version = 1, exportSchema = false)
+                @DaoReturnTypeConverters(DbFooConverter::class)
+                abstract class MyDatabase : RoomDatabase() {
+                  abstract fun getDao(): MyDao
+                }
+
+                @Dao
+                @DaoReturnTypeConverters(DaoFooConverter::class)
+                interface MyDao {
+                  @Query("SELECT * FROM MyEntity")
+                  suspend fun getFooList(): Foo<List<MyEntity>>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+
+                class Foo<T>(private val data: T)
+
+                object DbFooConverter {
+                    @DaoReturnTypeConverter([OperationType.READ])
+                    suspend fun <T> convertFromDb(executeAndConvert: suspend () -> T): Foo<T> =
+                        Foo(executeAndConvert())
+                }
+
+                object DaoFooConverter {
+                    @DaoReturnTypeConverter([OperationType.READ])
+                    suspend fun <T> convertFromDao(executeAndConvert: suspend () -> T): Foo<T> =
+                        Foo(executeAndConvert())
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+        )
+    }
+
+    @Test
+    fun customDaoReturnType_onFunctions() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                @DaoReturnTypeConverters(DaoFooConverter::class)
+                interface MyDao {
+                  @Query("SELECT * FROM MyEntity")
+                  fun getDaoFoo(): Foo<MyEntity>
+
+                  @DaoReturnTypeConverters(FunctionFooConverter::class)
+                  @Query("SELECT * FROM MyEntity")
+                  fun getFunctionFoo(): Foo<MyEntity>
+
+                  @get:DaoReturnTypeConverters(FunctionFooConverter::class)
+                  @get:Query("SELECT * FROM MyEntity")
+                  val fooGetter: Foo<MyEntity>
+
+                  @DaoReturnTypeConverters(ProvidedFooConverter::class)
+                  @Insert
+                  fun insertFoo(item: MyEntity): Foo<Long>
+                }
+
+                @Entity
+                data class MyEntity(@PrimaryKey val pk: Int)
+
+                class Foo<T>(val data: T)
+
+                object DaoFooConverter {
+                    @DaoReturnTypeConverter([OperationType.READ, OperationType.WRITE])
+                    fun <T> convertFromDao(executeAndConvert: suspend () -> T): Foo<T> = TODO()
+                }
+
+                object FunctionFooConverter {
+                    @DaoReturnTypeConverter([OperationType.READ])
+                    fun <T> convertFromFunction(executeAndConvert: suspend () -> T): Foo<T> = TODO()
+                }
+
+                @ProvidedDaoReturnTypeConverter
+                class ProvidedFooConverter {
+                    @DaoReturnTypeConverter([OperationType.WRITE])
+                    fun <T> convertProvided(executeAndConvert: suspend () -> T): Foo<T> = TODO()
+                }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src, databaseSrc),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+        )
+    }
+
+    @Test
     fun dataClassRowAdapter_variableProperty() {
         val src =
             Source.kotlin(
@@ -608,6 +796,38 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                     var internalSetterVar: Long = 0
                         internal set
                 }
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src, databaseSrc),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+        )
+    }
+
+    @Test
+    fun dataClassRowAdapter_defaultValues() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                interface MyDao {
+                  @Query("SELECT pk FROM MyEntity")
+                  fun getEntityPartial(): MyEntity
+                  
+                  @Insert
+                  fun addEntity(item: MyEntity)
+                }
+
+                @Entity
+                data class MyEntity(
+                    @PrimaryKey
+                    val pk: Int,
+                    val withDefault: String = "defaultValue"
+                )
                 """
                     .trimIndent(),
             )
@@ -870,14 +1090,17 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
             Source.kotlin(
                 "MyDao.kt",
                 """
+                @file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+
                 import androidx.room3.*
                 import java.util.UUID
+                import kotlin.uuid.Uuid
 
                 @Dao
                 interface MyDao {
                   @Query("SELECT * FROM MyEntity")
                   fun getEntity(): MyEntity
-                  
+
                   @Insert
                   fun addEntity(item: MyEntity)
                 }
@@ -888,12 +1111,9 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                     val pk: Int,
                     val uuid: UUID,
                     val nullableUuid: UUID?,
+                    val uuidKt: Uuid,
+                    val nullableUuidKt: Uuid?,
                 )
-
-                enum class Fruit {
-                    APPLE,
-                    BANANA
-                }
                 """
                     .trimIndent(),
             )
@@ -967,6 +1187,49 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                     @Embedded(prefix = "nullable")
                     var nullableFoo: Foo? = null
                 }
+
+                data class Foo(
+                    val numberData: Long,
+                    val stringData: String
+                )
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src, databaseSrc),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+        )
+    }
+
+    @Test
+    fun dataClassRowAdapter_variableProperty_embedded_inherited() {
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                interface MyDao {
+                  @Query("SELECT * FROM MyEntity")
+                  fun getEntity(): MyEntity
+
+                  @Query("SELECT * FROM MyEntity")
+                  fun getEntitySub(): MyEntitySub
+
+                  @Insert
+                  fun addEntity(item: MyEntity)
+                }
+
+                @Entity
+                open class MyEntity(
+                    @PrimaryKey
+                    var pk: Int = 0,
+                    @Embedded(prefix = "nullable")
+                    var nullableFoo: Foo? = null,
+                )
+
+                class MyEntitySub : MyEntity()
 
                 data class Foo(
                     val numberData: Long,
@@ -1069,7 +1332,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooConverter::class)
+                @ColumnTypeConverters(FooConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Int,
@@ -1079,9 +1342,9 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 data class Foo(val data: String)
 
                 class FooConverter {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromString(data: String): Foo = Foo(data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toString(foo: Foo): String = foo.data
                 }
                 """
@@ -1111,7 +1374,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooConverter::class)
+                @ColumnTypeConverters(FooConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Int,
@@ -1121,9 +1384,9 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 data class Foo(val data: String)
 
                 object FooConverter {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromString(data: String): Foo = Foo(data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toString(foo: Foo): String = foo.data
                 }
                 """
@@ -1153,7 +1416,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooConverter::class)
+                @ColumnTypeConverters(FooConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Foo,
@@ -1169,22 +1432,22 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
             Source.java(
                 "FooConverter",
                 """
-                import androidx.room3.TypeConverter;
+                import androidx.room3.ColumnTypeConverter;
 
                 public class FooConverter {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     public static Foo fromLong(Long num) {
                         return new Foo(num);
                     }
-                    @TypeConverter
+                    @ColumnTypeConverter
                     public static Long toLong(Foo foo) {
                         return foo.getNum();
                     }
-                    @TypeConverter
+                    @ColumnTypeConverter
                     public static Bar fromString(String data) {
                         return new Bar(data);
                     }
-                    @TypeConverter
+                    @ColumnTypeConverter
                     public static String toString(Bar bar) {
                         return bar.getData();
                     }
@@ -1216,7 +1479,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooConverter::class)
+                @ColumnTypeConverters(FooConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Int,
@@ -1225,11 +1488,11 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
 
                 data class Foo(val data: String)
 
-                @ProvidedTypeConverter
+                @ProvidedColumnTypeConverter
                 class FooConverter(val default: String) {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromString(data: String?): Foo = Foo(data ?: default)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toString(foo: Foo): String = foo.data
                 }
                 """
@@ -1259,7 +1522,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooBarConverter::class)
+                @ColumnTypeConverters(FooBarConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Int,
@@ -1270,14 +1533,14 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 data class Bar(val data: String)
 
                 object FooBarConverter {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromString(data: String): Foo = Foo(data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toString(foo: Foo): String = foo.data
 
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromFoo(foo: Foo): Bar = Bar(foo.data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toFoo(bar: Bar): Foo = Foo(bar.data)
                 }
                 """
@@ -1307,7 +1570,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooBarConverter::class)
+                @ColumnTypeConverters(FooBarConverter::class)
                 data class MyEntity(
                     @PrimaryKey
                     val pk: Int,
@@ -1319,14 +1582,14 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 data class Bar(val data: String)
 
                 object FooBarConverter {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromString(data: String?): Foo? = data?.let { Foo(it) }
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toString(foo: Foo?): String? = foo?.data
 
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun fromFoo(foo: Foo): Bar = Bar(foo.data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     fun toFoo(bar: Bar): Foo = Foo(bar.data)
                 }
                 """
@@ -1356,7 +1619,7 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 }
 
                 @Entity
-                @TypeConverters(FooConverter::class)
+                @ColumnTypeConverters(FooConverter::class)
                 @ConsistentCopyVisibility
                 internal data class MyEntity internal constructor(
                     @PrimaryKey
@@ -1367,9 +1630,9 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                 internal data class Foo(internal val data: String)
 
                 internal class FooConverter internal constructor() {
-                    @TypeConverter
+                    @ColumnTypeConverter
                     internal fun fromString(data: String): Foo = Foo(data)
-                    @TypeConverter
+                    @ColumnTypeConverter
                     internal fun toString(foo: Foo): String = foo.data
                 }
                 """
@@ -3313,6 +3576,9 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
                   @Query("SELECT uuidData FROM MyEntity")
                   fun getValueClass(): UUIDValueClass
 
+                  @Query("SELECT pk, genericData AS data FROM MyEntity")
+                  fun getValueClassMap(): Map<@MapColumn("pk") LongValueClass, @MapColumn("data") GenericValueClass<String>>
+
                   @Insert
                   fun addEntity(item: MyEntity)
                 }
@@ -3372,6 +3638,100 @@ class DaoKotlinCodeGenTest : BaseDaoKotlinCodeGenTest() {
             )
         runTest(
             sources = listOf(src, databaseSrc),
+            expectedFilePath = getTestGoldenPath(testName.methodName),
+        )
+    }
+
+    @Test
+    fun upsertAdapter_nativeConflictClauses() {
+        val dbSrc =
+            Source.kotlin(
+                "MyDatabase.kt",
+                """
+                import androidx.room3.*
+
+                @Database(
+                    entities = [
+                        MyEntity::class,
+                        CompositeEntity::class,
+                        PkOnlyEntity::class,
+                        AutoGenEntity::class,
+                        FtsEntityItem::class,
+                    ],
+                    version = 1,
+                    exportSchema = false,
+                )
+                abstract class MyDatabase : RoomDatabase() {
+                  abstract fun getDao(): MyDao
+                }
+                """
+                    .trimIndent(),
+            )
+        val src =
+            Source.kotlin(
+                "MyDao.kt",
+                """
+                import androidx.room3.*
+
+                @Dao
+                interface MyDao {
+                  @Upsert
+                  suspend fun upsertStandard(item: MyEntity)
+
+                  @Upsert
+                  suspend fun upsertComposite(item: CompositeEntity)
+
+                  @Upsert
+                  suspend fun upsertPkOnly(item: PkOnlyEntity)
+
+                  @Upsert(entity = AutoGenEntity::class)
+                  suspend fun upsertPartialWithoutPk(item: TitleOnly)
+
+                  @Upsert
+                  suspend fun upsertFts(item: FtsEntityItem)
+                }
+
+                @Entity
+                data class MyEntity(
+                    @PrimaryKey val pk: Int,
+                    val data: String,
+                )
+
+                @Entity(primaryKeys = ["pk1", "pk2"])
+                data class CompositeEntity(
+                    val pk1: Int,
+                    val pk2: String,
+                    val value: Int,
+                )
+
+                @Entity(primaryKeys = ["a", "b"])
+                data class PkOnlyEntity(
+                    val a: Long,
+                    val b: Long,
+                )
+
+                @Entity
+                data class AutoGenEntity(
+                    @PrimaryKey(autoGenerate = true) val id: Long,
+                    val title: String,
+                    @ColumnInfo(defaultValue = "'default'") val extra: String,
+                )
+
+                data class TitleOnly(
+                    val title: String,
+                )
+
+                @Fts4
+                @Entity
+                data class FtsEntityItem(
+                    @PrimaryKey @ColumnInfo(name = "rowid") val rowId: Int,
+                    val body: String,
+                )
+                """
+                    .trimIndent(),
+            )
+        runTest(
+            sources = listOf(src, dbSrc),
             expectedFilePath = getTestGoldenPath(testName.methodName),
         )
     }

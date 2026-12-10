@@ -95,8 +95,8 @@ private class CoreEntityAccumulator : CoreEntityScope {
     }
 
     fun applyChanges(coreEntity: CoreEntity) {
-        scale?.let { coreEntity.scale = it }
-        alpha?.let { coreEntity.alpha = it }
+        coreEntity.scale = scale ?: 1f
+        coreEntity.alpha = alpha ?: 1f
     }
 }
 

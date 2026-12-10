@@ -121,7 +121,7 @@ abstract class BaseQueryTest {
 
     @Test
     fun queryFlow() = runTest {
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
         dao.insertItem(1)
 
         val channel = dao.getItemListFlow().produceIn(this)
@@ -135,13 +135,16 @@ abstract class BaseQueryTest {
         assertThat(channel.receive())
             .containsExactly(SampleEntity(1), SampleEntity(2), SampleEntity(3))
 
+        dao.deleteList(listOf(1, 2, 3))
+        assertThat(channel.receive()).isEmpty()
+
         channel.cancel()
     }
 
     @Test
     fun insertAndDelete() = runTest {
         val sampleEntity = SampleEntity(1, 1)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity)
         assertThat(dao.getSingleItemWithColumn().pk).isEqualTo(1)
@@ -156,7 +159,7 @@ abstract class BaseQueryTest {
     fun insertAndUpdateAndDelete() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         assertThat(dao.getSingleItemWithColumn().data).isEqualTo(1)
@@ -174,7 +177,7 @@ abstract class BaseQueryTest {
     fun insertAndUpsertAndDelete() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         assertThat(dao.getSingleItemWithColumn().data).isEqualTo(1)
@@ -192,7 +195,7 @@ abstract class BaseQueryTest {
     fun insertMap() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity2(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -206,7 +209,7 @@ abstract class BaseQueryTest {
     fun insertListMap() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity2(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -220,7 +223,7 @@ abstract class BaseQueryTest {
     fun insertSetMap() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity2(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -234,7 +237,7 @@ abstract class BaseQueryTest {
     fun mapWithDupeColumns() = runTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntityCopy(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -252,7 +255,7 @@ abstract class BaseQueryTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity2(1, 2)
         val sampleEntity3 = SampleEntity3(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -268,7 +271,7 @@ abstract class BaseQueryTest {
         val sampleEntity1 = SampleEntity(1, 1)
         val sampleEntity2 = SampleEntity2(1, 2)
         val sampleEntity3 = SampleEntity3(1, 2)
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insert(sampleEntity1)
         dao.insert(sampleEntity2)
@@ -281,7 +284,6 @@ abstract class BaseQueryTest {
 
     @Test
     fun combineInsertAndManualWrite() = runTest {
-        val db = getRoomDatabase()
         db.useWriterConnection { connection ->
             db.dao().insertItem(1)
             connection.executeSQL("INSERT INTO SampleEntity (pk) VALUES (2)")
@@ -298,7 +300,6 @@ abstract class BaseQueryTest {
 
     @Test
     fun combineQueryAndManualRead() = runTest {
-        val db = getRoomDatabase()
         val entity = SampleEntity(1, 10)
         db.dao().insert(entity)
         db.useReaderConnection { connection ->
@@ -318,8 +319,6 @@ abstract class BaseQueryTest {
 
     @Test
     fun queryFlowFromManualWrite() = runTest {
-        val db = getRoomDatabase()
-
         val channel = db.dao().getItemListFlow().produceIn(this)
 
         assertThat(channel.receive()).isEmpty()
@@ -336,7 +335,6 @@ abstract class BaseQueryTest {
 
     @Test
     fun rollbackDaoQuery() = runTest {
-        val db = getRoomDatabase()
         db.dao().insertItem(1)
         db.useWriterConnection { transactor ->
             transactor.immediateTransaction {
@@ -356,7 +354,7 @@ abstract class BaseQueryTest {
     @Test
     fun insertAndDeleteArray() = runTest {
         val entityArray = arrayOf(SampleEntity(1, 1), SampleEntity(2, 2))
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
 
         dao.insertArray(entityArray)
 
@@ -373,7 +371,7 @@ abstract class BaseQueryTest {
     @Test
     fun insertAndReadArrays() = runTest {
         val expected = arrayOf(SampleEntity(1, 1), SampleEntity(2, 2))
-        val dao = getRoomDatabase().dao()
+        val dao = db.dao()
         dao.insertArray(expected)
 
         val resultArray = dao.queryOfArray()
@@ -393,6 +391,24 @@ abstract class BaseQueryTest {
         db.dao().insert(sampleEntity2)
         assertThat(db.dao().getSample1To2())
             .isEqualTo(SampleDao.Sample1And2(sample1 = sampleEntity1, sample2 = sampleEntity2))
+    }
+
+    @Test
+    fun relation1to1_moreThanMaxBindParameters() = runTest {
+        val sample1s = List(1_000) { i -> StringSampleEntity1("pk_$i", "data1_$i") }
+        val sample2s =
+            (0 until 1_000)
+                .filter { it % 2 == 0 || it == 999 }
+                .map { i -> StringSampleEntity2("pk_$i", "data2_$i") }
+        db.dao().insertSampleEntity1WithString(sample1s)
+        db.dao().insertSampleEntity2WithString(sample2s)
+
+        val result = db.dao().getStringSample1To2List()
+        assertThat(result).hasSize(1_000)
+        val expectedByKey = sample2s.associateBy { it.stringPk2 }
+        for (item in result) {
+            assertThat(item.sample2).isEqualTo(expectedByKey[item.sample1.stringPk1])
+        }
     }
 
     @Test
@@ -433,6 +449,62 @@ abstract class BaseQueryTest {
 
         assertThat(db.dao().getSampleManyToMany())
             .isEqualTo(SampleDao.SampleManyAndMany(sample1 = sampleEntity1, sample2s = listOf()))
+    }
+
+    @Test
+    fun relationNoCaseKey() = runTest {
+        val asciiParent = NoCaseParent("same_lowercase_ascii")
+        val exactMatchChild = NoCaseChild("b1", "same_lowercase_ascii")
+        val sameLowercaseAsciiChild = NoCaseChild("b2", "SAME_LOWERCASE_ASCII")
+        val istanbulParent = NoCaseParent("İSTANBUL")
+        val istanbulSameLowercaseAsciiChild = NoCaseChild("b4", "İstanbul")
+        val istanbulDifferentLowercaseAsciiChild = NoCaseChild("b5", "istanbul")
+        db.dao().insert(asciiParent)
+        db.dao().insert(istanbulParent)
+        db.dao().insert(exactMatchChild)
+        db.dao().insert(sameLowercaseAsciiChild)
+        db.dao().insert(NoCaseChild("b3", null))
+        db.dao().insert(istanbulSameLowercaseAsciiChild)
+        db.dao().insert(istanbulDifferentLowercaseAsciiChild)
+        assertThat(db.dao().getNoCaseParentsWithChildren())
+            .containsExactly(
+                SampleDao.NoCaseParentWithChildren(
+                    asciiParent,
+                    listOf(exactMatchChild, sameLowercaseAsciiChild),
+                ),
+                SampleDao.NoCaseParentWithChildren(
+                    istanbulParent,
+                    listOf(istanbulSameLowercaseAsciiChild),
+                ),
+            )
+    }
+
+    @Test
+    fun relationManyToManyNoCaseKey() = runTest {
+        val s1 = StringSampleEntity1("same_lowercase_ascii", "1")
+        val s2 = StringSampleEntity2("1", "1")
+        db.dao().insertSampleEntity1WithString(listOf(s1))
+        db.dao().insertSampleEntity2WithString(listOf(s2))
+        db.dao().insert(Sample1Sample2XRef("SAME_LOWERCASE_ASCII", "1"))
+        assertThat(db.dao().getSampleManyToMany())
+            .isEqualTo(SampleDao.SampleManyAndMany(s1, listOf(s2)))
+    }
+
+    @Test
+    fun relationWithRandomAndLimit() = runTest {
+        for (i in 1..10) {
+            val s1 = SampleEntity(i.toLong(), i.toLong())
+            val s2 = SampleEntity2(i.toLong(), i.toLong() * 10)
+            db.dao().insert(s1)
+            db.dao().insert(s2)
+        }
+        val result = db.dao().getRandomSample1To2(limit = 3)
+        assertThat(result).hasSize(3)
+        for (item in result) {
+            assertThat(item.sample2).isNotNull()
+            assertThat(item.sample2.pk2).isEqualTo(item.sample1.pk)
+            assertThat(item.sample2.data2).isEqualTo(item.sample1.pk * 10)
+        }
     }
 
     @Test

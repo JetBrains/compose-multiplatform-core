@@ -16,12 +16,11 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
+import androidx.compose.remote.creation.dsl.RcCanvasScope
 import androidx.compose.remote.creation.dsl.RcFloat
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcProfile
-import androidx.compose.remote.creation.dsl.RcScope
 import androidx.compose.remote.creation.dsl.RcText
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.createRcBuffer
@@ -44,11 +43,10 @@ import androidx.compose.remote.creation.profile.RcPlatformProfiles
 @Suppress("RestrictedApiAndroidX")
 public fun dslSysVar(): ByteArray {
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 400),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 400),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Activity Rings"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(400),
+        RcHeaderTag.docHeight(400),
+        RcHeaderTag.contentDescription("Activity Rings"),
     ) {
         val rad = remoteNamedFloat("system.system_app_widget_background_radius", 32f)
         val innerRad = remoteNamedFloat("system.system_app_widget_inner_radius", 25f)
@@ -92,14 +90,14 @@ public fun dslSysVar(): ByteArray {
  * `lineOffset`. The label and value are merged into one text via [textMerge].
  */
 @Suppress("RestrictedApiAndroidX")
-private fun RcScope.printLine(
+private fun RcCanvasScope.printLine(
     x: RcFloat,
     y: RcFloat,
     lineOffset: RcFloat,
     label: String,
     value: RcFloat,
 ) {
-    val valueText: RcText = createTextFromFloat(value, 7, 1, 0)
+    val valueText: RcText = createTextFromFloat(value, 7, 1)
     val merged: RcText = remoteText("$label: ") + valueText
-    drawTextAnchored(merged, x, y, 0f.rf, lineOffset, 0)
+    drawTextAnchored(merged, x, y, 0f.rf, lineOffset)
 }

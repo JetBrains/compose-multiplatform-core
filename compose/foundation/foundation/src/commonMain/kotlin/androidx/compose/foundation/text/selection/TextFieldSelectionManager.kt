@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.foundation.text.selection
 
 import androidx.annotation.VisibleForTesting
@@ -125,7 +127,8 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
      * Visual transformation of the text field's text. Used to check if certain toolbar options are
      * permitted. For example, 'cut' will not be available is it is password transformation.
      */
-    internal var visualTransformation: VisualTransformation = VisualTransformation.None
+    internal var visualTransformation: VisualTransformation by
+        mutableStateOf(VisualTransformation.None)
 
     /** The action to invoke when autofill is requested in text toolbar. */
     internal var requestAutofillAction: (() -> Unit)? = null
@@ -180,17 +183,17 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
      * is stopped.
      */
     var draggingHandle: Handle? by mutableStateOf(null)
-        private set
+        internal set // internal needed by CMP
 
     /** The current position of a drag, in decoration box coordinates. */
     var currentDragPosition: Offset? by mutableStateOf(null)
-        private set
+        internal set // internal needed by CMP
 
     /**
      * The previous offset of a drag, before selection adjustments. Only update when a selection
      * layout change has occurred, or set to -1 if a new drag begins.
      */
-    private var previousRawDragOffset: Int = -1
+    internal var previousRawDragOffset: Int = -1 // internal needed by CMP
 
     /**
      * The old [TextFieldValue] before entering the selection mode on long press. Used to exit the
@@ -199,7 +202,7 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
     private var oldValue: TextFieldValue = TextFieldValue()
 
     /** The previous [SelectionLayout] where [SelectionLayout.shouldRecomputeSelection] was true. */
-    private var previousSelectionLayout: SelectionLayout? = null
+    internal var previousSelectionLayout: SelectionLayout? = null // internal needed by CMP
 
     /**
      * The latest selection range that was passed to [onValueChange]. The [value] state is updated
@@ -576,7 +579,10 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
                             )
                         } ?: return@launch
                 if (
-                    newSelection != selection &&
+                    !isPassword &&
+                        this@TextFieldSelectionManager.platformSelectionBehaviors ===
+                            platformSelectionBehaviors &&
+                        newSelection != selection &&
                         value.text == text &&
                         offsetMapping === this@TextFieldSelectionManager.offsetMapping
                 ) {
@@ -798,7 +804,7 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
                 textToolbar?.status == TextToolbarStatus.Shown
             }
 
-    private val isPassword: Boolean
+    internal val isPassword: Boolean
         get() = visualTransformation is PasswordVisualTransformation
 
     private val hasSelection: Boolean
@@ -1216,7 +1222,9 @@ internal class TextFieldSelectionManager(val undoManager: UndoManager? = null) {
                         ?.localToRoot(
                             Offset(
                                 x = 0f,
-                                y = it.layoutResult?.value?.getCursorRect(transformedEnd)?.top ?: 0f,
+                                y =
+                                    it.layoutResult?.value?.getCursorRect(transformedEnd)?.top
+                                        ?: 0f,
                             )
                         )
                         ?.y ?: 0f
@@ -1467,6 +1475,7 @@ internal fun calculateSelectionMagnifierCenterAndroid(
 internal expect fun Modifier.addBasicTextFieldTextContextMenuComponents(
     manager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier
 
 internal fun TextFieldSelectionManager.contextMenuBuilder(

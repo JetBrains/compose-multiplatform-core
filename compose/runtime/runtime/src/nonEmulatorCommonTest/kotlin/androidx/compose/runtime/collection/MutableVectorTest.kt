@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION")
+
 package androidx.compose.runtime.collection
 
 import kotlin.test.Test
@@ -815,7 +817,7 @@ class MutableVectorTest {
     fun list_outOfBounds_Get_Below() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(1, 2, 3, 4).asMutableList()
-            l[-1]
+            val _ = l[-1]
         }
     }
 
@@ -823,7 +825,7 @@ class MutableVectorTest {
     fun sublist_outOfBounds_Get_Below() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(1, 2, 3, 4).asMutableList().subList(1, 2)
-            l[-1]
+            val _ = l[-1]
         }
     }
 
@@ -831,7 +833,7 @@ class MutableVectorTest {
     fun list_outOfBounds_Get_Above() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(1, 2, 3, 4).asMutableList()
-            l[4]
+            val _ = l[4]
         }
     }
 
@@ -839,7 +841,7 @@ class MutableVectorTest {
     fun sublist_outOfBounds_Get_Above() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(1, 2, 3, 4).asMutableList().subList(1, 2)
-            l[1]
+            val _ = l[1]
         }
     }
 
@@ -911,7 +913,7 @@ class MutableVectorTest {
     fun list_outOfBounds_SubList_Below() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList()
-            l.subList(-1, 1)
+            val _ = l.subList(-1, 1)
         }
     }
 
@@ -919,7 +921,7 @@ class MutableVectorTest {
     fun sublist_outOfBounds_SubList_Below() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList().subList(1, 2)
-            l.subList(-1, 1)
+            val _ = l.subList(-1, 1)
         }
     }
 
@@ -927,7 +929,7 @@ class MutableVectorTest {
     fun list_outOfBounds_SubList_Above() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList()
-            l.subList(5, 5)
+            val _ = l.subList(5, 5)
         }
     }
 
@@ -935,7 +937,7 @@ class MutableVectorTest {
     fun sublist_outOfBounds_SubList_Above() {
         assertFailsWith(IndexOutOfBoundsException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList().subList(1, 2)
-            l.subList(1, 2)
+            val _ = l.subList(1, 2)
         }
     }
 
@@ -943,7 +945,7 @@ class MutableVectorTest {
     fun list_outOfBounds_SubList_Order() {
         assertFailsWith(IllegalArgumentException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList()
-            l.subList(3, 2)
+            val _ = l.subList(3, 2)
         }
     }
 
@@ -951,7 +953,7 @@ class MutableVectorTest {
     fun sublist_outOfBounds_SubList_Order() {
         assertFailsWith(IllegalArgumentException::class) {
             val l = mutableVectorOf(0, 1, 2, 3).asMutableList().subList(1, 2)
-            l.subList(1, 0)
+            val _ = l.subList(1, 0)
         }
     }
 }

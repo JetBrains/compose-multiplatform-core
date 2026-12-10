@@ -1,5 +1,6 @@
-// Signature format: 4.0
-package androidx.appsearch.app {
+// Signature format: 5.0
+// - surface=public
+package @SuppressCompatibility androidx.appsearch.app {
 
   @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public class ShortcutAdapter {
     method public static androidx.core.content.pm.ShortcutInfoCompat.Builder createShortcutBuilderFromDocument(android.content.Context, Object) throws androidx.appsearch.exceptions.AppSearchException;
@@ -13,6 +14,7 @@ package androidx.appsearch.app {
 package androidx.appsearch.builtintypes {
 
   @SuppressCompatibility @androidx.appsearch.annotation.Document(name="builtin:Account") @androidx.appsearch.app.ExperimentalAppSearchApi public class Account {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Account(androidx.appsearch.builtintypes.Account);
     method public String getAccountId();
     method public String getAccountName();
     method public String getAccountType();
@@ -30,6 +32,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Alarm") public class Alarm extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Alarm(androidx.appsearch.builtintypes.Alarm);
     method public String? getBlackoutPeriodEndDate();
     method public String? getBlackoutPeriodStartDate();
     method public int[]? getDaysOfWeek();
@@ -77,6 +80,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:AlarmInstance") public class AlarmInstance extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public AlarmInstance(androidx.appsearch.builtintypes.AlarmInstance);
     method public String getScheduledTime();
     method public long getSnoozeDurationMillis();
     method public int getStatus();
@@ -115,6 +119,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:ContactPoint") public class ContactPoint extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public ContactPoint(androidx.appsearch.builtintypes.ContactPoint);
     method public java.util.List<java.lang.String!> getAddresses();
     method public java.util.List<java.lang.String!> getEmails();
     method public String getLabel();
@@ -144,6 +149,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @RequiresApi(api=android.os.Build.VERSION_CODES.O) @androidx.appsearch.annotation.Document(name="builtin:Event") public class Event extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Event(androidx.appsearch.builtintypes.Event);
     method public java.time.Duration? getDuration();
     method public java.time.Instant? getEndDate();
     method public String? getLocation();
@@ -175,6 +181,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @SuppressCompatibility @RequiresFeature(enforcement="androidx.appsearch.app.Features#isFeatureSupported", name=androidx.appsearch.app.Features.VERBATIM_SEARCH) @androidx.appsearch.annotation.Document(name="builtin:GlobalSearchApplicationInfo") @androidx.appsearch.app.ExperimentalAppSearchApi public class GlobalSearchApplicationInfo {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public GlobalSearchApplicationInfo(androidx.appsearch.builtintypes.GlobalSearchApplicationInfo);
     method public int getApplicationType();
     method public String getId();
     method public String getNamespace();
@@ -184,6 +191,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public static final class GlobalSearchApplicationInfo.Builder {
+    ctor public GlobalSearchApplicationInfo.Builder(androidx.appsearch.builtintypes.GlobalSearchApplicationInfo);
     ctor public GlobalSearchApplicationInfo.Builder(String, String, int);
     method public androidx.appsearch.builtintypes.GlobalSearchApplicationInfo build();
     method public androidx.appsearch.builtintypes.GlobalSearchApplicationInfo.Builder setDocumentClasses(java.util.List<java.lang.Class<? extends java.lang.Object!>>) throws androidx.appsearch.exceptions.AppSearchException;
@@ -191,13 +199,14 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:ImageObject") public class ImageObject extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public ImageObject(androidx.appsearch.builtintypes.ImageObject);
     method public byte[]? getBytes();
     method public java.util.List<androidx.appsearch.builtintypes.properties.Keyword!> getKeywords();
     method public String? getSha256();
     method public String? getThumbnailSha256();
   }
 
-  public static final class ImageObject.Builder {
+  @androidx.appsearch.annotation.Document.BuilderProducer public static final class ImageObject.Builder {
     ctor public ImageObject.Builder(androidx.appsearch.builtintypes.ImageObject);
     ctor public ImageObject.Builder(String, String);
     method public androidx.appsearch.builtintypes.ImageObject.Builder addAlternateName(String);
@@ -223,6 +232,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @SuppressCompatibility @androidx.appsearch.annotation.Document(name="builtin:MobileApplication") @androidx.appsearch.app.ExperimentalAppSearchApi public class MobileApplication extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public MobileApplication(androidx.appsearch.builtintypes.MobileApplication);
     method public String? getClassName();
     method public String? getDisplayName();
     method public android.net.Uri? getIconUri();
@@ -231,7 +241,7 @@ package androidx.appsearch.builtintypes {
     method public long getUpdatedTimestampMillis();
   }
 
-  @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public static final class MobileApplication.Builder {
+  @SuppressCompatibility @androidx.appsearch.annotation.Document.BuilderProducer @androidx.appsearch.app.ExperimentalAppSearchApi public static final class MobileApplication.Builder {
     ctor public MobileApplication.Builder(androidx.appsearch.builtintypes.MobileApplication);
     ctor public MobileApplication.Builder(String, String, String, byte[]);
     method public androidx.appsearch.builtintypes.MobileApplication.Builder addAlternateName(String);
@@ -255,6 +265,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @SuppressCompatibility @RequiresFeature(enforcement="androidx.appsearch.app.Features#isFeatureSupported", name=androidx.appsearch.app.Features.JOIN_SPEC_AND_QUALIFIED_ID) @androidx.appsearch.annotation.Document(name="builtin:Nickname") @androidx.appsearch.app.ExperimentalAppSearchApi public class Nickname {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Nickname(androidx.appsearch.builtintypes.Nickname);
     method public java.util.List<java.lang.String!> getAlternateNames();
     method public String getId();
     method public String getNamespace();
@@ -269,6 +280,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Organization") public class Organization extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Organization(androidx.appsearch.builtintypes.Organization);
     method public androidx.appsearch.builtintypes.ImageObject? getLogo();
   }
 
@@ -293,6 +305,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Person") public class Person extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Person(androidx.appsearch.builtintypes.Person);
     method public java.util.List<java.lang.String!> getAdditionalNames();
     method public java.util.List<java.lang.String!> getAffiliations();
     method public java.util.List<androidx.appsearch.builtintypes.ContactPoint!> getContactPoints();
@@ -317,7 +330,7 @@ package androidx.appsearch.builtintypes {
     field public static final int TYPE_UNKNOWN = 0; // 0x0
   }
 
-  public static final class Person.Builder {
+  @androidx.appsearch.annotation.Document.BuilderProducer public static final class Person.Builder {
     ctor public Person.Builder(androidx.appsearch.builtintypes.Person);
     ctor public Person.Builder(String, String, String);
     method public androidx.appsearch.builtintypes.Person.Builder addAlternateName(String);
@@ -335,11 +348,15 @@ package androidx.appsearch.builtintypes {
     method public androidx.appsearch.builtintypes.Person.Builder setDocumentScore(int);
     method public androidx.appsearch.builtintypes.Person.Builder setDocumentTtlMillis(long);
     method public androidx.appsearch.builtintypes.Person.Builder setExternalUri(android.net.Uri);
+    method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Person.Builder setExternalUri(String);
     method public androidx.appsearch.builtintypes.Person.Builder setFamilyName(String);
     method public androidx.appsearch.builtintypes.Person.Builder setGivenName(String);
     method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Person.Builder setImage(String?);
     method public androidx.appsearch.builtintypes.Person.Builder setImageUri(android.net.Uri);
+    method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Person.Builder setImageUri(String);
     method public androidx.appsearch.builtintypes.Person.Builder setImportant(boolean);
+    method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Person.Builder setIsBot(boolean);
+    method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Person.Builder setIsImportant(boolean);
     method public androidx.appsearch.builtintypes.Person.Builder setMiddleName(String);
     method public androidx.appsearch.builtintypes.Person.Builder setName(String?);
     method public androidx.appsearch.builtintypes.Person.Builder setNotes(java.util.List<java.lang.String!>);
@@ -349,6 +366,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @SuppressCompatibility @androidx.appsearch.annotation.Document(name="builtin:PotentialAction") @androidx.appsearch.app.ExperimentalAppSearchApi public class PotentialAction {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public PotentialAction(androidx.appsearch.builtintypes.PotentialAction);
     method public String? getDescription();
     method public String? getName();
     method public String? getUri();
@@ -364,6 +382,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @RequiresApi(api=android.os.Build.VERSION_CODES.O) @androidx.appsearch.annotation.Document(name="builtin:SportsEvent") public class SportsEvent extends androidx.appsearch.builtintypes.Event {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public SportsEvent(androidx.appsearch.builtintypes.SportsEvent);
     method public androidx.appsearch.builtintypes.SportsTeam getAwayTeam();
     method public String? getAwayTeamAccessoryScore();
     method public String? getAwayTeamScore();
@@ -431,6 +450,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:SportsOrganization") public class SportsOrganization extends androidx.appsearch.builtintypes.Organization {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public SportsOrganization(androidx.appsearch.builtintypes.SportsOrganization);
     method public android.graphics.Color? getAccentColor();
     method public String getSport();
   }
@@ -457,6 +477,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:SportsTeam") public class SportsTeam extends androidx.appsearch.builtintypes.SportsOrganization {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public SportsTeam(androidx.appsearch.builtintypes.SportsTeam);
     method public String? getFormattedRecord();
     method public long getLosses();
     method public long getOvertimeLosses();
@@ -493,6 +514,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Stopwatch") public class Stopwatch extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Stopwatch(androidx.appsearch.builtintypes.Stopwatch);
     method public long calculateBaseTimeMillis(android.content.Context);
     method public long calculateCurrentAccumulatedDurationMillis(android.content.Context);
     method public long getAccumulatedDurationMillis();
@@ -507,7 +529,7 @@ package androidx.appsearch.builtintypes {
     field public static final int STATUS_UNKNOWN = 0; // 0x0
   }
 
-  public static final class Stopwatch.Builder {
+  @androidx.appsearch.annotation.Document.BuilderProducer public static final class Stopwatch.Builder {
     ctor public Stopwatch.Builder(androidx.appsearch.builtintypes.Stopwatch);
     ctor public Stopwatch.Builder(String, String);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder addAlternateName(String);
@@ -518,7 +540,10 @@ package androidx.appsearch.builtintypes {
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setAccumulatedDurationMillis(long);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setAlternateNames(java.util.List<java.lang.String!>?);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setBaseTimeMillis(android.content.Context, long, long);
+    method public androidx.appsearch.builtintypes.Stopwatch.Builder setBaseTimeMillis(long);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setBaseTimeMillis(long, long, int);
+    method public androidx.appsearch.builtintypes.Stopwatch.Builder setBaseTimeMillisInElapsedRealtime(long);
+    method public androidx.appsearch.builtintypes.Stopwatch.Builder setBootCount(int);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setCreationTimestampMillis(long);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setDescription(String?);
     method public androidx.appsearch.builtintypes.Stopwatch.Builder setDocumentScore(int);
@@ -532,6 +557,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:StopwatchLap") public class StopwatchLap extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public StopwatchLap(androidx.appsearch.builtintypes.StopwatchLap);
     method public long getAccumulatedLapDurationMillis();
     method public long getLapDurationMillis();
     method public int getLapNumber();
@@ -560,6 +586,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Thing") public class Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Thing(androidx.appsearch.builtintypes.Thing);
     method public java.util.List<java.lang.String!> getAlternateNames();
     method public long getCreationTimestampMillis();
     method public String? getDescription();
@@ -593,6 +620,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name="builtin:Timer") public class Timer extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public Timer(androidx.appsearch.builtintypes.Timer);
     method public long calculateBaseTimeMillis(android.content.Context);
     method public long calculateCurrentRemainingDurationMillis(android.content.Context);
     method public long calculateExpirationTimeMillis(android.content.Context);
@@ -614,7 +642,7 @@ package androidx.appsearch.builtintypes {
     field public static final int STATUS_UNKNOWN = 0; // 0x0
   }
 
-  public static final class Timer.Builder {
+  @androidx.appsearch.annotation.Document.BuilderProducer public static final class Timer.Builder {
     ctor public Timer.Builder(androidx.appsearch.builtintypes.Timer);
     ctor public Timer.Builder(String, String);
     method public androidx.appsearch.builtintypes.Timer.Builder addAlternateName(String);
@@ -624,7 +652,10 @@ package androidx.appsearch.builtintypes {
     method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public androidx.appsearch.builtintypes.Timer.Builder clearPotentialActions();
     method public androidx.appsearch.builtintypes.Timer.Builder setAlternateNames(java.util.List<java.lang.String!>?);
     method public androidx.appsearch.builtintypes.Timer.Builder setBaseTimeMillis(android.content.Context, long, long);
+    method public androidx.appsearch.builtintypes.Timer.Builder setBaseTimeMillis(long);
     method public androidx.appsearch.builtintypes.Timer.Builder setBaseTimeMillis(long, long, int);
+    method public androidx.appsearch.builtintypes.Timer.Builder setBaseTimeMillisInElapsedRealtime(long);
+    method public androidx.appsearch.builtintypes.Timer.Builder setBootCount(int);
     method public androidx.appsearch.builtintypes.Timer.Builder setCreationTimestampMillis(long);
     method public androidx.appsearch.builtintypes.Timer.Builder setDescription(String?);
     method public androidx.appsearch.builtintypes.Timer.Builder setDocumentScore(int);
@@ -643,6 +674,7 @@ package androidx.appsearch.builtintypes {
   }
 
   @androidx.appsearch.annotation.Document(name=androidx.appsearch.builtintypes.WebPage.SCHEMA_NAME) public class WebPage extends androidx.appsearch.builtintypes.Thing {
+    ctor @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public WebPage(androidx.appsearch.builtintypes.WebPage);
     method public androidx.appsearch.builtintypes.ImageObject? getFavicon();
     method @SuppressCompatibility @androidx.appsearch.app.ExperimentalAppSearchApi public String? getSource();
     field public static final String SCHEMA_NAME = "builtin:WebPage";

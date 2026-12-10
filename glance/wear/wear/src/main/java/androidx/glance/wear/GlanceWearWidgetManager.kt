@@ -24,6 +24,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.os.Build
 import android.os.OutcomeReceiver
+import android.util.Log
 import androidx.annotation.DoNotInline
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
@@ -127,12 +128,14 @@ public class GlanceWearWidgetManager {
      * user has cleared app data. Conversely, widgets removed via an app update may incorrectly
      * persist as "active" for up to 60 days post-removal.
      */
+    @SuppressLint("ListIterator") // Not running inside Compose code.
     public suspend fun fetchActiveWidgets(
         widget: KClass<out GlanceWearWidget>
     ): List<ActiveWearWidgetHandle> {
-        val serviceToWidgetMapping = state.getServiceToWidgetMapping()
+        val targetName = widget.qualifiedName()
+        val serviceToWidgetMapping = state.getServiceToWidgetMapping(targetName)
         return fetchActiveWidgets().filter {
-            serviceToWidgetMapping[it.provider] == widget.qualifiedName
+            serviceToWidgetMapping[it.provider] == targetName
         }
     }
 
@@ -141,15 +144,15 @@ public class GlanceWearWidgetManager {
         widget: GlanceWearWidget,
     ) {
         val serviceComponentName = ComponentName(context, service.javaClass)
-        val widgetName = widget.canonicalName()
+        val widgetName = widget.qualifiedName()
         state.updateServiceMapping(serviceComponentName.className, widgetName)
     }
 
     internal suspend fun getProviderForWidget(
         widgetClass: KClass<out GlanceWearWidget>
     ): ComponentName? {
-        val serviceToWidgetMapping = state.getServiceToWidgetMapping()
-        val targetName = widgetClass.java.canonicalName ?: widgetClass.java.name
+        val targetName = widgetClass.qualifiedName()
+        val serviceToWidgetMapping = state.getServiceToWidgetMapping(targetName)
         return serviceToWidgetMapping.entries.firstOrNull { it.value == targetName }?.key
     }
 
@@ -165,20 +168,20 @@ public class GlanceWearWidgetManager {
         private class ContinuationOutcomeReceiver(
             private val continuation: CancellableContinuation<List<ActiveWearWidgetHandle>>
         ) : OutcomeReceiver<List<TileInstance>, Exception> {
+            @SuppressLint("ListIterator") // Not running inside Compose code.
             override fun onResult(result: List<TileInstance>) {
-                val widgets =
-                    result.map { instance ->
-                        val provider = instance.tileProvider
-                        ActiveWearWidgetHandle(
-                            provider = provider.componentName,
-                            instanceId =
-                                WidgetInstanceId(
-                                    WidgetInstanceId.WIDGET_CAROUSEL_NAMESPACE,
-                                    instance.id,
-                                ),
-                            containerType = provider.getContainerTypeCompat(),
-                        )
-                    }
+                val widgets = result.map { instance ->
+                    val provider = instance.tileProvider
+                    ActiveWearWidgetHandle(
+                        provider = provider.componentName,
+                        instanceId =
+                            WidgetInstanceId(
+                                WidgetInstanceId.WIDGET_CAROUSEL_NAMESPACE,
+                                instance.id,
+                            ),
+                        containerType = provider.getContainerTypeCompat(),
+                    )
+                }
                 continuation.resume(widgets)
             }
 
@@ -193,10 +196,16 @@ public class GlanceWearWidgetManager {
      * [GlanceWearWidget].
      */
     private class State(private val context: Context, private val widgetCache: WearWidgetCache) {
-        suspend fun getServiceToWidgetMapping(): Map<ComponentName, String> {
+        suspend fun getServiceToWidgetMapping(
+            targetWidgetName: String
+        ): Map<ComponentName, String> {
+            val cachedMapping = widgetCache.getServiceToWidgetMapping()
             val mapping =
-                widgetCache.getServiceToWidgetMapping().takeIf { it.isNotEmpty() }
-                    ?: recoverServiceToWidgetMapping()
+                if (cachedMapping.containsValue(targetWidgetName)) {
+                    cachedMapping
+                } else {
+                    cachedMapping + recoverServiceToWidgetMapping()
+                }
             return mapping.mapKeys { (serviceName, _) -> ComponentName(context, serviceName) }
         }
 
@@ -215,17 +224,20 @@ public class GlanceWearWidgetManager {
          */
         @SuppressLint("ListIterator")
         private suspend fun recoverServiceToWidgetMapping(): Map<String, String> {
-            val availableWidgetServices =
+            val serviceToWidgetMapping =
                 context.packageManager
                     .queryIntentServices(
                         Intent(WearWidgetProviderInfo.ACTION_BIND_WIDGET_PROVIDER)
                             .setPackage(context.packageName),
                         PackageManager.GET_META_DATA,
                     )
-                    .mapNotNull { it.maybeGlanceWearWidgetService() }
+                    .mapNotNull { resolveInfo ->
+                        resolveInfo.getWidgetClassNameFromService()?.let { widgetName ->
+                            resolveInfo.serviceInfo.name to widgetName
+                        }
+                    }
+                    .toMap()
 
-            val serviceToWidgetMapping =
-                availableWidgetServices.associate { it.serviceName() to it.widget.canonicalName() }
             widgetCache.update {
                 serviceToWidgetMapping.forEach { (serviceName, widgetName) ->
                     putServiceToWidgetMapping(serviceName, widgetName)
@@ -235,24 +247,61 @@ public class GlanceWearWidgetManager {
             return serviceToWidgetMapping
         }
 
+        private fun ResolveInfo.getWidgetClassNameFromService(): String? {
+            val serviceName = serviceInfo.name
+            val serviceClass =
+                runCatching {
+                    Class.forName(
+                        serviceName,
+                        /* initialize = */ false,
+                        // This needs to be our service loader to ensure that we can load
+                        // classes from the calling provider's package and not use Android's
+                        // service ClassLoader.
+                        GlanceWearWidgetService::class.java.classLoader,
+                    )
+                }
+                    .getOrNull() ?: return null
+            val association = serviceClass.getAnnotation(AssociateWithGlanceWearWidget::class.java)
+            if (association != null) {
+                return association.value.qualifiedName()
+            }
+            return try {
+                maybeGlanceWearWidgetService(serviceClass)?.widget?.qualifiedName()
+            } catch (e: UninitializedPropertyAccessException) {
+                Log.w(TAG, "Widget property not initialized for service $serviceName", e)
+                null
+            } catch (e: Exception) {
+                Log.w(
+                    TAG,
+                    "Failed to find widget class for service $serviceName via fallback reflection",
+                    e,
+                )
+                null
+            }
+        }
+
         companion object {
+            private const val TAG = "GlanceWearWidgetManager"
+
             /**
              * Returns the [GlanceWearWidgetService] instance for this [ResolveInfo], or null if
              * it's not a valid widget service or cannot be instantiated.
              */
-            private fun ResolveInfo.maybeGlanceWearWidgetService(): GlanceWearWidgetService? =
-                runCatching {
-                        Class.forName(serviceInfo.name).getDeclaredConstructor().newInstance()
-                            as? GlanceWearWidgetService
-                    }
-                    .getOrNull()
+            private fun ResolveInfo.maybeGlanceWearWidgetService(
+                serviceClass: Class<*>
+            ): GlanceWearWidgetService? = runCatching {
+                serviceClass.getDeclaredConstructor().newInstance() as? GlanceWearWidgetService
+            }
+                .getOrNull()
         }
     }
 }
 
 private fun GlanceWearWidgetService.serviceName() = this.javaClass.name
 
-private fun GlanceWearWidget.canonicalName() = this.javaClass.canonicalName ?: this.javaClass.name
+private fun KClass<out GlanceWearWidget>.qualifiedName() = this.qualifiedName ?: this.java.name
+
+private fun GlanceWearWidget.qualifiedName() = this::class.qualifiedName()
 
 @ContainerInfo.ContainerType
 private fun TileProvider.getContainerTypeCompat(): Int {

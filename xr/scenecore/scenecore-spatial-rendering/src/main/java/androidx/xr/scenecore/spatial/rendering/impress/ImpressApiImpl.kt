@@ -37,10 +37,13 @@ import androidx.xr.scenecore.spatial.rendering.impress.ImpressApi.MediaBlendingM
 import androidx.xr.scenecore.spatial.rendering.impress.ImpressApi.StereoMode
 import com.google.ar.imp.view.View
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Implementation of the JNI API for communicating with the Impress Split Engine instance. */
@@ -49,7 +52,8 @@ public class ImpressApiImpl : ImpressApi {
     private var view: View? = null
     private var testViewHandle: Long = 0
 
-    private lateinit var resourceManager: BindingsResourceManager
+    @Volatile private lateinit var resourceManager: BindingsResourceManager
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /*
      * This is mostly here to throw on unsupported values. The int cast works as long as
@@ -155,6 +159,9 @@ public class ImpressApiImpl : ImpressApi {
     }
 
     override fun setup(view: View?) {
+        if (::resourceManager.isInitialized) {
+            resourceManager.disable()
+        }
         this.view = view
         if (this.view != null) {
             nSetup(getViewNativeHandle(view))
@@ -164,6 +171,9 @@ public class ImpressApiImpl : ImpressApi {
 
     @VisibleForTesting
     override fun setup(nativeTestViewHandle: Long) {
+        if (::resourceManager.isInitialized) {
+            resourceManager.disable()
+        }
         testViewHandle = nativeTestViewHandle
         nSetup(getViewNativeHandle(view))
         resourceManager = BindingsResourceManager(Handler(Looper.getMainLooper()))
@@ -216,7 +226,7 @@ public class ImpressApiImpl : ImpressApi {
                     }
 
                     override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
+                        continuation.cancel(CancellationException(message))
                     }
                 },
                 path,
@@ -255,7 +265,7 @@ public class ImpressApiImpl : ImpressApi {
                     }
 
                     override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
+                        continuation.cancel(CancellationException(message))
                     }
                 },
                 data,
@@ -297,7 +307,7 @@ public class ImpressApiImpl : ImpressApi {
                     }
 
                     override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
+                        continuation.cancel(CancellationException(message))
                     }
                 },
                 path,
@@ -338,7 +348,7 @@ public class ImpressApiImpl : ImpressApi {
                     }
 
                     override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
+                        continuation.cancel(CancellationException(message))
                     }
                 },
                 data,
@@ -366,21 +376,44 @@ public class ImpressApiImpl : ImpressApi {
      * Enables reform affordance on an instanced gLTF model.
      *
      * @param impressNode The integer ID of the impress node for the instance of the gLTF
-     * @param enabled A boolean indicated whether to add or remove the reform affordance for the
-     *   gLTF model.
-     * @param systemMovable A boolean indicating whether to handle the move input events or not.
+     * @param reformAffordanceMask A bitmask indicating what reform affordances to enable.
      */
-    override fun setGltfReformAffordanceEnabled(
+    override fun setReformAffordanceEnabled(
         impressNode: ImpressNode,
-        enabled: Boolean,
-        systemMovable: Boolean,
+        reformAffordanceMask: Int,
     ): Unit =
         nSetGltfReformAffordanceEnabled(
             getViewNativeHandle(view),
             impressNode.handle,
-            enabled,
-            systemMovable,
+            reformAffordanceMask,
         )
+
+    override fun getReformAffordanceState(impressNode: ImpressNode): Int {
+        return nGetReformAffordanceState(getViewNativeHandle(view), impressNode.handle)
+    }
+
+    override fun setReformAffordanceSizeLimits(
+        impressNode: ImpressNode,
+        minSize: Float,
+        maxSize: Float,
+    ): Unit =
+        nSetReformAffordanceSizeLimits(
+            getViewNativeHandle(view),
+            impressNode.handle,
+            minSize,
+            maxSize,
+        )
+
+    override fun getRecommendedAffordanceTransform(impressNode: ImpressNode): Matrix4 {
+        val buffer = FloatArray(10)
+        nGetRecommendedAffordanceTransform(getViewNativeHandle(view), impressNode.handle, buffer)
+
+        return Matrix4.fromTrs(
+            Vector3(buffer[0], buffer[1], buffer[2]),
+            Quaternion(buffer[3], buffer[4], buffer[5], buffer[6]),
+            Vector3(buffer[7], buffer[8], buffer[9]),
+        )
+    }
 
     /**
      * Enables reform affordance on a custom mesh.
@@ -390,6 +423,7 @@ public class ImpressApiImpl : ImpressApi {
      *   for the custom mesh.
      * @param systemMovable A boolean indicating whether to handle the move input events or not.
      */
+    // TODO (b/520111090): Clean up redundant mesh reform affordance API
     override fun setCustomMeshReformAffordanceEnabled(
         node: ImpressNode,
         enableAffordance: Boolean,
@@ -454,7 +488,7 @@ public class ImpressApiImpl : ImpressApi {
                 }
 
                 override fun onCancelled(message: String) {
-                    continuation.cancel(Exception(message))
+                    continuation.cancel(CancellationException(message))
                 }
             },
         )
@@ -516,6 +550,20 @@ public class ImpressApiImpl : ImpressApi {
         channel: Int,
     ): Unit =
         nSetGltfModelAnimationSpeed(getViewNativeHandle(view), impressNode.handle, speed, channel)
+
+    /**
+     * Sets whether an animation on an instanced glTF model should loop on a specific channel.
+     *
+     * @param impressNode The object of the Impress node for the instance of the glTF model.
+     * @param loop true if the animation should loop, false otherwise.
+     * @param channel The channel of the animation.
+     */
+    override fun setGltfModelAnimationLoop(
+        impressNode: ImpressNode,
+        loop: Boolean,
+        channel: Int,
+    ): Unit =
+        nSetGltfModelAnimationLoop(getViewNativeHandle(view), impressNode.handle, loop, channel)
 
     /**
      * Returns the number of animations on an instanced glTF model.
@@ -866,47 +914,102 @@ public class ImpressApiImpl : ImpressApi {
             alphaMask,
         )
 
-    override suspend fun loadTexture(path: String): Texture =
-        suspendCancellableCoroutine { continuation ->
-            // TODO: b/374216912 - Add a cancellationListener to the completer here when the
-            // loading APIs support cancellation.
-            nLoadTexture(
-                getViewNativeHandle(view),
-                // The underlying C++ code will hold a reference to this (anoynomous)
-                // AssetLoader until the load is complete.
-                // TODO(b/394349866): Revisit the way C++ --> Java code is called back
-                // for the AssetLoader (proguard)
-                object : AssetLoader {
-                    override fun onSuccess(value: Long) {
-                        val texture =
-                            Texture.Builder()
-                                .setImpressApi(this@ImpressApiImpl)
-                                .setNativeTexture(value)
-                                .build()
-                        continuation.resume(texture)
-                    }
+    override suspend fun loadTexture(path: String): Texture = loadTexture { loader ->
+        nLoadTexture(getViewNativeHandle(view), loader, path)
+    }
 
-                    override fun onFailure(message: String) {
-                        // We can safely check for the CANCELLED string here since we
-                        // know that the underlying absl Status code is being
-                        // translated to a java Exception and the message is being
-                        // propagated. Ideally the native code would generate a separate
-                        // signal call for this.
-                        // TODO: b/374217508 - Publish a more precisely typed Exception
-                        // interface for this.
-                        if (message.contains("CANCELLED")) {
-                            onCancelled(message)
+    override suspend fun loadTexture(data: ByteArray, key: String): Texture =
+        loadTexture { loader ->
+            nLoadTextureFromByteArray(getViewNativeHandle(view), loader, data, key)
+        }
+
+    private suspend fun loadTexture(invokeNative: (AssetLoader) -> Unit): Texture {
+        val activeResourceManager = resourceManager
+        check(!activeResourceManager.isDisabled) {
+            "Attempted to call ImpressApi after disposal."
+        }
+        // TODO: b/374216912 - Add a cancellationListener to the completer here when the
+        // loading APIs support cancellation.
+        return suspendCancellableCoroutine { continuation ->
+            // The underlying C++ code holds a reference to this AssetLoader until the load
+            // completes.
+            // TODO(b/394349866): Revisit the way C++ --> Java code is called back for the
+            // AssetLoader (proguard).
+            invokeNative(createTextureAssetLoader(continuation, activeResourceManager))
+        }
+    }
+
+    // TODO: b/594790365 - Share this loader with the glTF, IBL, and material loaders, which still
+    // complete on the callback thread, skip the post-disposal check, don't destroy a resource
+    // whose continuation was cancelled, and treat any message containing "CANCELLED" as a
+    // cancellation.
+    @VisibleForTesting
+    internal fun createTextureAssetLoader(
+        continuation: CancellableContinuation<Texture>,
+        activeResourceManager: BindingsResourceManager,
+        impressApi: ImpressApi = this,
+    ): AssetLoader =
+        object : AssetLoader {
+            override fun onSuccess(value: Long) {
+                // Serialize the staleness check, Texture registration, and continuation resumption
+                // on the main thread so they cannot race with main-thread setup() or
+                // disposeAllResources().
+                val completeOnMainThread = Runnable {
+                    if (
+                        activeResourceManager.isDisabled ||
+                            activeResourceManager !== impressApi.getBindingsResourceManager()
+                    ) {
+                        continuation.cancel(
+                            CancellationException(
+                                "ImpressApi was disposed before the texture loaded."
+                            )
+                        )
+                        return@Runnable
+                    }
+                    val texture =
+                        Texture.Builder().setImpressApi(impressApi).setNativeTexture(value).build()
+                    continuation.resume(texture) { _, resumedTexture, _ ->
+                        // Check the captured activeResourceManager rather than resourceManager so a
+                        // stale handle is never destroyed against a disposed or re-initialized
+                        // view.
+                        val destroyIfActive = Runnable {
+                            if (
+                                !activeResourceManager.isDisabled &&
+                                    activeResourceManager ===
+                                        impressApi.getBindingsResourceManager()
+                            ) {
+                                resumedTexture.destroy()
+                            }
+                        }
+                        if (Looper.getMainLooper().isCurrentThread) {
+                            destroyIfActive.run()
                         } else {
-                            continuation.resumeWithException(IOException(message))
+                            mainHandler.post(destroyIfActive)
                         }
                     }
+                }
+                if (Looper.getMainLooper().isCurrentThread) {
+                    completeOnMainThread.run()
+                } else {
+                    mainHandler.post(completeOnMainThread)
+                }
+            }
 
-                    override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
-                    }
-                },
-                path,
-            )
+            override fun onFailure(message: String) {
+                // Native failures format the absl::Status via ToString(), which includes the
+                // "CANCELLED:" status token on cancellation. Ideally native code would invoke
+                // onCancelled directly instead.
+                // TODO: b/374217508 - Publish a more precisely typed Exception interface for this.
+                if (message.contains("CANCELLED:")) {
+                    onCancelled(message)
+                } else {
+                    continuation.resumeWithException(IOException(message))
+                }
+            }
+
+            override fun onCancelled(message: String) {
+                continuation.cancel(CancellationException(message))
+            }
         }
 
     override fun borrowReflectionTexture(): Texture {
@@ -961,7 +1064,7 @@ public class ImpressApiImpl : ImpressApi {
                     }
 
                     override fun onCancelled(message: String) {
-                        continuation.cancel(Exception(message))
+                        continuation.cancel(CancellationException(message))
                     }
                 },
                 isAlphaMapVersion,
@@ -1113,7 +1216,7 @@ public class ImpressApiImpl : ImpressApi {
                 }
 
                 override fun onCancelled(message: String) {
-                    continuation.cancel(Exception(message))
+                    continuation.cancel(CancellationException(message))
                 }
             },
             spec.lightingModel,
@@ -1716,6 +1819,63 @@ public class ImpressApiImpl : ImpressApi {
         nGetCustomMeshAabb(getViewNativeHandle(view), customMeshHandle, outAabb)
     }
 
+    override fun updateMeshBufferVertexData(
+        meshBufferHandle: Long,
+        bufferIndex: Int,
+        vertexData: ByteBuffer,
+        vertexDataOffset: Int,
+        vertexDataSize: Int,
+        destOffsetInBytes: Int,
+    ) {
+        nUpdateMeshBufferVertexData(
+            getViewNativeHandle(view),
+            meshBufferHandle,
+            bufferIndex,
+            destOffsetInBytes,
+            vertexData,
+            vertexDataOffset,
+            vertexDataSize,
+        )
+    }
+
+    override fun updateMeshBufferIndexData(
+        meshBufferHandle: Long,
+        indexData: ByteBuffer,
+        indexDataOffset: Int,
+        indexDataSize: Int,
+        destOffsetInBytes: Int,
+    ) {
+        nUpdateMeshBufferIndexData(
+            getViewNativeHandle(view),
+            meshBufferHandle,
+            destOffsetInBytes,
+            indexData,
+            indexDataOffset,
+            indexDataSize,
+        )
+    }
+
+    override fun setCustomMeshAabb(
+        customMeshHandle: Long,
+        centerX: Float,
+        centerY: Float,
+        centerZ: Float,
+        halfExtentX: Float,
+        halfExtentY: Float,
+        halfExtentZ: Float,
+    ) {
+        nUpdateCustomMeshAabb(
+            getViewNativeHandle(view),
+            customMeshHandle,
+            centerX,
+            centerY,
+            centerZ,
+            halfExtentX,
+            halfExtentY,
+            halfExtentZ,
+        )
+    }
+
     override fun destroyCustomMesh(customMeshHandle: Long): Unit =
         nDestroyCustomMesh(getViewNativeHandle(view), customMeshHandle)
 
@@ -1823,10 +1983,25 @@ public class ImpressApiImpl : ImpressApi {
     private external fun nSetGltfReformAffordanceEnabled(
         view: Long,
         impressNode: Int,
-        enabled: Boolean,
-        systemMovable: Boolean,
+        reformAffordanceMask: Int,
     )
 
+    private external fun nGetReformAffordanceState(view: Long, impressNode: Int): Int
+
+    private external fun nSetReformAffordanceSizeLimits(
+        view: Long,
+        impressNode: Int,
+        minSize: Float,
+        maxSize: Float,
+    )
+
+    private external fun nGetRecommendedAffordanceTransform(
+        view: Long,
+        impressNode: Int,
+        outTransform: FloatArray,
+    )
+
+    // TODO (b/520111090): Clean up redundant mesh reform affordance API
     private external fun nSetCustomMeshReformAffordanceEnabled(
         view: Long,
         impressNode: Int,
@@ -1865,6 +2040,13 @@ public class ImpressApiImpl : ImpressApi {
         view: Long,
         impressNode: Int,
         speed: Float,
+        channelId: Int,
+    )
+
+    private external fun nSetGltfModelAnimationLoop(
+        view: Long,
+        impressNode: Int,
+        loop: Boolean,
         channelId: Int,
     )
 
@@ -2070,6 +2252,14 @@ public class ImpressApiImpl : ImpressApi {
     )
 
     private external fun nLoadTexture(view: Long, assetLoader: AssetLoader, path: String)
+
+    // Native code copies `data` synchronously via imp::FromByteArray before returning.
+    private external fun nLoadTextureFromByteArray(
+        view: Long,
+        assetLoader: AssetLoader,
+        data: ByteArray,
+        key: String,
+    )
 
     private external fun nBorrowReflectionTexture(view: Long): Long
 
@@ -2569,5 +2759,35 @@ public class ImpressApiImpl : ImpressApi {
         nodeId: Int,
         offset: Int,
         transforms: FloatArray,
+    )
+
+    private external fun nUpdateMeshBufferVertexData(
+        view: Long,
+        meshBufferHandle: Long,
+        bufferIndex: Int,
+        destOffsetInBytes: Int,
+        vertexData: ByteBuffer,
+        vertexDataOffset: Int,
+        vertexDataSize: Int,
+    )
+
+    private external fun nUpdateMeshBufferIndexData(
+        view: Long,
+        meshBufferHandle: Long,
+        destOffsetInBytes: Int,
+        indexData: ByteBuffer,
+        indexDataOffset: Int,
+        indexDataSize: Int,
+    )
+
+    private external fun nUpdateCustomMeshAabb(
+        view: Long,
+        customMeshHandle: Long,
+        centerX: Float,
+        centerY: Float,
+        centerZ: Float,
+        halfExtentX: Float,
+        halfExtentY: Float,
+        halfExtentZ: Float,
     )
 }

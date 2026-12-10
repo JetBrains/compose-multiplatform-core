@@ -29,7 +29,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,7 +44,7 @@ import org.mockito.kotlin.mock
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P) // Needed for inline mocking
 class PrecisionPointerTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Before
     fun setup() {
@@ -139,6 +138,46 @@ class PrecisionPointerTest {
         inputManager.removeDevice(MockDevices.physicalKeyboard)
         rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isFalse() }
     }
+
+    @Test
+    fun precisionPointerUiEnabled_multipleKeyboards_removeBoth_updatesToRemoveDenseUi() {
+        ComposeMaterial3Flags.isPrecisionPointerComponentSizingEnabled = true
+
+        val inputManager = FakeInputManager()
+
+        rule.setContent(inputManager.inputManager)
+
+        inputManager.addDevice(MockDevices.physicalKeyboard)
+        inputManager.addDevice(MockDevices.secondPhysicalKeyboard)
+        inputManager.addDevice(MockDevices.mouse)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isTrue() }
+
+        inputManager.removeDevice(MockDevices.physicalKeyboard)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isTrue() }
+
+        inputManager.removeDevice(MockDevices.secondPhysicalKeyboard)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isFalse() }
+    }
+
+    @Test
+    fun precisionPointerUiEnabled_multipleMice_removeBoth_updatesToRemoveDenseUi() {
+        ComposeMaterial3Flags.isPrecisionPointerComponentSizingEnabled = true
+
+        val inputManager = FakeInputManager()
+
+        rule.setContent(inputManager.inputManager)
+
+        inputManager.addDevice(MockDevices.physicalKeyboard)
+        inputManager.addDevice(MockDevices.mouse)
+        inputManager.addDevice(MockDevices.secondMouse)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isTrue() }
+
+        inputManager.removeDevice(MockDevices.mouse)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isTrue() }
+
+        inputManager.removeDevice(MockDevices.secondMouse)
+        rule.runOnIdle { assertThat(shouldUsePrecisionPointerComponentSizing.value).isFalse() }
+    }
 }
 
 private fun ComposeContentTestRule.setContent(inputManager: InputManager) {
@@ -156,6 +195,10 @@ object MockDevices {
     val physicalKeyboard =
         keyboard(isVirtual = false, keyboardType = InputDevice.KEYBOARD_TYPE_ALPHABETIC)
 
+    /** A second full physical keyboard. */
+    val secondPhysicalKeyboard =
+        keyboard(isVirtual = false, keyboardType = InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+
     /** A physical 0-9 numpad. */
     val physicalNumpad =
         keyboard(isVirtual = false, keyboardType = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
@@ -170,6 +213,9 @@ object MockDevices {
 
     /** A physical mouse. */
     val mouse = device(isVirtual = false, sources = InputDevice.SOURCE_MOUSE)
+
+    /** A second physical mouse. */
+    val secondMouse = device(isVirtual = false, sources = InputDevice.SOURCE_MOUSE)
 
     /** An external drawing tablet. */
     val drawingTablet =

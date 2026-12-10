@@ -26,6 +26,7 @@ import androidx.camera.core.CameraInfo;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraState;
 import androidx.camera.core.CameraUseCaseAdapterProvider;
+import androidx.camera.core.ColorSpace;
 import androidx.camera.core.DynamicRange;
 import androidx.camera.core.ExperimentalZeroShutterLag;
 import androidx.camera.core.ExposureState;
@@ -33,6 +34,7 @@ import androidx.camera.core.FocusMeteringAction;
 import androidx.camera.core.SessionConfig;
 import androidx.camera.core.UseCase;
 import androidx.camera.core.ZoomState;
+import androidx.camera.core.internal.CalculatedUseCaseInfo;
 import androidx.core.util.Consumer;
 import androidx.lifecycle.LiveData;
 
@@ -175,14 +177,14 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     }
 
     @Override
-    public @NonNull Set<Range<Integer>> getSupportedFrameRateRanges() {
-        return mCameraInfoInternal.getSupportedFrameRateRanges();
+    @ExperimentalZeroShutterLag
+    public boolean canSupportZsl(@NonNull List<Size> sizes) {
+        return mCameraInfoInternal.canSupportZsl(sizes);
     }
 
     @Override
-    public @NonNull Set<Range<Integer>> getSupportedFrameRateRanges(
-            @NonNull SessionConfig sessionConfig) {
-        return mCameraInfoInternal.getSupportedFrameRateRanges(sessionConfig);
+    public @NonNull Set<Range<Integer>> getSupportedFrameRateRanges() {
+        return mCameraInfoInternal.getSupportedFrameRateRanges();
     }
 
     @Override
@@ -193,6 +195,11 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     @Override
     public boolean isLogicalMultiCameraSupported() {
         return mCameraInfoInternal.isLogicalMultiCameraSupported();
+    }
+
+    @Override
+    public boolean isUltraHighResolutionSensorSupported() {
+        return mCameraInfoInternal.isUltraHighResolutionSensorSupported();
     }
 
     @Override
@@ -209,6 +216,17 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     @Override
     public void removeSessionCaptureCallback(@NonNull CameraCaptureCallback callback) {
         mCameraInfoInternal.removeSessionCaptureCallback(callback);
+    }
+
+    @Override
+    public void addSessionLifecycleCallback(@NonNull Executor executor,
+            @NonNull CameraSessionLifecycleCallback callback) {
+        mCameraInfoInternal.addSessionLifecycleCallback(executor, callback);
+    }
+
+    @Override
+    public void removeSessionLifecycleCallback(@NonNull CameraSessionLifecycleCallback callback) {
+        mCameraInfoInternal.removeSessionLifecycleCallback(callback);
     }
 
     @Override
@@ -239,6 +257,11 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     @Override
     public @NonNull List<Size> getSupportedHighResolutions(int format) {
         return mCameraInfoInternal.getSupportedHighResolutions(format);
+    }
+
+    @Override
+    public @NonNull List<Size> getSupportedUltraHighResolutions(int format) {
+        return mCameraInfoInternal.getSupportedUltraHighResolutions(format);
     }
 
     @Override
@@ -283,6 +306,11 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     }
 
     @Override
+    public @NonNull Set<ColorSpace> getSupportedColorSpaces(@NonNull DynamicRange dynamicRange) {
+        return mCameraInfoInternal.getSupportedColorSpaces(dynamicRange);
+    }
+
+    @Override
     public @NonNull CameraInfoInternal getImplementation() {
         return mCameraInfoInternal.getImplementation();
     }
@@ -316,6 +344,12 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     public @NonNull Set<CameraInfo> getPhysicalCameraInfos() {
         return mCameraInfoInternal.getPhysicalCameraInfos();
     }
+
+    @Override
+    public @NonNull CameraConfig getCameraConfig() {
+        return mCameraInfoInternal.getCameraConfig();
+    }
+
     @Override
     public boolean isUseCaseCombinationSupported(@NonNull List<@NonNull UseCase> useCases,
             int cameraMode, boolean isFeatureComboInvocation, @NonNull CameraConfig cameraConfig) {
@@ -332,5 +366,39 @@ public class ForwardingCameraInfo implements CameraInfoInternal {
     @Override
     public @NonNull Set<Integer> getAvailableCapabilities() {
         return mCameraInfoInternal.getAvailableCapabilities();
+    }
+
+    @Override
+    public @NonNull Set<Integer> getSupportedExtensions() {
+        return mCameraInfoInternal.getSupportedExtensions();
+    }
+
+    @Override
+    public boolean isExtensionSupported(int extensionMode) {
+        return mCameraInfoInternal.isExtensionSupported(extensionMode);
+    }
+
+    @Override
+    public @Nullable CameraExtensionCapabilities getCameraExtensionCapabilities(
+            int extensionMode) {
+        return mCameraInfoInternal.getCameraExtensionCapabilities(extensionMode);
+    }
+
+    @Override
+    public boolean isRepeatingStreamForced() {
+        return mCameraInfoInternal.isRepeatingStreamForced();
+    }
+
+    @Override
+    public @Nullable ResolvedStreamInfo resolveRepeatingStream(
+            @NonNull CalculatedUseCaseInfo unionInfo,
+            @NonNull List<@NonNull ResolvedStreamInfo> streams) {
+        return mCameraInfoInternal.resolveRepeatingStream(unionInfo, streams);
+    }
+
+    @Override
+    public @NonNull HardwareConfigQueryResult queryFastSwitchHardwareSupport(
+            @NonNull SessionConfig config, @NonNull List<ResolvedStreamInfo> streams) {
+        return mCameraInfoInternal.queryFastSwitchHardwareSupport(config, streams);
     }
 }

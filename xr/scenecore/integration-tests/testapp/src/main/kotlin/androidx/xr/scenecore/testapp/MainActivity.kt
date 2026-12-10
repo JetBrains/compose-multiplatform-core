@@ -22,7 +22,6 @@ import android.os.Bundle
 import android.util.Log
 import android.view.ViewGroup
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
@@ -65,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize2d
@@ -73,7 +73,7 @@ import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.scene
 import androidx.xr.scenecore.testapp.accessibilitytest.AccessibilityTestActivity
 import androidx.xr.scenecore.testapp.activitypanel.ActivityPanelActivity
-import androidx.xr.scenecore.testapp.anchorentity.AnchorEntityActivity
+import androidx.xr.scenecore.testapp.anchorspace.AnchorSpaceActivity
 import androidx.xr.scenecore.testapp.common.managers.SessionManager
 import androidx.xr.scenecore.testapp.environment.EnvironmentActivity
 import androidx.xr.scenecore.testapp.fieldofviewvisibility.FieldOfViewVisibilityActivity
@@ -87,8 +87,10 @@ import androidx.xr.scenecore.testapp.meshentity.MeshEntityActivity
 import androidx.xr.scenecore.testapp.model.GltfModelAnimationActivity
 import androidx.xr.scenecore.testapp.model.GltfModelMaterialTextureActivity
 import androidx.xr.scenecore.testapp.movable.MovableActivity
+import androidx.xr.scenecore.testapp.panelblendmode.PanelBlendModeTestActivity
 import androidx.xr.scenecore.testapp.panelcoordinate.PanelCoordinateActivity
 import androidx.xr.scenecore.testapp.panelroundedcorner.PanelRoundedCornerActivity
+import androidx.xr.scenecore.testapp.rotatable.RotatableActivity
 import androidx.xr.scenecore.testapp.sceneviewer.SceneViewerActivity
 import androidx.xr.scenecore.testapp.spatialaudio.SpatialAudioActivity
 import androidx.xr.scenecore.testapp.spatialaudio.SpatialAudioComponentsActivity
@@ -104,9 +106,7 @@ import androidx.xr.scenecore.testapp.ui.theme.IntegrationTestsAppTheme
 import androidx.xr.scenecore.testapp.visibility.VisibilityActivity
 import java.text.SimpleDateFormat
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
     private var session: Session? = null
@@ -115,9 +115,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        createSessionAndSetupUi()
-
+        WindowCompat.enableEdgeToEdge(window)
         setContent {
             IntegrationTestsAppTheme {
                 Scaffold(
@@ -134,6 +132,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        createSessionAndSetupUi()
     }
 
     @Composable
@@ -311,7 +311,7 @@ class MainActivity : AppCompatActivity() {
     private fun createSessionAndSetupUi() {
         // Create the session in a separate thread to avoid StrictMode DiskRead Violations
         lifecycleScope.launch {
-            val createdSession = withContext(Dispatchers.IO) { sessionManager.createSession() }
+            val createdSession = sessionManager.createSession()
             if (createdSession == null) {
                 finish()
             } else {
@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         when (index) {
             Tests.ACTIVITY_PANEL_TEST.test -> startActivity(createIntent<ActivityPanelActivity>())
 
-            Tests.ANCHOR_TEST.test -> startActivity(createIntent<AnchorEntityActivity>())
+            Tests.ANCHOR_TEST.test -> startActivity(createIntent<AnchorSpaceActivity>())
 
             Tests.FIELD_OF_VIEW_VISIBILITY_TEST.test ->
                 startActivity(createIntent<FieldOfViewVisibilityActivity>())
@@ -377,6 +377,8 @@ class MainActivity : AppCompatActivity() {
                 startActivity(createIntent<GltfModelMaterialTextureActivity>())
 
             Tests.MOVABLE_PANEL_TEST.test -> startActivity(createIntent<MovableActivity>())
+
+            Tests.ROTATABLE_COMPONENT_TEST.test -> startActivity(createIntent<RotatableActivity>())
 
             Tests.INPUT_MOVE_RESIZE_1_TEST.test -> {
                 val intent = Intent(this@MainActivity, InputMoveResizeTestActivity::class.java)
@@ -462,6 +464,9 @@ class MainActivity : AppCompatActivity() {
             Tests.GLTF_MODEL_ANIMATION_TEST.test ->
                 startActivity(createIntent<GltfModelAnimationActivity>())
 
+            Tests.PANEL_BLEND_MODE_TEST.test ->
+                startActivity(createIntent<PanelBlendModeTestActivity>())
+
             else -> {
                 Log.i(ACTIVITY_NAME, "DO_NOTHING")
             }
@@ -534,6 +539,10 @@ class MainActivity : AppCompatActivity() {
                             R.string.cuj_panel_coordinates_test,
                             Tests.PANEL_COORDINATES_TEST.test,
                         ),
+                        TestCase(
+                            R.string.cuj_panel_blend_mode_test,
+                            Tests.PANEL_BLEND_MODE_TEST.test,
+                        ),
                         TestCase(R.string.cuj_activity_panel_test, Tests.ACTIVITY_PANEL_TEST.test),
                     ),
                 "INTERACTION & MOVEMENT" to
@@ -549,6 +558,10 @@ class MainActivity : AppCompatActivity() {
                         TestCase(
                             R.string.cuj_resizeable_component_test,
                             Tests.INPUT_MOVE_RESIZE_3_TEST.test,
+                        ),
+                        TestCase(
+                            R.string.cuj_rotatable_component_test,
+                            Tests.ROTATABLE_COMPONENT_TEST.test,
                         ),
                         TestCase(R.string.cuj_movable_test, Tests.MOVABLE_PANEL_TEST.test),
                         TestCase(R.string.cuj_hit_test, Tests.DIGITAL_HIT_TEST.test),
@@ -648,5 +661,7 @@ class MainActivity : AppCompatActivity() {
         MESH_ENTITY_TEST(30),
         SPATIAL_AUDIO_COMPONENTS_TEST(31),
         HAND_TRACKING_TEST(32),
+        PANEL_BLEND_MODE_TEST(33),
+        ROTATABLE_COMPONENT_TEST(34),
     }
 }

@@ -17,6 +17,7 @@
 package androidx.compose.material3
 
 import androidx.compose.material3.tokens.TypographyKeyTokens
+import androidx.compose.material3.tokens.TypographyToken
 import androidx.compose.material3.tokens.TypographyTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -38,7 +39,9 @@ import androidx.compose.ui.text.font.FontFamily
  * The emphasized versions of the baseline styles add dynamism and personality to the baseline
  * styles. It can be used to further stylize select pieces of text. The emphasized states have
  * pragmatic uses, such as creating clearer division of content and drawing users' eyes to relevant
- * material.
+ * material. Each emphasized style defaults to the Material emphasized type scale independently of
+ * its baseline style, so when customizing a baseline style, also pass its emphasized style if it
+ * should match.
  *
  * To learn more about typography, see
  * [Material Design typography](https://m3.material.io/styles/typography/overview).
@@ -90,39 +93,39 @@ import androidx.compose.ui.text.font.FontFamily
  *   annotate imagery or to introduce a headline.
  * @property labelSmall labelSmall is one of the smallest font sizes. It is used sparingly to
  *   annotate imagery or to introduce a headline.
- * @property displayLargeEmphasized an emphasized version of [displayLarge].
- * @property displayMediumEmphasized an emphasized version of [displayMedium].
- * @property displaySmallEmphasized an emphasized version of [displaySmall].
- * @property headlineLargeEmphasized an emphasized version of [headlineLarge].
- * @property headlineMediumEmphasized an emphasized version of [headlineMedium].
- * @property headlineSmallEmphasized an emphasized version of [headlineSmall].
- * @property titleLargeEmphasized an emphasized version of [titleLarge].
- * @property titleMediumEmphasized an emphasized version of [titleMedium].
- * @property titleSmallEmphasized an emphasized version of [titleSmall].
- * @property bodyLargeEmphasized an emphasized version of [bodyLarge].
- * @property bodyMediumEmphasized an emphasized version of [bodyMedium].
- * @property bodySmallEmphasized an emphasized version of [bodySmall].
- * @property labelLargeEmphasized an emphasized version of [labelLarge].
- * @property labelMediumEmphasized an emphasized version of [labelMedium].
- * @property labelSmallEmphasized an emphasized version of [labelSmall].
+ * @param displayLargeEmphasized an emphasized version of [displayLarge].
+ * @param displayMediumEmphasized an emphasized version of [displayMedium].
+ * @param displaySmallEmphasized an emphasized version of [displaySmall].
+ * @param headlineLargeEmphasized an emphasized version of [headlineLarge].
+ * @param headlineMediumEmphasized an emphasized version of [headlineMedium].
+ * @param headlineSmallEmphasized an emphasized version of [headlineSmall].
+ * @param titleLargeEmphasized an emphasized version of [titleLarge].
+ * @param titleMediumEmphasized an emphasized version of [titleMedium].
+ * @param titleSmallEmphasized an emphasized version of [titleSmall].
+ * @param bodyLargeEmphasized an emphasized version of [bodyLarge].
+ * @param bodyMediumEmphasized an emphasized version of [bodyMedium].
+ * @param bodySmallEmphasized an emphasized version of [bodySmall].
+ * @param labelLargeEmphasized an emphasized version of [labelLarge].
+ * @param labelMediumEmphasized an emphasized version of [labelMedium].
+ * @param labelSmallEmphasized an emphasized version of [labelSmall].
  */
 @Immutable
-class Typography(
-    val displayLarge: TextStyle = typographyTokens.DisplayLarge,
-    val displayMedium: TextStyle = typographyTokens.DisplayMedium,
-    val displaySmall: TextStyle = typographyTokens.DisplaySmall,
-    val headlineLarge: TextStyle = typographyTokens.HeadlineLarge,
-    val headlineMedium: TextStyle = typographyTokens.HeadlineMedium,
-    val headlineSmall: TextStyle = typographyTokens.HeadlineSmall,
-    val titleLarge: TextStyle = typographyTokens.TitleLarge,
-    val titleMedium: TextStyle = typographyTokens.TitleMedium,
-    val titleSmall: TextStyle = typographyTokens.TitleSmall,
-    val bodyLarge: TextStyle = typographyTokens.BodyLarge,
-    val bodyMedium: TextStyle = typographyTokens.BodyMedium,
-    val bodySmall: TextStyle = typographyTokens.BodySmall,
-    val labelLarge: TextStyle = typographyTokens.LabelLarge,
-    val labelMedium: TextStyle = typographyTokens.LabelMedium,
-    val labelSmall: TextStyle = typographyTokens.LabelSmall,
+public class Typography(
+    public val displayLarge: TextStyle = typographyTokens.DisplayLarge,
+    public val displayMedium: TextStyle = typographyTokens.DisplayMedium,
+    public val displaySmall: TextStyle = typographyTokens.DisplaySmall,
+    public val headlineLarge: TextStyle = typographyTokens.HeadlineLarge,
+    public val headlineMedium: TextStyle = typographyTokens.HeadlineMedium,
+    public val headlineSmall: TextStyle = typographyTokens.HeadlineSmall,
+    public val titleLarge: TextStyle = typographyTokens.TitleLarge,
+    public val titleMedium: TextStyle = typographyTokens.TitleMedium,
+    public val titleSmall: TextStyle = typographyTokens.TitleSmall,
+    public val bodyLarge: TextStyle = typographyTokens.BodyLarge,
+    public val bodyMedium: TextStyle = typographyTokens.BodyMedium,
+    public val bodySmall: TextStyle = typographyTokens.BodySmall,
+    public val labelLarge: TextStyle = typographyTokens.LabelLarge,
+    public val labelMedium: TextStyle = typographyTokens.LabelMedium,
+    public val labelSmall: TextStyle = typographyTokens.LabelSmall,
     displayLargeEmphasized: TextStyle = typographyTokens.DisplayLargeEmphasized,
     displayMediumEmphasized: TextStyle = typographyTokens.DisplayMediumEmphasized,
     displaySmallEmphasized: TextStyle = typographyTokens.DisplaySmallEmphasized,
@@ -217,7 +220,7 @@ class Typography(
      * @param labelMediumEmphasized an emphasized version of [labelMedium].
      * @param labelSmallEmphasized an emphasized version of [labelSmall].
      */
-    constructor(
+    public constructor(
         fontFamily: FontFamily,
         displayLarge: TextStyle? = null,
         displayMedium: TextStyle? = null,
@@ -383,105 +386,55 @@ class Typography(
     )
 
     /** an emphasized version of [displayLarge]. */
-    val displayLargeEmphasized = displayLargeEmphasized
+    public val displayLargeEmphasized: TextStyle = displayLargeEmphasized
 
     /** an emphasized version of [displayMedium]. */
-    val displayMediumEmphasized = displayMediumEmphasized
+    public val displayMediumEmphasized: TextStyle = displayMediumEmphasized
 
     /** an emphasized version of [displaySmall]. */
-    val displaySmallEmphasized = displaySmallEmphasized
+    public val displaySmallEmphasized: TextStyle = displaySmallEmphasized
 
     /** an emphasized version of [headlineLarge]. */
-    val headlineLargeEmphasized = headlineLargeEmphasized
+    public val headlineLargeEmphasized: TextStyle = headlineLargeEmphasized
 
     /** an emphasized version of [headlineMedium]. */
-    val headlineMediumEmphasized = headlineMediumEmphasized
+    public val headlineMediumEmphasized: TextStyle = headlineMediumEmphasized
 
     /** an emphasized version of [headlineSmall]. */
-    val headlineSmallEmphasized = headlineSmallEmphasized
+    public val headlineSmallEmphasized: TextStyle = headlineSmallEmphasized
 
     /** an emphasized version of [titleLarge]. */
-    val titleLargeEmphasized = titleLargeEmphasized
+    public val titleLargeEmphasized: TextStyle = titleLargeEmphasized
 
     /** an emphasized version of [titleMedium]. */
-    val titleMediumEmphasized = titleMediumEmphasized
+    public val titleMediumEmphasized: TextStyle = titleMediumEmphasized
 
     /** an emphasized version of [titleSmall]. */
-    val titleSmallEmphasized = titleSmallEmphasized
+    public val titleSmallEmphasized: TextStyle = titleSmallEmphasized
 
     /** an emphasized version of [bodyLarge]. */
-    val bodyLargeEmphasized = bodyLargeEmphasized
+    public val bodyLargeEmphasized: TextStyle = bodyLargeEmphasized
 
     /** an emphasized version of [bodyMedium]. */
-    val bodyMediumEmphasized = bodyMediumEmphasized
+    public val bodyMediumEmphasized: TextStyle = bodyMediumEmphasized
 
     /** an emphasized version of [bodySmall]. */
-    val bodySmallEmphasized = bodySmallEmphasized
+    public val bodySmallEmphasized: TextStyle = bodySmallEmphasized
 
     /** an emphasized version of [labelLarge]. */
-    val labelLargeEmphasized = labelLargeEmphasized
+    public val labelLargeEmphasized: TextStyle = labelLargeEmphasized
 
     /** an emphasized version of [labelMedium]. */
-    val labelMediumEmphasized = labelMediumEmphasized
+    public val labelMediumEmphasized: TextStyle = labelMediumEmphasized
 
     /** an emphasized version of [labelSmall]. */
-    val labelSmallEmphasized = labelSmallEmphasized
+    public val labelSmallEmphasized: TextStyle = labelSmallEmphasized
 
-    /**
-     * The Material Design type scale includes a range of contrasting styles that support the needs
-     * of your product and its content.
-     *
-     * Use typography to make writing legible and beautiful. Material's default type scale includes
-     * contrasting and flexible styles to support a wide range of use cases.
-     *
-     * The type scale is a combination of thirteen styles that are supported by the type system. It
-     * contains reusable categories of text, each with an intended application and meaning.
-     *
-     * To learn more about typography, see
-     * [Material Design typography](https://m3.material.io/styles/typography/overview).
-     *
-     * @param displayLarge displayLarge is the largest display text.
-     * @param displayMedium displayMedium is the second largest display text.
-     * @param displaySmall displaySmall is the smallest display text.
-     * @param headlineLarge headlineLarge is the largest headline, reserved for short, important
-     *   text or numerals. For headlines, you can choose an expressive font, such as a display,
-     *   handwritten, or script style. These unconventional font designs have details and intricacy
-     *   that help attract the eye.
-     * @param headlineMedium headlineMedium is the second largest headline, reserved for short,
-     *   important text or numerals. For headlines, you can choose an expressive font, such as a
-     *   display, handwritten, or script style. These unconventional font designs have details and
-     *   intricacy that help attract the eye.
-     * @param headlineSmall headlineSmall is the smallest headline, reserved for short, important
-     *   text or numerals. For headlines, you can choose an expressive font, such as a display,
-     *   handwritten, or script style. These unconventional font designs have details and intricacy
-     *   that help attract the eye.
-     * @param titleLarge titleLarge is the largest title, and is typically reserved for
-     *   medium-emphasis text that is shorter in length. Serif or sans serif typefaces work well for
-     *   subtitles.
-     * @param titleMedium titleMedium is the second largest title, and is typically reserved for
-     *   medium-emphasis text that is shorter in length. Serif or sans serif typefaces work well for
-     *   subtitles.
-     * @param titleSmall titleSmall is the smallest title, and is typically reserved for
-     *   medium-emphasis text that is shorter in length. Serif or sans serif typefaces work well for
-     *   subtitles.
-     * @param bodyLarge bodyLarge is the largest body, and is typically used for long-form writing
-     *   as it works well for small text sizes. For longer sections of text, a serif or sans serif
-     *   typeface is recommended.
-     * @param bodyMedium bodyMedium is the second largest body, and is typically used for long-form
-     *   writing as it works well for small text sizes. For longer sections of text, a serif or sans
-     *   serif typeface is recommended.
-     * @param bodySmall bodySmall is the smallest body, and is typically used for long-form writing
-     *   as it works well for small text sizes. For longer sections of text, a serif or sans serif
-     *   typeface is recommended.
-     * @param labelLarge labelLarge text is a call to action used in different types of buttons
-     *   (such as text, outlined and contained buttons) and in tabs, dialogs, and cards. Button text
-     *   is typically sans serif, using all caps text.
-     * @param labelMedium labelMedium is one of the smallest font sizes. It is used sparingly to
-     *   annotate imagery or to introduce a headline.
-     * @param labelSmall labelSmall is one of the smallest font sizes. It is used sparingly to
-     *   annotate imagery or to introduce a headline.
-     */
-    constructor(
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public constructor(
         displayLarge: TextStyle = typographyTokens.DisplayLarge,
         displayMedium: TextStyle = typographyTokens.DisplayMedium,
         displaySmall: TextStyle = typographyTokens.DisplaySmall,
@@ -531,7 +484,7 @@ class Typography(
     )
 
     /** Returns a copy of this Typography, optionally overriding some of the values. */
-    fun copy(
+    public fun copy(
         displayLarge: TextStyle = this.displayLarge,
         displayMedium: TextStyle = this.displayMedium,
         displaySmall: TextStyle = this.displaySmall,
@@ -596,8 +549,11 @@ class Typography(
             labelSmallEmphasized = labelSmallEmphasized,
         )
 
-    /** Returns a copy of this Typography, optionally overriding some of the values. */
-    fun copy(
+    @Deprecated(
+        message = "Maintained for binary compatibility.",
+        level = DeprecationLevel.HIDDEN,
+    )
+    public fun copy(
         displayLarge: TextStyle = this.displayLarge,
         displayMedium: TextStyle = this.displayMedium,
         displaySmall: TextStyle = this.displaySmall,
@@ -745,7 +701,7 @@ class Typography(
 }
 
 /** Helper function for component typography tokens. */
-internal fun Typography.fromToken(value: TypographyKeyTokens): TextStyle {
+internal fun Typography.fromToken(value: TypographyToken): TextStyle {
     return when (value) {
         TypographyKeyTokens.DisplayLarge -> displayLarge
         TypographyKeyTokens.DisplayMedium -> displayMedium
@@ -777,10 +733,11 @@ internal fun Typography.fromToken(value: TypographyKeyTokens): TextStyle {
         TypographyKeyTokens.LabelLargeEmphasized -> labelLargeEmphasized
         TypographyKeyTokens.LabelMediumEmphasized -> labelMediumEmphasized
         TypographyKeyTokens.LabelSmallEmphasized -> labelSmallEmphasized
+        else -> bodyLarge
     }
 }
 
-internal val TypographyKeyTokens.value: TextStyle
+internal val TypographyToken.value: TextStyle
     @Composable @ReadOnlyComposable get() = MaterialTheme.typography.fromToken(this)
 
 internal val LocalTypography = staticCompositionLocalOf { Typography() }

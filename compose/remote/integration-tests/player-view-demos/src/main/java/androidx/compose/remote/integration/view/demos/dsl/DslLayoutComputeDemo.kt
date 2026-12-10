@@ -36,7 +36,7 @@ import androidx.compose.ui.tooling.preview.Preview
  */
 @Suppress("RestrictedApiAndroidX")
 public fun dslLayoutComputeDemo(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         Box(
             modifier = Modifier.fillMaxSize().background(0xFF0F172A.toInt()) // Slate 900 background
         ) {
@@ -61,7 +61,7 @@ public fun dslLayoutComputeDemo(): ByteArray {
             ) {
                 Text(
                     text = "DYNAMIC HUD",
-                    weight = RcWeight.Bold,
+                    fontWeight = RcFontWeight.Bold,
                     fontSize = 28.rsp,
                     color = 0xFF38BDF8.toInt(), // Sky Blue
                 )
@@ -70,7 +70,7 @@ public fun dslLayoutComputeDemo(): ByteArray {
 
                 Text(
                     text = "Centered & Sized via compute modifiers on player",
-                    weight = RcWeight.Medium,
+                    fontWeight = RcFontWeight.Medium,
                     fontSize = 18.rsp,
                     textAlign = RcTextAlign.Center,
                     color = 0xFF94A3B8.toInt(), // Muted text

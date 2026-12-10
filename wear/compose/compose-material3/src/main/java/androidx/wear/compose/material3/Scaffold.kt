@@ -16,217 +16,109 @@
 
 package androidx.wear.compose.material3
 
-import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.util.fastForEach
 import androidx.wear.compose.foundation.ScrollInfoProvider
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
-internal class ScaffoldState(appTimeText: State<@Composable () -> Unit> = mutableStateOf({})) {
-    val screenContent = ScreenContent(appTimeText)
+/**
+ * Base state class for scaffold components ([AppScaffold], [ScreenScaffold],
+ * [HorizontalPagerScaffold], and [VerticalPagerScaffold]) that coordinates [ScrollIndicator]
+ * visibility and screen idling state.
+ */
+internal sealed class ScaffoldState {
+    /** Whether the scroll indicator should be kept visible even when it's idle. */
+    val keepIndicatorVisible: MutableState<Boolean> = mutableStateOf(false)
+
+    /**
+     * The current [ScreenStage] (e.g. [ScreenStage.New], [ScreenStage.Scrolling],
+     * [ScreenStage.Idle]).
+     */
+    abstract val screenStage: State<ScreenStage>
+
+    /** Updates [screenStage] based on active scroll progress and idling timeout. */
+    @Composable abstract fun UpdateIdlingDetectorIfNeeded()
+}
+
+/**
+ * State object for [AppScaffold] that coordinates application-level scaffold state between
+ * [AppScaffold], individual [ScreenScaffold] instances, and [HorizontalPagerScaffold] or
+ * [VerticalPagerScaffold] instances.
+ *
+ * @param appTimeText The default time text composable provided by [AppScaffold].
+ * @param doesAppScaffoldWantStatusBar Whether the system status bar overlay is enabled at the app
+ *   level.
+ * @param appWindowView The [View] associated with the root [AppScaffold] window.
+ */
+internal class AppScaffoldState(
+    appTimeText: State<(@Composable () -> Unit)?> = mutableStateOf(null),
+    doesAppScaffoldWantStatusBar: State<Boolean> = mutableStateOf(true),
+    appWindowView: State<View>,
+) : ScaffoldState() {
+    val screenContent =
+        ScreenContent(
+            doesAppScaffoldWantStatusBar = doesAppScaffoldWantStatusBar,
+            appTimeText = appTimeText,
+            appWindowView = appWindowView,
+        )
 
     /**
      * Represents the scale factor applied to the parent screen. This should be used when scaling is
      * needed for transitions or other animations affecting the parent.
      */
     var parentScale = mutableFloatStateOf(1f)
+
+    override val screenStage: State<ScreenStage>
+        get() = screenContent.screenStage
+
+    @Composable
+    override fun UpdateIdlingDetectorIfNeeded() {
+        screenContent.UpdateIdlingDetectorIfNeeded()
+    }
 }
 
 /**
- * Manages the content and state of a screen, including the visibility and behavior of a time text
- * element and handling screen stages (New, Scrolling, Idle).
+ * Lightweight [ScaffoldState] implementation used when there is no enclosing [AppScaffold]. Tracks
+ * scroll idling state and [keepIndicatorVisible] for a single screen without maintaining a screen
+ * stack or status bar orchestrators.
  *
- * This class is designed to be used internally within a screen management system. It allows adding
- * and removing screen content, displaying a time text element, and managing the screen's stage
- * based on scrolling activity.
+ * @param scrollInfoProvider The [ScrollInfoProvider] state for this screen.
  */
-internal class ScreenContent(private val appTimeText: State<@Composable () -> Unit>) {
-
-    val timeText: @Composable (() -> Unit)
-        get() = {
-            val (screenContent, timeText) = currentContent()
-            Box(
-                modifier =
-                    screenContent?.scrollInfoProvider?.value?.let {
-                        Modifier.fillMaxSize().scrollAway(it) { screenStage.value }
-                    } ?: Modifier
-            ) {
-                timeText()
-            }
-        }
-
-    fun removeScreen(key: Any) {
-        contentItems.removeIf { it.key === key }
-    }
-
-    fun addScreen(
-        key: Any,
-        timeText: @Composable (() -> Unit)?,
-        scrollInfoProvider: ScrollInfoProvider? = null,
-    ) {
-        contentItems.add(
-            ScreenContentData(key, mutableStateOf(scrollInfoProvider), mutableStateOf(timeText))
-        )
-    }
-
-    fun updateIfNeeded(
-        key: Any,
-        timeText: @Composable (() -> Unit)?,
-        scrollInfoProvider: ScrollInfoProvider? = null,
-    ) {
-        contentItems
-            .find { it.key == key }
-            ?.let {
-                it.timeText.value = timeText
-                it.scrollInfoProvider.value = scrollInfoProvider
-            }
-    }
-
-    internal val screenStage: MutableState<ScreenStage> = mutableStateOf(ScreenStage.New)
+internal class ScreenScaffoldState(private val scrollInfoProvider: State<ScrollInfoProvider?>) :
+    ScaffoldState() {
+    override val screenStage: MutableState<ScreenStage> = mutableStateOf(ScreenStage.New)
 
     @Composable
-    internal fun UpdateIdlingDetectorIfNeeded() {
-        val scrollInfoProvider = currentContent().first?.scrollInfoProvider
-        LaunchedEffect(scrollInfoProvider) { screenStage.value = ScreenStage.New }
-        if (scrollInfoProvider?.value?.isScrollInProgress == true) {
-            screenStage.value = ScreenStage.Scrolling
-        } else {
-            LaunchedEffect(Unit) {
-                // Entering the idle state will show the Time text (if it's hidden) AND hide the
-                // scroll indicator.
-                delay(IDLE_DELAY)
-                screenStage.value = ScreenStage.Idle
-            }
-        }
+    override fun UpdateIdlingDetectorIfNeeded() {
+        UpdateIdlingDetectorIfNeeded(scrollInfoProvider.value, screenStage)
     }
-
-    private fun currentContent(): Pair<ScreenContentData?, @Composable (() -> Unit)> {
-        var resultTimeText: @Composable (() -> Unit)? = null
-        var resultContent: ScreenContentData? = null
-        contentItems.fastForEach {
-            if (it.timeText.value != null) {
-                resultTimeText = it.timeText.value
-            }
-            if (it.scrollInfoProvider.value != null) {
-                resultContent = it
-            }
-        }
-        return resultContent to (resultTimeText ?: appTimeText.value)
-    }
-
-    private val contentItems = mutableStateListOf<ScreenContentData>()
-
-    private data class ScreenContentData(
-        val key: Any,
-        val scrollInfoProvider: MutableState<ScrollInfoProvider?> = mutableStateOf(null),
-        val timeText: MutableState<(@Composable () -> Unit)?> = mutableStateOf(null),
-    )
 }
 
 @Composable
-internal fun AnimatedIndicator(
-    isVisible: () -> Boolean,
-    modifier: Modifier = Modifier,
-    animationSpec: AnimationSpec<Float>? = INDICATOR_FADE_OUT_ANIMATION,
-    content: @Composable (BoxScope.() -> Unit)? = null,
+internal fun UpdateIdlingDetectorIfNeeded(
+    scrollInfoProvider: ScrollInfoProvider?,
+    screenStage: MutableState<ScreenStage>,
 ) {
-    // Skip if no indicator provided
-    content?.let { pageIndicator ->
-        if (animationSpec == null) {
-            // if no animationSpec is provided then indicator will always be visible
-            Box(modifier = modifier, content = pageIndicator)
-        } else {
-            // if animationSpec is provided this will be used to fade out indicator
-            val alphaValue = remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(isVisible) {
-                launch {
-                    snapshotFlow { if (isVisible()) 1f else 0f }
-                        .distinctUntilChanged()
-                        .collectLatest { targetValue ->
-                            animate(
-                                alphaValue.floatValue,
-                                targetValue,
-                                animationSpec = animationSpec,
-                            ) { value, _ ->
-                                alphaValue.floatValue = value
-                            }
-                        }
-                }
-            }
-            Box(
-                modifier = modifier.graphicsLayer { alpha = alphaValue.floatValue },
-                content = pageIndicator,
-            )
+    SideEffect(scrollInfoProvider) { screenStage.value = ScreenStage.New }
+    if (scrollInfoProvider?.isScrollInProgress == true) {
+        screenStage.value = ScreenStage.Scrolling
+    } else {
+        LaunchedEffect(scrollInfoProvider) {
+            // Entering the idle state will show the Time text (if it's hidden) AND hide the
+            // scroll indicator.
+            delay(IDLE_DELAY)
+            screenStage.value = ScreenStage.Idle
         }
     }
 }
 
-internal val LocalScaffoldState = compositionLocalOf { ScaffoldState() }
+internal val LocalScaffoldState = compositionLocalOf<ScaffoldState?> { null }
 
 private const val IDLE_DELAY = 2000L
-
-internal object AnimationCoordinator {
-    fun register() {
-        if (registeredCount.incrementAndGet() > 0) running = true
-    }
-
-    fun unregister() {
-        if (registeredCount.decrementAndGet() <= 0) running = false
-    }
-
-    /**
-     * The frame time in milliseconds in the calling context of frame dispatch. Used to coordinate
-     * animations. If animations are not running this will be Long.MAX_VALUE. Provided by
-     * [withInfiniteAnimationFrameMillis].
-     */
-    val frameMillis = mutableLongStateOf(Long.MAX_VALUE)
-
-    @Composable
-    fun Looper() {
-        LaunchedEffect(running) {
-            if (running) {
-                // DO NOT check running in the while, since this may see changes that the
-                // LaunchedEffect misses. When running becomes false, this function will recompose
-                // and the LaunchedEffect will cancel the running coroutine anyway.
-                while (isActive) {
-                    withInfiniteAnimationFrameMillis { frameMillis.longValue = it }
-                }
-            } else {
-                // This should make all animations finish :)
-                frameMillis.longValue = Long.MAX_VALUE
-            }
-        }
-    }
-
-    private val registeredCount = AtomicInteger(0)
-    private var running by mutableStateOf(false)
-}
-
-internal val INDICATOR_FADE_OUT_ANIMATION: AnimationSpec<Float> =
-    spring(stiffness = Spring.StiffnessMediumLow)

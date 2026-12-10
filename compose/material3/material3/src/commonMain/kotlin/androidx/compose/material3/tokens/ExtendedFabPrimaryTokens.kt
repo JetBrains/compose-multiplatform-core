@@ -13,33 +13,50 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: v0_103
+// VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 package androidx.compose.material3.tokens
 
-import androidx.compose.ui.unit.dp
-
 internal object ExtendedFabPrimaryTokens {
-    val ContainerColor = ColorSchemeKeyTokens.PrimaryContainer
-    val ContainerElevation = ElevationTokens.Level3
-    val ContainerHeight = 56.0.dp
-    val ContainerShape = ShapeKeyTokens.CornerLarge
-    val FocusContainerElevation = ElevationTokens.Level3
-    val FocusIconColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val FocusLabelTextColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val HoverContainerElevation = ElevationTokens.Level4
-    val HoverIconColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val HoverLabelTextColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val IconColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val IconSize = 24.0.dp
-    val LabelTextColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val LabelTextFont = TypographyKeyTokens.LabelLarge
-    val LoweredContainerElevation = ElevationTokens.Level1
-    val LoweredFocusContainerElevation = ElevationTokens.Level1
-    val LoweredHoverContainerElevation = ElevationTokens.Level2
-    val LoweredPressedContainerElevation = ElevationTokens.Level1
-    val PressedContainerElevation = ElevationTokens.Level3
-    val PressedIconColor = ColorSchemeKeyTokens.OnPrimaryContainer
-    val PressedLabelTextColor = ColorSchemeKeyTokens.OnPrimaryContainer
+    // References
+    inline val ContainerColor: ColorToken
+        get() = ColorSchemeKeyTokens.Primary
+
+    inline val FocusedIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val FocusedLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val HoveredIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val HoveredLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val IconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val LabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val PressedIconColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    inline val PressedLabelTextColor: ColorToken
+        get() = ColorSchemeKeyTokens.OnPrimary
+
+    // Values
+    inline val ContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
+
+    inline val FocusedContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
+
+    inline val HoveredContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level4
+
+    inline val PressedContainerElevation: androidx.compose.ui.unit.Dp
+        get() = ElevationTokens.Level3
 }

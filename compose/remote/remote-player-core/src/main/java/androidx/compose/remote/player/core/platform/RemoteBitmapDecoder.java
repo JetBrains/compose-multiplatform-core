@@ -89,10 +89,10 @@ public class RemoteBitmapDecoder {
                         for (int i = 0; i < idata.length; i++) {
                             int p = i * 4;
                             idata[i] =
-                                    (data[p] << 24)
-                                            | (data[p + 1] << 16)
-                                            | (data[p + 2] << 8)
-                                            | data[p + 3];
+                                    ((data[p] & 0xFF) << 24)
+                                            | ((data[p + 1] & 0xFF) << 16)
+                                            | ((data[p + 2] & 0xFF) << 8)
+                                            | (data[p + 3] & 0xFF);
                         }
                         image.setPixels(idata, 0, width, 0, 0, width, height);
                         break;
@@ -110,7 +110,7 @@ public class RemoteBitmapDecoder {
                         throw new RuntimeException("TYPE_PNG is not allowed for ENCODING_INLINE");
                 }
                 break;
-            case BitmapData.ENCODING_FILE: {
+            case BitmapData.ENCODING_FILE:
                 if (!Limits.ENABLE_IMAGE_FILES) {
                     throw new RuntimeException("File image not supported [" + imageId + "]");
                 }
@@ -133,8 +133,7 @@ public class RemoteBitmapDecoder {
                     throw new RuntimeException(e);
                 }
                 break;
-            }
-            case BitmapData.ENCODING_URL: {
+            case BitmapData.ENCODING_URL:
                 if (!Limits.ENABLE_IMAGE_URLS) {
                     throw new RuntimeException("URL image not supported [" + imageId + "]");
                 }
@@ -156,7 +155,6 @@ public class RemoteBitmapDecoder {
                     throw new RuntimeException(e);
                 }
                 break;
-            }
             case BitmapData.ENCODING_EMPTY:
                 image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 break;
@@ -171,6 +169,15 @@ public class RemoteBitmapDecoder {
     }
 
     private static void checkBounds(BitmapFactory.Options opts, int maxWidth, int maxHeight) {
+        if (maxWidth == 0 && maxHeight == 0) {
+            if (opts.outWidth > Limits.MAX_IMAGE_DIMENSION
+                    || opts.outHeight > Limits.MAX_IMAGE_DIMENSION
+                    || (long) opts.outWidth * opts.outHeight * 4L > Limits.MAX_BITMAP_MEMORY) {
+                throw new RuntimeException(
+                        "Dimension of image is invalid " + opts.outWidth + "x" + opts.outHeight);
+            }
+            return;
+        }
         if (opts.outWidth > maxWidth || opts.outHeight > maxHeight) {
             throw new RuntimeException(
                     "dimensions don't match "

@@ -18,12 +18,12 @@ package androidx.camera.camera2.pipe.internal
 
 import android.hardware.HardwareBuffer
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import androidx.camera.camera2.pipe.CameraStream
 import androidx.camera.camera2.pipe.CameraTimestamp
 import androidx.camera.camera2.pipe.Frame
 import androidx.camera.camera2.pipe.FrameCapture
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.FrameReference
 import androidx.camera.camera2.pipe.ImageSourceConfig
 import androidx.camera.camera2.pipe.OutputId
@@ -32,6 +32,7 @@ import androidx.camera.camera2.pipe.OutputStream
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestFailure
 import androidx.camera.camera2.pipe.RequestMetadata
+import androidx.camera.camera2.pipe.SensorTimestamp
 import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.camera2.pipe.core.Log
 import androidx.camera.camera2.pipe.graph.StreamGraphImpl
@@ -41,6 +42,8 @@ import androidx.camera.camera2.pipe.media.ImageListener
 import androidx.camera.camera2.pipe.media.ImageSource
 import androidx.camera.camera2.pipe.media.NoOpFinalizer
 import androidx.camera.camera2.pipe.media.OutputImage
+import androidx.camera.common.CameraFrameNumber
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * A FrameDistributor is responsible for listening to events from each [Request] as well as images
@@ -66,6 +69,7 @@ internal class FrameDistributor(
     private val frameCaptureQueue: FrameCaptureQueue,
     isCameraTimebaseRealtime: Boolean,
     realtimeToMonotonicOffsetNs: Long,
+    private val listenerScope: CoroutineScope,
 ) : AutoCloseable, Request.Listener {
     /**
      * Listener to observe new [FrameReferences][FrameReference] as they are started by the camera.
@@ -100,6 +104,9 @@ internal class FrameDistributor(
     private val imageDistributors: Map<StreamId, Map<OutputId, OutputDistributor<OutputImage>>>
     private val imageStreams: Set<CameraStream>
     private val concurrentImageStreams: Set<StreamId>?
+    private val useReadoutTimestamp: Boolean
+
+    private val readoutFrameTracker = ReadoutFrameTracker()
 
     var frameStartedListener: FrameStartedListener = FrameStartedListener {}
 
@@ -176,6 +183,9 @@ internal class FrameDistributor(
 
         imageStreams = streams
         concurrentImageStreams = if (concurrentStreams.isEmpty()) null else concurrentStreams
+        useReadoutTimestamp = streams.any { stream ->
+            stream.outputs.any { it.useReadoutTimestamp }
+        }
     }
 
     /**
@@ -184,7 +194,7 @@ internal class FrameDistributor(
      */
     override fun onStarted(
         requestMetadata: RequestMetadata,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
         timestamp: CameraTimestamp,
     ) {
         // When the camera begins exposing a frame, create a placeholder for all of the outputs that
@@ -197,9 +207,10 @@ internal class FrameDistributor(
                 timestamp,
                 imageStreams,
                 concurrentImageStreams,
+                listenerScope,
             )
 
-        // Tell the frameInfo distributor to expect FrameInfo at the provided FrameNumber
+        // Tell the frameInfo distributor to expect FrameInfo at the provided CameraFrameNumber
         frameInfoDistributor.onOutputStarted(
             cameraFrameNumber = frameNumber,
             cameraTimestamp = timestamp,
@@ -207,64 +218,102 @@ internal class FrameDistributor(
             outputListener = frameState.frameInfoOutput,
         )
 
-        // Tell each imageDistributor to expect an Image at the provided CameraTimestamp.
-        for (i in frameState.imageOutputs.indices) {
-            val imageOutput = frameState.imageOutputs[i]
-            val imageDistributorMap = checkNotNull(imageDistributors[imageOutput.streamId])
-            val imageDistributor = checkNotNull(imageDistributorMap[imageOutput.outputId])
+        startImageOutputs(frameState, frameState.exposureImageOutputs, timestamp, requestMetadata)
 
-            // Images are matched to the frame based on the cameraTimestamp.
-            imageDistributor.onOutputStarted(
-                cameraFrameNumber = frameNumber,
-                cameraTimestamp = timestamp,
-                cameraOutputNumber = timestamp.value, // Number to match output against
-                outputListener = imageOutput,
-            )
-
-            if (!requestMetadata.streams.keys.contains(imageOutput.streamId)) {
-                // Edge case: It's possible that a CaptureRequest submitted to the camera
-                // is different than the Request used to create it in a few scenarios (such
-                // as the surface being unavailable or invalid). If this happens, tell the
-                // imageDistributor that the output has failed for this specific frame.
-                imageDistributor.onOutputFailure(frameState.frameNumber)
-            }
+        if (useReadoutTimestamp) {
+            readoutFrameTracker.onStarted(frameState)
         }
 
         // Create a Frame, and offer it
         val frame = FrameImpl(frameState)
-        frameStartedListener.onFrameStarted(frame)
 
         // If there is an explicit capture request associated with this request, pass it to the
         // FrameCapture.
         if (!requestMetadata.repeating) {
             val frameCapture = frameCaptureQueue.remove(requestMetadata.request)
+            // Acquire a Frame for this capture with usage type as external. Pass on the same frame
+            // to the frameStartedListener.
+            // FrameBuffers(s) are one of the consumer of this listener, but sending an external use
+            // Frame to them is ok since FrameBuffer(s) will get this Frame as a FrameReference.
+            // If they want to use this Frame, they will need to fork a new Frame out. The forked
+            // Frame can be marked for internal use.
             if (frameCapture != null) {
+                frame.isExternal = true
+                frameStartedListener.onFrameStarted(frame)
                 frameCapture.completeWith(frame)
                 return
             }
         }
+        frameStartedListener.onFrameStarted(frame)
 
-        // Close the frame. This releases the reference we are holding.
+        // Close the frame. This releases the reference we are holding. This is ok since the
+        // FrameBuffer(s) are supposed to acquire a Frame from the reference and for explicit
+        // captures we use a forked reference.
         frame.close()
+    }
+
+    override fun onReadoutStarted(
+        requestMetadata: RequestMetadata,
+        frameNumber: CameraFrameNumber,
+        timestamp: SensorTimestamp,
+    ) {
+        // In API 34+, Android Camera2 may invoke onReadoutStarted even when no streams are
+        // configured to use readout timestamps. In this case, we silently ignore the callback.
+        if (!useReadoutTimestamp) {
+            return
+        }
+
+        val frameState = readoutFrameTracker.onReadoutStarted(frameNumber)
+
+        if (frameState == null) {
+            Log.warn {
+                "Received onReadoutStarted for frame $frameNumber, but no matching frameState was found."
+            }
+            return
+        }
+
+        startImageOutputs(
+            frameState,
+            frameState.readoutImageOutputs,
+            CameraTimestamp(timestamp.value),
+            requestMetadata,
+        )
     }
 
     override fun onComplete(
         requestMetadata: RequestMetadata,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
         result: FrameInfo,
     ) {
+        if (useReadoutTimestamp) {
+            val frameState = readoutFrameTracker.remove(frameNumber)
+            if (frameState != null) {
+                // The frame completed without ever receiving onReadoutStarted, so the readout
+                // outputs will never be started and can never arrive.
+                Log.warn {
+                    "onComplete received for frame $frameNumber before onReadoutStarted. " +
+                        "Failing ${frameState.readoutImageOutputs.size} pending readout output(s)."
+                }
+                failPendingReadoutOutputs(frameState, OutputStatus.ERROR_OUTPUT_FAILED)
+            }
+        }
         // Tell the frameInfo distributor that the metadata for this exposure has been computed and
-        // can be distributed.
+        // can be distributed. This happens even when the readout outputs above have failed: the
+        // metadata is valid and is independent of the readout image buffers.
         frameInfoDistributor.onOutputResult(frameNumber.value, OutputResult.from(result))
     }
 
     override fun onBufferLost(
         requestMetadata: RequestMetadata,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
         streamId: StreamId,
         outputId: OutputId,
     ) {
         val imageDistributorMap = imageDistributors[streamId] ?: return
+
+        if (useReadoutTimestamp && supportsReadoutStarted(streamId, outputId)) {
+            failReadoutOutputForBufferLost(frameNumber, streamId, outputId)
+        }
 
         // Tell the specific image distributor for this stream that the output has failed and will
         // not arrive for this frame. When onBufferLost occurs, other images and metadata may still
@@ -284,9 +333,15 @@ internal class FrameDistributor(
 
     override fun onFailed(
         requestMetadata: RequestMetadata,
-        frameNumber: FrameNumber,
+        frameNumber: CameraFrameNumber,
         requestFailure: RequestFailure,
     ) {
+        if (!requestMetadata.repeating) {
+            frameCaptureQueue
+                .remove(requestMetadata.request)
+                ?.completeWithFailure(OutputStatus.ERROR_OUTPUT_FAILED)
+        }
+
         // Metadata will not arrive for this frame:
         frameInfoDistributor.onOutputResult(
             frameNumber.value,
@@ -300,8 +355,14 @@ internal class FrameDistributor(
         //    failed, and camera2 will not invoke onBufferLost. We are responsible for marking all
         //    outputs as failed.
         if (!requestFailure.wasImageCaptured) {
+            if (useReadoutTimestamp) {
+                val frameState = readoutFrameTracker.remove(frameNumber)
+                if (frameState != null) {
+                    failPendingReadoutOutputs(frameState, OutputStatus.ERROR_OUTPUT_FAILED)
+                }
+            }
             // Note: The actual streams used by camera2 are specified in requestMetadata.streams and
-            //   may be different than requestMetadata.request.streams if one of the surfaces was
+            //   may be different from requestMetadata.request.streams if one of the surfaces was
             //   not ready or available. Make sure we iterate over `requestMetadata.streams`
             for (stream in requestMetadata.streams.keys) {
                 val imageDistributorMap = imageDistributors[stream] ?: continue
@@ -336,12 +397,93 @@ internal class FrameDistributor(
                 imageDistributor.close()
             }
         }
+
+        // Fail any readout outputs that were started but never received onReadoutStarted. This is
+        // a no-op when readout timestamps are not in use, since nothing is tracked then.
+        for (frameState in readoutFrameTracker.clear()) {
+            failPendingReadoutOutputs(frameState, OutputStatus.ERROR_OUTPUT_ABORTED)
+        }
+    }
+
+    private fun startImageOutputs(
+        frameState: FrameState,
+        imageOutputs: List<FrameState.ImageOutput>,
+        timestamp: CameraTimestamp,
+        requestMetadata: RequestMetadata,
+    ) {
+        for (i in imageOutputs.indices) {
+            val imageOutput = imageOutputs[i]
+            if (imageOutput.status == OutputStatus.PENDING) {
+                val imageDistributorMap = checkNotNull(imageDistributors[imageOutput.streamId])
+                val imageDistributor = checkNotNull(imageDistributorMap[imageOutput.outputId])
+
+                // Images are matched to the frame based on the cameraTimestamp.
+                imageDistributor.onOutputStarted(
+                    cameraFrameNumber = frameState.frameNumber,
+                    cameraTimestamp = timestamp,
+                    cameraOutputNumber = timestamp.value, // Number to match output against
+                    outputListener = imageOutput,
+                )
+
+                if (!requestMetadata.streams.keys.contains(imageOutput.streamId)) {
+                    // Edge case: It's possible that a CaptureRequest submitted to the camera
+                    // is different from the Request used to create it in a few scenarios (such
+                    // as the surface being unavailable or invalid). If this happens, tell the
+                    // imageDistributor that the output has failed for this specific frame.
+                    imageDistributor.onOutputFailure(frameState.frameNumber)
+                }
+            }
+        }
+    }
+
+    private fun failPendingReadoutOutputs(frameState: FrameState, status: OutputStatus) {
+        failReadoutOutputs(frameState, frameState.readoutImageOutputs, status)
+    }
+
+    private fun failReadoutOutputs(
+        frameState: FrameState,
+        imageOutputs: List<FrameState.ImageOutput>,
+        status: OutputStatus,
+    ) {
+        for (i in imageOutputs.indices) {
+            val imageOutput = imageOutputs[i]
+            if (imageOutput.status == OutputStatus.PENDING) {
+                imageOutput.onOutputComplete(
+                    frameState.frameNumber,
+                    frameState.frameTimestamp,
+                    1L,
+                    1L,
+                    OutputResult.failure(status),
+                )
+            }
+        }
+    }
+
+    private fun failReadoutOutputForBufferLost(
+        frameNumber: CameraFrameNumber,
+        streamId: StreamId,
+        outputId: OutputId,
+    ) {
+        val result =
+            readoutFrameTracker.onBufferLost(
+                frameNumber,
+                streamId,
+                outputId,
+                isConcurrentStream = concurrentImageStreams?.contains(streamId) == true,
+            ) ?: return
+        failReadoutOutputs(result.frameState, result.lostOutputs, OutputStatus.ERROR_OUTPUT_FAILED)
+    }
+
+    private fun supportsReadoutStarted(streamId: StreamId, outputId: OutputId): Boolean {
+        val stream = imageStreams.firstOrNull { it.id == streamId } ?: return false
+        return stream.outputs.any { it.id == outputId && it.useReadoutTimestamp }
     }
 
     @Suppress("NOTHING_TO_INLINE")
     companion object {
         @JvmStatic
-        private fun selectTimestampMatcher(
+        @VisibleForTesting
+        internal fun selectTimestampMatcher(
             cameraStreamId: StreamId,
             cameraStreamConfig: CameraStream.Config,
             imageSourceConfig: ImageSourceConfig,
@@ -353,9 +495,6 @@ internal class FrameDistributor(
             //
             // See frameworks/av/services/camera/libcameraservice/device3/Camera3OutputStream.cpp
             // for more details.
-
-            // TODO: Add support for OutputConfiguration.setReadoutTimestampEnabled which changes
-            //   the timestamps of images being produced by the ImageReader.
 
             // TODO: Consider altering the detection delta for inexact ratios during high-speed
             //   recording.

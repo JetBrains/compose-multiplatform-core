@@ -28,9 +28,9 @@ public data class Response(
     val data: String? = null,
     val throwable: Throwable? = null,
 ) {
-    fun isSuccess() = code > 0
+    public fun isSuccess(): Boolean = code > 0
 
-    fun isFailure() = code <= 0
+    public fun isFailure(): Boolean = code <= 0
 }
 
 /**
@@ -41,9 +41,25 @@ public data class Response(
 @RestrictTo(Scope.LIBRARY_GROUP)
 public class ConnectedProfilerTracing(private val targetPackage: String) {
     /** Enables in-process tracing on the target package. */
-    public fun enable(): Response {
+    @JvmOverloads
+    public fun enable(categories: Array<String>? = null): Response {
         Log.d(BenchmarkState.TAG, "Enabling in-process tracing")
-        return sendBroadcast(ACTION_START)
+        val extras = extraCategories(categories)
+        val response = sendBroadcast(ACTION_START, extras)
+        return if (response.isFailure()) {
+            // The only reason why this can fail is that we failed to deliver the broadcast.
+            // The app probably does not have the BroadcastReceiver. So, make that
+            // clearer.
+            response.copy(
+                data =
+                    """
+                    Unable to enable in-process tracing in $targetPackage.
+                    The app is likely missing a dependency on androidx.tracing:tracing-wire.
+                    """
+            )
+        } else {
+            response
+        }
     }
 
     /** Disables in-process tracing on the target package. */
@@ -58,12 +74,13 @@ public class ConnectedProfilerTracing(private val targetPackage: String) {
         return sendBroadcast(ACTION_FLUSH_TRACES_GET_PATH)
     }
 
-    internal fun sendBroadcast(action: String): Response {
+    internal fun sendBroadcast(action: String, extras: String = ""): Response {
         return runCatching {
-                val command = "-a $action $targetPackage/$RECEIVER_NAME"
-                val output = Shell.amBroadcast(command)
-                return parseResponse(output)
-            }
+            val extra = if (extras.isNotEmpty()) " $extras" else ""
+            val command = "-a $action$extra $targetPackage/$RECEIVER_NAME"
+            val output = Shell.amBroadcast(command)
+            return parseResponse(output)
+        }
             .getOrElse { throwable -> Response(code = RESPONSE_CODE_FAILED, throwable = throwable) }
     }
 
@@ -73,7 +90,14 @@ public class ConnectedProfilerTracing(private val targetPackage: String) {
         return Response(code = code, data = data)
     }
 
-    companion object {
+    private fun extraCategories(categories: Array<String>?): String {
+        return when {
+            categories.isNullOrEmpty() -> ""
+            else -> "--esa $EXTRA_ENABLED_CATEGORIES ${categories.joinToString(",")}"
+        }
+    }
+
+    public companion object {
         internal const val RECEIVER_NAME =
             "androidx.tracing.profiler.ConnectedProfilerTracingReceiver"
 
@@ -86,6 +110,9 @@ public class ConnectedProfilerTracing(private val targetPackage: String) {
 
         // Stops a tracing session.
         internal const val ACTION_STOP = "androidx.tracing.profiler.action.STOP"
+
+        // Extra for enabled categories.
+        internal const val EXTRA_ENABLED_CATEGORIES = "EXTRA_ENABLED_CATEGORIES"
 
         // Response codes
         internal const val RESPONSE_CODE_FAILED = 0

@@ -23,8 +23,6 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Quaternion.Companion.fromAxisAngle
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.runtime.testing.math.assertPose
-import androidx.xr.runtime.testing.math.assertVector3
-import androidx.xr.scenecore.runtime.Space
 import androidx.xr.scenecore.testing.FakeScheduledExecutorService
 import com.android.extensions.xr.node.FakeCloseable
 import com.android.extensions.xr.node.Mat4f
@@ -88,8 +86,8 @@ abstract class SystemSpaceEntityImplTest : AndroidXrEntityImplTest() {
     }
 
     @Test
-    fun getPoseInOpenXrReferenceSpace_defaultsToNull() {
-        Truth.assertThat(this.systemSpaceEntityImpl.poseInOpenXrReferenceSpace).isNull()
+    fun getPoseInPlatformReferenceSpace_defaultsToNull() {
+        Truth.assertThat(this.systemSpaceEntityImpl.poseInPlatformReferenceSpace).isNull()
     }
 
     @Test
@@ -158,7 +156,7 @@ abstract class SystemSpaceEntityImplTest : AndroidXrEntityImplTest() {
     }
 
     @Test
-    fun getPoseInOpenXrReferenceSpace_returnsPoseFromSubscribeToNodeTransform() {
+    fun getPoseInPlatformReferenceSpace_returnsPoseFromSubscribeToNodeTransform() {
         val systemSpaceEntity = this.systemSpaceEntityImpl
         // Column major, right-handed 4x4 Transformation Matrix with translation of (4, 8, 12) and
         // rotation 90 (@) around Z axis
@@ -190,7 +188,7 @@ abstract class SystemSpaceEntityImplTest : AndroidXrEntityImplTest() {
 
         val expectedPose = Pose(Vector3(4f, 8f, 12f), fromAxisAngle(Vector3(0f, 0f, 1f), 90f))
 
-        assertPose(systemSpaceEntity.poseInOpenXrReferenceSpace!!, expectedPose)
+        assertPose(systemSpaceEntity.poseInPlatformReferenceSpace!!, expectedPose)
     }
 
     private fun sendTransformEvent(node: Node?, nodeTransform: NodeTransform?) {
@@ -271,39 +269,37 @@ abstract class SystemSpaceEntityImplTest : AndroidXrEntityImplTest() {
     }
 
     @Test
-    open fun zeroTransform_doesNotUpdatePoseOrScaleOrCallOnOriginChanged() {
+    fun zeroMatrix_doesNotUpdatePoseOrCallOnOriginChanged() {
         val systemSpaceEntity = this.systemSpaceEntityImpl
         val listener = mock<Runnable>()
         val executor = FakeScheduledExecutorService()
         val expectedPose = Pose(Vector3.One, Quaternion.Identity)
-        val expectedScale = Vector3(4f, 5f, 6f)
 
-        systemSpaceEntity.openXrReferenceSpaceTransform.set(fromPose(expectedPose))
-        systemSpaceEntity._worldSpaceScale = expectedScale
+        systemSpaceEntity.platformReferenceSpaceTransform.set(fromPose(expectedPose))
         systemSpaceEntity.setOnOriginChangedListener(listener, executor)
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(Matrix4.Zero)
+        // Matrix4.Zero is an invalid all-zeros singular matrix (det = 0), not Pose.Identity.
+        systemSpaceEntity.setPlatformReferenceSpaceTransform(Matrix4.Zero)
         executor.runAll()
 
-        Truth.assertThat(systemSpaceEntity.poseInOpenXrReferenceSpace).isEqualTo(expectedPose)
-        Truth.assertThat(systemSpaceEntity.worldSpaceScale).isEqualTo(expectedScale)
+        Truth.assertThat(systemSpaceEntity.poseInPlatformReferenceSpace).isEqualTo(expectedPose)
         verify(listener, never()).run()
     }
 
     @Test
-    fun setPoseInOpenXrReferenceSpace_callsOnOriginChanged() {
+    fun setPlatformReferenceSpaceTransform_callsOnOriginChanged() {
         val systemSpaceEntity = this.systemSpaceEntityImpl
         val listener = mock<Runnable>()
         val executor = FakeScheduledExecutorService()
 
         systemSpaceEntity.setOnOriginChangedListener(listener, executor)
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(Matrix4.Identity)
+        systemSpaceEntity.setPlatformReferenceSpaceTransform(Matrix4.Identity)
         executor.runAll()
 
         verify(listener).run()
     }
 
     @Test
-    fun setPoseInOpenXrReferenceSpace_updatesPose() {
+    fun setPlatformReferenceSpaceTransform_updatesPose() {
         val systemSpaceEntity = this.systemSpaceEntityImpl
         // Column major, right-handed 4x4 Transformation Matrix with translation of (4, 8, 12)
         // and rotation 90 (@) around Z axis
@@ -330,42 +326,7 @@ abstract class SystemSpaceEntityImplTest : AndroidXrEntityImplTest() {
             )
         val pose = Pose(Vector3(4f, 8f, 12f), fromAxisAngle(Vector3(0f, 0f, 1f), 90f))
 
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(matrix)
-        assertPose(systemSpaceEntity.poseInOpenXrReferenceSpace!!, pose)
-    }
-
-    @Test
-    open fun setPoseInOpenXrReferenceSpace_updatesScale() {
-        val systemSpaceEntity = this.systemSpaceEntityImpl
-        // Column major, right-handed 4x4 Transformation Matrix with translation of (4, 8, 12) and
-        // rotation 90 (@) around Z axis, and scale of 3.3.
-        val matrix =
-            Matrix4(
-                floatArrayOf(
-                    0f,
-                    3.3f,
-                    0f,
-                    0f, // --     cos(@),   sin(@), 0,  0
-                    -3.3f,
-                    0f,
-                    0f,
-                    0f, // --    -sin(@),  cos(@), 0,  0
-                    0f,
-                    0f,
-                    3.3f,
-                    0f, // --     0,        0,      1,  0
-                    4f,
-                    8f,
-                    12f,
-                    1f, // --      tx,       ty,     tz, 1
-                )
-            )
-        val scale = Vector3(3.3f, 3.3f, 3.3f)
-
-        systemSpaceEntity.setOpenXrReferenceSpaceTransform(matrix)
-        // Updated to expect scale, so AnchorEntityImpl passes. ActivitySpaceImpl overrides this.
-        assertVector3(systemSpaceEntity.activitySpaceScale, scale)
-        assertVector3(systemSpaceEntity.worldSpaceScale, scale)
-        assertVector3(systemSpaceEntity.getScale(Space.ACTIVITY), scale)
+        systemSpaceEntity.setPlatformReferenceSpaceTransform(matrix)
+        assertPose(systemSpaceEntity.poseInPlatformReferenceSpace!!, pose)
     }
 }

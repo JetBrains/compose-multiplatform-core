@@ -25,7 +25,7 @@ import androidx.camera.viewfinder.core.TransformationInfo.Companion.CROP_NONE
  *
  * This indicates how the source has been transformed before reaching the viewfinder.
  */
-object TransformationMode {
+public object TransformationMode {
     /**
      * Indicates that the transformation (such as rotation and scaling) is deferred to the consumer
      * (e.g., the Viewfinder).
@@ -41,25 +41,37 @@ object TransformationMode {
      * [ImplementationMode.EMBEDDED]) may apply this matrix differently due to their underlying
      * implementation.
      */
-    const val DEFERRED = 0
+    public const val DEFERRED: Int = 0
 
     /**
-     * Indicates that the transformation has already been applied by the producer or an upstream
-     * pipeline before reaching the consumer.
+     * Indicates that the transformation associated with the buffers has already been applied by the
+     * producer or an upstream pipeline before reaching the consumer.
      *
      * The consumer should ignore the transformation matrix associated with the buffers (or assume
-     * it is identity) and display the frames as-is relative to the display.
+     * it is identity). Any clockwise rotation that remains to be applied for the frames to appear
+     * upright relative to the display is described by [TransformationInfo.sourceRotation], and is
+     * applied by the viewfinder. Any mirroring is assumed to have already been baked into the
+     * buffers by the upstream pipeline, so [TransformationInfo.isSourceMirroredHorizontally] and
+     * [TransformationInfo.isSourceMirroredVertically] are ignored in this mode.
      *
-     * For example, if an OpenGL pipeline has already rotated the images to an upright orientation,
-     * the viewfinder should not apply further rotation.
+     * For example, if an OpenGL pipeline has already rotated the images to an upright orientation
+     * for the current display rotation, [TransformationInfo.sourceRotation] should be `0` and the
+     * viewfinder will not apply further rotation. If the display has since rotated, the pipeline
+     * can report the remaining rotation through [TransformationInfo.sourceRotation] instead of
+     * re-rendering the frames.
+     *
+     * Note: Non-zero [TransformationInfo.sourceRotation] cannot be applied in
+     * [ImplementationMode.EXTERNAL] below API level 29, so `Viewfinder` and `ViewfinderView`
+     * default to [ImplementationMode.EMBEDDED] there unless [ImplementationMode.EXTERNAL] is
+     * explicitly requested.
      */
-    const val PRE_APPLIED = 1
+    public const val PRE_APPLIED: Int = 1
 }
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 @IntDef(TransformationMode.DEFERRED, TransformationMode.PRE_APPLIED)
 @Retention(AnnotationRetention.SOURCE)
-annotation class TransformationModeValue
+public annotation class TransformationModeValue
 
 /**
  * Transformation information associated with the preview output.
@@ -67,16 +79,29 @@ annotation class TransformationModeValue
  * This information can be used to transform the Surface of a Viewfinder to be suitable to be
  * displayed.
  */
-class TransformationInfo
+public class TransformationInfo
 @JvmOverloads
 constructor(
-    /** Rotation of the source, relative to the device's natural rotation, in degrees. */
-    val sourceRotation: Int = 0,
+    /**
+     * Clockwise rotation in degrees required for the source to appear upright relative to the
+     * display orientation.
+     *
+     * For [TransformationMode.DEFERRED] sources, this is the source's clockwise rotation relative
+     * to the display rotation. For [TransformationMode.PRE_APPLIED] sources, this is the clockwise
+     * rotation relative to the display that remains to be applied after the upstream pipeline's own
+     * transformation (`0` when the upstream pipeline has already rotated frames to match the
+     * display).
+     */
+    public val sourceRotation: Int = 0,
 
     /**
      * Indicates whether the source has been mirrored horizontally.
      *
      * This is common if the source comes from a camera that is front-facing.
+     *
+     * Applies only to [TransformationMode.DEFERRED] sources. For [TransformationMode.PRE_APPLIED]
+     * sources, upstream pipelines are responsible for baking any mirroring into the rendered buffer
+     * contents and this property is ignored by the viewfinder.
      *
      * It is not common for both [isSourceMirroredHorizontally] and [isSourceMirroredVertically] to
      * be set to `true`. This is equivalent to [sourceRotation] being rotated by an additional 180
@@ -86,7 +111,7 @@ constructor(
      * @see android.hardware.camera2.params.OutputConfiguration.MIRROR_MODE_H
      * @see androidx.camera.core.SurfaceRequest.TransformationInfo.isMirroring
      */
-    val isSourceMirroredHorizontally: Boolean = false,
+    public val isSourceMirroredHorizontally: Boolean = false,
 
     /**
      * Indicates whether the source has been mirrored vertically.
@@ -94,13 +119,17 @@ constructor(
      * It is not common for a camera source to be mirror vertically, and typically
      * [isSourceMirroredHorizontally] will be the appropriate property.
      *
+     * Applies only to [TransformationMode.DEFERRED] sources. For [TransformationMode.PRE_APPLIED]
+     * sources, upstream pipelines are responsible for baking any mirroring into the rendered buffer
+     * contents and this property is ignored by the viewfinder.
+     *
      * It is not common for both [isSourceMirroredHorizontally] and [isSourceMirroredVertically] to
      * be set to `true`. This is equivalent to [sourceRotation] being rotated by an additional 180
      * degrees.
      *
      * @see android.hardware.camera2.params.OutputConfiguration.MIRROR_MODE_V
      */
-    val isSourceMirroredVertically: Boolean = false,
+    public val isSourceMirroredVertically: Boolean = false,
 
     /**
      * Left offset of the cropRect in pixels.
@@ -109,7 +138,7 @@ constructor(
      *
      * If not set, this value will default to [CROP_NONE], which is equivalent to an offset of 0.
      */
-    val cropRectLeft: Float = CROP_NONE,
+    public val cropRectLeft: Float = CROP_NONE,
 
     /**
      * Top offset of the cropRect in pixels
@@ -118,7 +147,7 @@ constructor(
      *
      * If not set, this value will default to [CROP_NONE], which is equivalent to an offset of 0.
      */
-    val cropRectTop: Float = CROP_NONE,
+    public val cropRectTop: Float = CROP_NONE,
 
     /**
      * Right offset of the cropRect in pixels
@@ -128,7 +157,7 @@ constructor(
      * If not set, this value will default to [CROP_NONE], which is equivalent to an offset of the
      * width of the surface.
      */
-    val cropRectRight: Float = CROP_NONE,
+    public val cropRectRight: Float = CROP_NONE,
 
     /**
      * Bottom offset of the cropRect in pixels
@@ -138,7 +167,7 @@ constructor(
      * If not set, this value will default to [CROP_NONE], which is equivalent to an offset of the
      * height of the surface.
      */
-    val cropRectBottom: Float = CROP_NONE,
+    public val cropRectBottom: Float = CROP_NONE,
 
     /**
      * The transformation mode of the source.
@@ -149,7 +178,7 @@ constructor(
      */
     @get:JvmName("getTransformationMode")
     @TransformationModeValue
-    val transformationMode: Int = TransformationMode.DEFERRED,
+    public val transformationMode: Int = TransformationMode.DEFERRED,
 ) {
 
     override fun equals(other: Any?): Boolean {
@@ -193,7 +222,7 @@ constructor(
             ")"
     }
 
-    companion object {
+    public companion object {
         /**
          * A crop value specifying no crop should be applied.
          *
@@ -202,7 +231,7 @@ constructor(
          * [TransformationInfo.cropRectBottom], the crop rect dimension will be equivalent to the
          * resolution of the untransformed surface.
          */
-        const val CROP_NONE: Float = Float.NaN
+        public const val CROP_NONE: Float = Float.NaN
 
         /**
          * A [TransformationInfo] with default values.
@@ -210,6 +239,6 @@ constructor(
          * This transformation info instance has no source rotation, no mirroring, and no crop
          * rectangle.
          */
-        @JvmField val DEFAULT: TransformationInfo = TransformationInfo()
+        @JvmField public val DEFAULT: TransformationInfo = TransformationInfo()
     }
 }

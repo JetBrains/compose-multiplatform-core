@@ -27,9 +27,13 @@ import android.text.Spanned
 import android.text.TextUtils
 import androidx.annotation.IntRange
 import androidx.annotation.VisibleForTesting
+import androidx.collection.MutableFloatList
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.AndroidPath
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
@@ -77,6 +81,7 @@ import androidx.compose.ui.text.android.style.IndentationFixSpan
 import androidx.compose.ui.text.android.style.PlaceholderSpan
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.internal.requirePrecondition
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.platform.AndroidTextPaint
 import androidx.compose.ui.text.platform.extensions.resolveLineHeightInPx
 import androidx.compose.ui.text.platform.extensions.setSpan
@@ -95,11 +100,11 @@ import androidx.compose.ui.text.style.TextOverflow.Companion.StartEllipsis
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import java.util.Locale as JavaLocale
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.max
 
 /** Android specific implementation for [Paragraph] */
 // NOTE(text-perf-review): I see most of the APIs in this class just delegate to TextLayout or to
@@ -122,6 +127,7 @@ internal class AndroidParagraph(
         overflow: TextOverflow,
         constraints: Constraints,
         fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
         density: Density,
     ) : this(
         paragraphIntrinsics =
@@ -131,6 +137,7 @@ internal class AndroidParagraph(
                 annotations = annotations,
                 placeholders = placeholders,
                 fontFamilyResolver = fontFamilyResolver,
+                defaultLocaleList = defaultLocaleList,
                 density = density,
                 softWrap = true,
             ),
@@ -165,14 +172,8 @@ internal class AndroidParagraph(
      * 1. Soft wrapping is disabled.
      * 2. The text does not contain any explicit newlines.
      * 3. No baseline shift is applied (which would force `StaticLayout` anyway).
-     * 4. The global optimization flag is enabled.
      */
-    private val applyLineHeightOptimization: Boolean
-        get() =
-            !paragraphIntrinsics.softWrap &&
-                !paragraphIntrinsics.textContainsNewLine &&
-                paragraphIntrinsics.style.baselineShift == null &&
-                AndroidComposeUiTextFlags.isSingleLineLineHeightOptimizationEnabled
+    private var applyLineHeightOptimization: Boolean = false
 
     /**
      * The downward canvas translation shift applied to the paragraph when rendering. When the
@@ -188,6 +189,15 @@ internal class AndroidParagraph(
                 "these should be the default zero values instead."
         }
         requirePrecondition(maxLines >= 1) { "maxLines should be greater than 0" }
+
+        // Earlier we check all preconditions to determine if single line optimization can be
+        // applied. Here we simply check if the line height is set and the span is not attached
+        val hasLineHeightStyleSpan =
+            (paragraphIntrinsics.charSequence as? Spanned)?.hasSpan(
+                android.text.style.LineHeightSpan::class.java
+            ) == true
+        applyLineHeightOptimization =
+            paragraphIntrinsics.style.lineHeight.isSpecified && !hasLineHeightStyleSpan
 
         val style = paragraphIntrinsics.style
 
@@ -214,19 +224,21 @@ internal class AndroidParagraph(
                 )
         }
 
-        val alignment = toLayoutAlign(style.textAlign)
+        val textAlign = style.textAlign
+        val alignment = toLayoutAlign(textAlign)
 
         val justificationMode =
-            when (style.textAlign) {
+            when (textAlign) {
                 TextAlign.Justify -> JUSTIFICATION_MODE_INTER_WORD
                 else -> DEFAULT_JUSTIFICATION_MODE
             }
 
         val hyphens = toLayoutHyphenationFrequency(style.paragraphStyle.hyphens)
 
-        val breakStrategy = toLayoutBreakStrategy(style.lineBreak.strategy)
-        val lineBreakStyle = toLayoutLineBreakStyle(style.lineBreak.strictness)
-        val lineBreakWordStyle = toLayoutLineBreakWordStyle(style.lineBreak.wordBreak)
+        val lineBreak = style.lineBreak
+        val breakStrategy = toLayoutBreakStrategy(lineBreak.strategy)
+        val lineBreakStyle = toLayoutLineBreakStyle(lineBreak.strictness)
+        val lineBreakWordStyle = toLayoutLineBreakWordStyle(lineBreak.wordBreak)
 
         val ellipsize =
             when (overflow) {
@@ -398,24 +410,22 @@ internal class AndroidParagraph(
                 }
 
                 val top =
-                    with(layout) {
-                        when (span.verticalAlign) {
-                            PlaceholderSpan.ALIGN_ABOVE_BASELINE ->
-                                getLineBaseline(line) - span.heightPx
-                            PlaceholderSpan.ALIGN_TOP -> getLineTop(line)
-                            PlaceholderSpan.ALIGN_BOTTOM -> getLineBottom(line) - span.heightPx
-                            PlaceholderSpan.ALIGN_CENTER ->
-                                (getLineTop(line) + getLineBottom(line) - span.heightPx) / 2
-                            PlaceholderSpan.ALIGN_TEXT_TOP ->
-                                span.fontMetrics.ascent + getLineBaseline(line)
-                            PlaceholderSpan.ALIGN_TEXT_BOTTOM ->
-                                span.fontMetrics.descent + getLineBaseline(line) - span.heightPx
-                            PlaceholderSpan.ALIGN_TEXT_CENTER ->
-                                with(span.fontMetrics) {
-                                    (ascent + descent - span.heightPx) / 2 + getLineBaseline(line)
-                                }
-                            else -> throw IllegalStateException("unexpected verticalAlignment")
-                        }
+                    when (span.verticalAlign) {
+                        PlaceholderSpan.ALIGN_ABOVE_BASELINE ->
+                            getLineBaseline(line) - span.heightPx
+                        PlaceholderSpan.ALIGN_TOP -> getLineTop(line)
+                        PlaceholderSpan.ALIGN_BOTTOM -> getLineBottom(line) - span.heightPx
+                        PlaceholderSpan.ALIGN_CENTER ->
+                            (getLineTop(line) + getLineBottom(line) - span.heightPx) / 2
+                        PlaceholderSpan.ALIGN_TEXT_TOP ->
+                            span.fontMetrics.ascent + getLineBaseline(line)
+                        PlaceholderSpan.ALIGN_TEXT_BOTTOM ->
+                            span.fontMetrics.descent + getLineBaseline(line) - span.heightPx
+                        PlaceholderSpan.ALIGN_TEXT_CENTER ->
+                            with(span.fontMetrics) {
+                                (ascent + descent - span.heightPx) / 2 + getLineBaseline(line)
+                            }
+                        else -> throw IllegalStateException("unexpected verticalAlignment")
                     }
 
                 val bottom = top + span.heightPx
@@ -467,7 +477,11 @@ internal class AndroidParagraph(
         }
         val rectF = layout.getBoundingBox(offset)
         return with(rectF) {
-            Rect(left = left, top = top + topOffset, right = right, bottom = bottom + topOffset)
+            if (applyLineHeightOptimization) {
+                Rect(left = left, top = 0f, right = right, bottom = resolvedLineHeight)
+            } else {
+                Rect(left = left, top = top, right = right, bottom = bottom)
+            }
         }
     }
 
@@ -502,12 +516,28 @@ internal class AndroidParagraph(
         @IntRange(from = 0) arrayStart: Int,
     ) {
         layout.fillBoundingBoxes(range.min, range.max, array, arrayStart)
-        if (topOffset != 0f) {
+        if (applyLineHeightOptimization) {
             for (i in 0 until range.length) {
-                array[arrayStart + i * 4 + 1] += topOffset // top
-                array[arrayStart + i * 4 + 3] += topOffset // bottom
+                array[arrayStart + i * 4 + 1] = 0f // top
+                array[arrayStart + i * 4 + 3] = resolvedLineHeight // bottom
             }
         }
+    }
+
+    internal fun fillRangeBoundingBoxes(
+        startOffset: Int,
+        endOffset: Int,
+        paragraphTop: Float,
+        target: MutableFloatList,
+    ) {
+        layout.fillRangeBoundingBoxes(
+            startOffset = startOffset,
+            endOffset = endOffset,
+            paragraphTop = paragraphTop,
+            applyLineHeightOptimization = applyLineHeightOptimization,
+            resolvedLineHeight = resolvedLineHeight,
+            target = target,
+        )
     }
 
     override fun getPathForRange(start: Int, end: Int): Path {
@@ -516,7 +546,20 @@ internal class AndroidParagraph(
                 " or start > end!"
         }
         val path = android.graphics.Path()
-        layout.getSelectionPath(start, end, path)
+
+        if (applyLineHeightOptimization) {
+            val h1 = layout.getPrimaryHorizontal(start)
+            val h2 = layout.getPrimaryHorizontal(end)
+            path.addRect(
+                minOf(h1, h2),
+                getLineTop(0),
+                maxOf(h1, h2),
+                getLineBottom(0),
+                android.graphics.Path.Direction.CW,
+            )
+        } else {
+            layout.getSelectionPath(start, end, path)
+        }
         return path.asComposePath()
     }
 
@@ -529,12 +572,7 @@ internal class AndroidParagraph(
 
         // The width of the cursor is not taken into account. The callers of this API should use
         // rect.left to get the start X position and then adjust it according to the width if needed
-        return Rect(
-            horizontal,
-            layout.getLineTop(line) + topOffset,
-            horizontal,
-            layout.getLineBottom(line) + topOffset,
-        )
+        return Rect(horizontal, getLineTop(line), horizontal, getLineBottom(line))
     }
 
     override fun getWordBoundary(offset: Int): TextRange {
@@ -638,7 +676,7 @@ internal class AndroidParagraph(
             setTextDecoration(textDecoration)
         }
 
-        canvas.withTranslationRun(topOffset, ::paint)
+        paint(topOffset, canvas)
     }
 
     override fun paint(
@@ -658,7 +696,7 @@ internal class AndroidParagraph(
             this.blendMode = blendMode
         }
 
-        canvas.withTranslationRun(topOffset, ::paint)
+        paint(topOffset, canvas)
 
         textPaint.blendMode = currBlendMode
     }
@@ -681,33 +719,27 @@ internal class AndroidParagraph(
             this.blendMode = blendMode
         }
 
-        canvas.withTranslationRun(topOffset, ::paint)
+        paint(topOffset, canvas)
 
         textPaint.blendMode = currBlendMode
     }
 
-    private fun Canvas.withTranslationRun(topOffset: Float, block: (Canvas) -> Unit) {
-        if (topOffset != 0f) {
-            save()
-            translate(0f, topOffset)
-            block(this)
-            restore()
-        } else {
-            block(this)
+    private fun paint(topOffset: Float, canvas: Canvas) =
+        with(canvas) {
+            if (didExceedMaxLines || topOffset != 0f) {
+                save()
+                if (didExceedMaxLines) {
+                    clipRect(0f, 0f, width, height)
+                }
+                if (topOffset != 0f) {
+                    translate(0f, topOffset)
+                }
+                layout.paint(this.nativeCanvas)
+                restore()
+            } else {
+                layout.paint(this.nativeCanvas)
+            }
         }
-    }
-
-    private fun paint(canvas: Canvas) {
-        val nativeCanvas = canvas.nativeCanvas
-        if (didExceedMaxLines) {
-            nativeCanvas.save()
-            nativeCanvas.clipRect(0f, 0f, width, height)
-        }
-        layout.paint(nativeCanvas)
-        if (didExceedMaxLines) {
-            nativeCanvas.restore()
-        }
-    }
 
     private fun constructTextLayout(
         alignment: Int,
@@ -750,15 +782,15 @@ internal class AndroidParagraph(
     private fun calculateLineHeight(style: TextStyle) {
         if (applyLineHeightOptimization && !resolvedLineHeight.isNaN()) {
             val diff = resolvedLineHeight - layout.height
-            val mode = style.lineHeightStyle?.mode ?: LineHeightStyle.Default.mode
+            val lineHeightStyle = style.lineHeightStyle
+            val mode = lineHeightStyle?.mode ?: LineHeightStyle.Default.mode
 
-            val trim = style.lineHeightStyle?.trim ?: LineHeightStyle.Default.trim
-            val trimTop = trim.isTrimFirstLineTop()
-            val trimBottom = !layout.didExceedMaxLines && trim.isTrimLastLineBottom()
+            val trim = lineHeightStyle?.trim ?: LineHeightStyle.Default.trim
+            val trimTop = trim.trimsFirstLineTop
+            val trimBottom = !layout.didExceedMaxLines && trim.trimsLastLineBottom
 
             val topRatio =
-                style.lineHeightStyle?.alignment?.topRatio
-                    ?: LineHeightStyle.Default.alignment.topRatio
+                lineHeightStyle?.alignment?.topRatio ?: LineHeightStyle.Default.alignment.topRatio
 
             val ascentRatio =
                 when {
@@ -770,44 +802,35 @@ internal class AndroidParagraph(
             val ceiledDiff = ceil(diff)
 
             // Mirroring `descentDiff` calculation from LineHeightStyleSpan.calculateTargetMetrics
-            val descentDiff = ceil(ceiledDiff * ascentRatio)
+            val descentDiff =
+                if (diff <= 0) {
+                    ceil(ceiledDiff * ascentRatio)
+                } else {
+                    ceil(ceiledDiff * (1f - ascentRatio))
+                }
 
             if (
-                diff <= 0 &&
-                    (mode == LineHeightStyle.Mode.Minimum ||
-                        (trimTop && trimBottom && mode == LineHeightStyle.Mode.Fixed))
+                (trimTop && trimBottom && mode != LineHeightStyle.Mode.Tight) ||
+                    (mode == LineHeightStyle.Mode.Minimum && diff <= 0) ||
+                    (mode != LineHeightStyle.Mode.Tight && diff < 0)
             ) {
-                // 1. Mirroring LineHeightStyleSpan Mode.Minimum early return and legacy early-outs
+                // 1. Mirroring LineHeightStyleSpan early return for single line Trim.Both and
+                // Mode.Minimum, and 1:1 legacy parity where LineHeightStyleSpan's internal negative
+                // diffs are canceled out exactly by TextLayout.getLineHeightPaddings() abs() when
+                // diff < 0 in Mode.Fixed/Default.
                 resolvedLineHeight = layout.height.toFloat()
                 topOffset = 0f
             } else if (diff < 0 && mode == LineHeightStyle.Mode.Tight) {
                 // 2. Mirroring LineHeightStyleSpan Mode.Tight when shrinking
                 val appliedTopSpace = if (trimTop) ceiledDiff - descentDiff else 0f
-                val appliedBottomSpace = if (trimBottom) descentDiff else 0f
-
-                topOffset = appliedTopSpace
-                resolvedLineHeight = layout.height + appliedTopSpace + appliedBottomSpace
-            } else if (diff < 0) {
-                // 3. Mirroring LineHeightStyleSpan Mode.Fixed legacy alignment shifts and padding.
-                // It should have been an early return but we are canceling out the TextLayout's
-                // calculations error inside `getLineHeightPaddings` lastDescentDiff calculation
-                val appliedTopSpace = 0f
                 val appliedBottomSpace =
-                    if (!trimTop && !trimBottom) {
-                        if (descentDiff < 0) {
-                            descentDiff + max(descentDiff - ceiledDiff, -descentDiff)
-                        } else {
-                            0f
-                        }
-                    } else {
-                        0f
-                    }
+                    if (!layout.didExceedMaxLines && !trim.trimsLastLineBottom) 0f else descentDiff
 
                 topOffset = appliedTopSpace
                 resolvedLineHeight = layout.height + appliedTopSpace + appliedBottomSpace
             } else {
                 // 4. Mirroring LineHeightStyleSpan expanding (diff > 0) and non-legacy distribution
-                val rawBottomSpace = ceil((ceiledDiff * (1f - ascentRatio)))
+                val rawBottomSpace = descentDiff
                 val rawTopSpace = ceiledDiff - rawBottomSpace
 
                 val appliedTopSpace = if (trimTop) 0f else rawTopSpace
@@ -906,5 +929,60 @@ private fun TextGranularity.toLayoutTextGranularity(): Int {
         TextGranularity.Character -> TEXT_GRANULARITY_CHARACTER
         TextGranularity.Word -> TEXT_GRANULARITY_WORD
         else -> TEXT_GRANULARITY_CHARACTER
+    }
+}
+
+internal actual fun Paragraph.fillRangeBoundingBoxes(
+    startOffset: Int,
+    endOffset: Int,
+    paragraphTop: Float,
+    target: MutableFloatList,
+) {
+    if (this is AndroidParagraph) {
+        fillRangeBoundingBoxes(
+            startOffset = startOffset,
+            endOffset = endOffset,
+            paragraphTop = paragraphTop,
+            target = target,
+        )
+    }
+}
+
+internal actual fun Path.addClockwiseRect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+) {
+    if (this is AndroidPath) {
+        internalPath.addRect(left, top, right, bottom, android.graphics.Path.Direction.CW)
+    } else {
+        addRect(Rect(left, top, right, bottom), Path.Direction.Clockwise)
+    }
+}
+
+internal actual fun Path.addClockwiseRoundRect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    radiusX: Float,
+    radiusY: Float,
+) {
+    if (this is AndroidPath) {
+        internalPath.addRoundRect(
+            left,
+            top,
+            right,
+            bottom,
+            radiusX,
+            radiusY,
+            android.graphics.Path.Direction.CW,
+        )
+    } else {
+        addRoundRect(
+            RoundRect(left, top, right, bottom, CornerRadius(radiusX, radiusY)),
+            Path.Direction.Clockwise,
+        )
     }
 }

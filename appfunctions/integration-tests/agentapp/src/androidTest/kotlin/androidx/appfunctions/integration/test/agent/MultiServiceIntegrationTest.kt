@@ -25,6 +25,7 @@ import androidx.appfunction.integration.test.sharedschema.MultiServiceNote
 import androidx.appfunction.integration.test.sharedschema.MultiServiceProxyTypesWrapper
 import androidx.appfunctions.AppFunctionData
 import androidx.appfunctions.AppFunctionInvalidArgumentException
+import androidx.appfunctions.AppFunctionManager
 import androidx.appfunctions.AppFunctionSearchSpec
 import androidx.appfunctions.ExecuteAppFunctionRequest
 import androidx.appfunctions.ExecuteAppFunctionResponse
@@ -35,8 +36,10 @@ import androidx.appfunctions.integration.test.agent.TestUtil.assertWriteAccessib
 import androidx.appfunctions.integration.test.agent.TestUtil.assertWriteInaccessible
 import androidx.appfunctions.integration.test.agent.TestUtil.doBlocking
 import androidx.appfunctions.integration.test.agent.TestUtil.grantAppFunctionAccess
+import androidx.appfunctions.integration.test.agent.TestUtil.grantAppInteractionAccess
 import androidx.appfunctions.integration.test.agent.TestUtil.retryAssert
 import androidx.appfunctions.integration.test.agent.TestUtil.revokeAppFunctionAccess
+import androidx.appfunctions.integration.test.agent.TestUtil.revokeAppInteractionAccess
 import androidx.appfunctions.metadata.AppFunctionMetadata
 import androidx.appfunctions.metadata.AppFunctionObjectTypeMetadata
 import androidx.test.filters.LargeTest
@@ -48,7 +51,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
-import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -57,7 +59,7 @@ import org.junit.Test
 @LargeTest
 class MultiServiceIntegrationTest {
     private val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
-    private lateinit var appFunctionCaller: AppFunctionCaller
+    private lateinit var appFunctionManager: AppFunctionManager
     private val uiAutomation = InstrumentationRegistry.getInstrumentation().uiAutomation
 
     private val targetAppApkFile =
@@ -68,7 +70,7 @@ class MultiServiceIntegrationTest {
     fun setup() = doBlocking {
         uiAutomation.grantAppFunctionAccess(targetContext, TARGET_APP_PACKAGE)
 
-        appFunctionCaller = AppFunctionCaller(targetContext)
+        appFunctionManager = checkNotNull(AppFunctionManager.getInstance(targetContext))
 
         uiAutomation.apply {
             adoptShellPermissionIdentity(
@@ -77,11 +79,13 @@ class MultiServiceIntegrationTest {
             )
         }
         InstallHelper.install(targetAppApkFile)
+        uiAutomation.grantAppInteractionAccess(targetContext, TARGET_APP_PACKAGE)
         targetContext.awaitAppFunctionsIndexed(TARGET_APP_PACKAGE)
     }
 
     @After
     fun tearDown() {
+        uiAutomation.revokeAppInteractionAccess(targetContext, TARGET_APP_PACKAGE)
         uiAutomation.revokeAppFunctionAccess()
         InstallHelper.uninstall(TARGET_APP_PACKAGE)
         uiAutomation.dropShellPermissionIdentity()
@@ -92,22 +96,19 @@ class MultiServiceIntegrationTest {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
 
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id == "androidx.appfunctions.integration.testapp.CustomAppFunctionService#add"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id == "androidx.appfunctions.integration.testapp.CustomAppFunctionService#add"
+        }
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .setInt("a", 1)
                             .setInt("b", 2)
@@ -124,14 +125,11 @@ class MultiServiceIntegrationTest {
     fun executeAppFunction_echoProxyTypes_succeed() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#echoProxyTypes"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#echoProxyTypes"
+        }
         val value =
             MultiServiceProxyTypesWrapper(
                 localDateTime = LocalDateTime.of(2026, 4, 25, 22, 0),
@@ -143,14 +141,14 @@ class MultiServiceIntegrationTest {
             )
 
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .setAppFunctionData(
                                 "value",
@@ -183,24 +181,21 @@ class MultiServiceIntegrationTest {
     fun executeAppFunction_appThrows_fail() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#doThrow"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#doThrow"
+        }
 
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .build(),
                     )
@@ -216,24 +211,21 @@ class MultiServiceIntegrationTest {
     fun executeAppFunction_enumValueFunction_validParam_executesService() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#enumValueFunction"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#enumValueFunction"
+        }
 
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .setInt("intEnum", 0)
                             .setString("stringEnum", "A")
@@ -248,24 +240,21 @@ class MultiServiceIntegrationTest {
     fun executeAppFunction_getFilesData_uriAccessGranted() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#getFilesData"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#getFilesData"
+        }
 
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .build(),
                     )
@@ -290,24 +279,21 @@ class MultiServiceIntegrationTest {
     fun executeAppFunction_createNote_success() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#createNote"
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#createNote"
+        }
 
         val response =
-            appFunctionCaller.executeAppFunction(
+            appFunctionManager.executeAppFunction(
                 request =
                     ExecuteAppFunctionRequest(
                         targetFunction.packageName,
                         targetFunction.id,
                         AppFunctionData.Builder(
                                 targetFunction.parameters,
-                                targetFunction.components,
+                                targetFunction.packageMetadata.components,
                             )
                             .setAppFunctionData(
                                 "createNoteParams",
@@ -338,22 +324,19 @@ class MultiServiceIntegrationTest {
     fun observeAppFunctions_shouldGetCorrectDescription() = doBlocking {
         val searchFunctionSpec = AppFunctionSearchSpec(packageNames = setOf(TARGET_APP_PACKAGE))
         val appFunctions: List<AppFunctionMetadata> =
-            appFunctionCaller.observeAppFunctions(searchFunctionSpec).first().flatMap {
-                it.appFunctions
-            }
+            appFunctionManager.searchAppFunctions(searchFunctionSpec)
 
-        val targetFunction =
-            appFunctions.single {
-                it.id ==
-                    "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#createNote"
-            }
+        val targetFunction = appFunctions.single {
+            it.id ==
+                "androidx.appfunctions.integration.testapp.BaseSimpleAppFunctionService#createNote"
+        }
 
         assertThat(targetFunction.description).isEqualTo("Multiservice to create note.")
         assertThat(targetFunction.response.description).isEqualTo("The multiservice node.")
         assertThat(targetFunction.parameters.single { it.name == "createNoteParams" }.description)
             .isEqualTo("Multi-service's createNoteParams.")
         val multiServiceCreateNoteParamDataType =
-            targetFunction.components.dataTypes[
+            targetFunction.packageMetadata.components.dataTypes[
                     "androidx.appfunction.integration.test.sharedschema.MultiServiceCreateNoteParams"]
                 as? AppFunctionObjectTypeMetadata
         assertThat(multiServiceCreateNoteParamDataType!!.description)
@@ -363,7 +346,7 @@ class MultiServiceIntegrationTest {
         assertThat(multiServiceCreateNoteParamDataType.properties["content"]?.description)
             .isEqualTo("The multiservice note content.")
         val multiServiceCreateNote =
-            targetFunction.components.dataTypes[
+            targetFunction.packageMetadata.components.dataTypes[
                     "androidx.appfunction.integration.test.sharedschema.MultiServiceNote"]
                 as? AppFunctionObjectTypeMetadata
         assertThat(multiServiceCreateNote!!.description).isEqualTo("The MultiServiceNote.")

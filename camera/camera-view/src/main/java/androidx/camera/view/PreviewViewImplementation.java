@@ -55,6 +55,11 @@ abstract class PreviewViewImplementation {
         mPreviewTransform = previewTransform;
     }
 
+    /** Returns the transformation applied to the preview. */
+    @NonNull PreviewTransformation getPreviewTransform() {
+        return mPreviewTransform;
+    }
+
     /**
      * Starts to execute the {@link SurfaceRequest} by providing a Surface.
      *
@@ -90,6 +95,11 @@ abstract class PreviewViewImplementation {
     void onSurfaceProvided() {
         mWasSurfaceProvided = true;
         redrawPreview();
+    }
+
+    /** Invoked when a new preview {@link View} is initialized before its surface is provided. */
+    void onPreviewReset() {
+        mWasSurfaceProvided = false;
     }
 
     /** Invoked when onAttachedToWindow happens in the PreviewView. */

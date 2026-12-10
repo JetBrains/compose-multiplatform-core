@@ -209,7 +209,6 @@ public interface Features {
      * Feature for {@link #isFeatureSupported(String)}. This feature covers
      * {@link SearchSpec.Builder#addFilterDocumentIds}.
      */
-    @ExperimentalAppSearchApi
     String SEARCH_SPEC_ADD_FILTER_DOCUMENT_IDS = "SEARCH_SPEC_ADD_FILTER_DOCUMENT_IDS";
 
     /**
@@ -409,6 +408,44 @@ public interface Features {
      */
     @ExperimentalAppSearchApi
     String SET_SCHEMA_REQUEST_SET_WIPEOUT_ACCOUNT = "SET_SCHEMA_REQUEST_SET_WIPEOUT_ACCOUNT";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}. This feature covers
+     * {@link SetSchemaRequest#MANAGED_PROFILE_CALENDAR_ACCESS} and
+     * {@link SetSchemaRequest#MANAGED_PROFILE_SCREENSHOTS_ACCESS}.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    String SET_SCHEMA_REQUEST_MANAGED_PROFILE_CALENDAR_AND_SCREENSHOTS_ACCESS =
+            "SET_SCHEMA_REQUEST_MANAGED_PROFILE_CALENDAR_AND_SCREENSHOTS_ACCESS";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}. This feature covers
+     * {@link ReadOnlyGlobalSearchSession#getDocumentChangesAsync}.
+     */
+    // TODO(b/568469783): unhide the API once offline observers are ready.
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @ExperimentalAppSearchApi
+    String GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES =
+            "GLOBAL_SEARCH_SESSION_GET_DOCUMENT_CHANGES";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}. This feature covers
+     * {@link AppSearchSession#commitEncryptedBlobAsync},
+     * {@link AppSearchSession#getWrappedBlobEncryptionKeysAsync} and
+     * {@link GlobalSearchSession#getWrappedBlobEncryptionKeysAsync}.
+     *
+     * <p>This feature can only be supported if {@link #SCHEMA_BLOB_HANDLE} is supported.
+     */
+    // TODO(b/564581503): unhide the API once platform storage supports encrypted blobs.
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    String ENCRYPTED_BLOB = "ENCRYPTED_BLOB";
+
+    /**
+     * Feature for {@link #isFeatureSupported(String)}. This feature covers
+     * {@link SchemaVisibilityConfig.Builder#setAllowedPackageWithTags}.
+     */
+    @ExperimentalAppSearchApi
+    String SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS = "SCHEMA_VISIBLE_TO_PACKAGE_WITH_TAGS";
 
     /**
      * Returns whether a feature is supported at run-time. Feature support depends on the

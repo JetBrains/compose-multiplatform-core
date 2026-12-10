@@ -16,16 +16,15 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcStrokeCap
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
 import androidx.compose.remote.creation.dsl.RcTileMode
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.arrayMax
 import androidx.compose.remote.creation.dsl.arrayMin
 import androidx.compose.remote.creation.dsl.arraySpline
@@ -78,11 +77,10 @@ public fun dslDemoStockSparkline(): ByteArray {
         )
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 500),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 350),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Stock Sparkline"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(500),
+        RcHeaderTag.docHeight(350),
+        RcHeaderTag.contentDescription("Stock Sparkline"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF1C1C1E.toInt())) {
             val w = componentWidth()
@@ -110,7 +108,7 @@ public fun dslDemoStockSparkline(): ByteArray {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 32f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val priceText =
                 createTextFromFloat(
@@ -119,7 +117,7 @@ public fun dslDemoStockSparkline(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            drawTextAnchored(priceText, density * 20f, h * 0.12f, (-1f).rf, 0f.rf, 0)
+            drawTextAnchored(priceText, density * 20f, h * 0.12f, (-1f).rf, 0f.rf)
 
             // Change percentage.
             paint {
@@ -136,14 +134,14 @@ public fun dslDemoStockSparkline(): ByteArray {
                         padPre = RcTextFromFloatSpec.PadPre.None,
                     ),
                 )
-            val changeLabel = textMerge(textMerge(remoteText("▲ "), changeText), remoteText("%"))
-            drawTextAnchored(changeLabel, density * 20f, h * 0.22f, (-1f).rf, 0f.rf, 0)
+            val changeLabel = remoteText("▲ ") + changeText + "%"
+            drawTextAnchored(changeLabel, density * 20f, h * 0.22f, (-1f).rf, 0f.rf)
 
             paint {
                 color(0x66FFFFFF)
                 textSize((density * 11f).toFloat())
             }
-            drawTextAnchored(remoteText("24h"), density * 20f, h * 0.30f, (-1f).rf, 0f.rf, 0)
+            drawTextAnchored(remoteText("24h"), density * 20f, h * 0.30f, (-1f).rf, 0f.rf)
 
             // Build the spline-smoothed sparkline path.
             val startY = gBottom - (arraySpline(prices, 0f.rf) - priceMin) / priceRange * gH
@@ -165,7 +163,7 @@ public fun dslDemoStockSparkline(): ByteArray {
                 strokeWidth((density * 2f).toFloat())
                 strokeCap(RcStrokeCap.Round)
             }
-            drawPath(linePath.getPath())
+            drawPath(linePath.toPath())
 
             // Close the path to form a polygon for gradient fill.
             linePath.lineTo(gRight.toFloat(), gBottom.toFloat())
@@ -183,10 +181,10 @@ public fun dslDemoStockSparkline(): ByteArray {
                     tileMode = RcTileMode.Clamp,
                 )
             }
-            drawPath(linePath.getPath())
+            drawPath(linePath.toPath())
 
             // Reset shader so the labels below render as solid colour.
-            paint { raw.setShader(0) }
+            paint { clearShader() }
 
             // Min/max indicators.
             paint {
@@ -208,8 +206,8 @@ public fun dslDemoStockSparkline(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            drawTextAnchored(minText, gRight, gBottom + density * 10f, 1f.rf, 0f.rf, 0)
-            drawTextAnchored(maxText, gRight, gTop - density * 4f, 1f.rf, 0f.rf, 0)
+            drawTextAnchored(minText, gRight, gBottom + density * 10f, 1f.rf, 0f.rf)
+            drawTextAnchored(maxText, gRight, gTop - density * 4f, 1f.rf, 0f.rf)
         }
     }
 }

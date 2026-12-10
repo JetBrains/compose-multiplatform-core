@@ -34,6 +34,7 @@ import androidx.annotation.RestrictTo;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraState;
 import androidx.camera.core.CameraUseCaseAdapterProvider;
+import androidx.camera.core.ColorSpace;
 import androidx.camera.core.DynamicRange;
 import androidx.camera.core.ExposureState;
 import androidx.camera.core.FocusMeteringAction;
@@ -98,11 +99,16 @@ public final class FakeCameraInfoInternal implements CameraInfoInternal {
     private final Map<Integer, List<Size>> mSupportedResolutionMap = new HashMap<>();
     private final Map<Range<Integer>, List<Size>> mSupportedHighSpeedFpsToSizeMap = new HashMap<>();
     private final Map<Integer, List<Size>> mSupportedHighResolutionMap = new HashMap<>();
+    private final Map<Integer, List<Size>> mSupportedUltraHighResolutionMap = new HashMap<>();
+    private boolean mIsUltraHighResolutionSensorSupported = false;
     private MutableLiveData<CameraState> mCameraStateMutableLiveData;
 
     private final Set<DynamicRange> mSupportedDynamicRanges = new HashSet<>(DEFAULT_DYNAMIC_RANGES);
+    private final Map<DynamicRange, Set<ColorSpace>> mSupportedColorSpacesMap = new HashMap<>();
     private final Set<Integer> mAvailableCapabilities = new HashSet<>();
+    private final Object mExtensionsLock = new Object();
     private final Set<Integer> mSupportedExtensions = new HashSet<>();
+    private final Set<Integer> mVendorDefinedModes = new HashSet<>();
     private final Map<Integer, CameraExtensionCapabilities> mExtensionCapabilitiesMap =
             new HashMap<>();
     private String mImplementationType = IMPLEMENTATION_TYPE_FAKE;
@@ -341,6 +347,17 @@ public final class FakeCameraInfoInternal implements CameraInfoInternal {
     }
 
     @Override
+    public @NonNull List<Size> getSupportedUltraHighResolutions(int format) {
+        List<Size> resolutions = mSupportedUltraHighResolutionMap.get(format);
+        return resolutions != null ? resolutions : Collections.emptyList();
+    }
+
+    @Override
+    public boolean isUltraHighResolutionSensorSupported() {
+        return mIsUltraHighResolutionSensorSupported;
+    }
+
+    @Override
     public @NonNull Set<DynamicRange> getSupportedDynamicRanges() {
         return mSupportedDynamicRanges;
     }
@@ -421,6 +438,30 @@ public final class FakeCameraInfoInternal implements CameraInfoInternal {
             @NonNull Set<DynamicRange> candidateDynamicRanges) {
         return DynamicRanges.findAllPossibleMatches(
                 candidateDynamicRanges, getSupportedDynamicRanges());
+    }
+
+    /**
+     * Sets the supported {@link ColorSpace}s for a fully-specified {@link DynamicRange}.
+     */
+    public void setSupportedColorSpaces(@NonNull DynamicRange dynamicRange,
+            @NonNull Set<ColorSpace> colorSpaces) {
+        mSupportedColorSpacesMap.put(dynamicRange, new HashSet<>(colorSpaces));
+    }
+
+    @Override
+    public @NonNull Set<ColorSpace> getSupportedColorSpaces(@NonNull DynamicRange dynamicRange) {
+        Set<DynamicRange> matchedDynamicRanges = DynamicRanges.findAllPossibleMatches(
+                Collections.singleton(dynamicRange), getSupportedDynamicRanges());
+        Set<ColorSpace> result = new HashSet<>();
+        for (DynamicRange matched : matchedDynamicRanges) {
+            Set<ColorSpace> configured = mSupportedColorSpacesMap.get(matched);
+            if (configured != null) {
+                result.addAll(configured);
+            } else if (SDR.equals(matched)) {
+                result.add(ColorSpace.SRGB);
+            }
+        }
+        return Collections.unmodifiableSet(result);
     }
 
     @Override
@@ -519,6 +560,16 @@ public final class FakeCameraInfoInternal implements CameraInfoInternal {
     /** Set the supported high resolutions for testing */
     public void setSupportedHighResolutions(int format, @NonNull List<Size> resolutions) {
         mSupportedHighResolutionMap.put(format, resolutions);
+    }
+
+    /** Set the supported ultra high resolutions for testing */
+    public void setSupportedUltraHighResolutions(int format, @NonNull List<Size> resolutions) {
+        mSupportedUltraHighResolutionMap.put(format, resolutions);
+    }
+
+    /** Sets if ultra high resolution sensor is supported for testing */
+    public void setUltraHighResolutionSensorSupported(boolean supported) {
+        mIsUltraHighResolutionSensorSupported = supported;
     }
 
     /** Sets the return value for {@link #isHighSpeedSupported()}}. */
@@ -620,28 +671,54 @@ public final class FakeCameraInfoInternal implements CameraInfoInternal {
     /** Sets the supported extensions for testing. */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public void setSupportedExtensions(@NonNull Set<Integer> supportedExtensions) {
-        mSupportedExtensions.clear();
-        mSupportedExtensions.addAll(supportedExtensions);
+        synchronized (mExtensionsLock) {
+            mSupportedExtensions.clear();
+            mSupportedExtensions.addAll(supportedExtensions);
+        }
+    }
+
+    /** Sets the vendor-defined extensions for testing. */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public void setVendorDefinedModes(@NonNull Set<Integer> vendorDefinedModes) {
+        synchronized (mExtensionsLock) {
+            mVendorDefinedModes.clear();
+            mVendorDefinedModes.addAll(vendorDefinedModes);
+        }
     }
 
     /** Sets the camera extension capabilities for testing. */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public void setCameraExtensionCapabilities(int extensionMode,
             @Nullable CameraExtensionCapabilities capabilities) {
-        mExtensionCapabilitiesMap.put(extensionMode, capabilities);
+        synchronized (mExtensionsLock) {
+            mExtensionCapabilitiesMap.put(extensionMode, capabilities);
+        }
     }
 
     @Override
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public @NonNull Set<Integer> getSupportedExtensions() {
-        return new HashSet<>(mSupportedExtensions);
+        synchronized (mExtensionsLock) {
+            return new HashSet<>(mSupportedExtensions);
+        }
+    }
+
+    @Override
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public boolean isExtensionSupported(int extensionMode) {
+        synchronized (mExtensionsLock) {
+            return mSupportedExtensions.contains(extensionMode)
+                    || mVendorDefinedModes.contains(extensionMode);
+        }
     }
 
     @Override
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public @Nullable CameraExtensionCapabilities getCameraExtensionCapabilities(
             int extensionMode) {
-        return mExtensionCapabilitiesMap.get(extensionMode);
+        synchronized (mExtensionsLock) {
+            return mExtensionCapabilitiesMap.get(extensionMode);
+        }
     }
 
     static final class FakeExposureState implements ExposureState {

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.material3
 
 import androidx.compose.foundation.ScrollState
@@ -34,6 +36,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine
 import androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.OutlinedTextFieldDefaults.normalize
 import androidx.compose.material3.internal.Strings
 import androidx.compose.material3.internal.defaultErrorSemantics
 import androidx.compose.material3.internal.getString
@@ -81,6 +84,17 @@ import kotlin.math.roundToInt
  *
  * @sample androidx.compose.material3.samples.SimpleOutlinedTextFieldSample
  * @sample androidx.compose.material3.samples.OutlinedTextFieldWithInitialValueAndSelection
+ *
+ * Autofill services don't receive the [label] text. To tell them what the field is for, set
+ * [contentType][androidx.compose.ui.autofill.contentType] on the [modifier] for standard field
+ * types, such as email addresses:
+ *
+ * @sample androidx.compose.material3.samples.TextFieldWithContentType
+ *
+ * For other fields, set [hintText][androidx.compose.ui.semantics.hintText] on the [modifier] and
+ * hide the [label] from accessibility services, which also announce the hint:
+ *
+ * @sample androidx.compose.material3.samples.OutlinedTextFieldWithHintText
  * @param state [TextFieldState] object that holds the internal editing state of the text field.
  * @param modifier the [Modifier] to be applied to this text field.
  * @param enabled controls the enabled state of this text field. When `false`, this component will
@@ -148,7 +162,7 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OutlinedTextField(
+public fun OutlinedTextField(
     state: TextFieldState,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -185,6 +199,8 @@ fun OutlinedTextField(
             colors.textColor(enabled, isError, focused)
         }
     val mergedTextStyle = textStyle.merge(TextStyle(color = textColor))
+    // Normalize labelPosition before passing down
+    val labelPosition = labelPosition.normalize()
 
     CompositionLocalProvider(LocalTextSelectionColors provides colors.textSelectionColors) {
         BasicTextField(
@@ -304,9 +320,22 @@ fun OutlinedTextField(
  * @param colors [TextFieldColors] that will be used to resolve the colors used for this text field
  *   in different states. See [OutlinedTextFieldDefaults.colors].
  */
+@Deprecated(
+    "Use the OutlinedTextField(state: TextFieldState, ...) overload instead. To migrate: " +
+        "create a TextFieldState via rememberTextFieldState(initialText) in composition or " +
+        "TextFieldState(initialText) in a state holder; read text from state.text and update " +
+        "it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); " +
+        "observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; " +
+        "and replace onValueChange input filtering with InputTransformation, visualTransformation " +
+        "with OutputTransformation (or OutlinedSecureTextField for passwords), singleLine/" +
+        "maxLines/minLines with TextFieldLineLimits, and keyboardActions with " +
+        "KeyboardActionHandler. See " +
+        "https://developer.android.com/develop/ui/compose/text/migrate-state-based for full " +
+        "migration guidance."
+)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OutlinedTextField(
+public fun OutlinedTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -461,9 +490,22 @@ fun OutlinedTextField(
  * @param colors [TextFieldColors] that will be used to resolve the colors used for this text field
  *   in different states. See [OutlinedTextFieldDefaults.colors].
  */
+@Deprecated(
+    "Use the OutlinedTextField(state: TextFieldState, ...) overload instead. To migrate: " +
+        "create a TextFieldState via rememberTextFieldState(initialText, initialSelection) in " +
+        "composition or TextFieldState(initialText, initialSelection) in a state holder; read " +
+        "text and selection from state.text and state.selection, and update them programmatically " +
+        "via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe changes for " +
+        "side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange " +
+        "input filtering with InputTransformation, visualTransformation with OutputTransformation " +
+        "(or OutlinedSecureTextField for passwords), singleLine/maxLines/minLines with " +
+        "TextFieldLineLimits, and keyboardActions with KeyboardActionHandler. See " +
+        "https://developer.android.com/develop/ui/compose/text/migrate-state-based for full " +
+        "migration guidance."
+)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OutlinedTextField(
+public fun OutlinedTextField(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier,
@@ -585,4 +627,5 @@ internal fun Modifier.outlineCutout(
         }
     }
 
-private val OutlinedTextFieldInnerPadding = 4.dp
+private val OutlinedTextFieldInnerPadding
+    get() = 4.dp

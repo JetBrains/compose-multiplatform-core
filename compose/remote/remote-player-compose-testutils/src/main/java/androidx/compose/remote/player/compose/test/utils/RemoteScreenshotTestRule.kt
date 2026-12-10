@@ -17,37 +17,26 @@
 package androidx.compose.remote.player.compose.test.utils
 
 import android.content.Context
-import android.util.Log
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.remote.core.CoreDocument
-import androidx.compose.remote.core.RemoteComposeBuffer
 import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.createCreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.heightDp
-import androidx.compose.remote.creation.compose.capture.widthDp
+import androidx.compose.remote.creation.compose.capture.createRemoteCreationDisplayInfo
 import androidx.compose.remote.creation.compose.layout.RemoteComposable
 import androidx.compose.remote.creation.profile.Profile
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 import androidx.compose.remote.player.compose.RemoteDocumentPlayer
+import androidx.compose.remote.player.core.platform.AndroidCustomContext
 import androidx.compose.remote.player.core.platform.BitmapLoader
+import androidx.compose.remote.player.core.platform.TypefaceResolver
 import androidx.compose.remote.player.view.RemoteComposePlayer
-import androidx.compose.remote.testing.RemoteBaseContentTestRule.Player
+import androidx.compose.remote.testing.RecordedDocument
+import androidx.compose.remote.testing.RemoteBaseContentTester.Player
 import androidx.compose.remote.testing.RemoteContentTestRule
 import androidx.compose.runtime.Composable
-import androidx.compose.testutils.assertAgainstGolden
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.filters.SdkSuppress
 import androidx.test.screenshot.AndroidXScreenshotTestRule
 import androidx.test.screenshot.matchers.BitmapMatcher
-import java.io.File
-import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -55,44 +44,40 @@ import org.junit.runners.model.Statement
 /**
  * A [TestRule] that uses [RemoteContentTestRule] to set the Remote Compose content and uses
  * [AndroidXScreenshotTestRule] for screenshot testing.
+ *
+ * The content is played with the View based [RemoteDocumentPlayer]. To play the content with the
+ * embedded player instead, use [RemoteEmbeddedScreenshotTestRule].
  */
 @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
 class RemoteScreenshotTestRule(
     moduleDirectory: String,
     val remoteCreationDisplayInfo: RemoteCreationDisplayInfo,
     val matcher: BitmapMatcher? = null,
-    val bitmapLoader: BitmapLoader? = null,
 ) : TestRule {
 
     constructor(
         moduleDirectory: String,
         context: Context,
         matcher: BitmapMatcher? = null,
-        bitmapLoader: BitmapLoader? = null,
     ) : this(
         moduleDirectory = moduleDirectory,
-        remoteCreationDisplayInfo = createCreationDisplayInfo(context),
+        remoteCreationDisplayInfo = createRemoteCreationDisplayInfo(context),
         matcher = matcher,
-        bitmapLoader = bitmapLoader,
     )
 
-    private val remoteContentTestRule: RemoteContentTestRule = RemoteContentTestRule()
-
-    private val screenshotTestRule = AndroidXScreenshotTestRule(moduleDirectory)
-
-    private val goldenScreenshotNameTestRule = GoldenScreenshotNameTestRule()
-
-    private val delegateChain: RuleChain =
-        RuleChain.outerRule(goldenScreenshotNameTestRule)
-            .around(remoteContentTestRule)
-            .around(screenshotTestRule)
+    private val baseRule =
+        RemoteBaseScreenshotTestRule(
+            moduleDirectory = moduleDirectory,
+            remoteCreationDisplayInfo = remoteCreationDisplayInfo,
+            matcher = matcher,
+        )
 
     override fun apply(base: Statement, description: Description): Statement {
-        return delegateChain.apply(base, description)
+        return baseRule.apply(base, description)
     }
 
     /** [ComposeContentTestRule] used by this [TestRule]. */
-    val composeTestRule: ComposeContentTestRule = remoteContentTestRule.composeTestRule
+    val composeTestRule: ComposeContentTestRule = baseRule.composeTestRule
 
     /**
      * This method takes two steps: [setContent] and [verifyScreenshot].
@@ -100,13 +85,19 @@ class RemoteScreenshotTestRule(
      * Use when no interaction with the UI is needed before verifying the screenshot.
      */
     fun runScreenshotTest(
+        goldenScreenshotName: GoldenScreenshotName? = null,
         remoteCreationDisplayInfo: RemoteCreationDisplayInfo? = null,
+        // creation params
         profile: Profile = RcPlatformProfiles.ANDROIDX,
         creationComposableWrapper: ComposableWrapper = ComposableWrappers.noop,
         onCoreDocumentCreated: ((CoreDocument) -> Unit)? = null,
-        goldenScreenshotName: GoldenScreenshotName? = null,
+        // play params
         update: (RemoteComposePlayer) -> Unit = {},
+        bitmapLoader: BitmapLoader? = null,
+        typefaceResolver: TypefaceResolver? = null,
+        customSupport: AndroidCustomContext? = null,
         playComposableWrapper: ComposableWrapper = ComposableWrappers.noop,
+        player: Player? = null,
         composable: @Composable @RemoteComposable () -> Unit,
     ) {
         setContent(
@@ -115,7 +106,11 @@ class RemoteScreenshotTestRule(
             creationComposableWrapper = creationComposableWrapper,
             onCoreDocumentCreated = onCoreDocumentCreated,
             update = update,
+            bitmapLoader = bitmapLoader,
+            typefaceResolver = typefaceResolver,
+            customSupport = customSupport,
             playComposableWrapper = playComposableWrapper,
+            player = player,
             composable = composable,
         )
 
@@ -124,121 +119,61 @@ class RemoteScreenshotTestRule(
 
     fun setContent(
         remoteCreationDisplayInfo: RemoteCreationDisplayInfo? = null,
+        // creation params
         profile: Profile = RcPlatformProfiles.ANDROIDX,
-        creationComposableWrapper: (@Composable (composable: @Composable () -> Unit) -> Unit) = {
-            it()
-        },
+        creationComposableWrapper: ComposableWrapper = ComposableWrappers.noop,
         onCoreDocumentCreated: ((CoreDocument) -> Unit)? = null,
+        // play params
         update: (RemoteComposePlayer) -> Unit = {},
-        playComposableWrapper: (@Composable (composable: @Composable () -> Unit) -> Unit) = {
-            it()
-        },
+        bitmapLoader: BitmapLoader? = null,
+        typefaceResolver: TypefaceResolver? = null,
+        customSupport: AndroidCustomContext? = null,
+        playComposableWrapper: ComposableWrapper = ComposableWrappers.noop,
+        player: Player? = null,
         composable: @Composable @RemoteComposable () -> Unit,
     ) {
-        setContentInternal(
-            remoteCreationDisplayInfo = remoteCreationDisplayInfo ?: this.remoteCreationDisplayInfo,
+        baseRule.setContent(
+            remoteCreationDisplayInfo = remoteCreationDisplayInfo,
             profile = profile,
             creationComposableWrapper = creationComposableWrapper,
-            onCoreDocumentCreated = getOnCoreDocumentCreated(onCoreDocumentCreated),
-            update = update,
+            onCoreDocumentCreated = onCoreDocumentCreated,
+            player =
+                player
+                    ?: PlayerImpl(
+                        update = update,
+                        bitmapLoader = bitmapLoader,
+                        typefaceResolver = typefaceResolver,
+                        customSupport = customSupport,
+                    ),
             playComposableWrapper = playComposableWrapper,
             composable = composable,
         )
     }
 
     fun verifyScreenshot(goldenScreenshotName: GoldenScreenshotName? = null) {
-        verifyScreenshotInternal(getGoldenScreenshotName((goldenScreenshotName)))
-    }
-
-    private fun setContentInternal(
-        remoteCreationDisplayInfo: RemoteCreationDisplayInfo,
-        profile: Profile,
-        creationComposableWrapper: ComposableWrapper,
-        onCoreDocumentCreated: ((CoreDocument) -> Unit)?,
-        update: (RemoteComposePlayer) -> Unit,
-        playComposableWrapper: ComposableWrapper,
-        composable: @Composable @RemoteComposable () -> Unit,
-    ) {
-        remoteContentTestRule.setContent(
-            remoteCreationDisplayInfo = remoteCreationDisplayInfo,
-            profile = profile,
-            creationComposableWrapper = creationComposableWrapper,
-            onCoreDocumentCreated = onCoreDocumentCreated,
-            player = PlayerImpl(update = update, bitmapLoader = bitmapLoader),
-            playComposableWrapper =
-                customPlayComposableWrapper(remoteCreationDisplayInfo, playComposableWrapper),
-            composable = composable,
-        )
-    }
-
-    private fun verifyScreenshotInternal(goldenScreenshotName: GoldenScreenshotName) {
-        val screenshot =
-            remoteContentTestRule.composeTestRule.onNodeWithTag(ROOT_TEST_TAG).captureToImage()
-
-        if (matcher == null) {
-            screenshot.assertAgainstGolden(screenshotTestRule, goldenScreenshotName.getName())
-        } else {
-            screenshot.assertAgainstGolden(
-                screenshotTestRule,
-                goldenScreenshotName.getName(),
-                matcher,
-            )
-        }
-    }
-
-    private fun getOnCoreDocumentCreated(
-        onCoreDocumentCreated: ((CoreDocument) -> Unit)?
-    ): ((CoreDocument) -> Unit) = { coreDocument ->
-        saveDocument(coreDocument.buffer, getGoldenScreenshotName(null).getName() + ".rc")
-        onCoreDocumentCreated?.invoke(coreDocument)
-    }
-
-    private fun getGoldenScreenshotName(goldenScreenshotName: GoldenScreenshotName?) =
-        goldenScreenshotName ?: goldenScreenshotNameTestRule.getGoldenScreenshotName()
-
-    private fun customPlayComposableWrapper(
-        remoteCreationDisplayInfo: RemoteCreationDisplayInfo,
-        playComposableWrapper: (@Composable (composable: @Composable () -> Unit) -> Unit),
-    ): (@Composable (composable: @Composable () -> Unit) -> Unit) = { content ->
-        Box(
-            modifier =
-                Modifier.width(remoteCreationDisplayInfo.widthDp)
-                    .height(remoteCreationDisplayInfo.heightDp)
-                    .testTag(ROOT_TEST_TAG)
-        ) {
-            playComposableWrapper { content() }
-        }
-    }
-
-    private fun saveDocument(buffer: RemoteComposeBuffer, name: String) {
-        try {
-            val filePath = screenshotTestRule.deviceOutputDirectory
-            val myFile = File(filePath, name)
-            buffer.write(buffer, myFile)
-            Log.i(TAG, "Wrote RC doc " + myFile.absolutePath)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to write RC document", e)
-        }
+        baseRule.verifyScreenshot(goldenScreenshotName)
     }
 
     companion object {
-        const val ROOT_TEST_TAG: String = "ROOT_TEST_TAG"
-
-        private const val TAG = "RemoteScreenshotTestRule"
+        const val ROOT_TEST_TAG: String = RemoteBaseScreenshotTestRule.ROOT_TEST_TAG
     }
 
     private class PlayerImpl(
         private val update: (RemoteComposePlayer) -> Unit = {},
         private val bitmapLoader: BitmapLoader? = null,
+        private val typefaceResolver: TypefaceResolver? = null,
+        private val customSupport: AndroidCustomContext? = null,
     ) : Player {
         @Composable
-        override fun Play(coreDocument: CoreDocument, size: Size) {
+        override fun Play(document: RecordedDocument, size: Size) {
             RemoteDocumentPlayer(
-                document = coreDocument,
+                document = document.coreDocument,
                 documentWidth = size.width.toInt(),
                 documentHeight = size.height.toInt(),
                 update = update,
                 bitmapLoader = bitmapLoader,
+                typefaceResolver = typefaceResolver,
+                customSupport = customSupport,
             )
         }
     }

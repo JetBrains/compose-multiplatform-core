@@ -16,10 +16,12 @@
 
 package androidx.ink.geometry
 
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.NativeLoader
 import androidx.ink.nativeloader.UsedByNative
 
 @UsedByNative
+@OptIn(InkInternalOnlyApi::class)
 actual internal object PartitionedMeshNative {
 
     init {
@@ -44,9 +46,6 @@ actual internal object PartitionedMeshNative {
     actual external fun getRenderGroupMeshPointers(nativePointer: Long, groupIndex: Int): LongArray
 
     @UsedByNative actual external fun getRenderGroupCount(nativePointer: Long): Int
-
-    @UsedByNative
-    actual external fun newCopyOfRenderGroupFormat(nativePointer: Long, groupIndex: Int): Long
 
     @UsedByNative actual external fun getOutlineCount(nativePointer: Long, groupIndex: Int): Int
 

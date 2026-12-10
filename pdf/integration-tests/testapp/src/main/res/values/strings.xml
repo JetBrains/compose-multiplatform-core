@@ -2,6 +2,7 @@
     <string name="app_name">PDF Viewer Sample App</string>
     <string name="launch_string">Open</string>
     <string name="search_string">Search</string>
+    <string name="pdf_search_button">Search file</string>
     <string name="save_string">Save</string>
     <string name="undo_string">Undo</string>
     <string name="redo_string">Redo</string>
@@ -11,6 +12,7 @@
     <string name="styled_pdf_fragment_name">Single Styled PDF</string>
     <string name="xml_styled_pdf_fragment_name">Single XML Styled PDF</string>
     <string name="page_object_pdf_string">PageObject Pdf</string>
+    <string name="back_string">Back</string>
     <string name="save_pdf_string">Save Pdf</string>
     <string name="compose_fragment">Compose PDF</string>
     <string name="thumbnail_content_description">Page thumbnail</string>
@@ -21,6 +23,7 @@
     <string name="custom_link">Custom Link Handling</string>
     <string name="thumbnail_preview">Thumbnail Preview</string>"
     <string name="enable_form_filling">Enable Form Filling</string>"
+    <string name="release_bitmaps_in_background">Release Bitmaps in Background</string>
     <string name="comment_menu_item">Comment</string>
     <string name="write_error_message">Error while writing to file: %s</string>
     <string name="apply_error_message">Error while applying changes to document: %s</string>

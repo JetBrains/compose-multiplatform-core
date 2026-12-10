@@ -50,6 +50,7 @@ import androidx.xr.arcore.FaceConfidenceRegion
 import androidx.xr.arcore.TrackingState
 import androidx.xr.arcore.testapp.common.BackToMainActivityButton
 import androidx.xr.arcore.testapp.common.SessionLifecycleHelper
+import androidx.xr.arcore.testapp.common.asString
 import androidx.xr.arcore.testapp.ui.theme.GoogleYellow
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.FaceTrackingMode
@@ -107,6 +108,7 @@ class FaceTrackingActivity : ComponentActivity() {
                         )
                     }
                 },
+                context = applicationContext,
             )
         sessionHelper.tryCreateSession()
     }
@@ -200,7 +202,7 @@ class FaceTrackingActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                         modifier = Modifier.padding(20.dp),
                     ) {
-                        Text("Face Tracking State: ${faceState.trackingState}")
+                        Text("Face Tracking State: ${faceState.trackingState.asString()}")
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -225,7 +227,10 @@ class FaceTrackingActivity : ComponentActivity() {
                             }
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Text(currentExpression.toString(), fontSize = 30.sp)
-                                Text(text = "${emoteTextMap[currentExpression]}", fontSize = 200.sp)
+                                Text(
+                                    text = emoteTextMap[currentExpression].orEmpty(),
+                                    fontSize = 200.sp,
+                                )
                             }
                         }
                     }

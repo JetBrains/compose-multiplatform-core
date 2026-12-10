@@ -72,7 +72,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -86,7 +85,7 @@ public class ScalingLazyColumnTest {
     private val scalingLazyColumnTag = "scalingLazyColumnTag"
     private val firstItemTag = "firstItemTag"
 
-    @get:Rule val rule = createComposeRule(effectContext = StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private var itemSizePx: Int = 50
     private var itemSizeDp: Dp = Dp.Infinity
@@ -1143,6 +1142,65 @@ public class ScalingLazyColumnTest {
             assertThat(state.lastScrolledForward).isFalse()
             assertThat(state.lastScrolledBackward).isTrue()
         }
+    }
+
+    @Test
+    fun inlineItem_withNoAutoCentering_composesOnceAcrossInitializationAndParameterChange() {
+        lateinit var state: ScalingLazyListState
+        var userScrollEnabled by mutableStateOf(true)
+        var itemCompositions = 0
+        val content: ScalingLazyListScope.() -> Unit = {
+            item {
+                itemCompositions++
+                Spacer(Modifier.requiredSize(itemSizeDp))
+            }
+        }
+
+        rule.setContent {
+            state = rememberScalingLazyListState()
+            ScalingLazyColumn(
+                state = state,
+                modifier = Modifier.requiredSize(itemSizeDp * 3.5f),
+                autoCentering = null,
+                userScrollEnabled = userScrollEnabled,
+                content = content,
+            )
+        }
+        rule.waitUntil { state.initialized.value }
+        rule.runOnIdle { assertThat(itemCompositions).isEqualTo(1) }
+
+        userScrollEnabled = false
+
+        rule.runOnIdle { assertThat(itemCompositions).isEqualTo(1) }
+    }
+
+    @Test
+    fun inlineItem_withDefaultAutoCentering_composesOnceAcrossInitializationAndParameterChange() {
+        lateinit var state: ScalingLazyListState
+        var userScrollEnabled by mutableStateOf(true)
+        var itemCompositions = 0
+        val content: ScalingLazyListScope.() -> Unit = {
+            item {
+                itemCompositions++
+                Spacer(Modifier.requiredSize(itemSizeDp))
+            }
+        }
+
+        rule.setContent {
+            state = rememberScalingLazyListState()
+            ScalingLazyColumn(
+                state = state,
+                modifier = Modifier.requiredSize(itemSizeDp * 3.5f),
+                userScrollEnabled = userScrollEnabled,
+                content = content,
+            )
+        }
+        rule.waitUntil { state.initialized.value }
+        rule.runOnIdle { assertThat(itemCompositions).isEqualTo(1) }
+
+        userScrollEnabled = false
+
+        rule.runOnIdle { assertThat(itemCompositions).isEqualTo(1) }
     }
 }
 

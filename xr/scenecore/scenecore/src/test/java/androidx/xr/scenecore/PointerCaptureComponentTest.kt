@@ -30,6 +30,7 @@ import androidx.xr.scenecore.testing.FakePointerCaptureComponent
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.MoreExecutors.directExecutor
 import java.util.function.Consumer
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Test
@@ -65,7 +66,7 @@ class PointerCaptureComponentTest {
         }
 
     @Before
-    fun setUp() {
+    fun setUp(): Unit = runBlocking {
         val testDispatcher = StandardTestDispatcher()
         val result = Session.create(activity, testDispatcher)
 
@@ -99,6 +100,22 @@ class PointerCaptureComponentTest {
             PointerCaptureComponent.create(session, directExecutor(), stateListener, inputListener)
         assertThat(entity.addComponent(pointerCaptureComponent)).isTrue()
         assertThat(entity.addComponent(pointerCaptureComponent)).isFalse()
+    }
+
+    @Test
+    fun addComponent_whenRuntimeRejects_canStillAttachLater() {
+        val entity = Entity.create(session, "test")
+        val pointerCaptureComponent =
+            PointerCaptureComponent.create(session, directExecutor(), stateListener, inputListener)
+        val rtComponent = pointerCaptureComponent.rtComponent as FakePointerCaptureComponent
+
+        rtComponent.canBeAttached = false
+        assertThat(entity.addComponent(pointerCaptureComponent)).isFalse()
+        assertThat(entity.rtEntity.getComponents()).isEmpty()
+
+        rtComponent.canBeAttached = true
+        assertThat(entity.addComponent(pointerCaptureComponent)).isTrue()
+        assertThat(entity.rtEntity.getComponents()).containsExactly(rtComponent)
     }
 
     @Test
@@ -192,5 +209,15 @@ class PointerCaptureComponentTest {
 
         entity.removeComponent(pointerCaptureComponent)
         assertThat(rtEntity?.getComponents()).hasSize(0)
+    }
+
+    @Test
+    fun pointerCaptureState_toString() {
+        assertThat(PointerCaptureComponent.PointerCaptureState.PAUSED.toString())
+            .isEqualTo("PAUSED")
+        assertThat(PointerCaptureComponent.PointerCaptureState.ACTIVE.toString())
+            .isEqualTo("ACTIVE")
+        assertThat(PointerCaptureComponent.PointerCaptureState.STOPPED.toString())
+            .isEqualTo("STOPPED")
     }
 }

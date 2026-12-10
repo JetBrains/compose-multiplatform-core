@@ -26,7 +26,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -53,13 +52,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.max
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.mockito.kotlin.mock
 
 internal abstract class AbstractSelectionContainerTest {
-    @get:Rule
-    val rule = createComposeRule(StandardTestDispatcher()).also { it.mainClock.autoAdvance = false }
+    @get:Rule val rule = createComposeRule().also { it.mainClock.autoAdvance = false }
 
     protected val textContent = "Text Demo Text"
     protected val fontFamily = TEST_FONT_FAMILY
@@ -190,12 +187,13 @@ internal data class PointerInputChangeLogEntry(
     val pass: PointerEventPass,
 )
 
+@Composable
 private fun Modifier.gestureSpy(
     onPointerInput: (PointerEvent, PointerEventPass) -> Unit
-): Modifier = composed {
+): Modifier {
     val spy = remember { GestureSpy() }
     spy.onPointerInput = onPointerInput
-    spy
+    return this then spy
 }
 
 private class GestureSpy : PointerInputModifier {

@@ -16,22 +16,21 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.operations.Header
-import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.dsl.RcFontType
+import androidx.compose.remote.creation.dsl.RcFontWeight
+import androidx.compose.remote.creation.dsl.RcHeaderTag
 import androidx.compose.remote.creation.dsl.RcPaintStyle
 import androidx.compose.remote.creation.dsl.RcProfile
 import androidx.compose.remote.creation.dsl.RcStrokeCap
 import androidx.compose.remote.creation.dsl.RcTextFromFloatSpec
-import androidx.compose.remote.creation.dsl.RcWeight
 import androidx.compose.remote.creation.dsl.background
 import androidx.compose.remote.creation.dsl.cos
 import androidx.compose.remote.creation.dsl.createRcBuffer
 import androidx.compose.remote.creation.dsl.fillMaxSize
 import androidx.compose.remote.creation.dsl.min
 import androidx.compose.remote.creation.dsl.sin
-import androidx.compose.remote.creation.dsl.toRad
+import androidx.compose.remote.creation.dsl.toRadians
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
 
 /**
@@ -42,7 +41,7 @@ import androidx.compose.remote.creation.profile.RcPlatformProfiles
  *
  * Exercises:
  * - Host-side iteration over a constant `intArrayOf(25, 50, 75, 100)` to render labels.
- * - `toRad(...)`, `cos(...)`, `sin(...)` typed math.
+ * - `toRadians(...)`, `cos(...)`, `sin(...)` typed math.
  * - Mixed-float drawArc still requires `.rf` coercion (G9 workaround).
  */
 @Suppress("RestrictedApiAndroidX")
@@ -50,11 +49,10 @@ public fun dslDemoStepProgressArc(): ByteArray {
     val data = floatArrayOf(7250f, 10000f) // currentSteps, goal
 
     return createRcBuffer(
-        RcProfile(RcPlatformProfiles.ANDROIDX),
-        RemoteComposeWriter.hTag(Header.DOC_WIDTH, 400),
-        RemoteComposeWriter.hTag(Header.DOC_HEIGHT, 350),
-        RemoteComposeWriter.hTag(Header.DOC_CONTENT_DESCRIPTION, "Step Progress Arc"),
-        experimental = true,
+        RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true),
+        RcHeaderTag.docWidth(400),
+        RcHeaderTag.docHeight(350),
+        RcHeaderTag.contentDescription("Step Progress Arc"),
     ) {
         Canvas(modifier = Modifier.fillMaxSize().background(0xFF16213E.toInt())) {
             val w = componentWidth()
@@ -106,7 +104,7 @@ public fun dslDemoStepProgressArc(): ByteArray {
             val tickLen = strokeW * 0.6f
             for (pct in intArrayOf(25, 50, 75, 100)) {
                 val angle = 180f + pct.toFloat() / 100f * 180f
-                val rad = toRad(angle.rf)
+                val rad = toRadians(angle.rf)
                 val outerR = arcRadius + strokeW / 2f + density * 2f
                 val innerR = arcRadius + strokeW / 2f + tickLen
                 val tx1 = cx + outerR * cos(rad)
@@ -127,7 +125,6 @@ public fun dslDemoStepProgressArc(): ByteArray {
                     cy + lR * sin(rad),
                     0f.rf,
                     0f.rf,
-                    0,
                 )
                 paint { style(RcPaintStyle.Stroke) }
             }
@@ -137,7 +134,7 @@ public fun dslDemoStepProgressArc(): ByteArray {
                 color(0xFFFFFFFF.toInt())
                 style(RcPaintStyle.Fill)
                 textSize((density * 40f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Bold, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Bold, italic = false)
             }
             val stepsText =
                 createTextFromFloat(
@@ -146,13 +143,13 @@ public fun dslDemoStepProgressArc(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            drawTextAnchored(stepsText, cx, cy - density * 15f, 0f.rf, 0f.rf, 0)
+            drawTextAnchored(stepsText, cx, cy - density * 15f, 0f.rf, 0f.rf)
 
             // Goal text.
             paint {
                 color(0xAAFFFFFF.toInt())
                 textSize((density * 16f).toFloat())
-                typeface(RcFontType.Default, RcWeight.Normal, italic = false)
+                typeface(RcFontType.Default, RcFontWeight.Normal, italic = false)
             }
             val goalNumber =
                 createTextFromFloat(
@@ -161,8 +158,8 @@ public fun dslDemoStepProgressArc(): ByteArray {
                     0,
                     RcTextFromFloatSpec.of(padPre = RcTextFromFloatSpec.PadPre.None),
                 )
-            val goalLabel = textMerge(textMerge(remoteText("/ "), goalNumber), remoteText(" steps"))
-            drawTextAnchored(goalLabel, cx, cy + density * 8f, 0f.rf, 0f.rf, 0)
+            val goalLabel = remoteText("/ ") + goalNumber + " steps"
+            drawTextAnchored(goalLabel, cx, cy + density * 8f, 0f.rf, 0f.rf)
         }
     }
 }

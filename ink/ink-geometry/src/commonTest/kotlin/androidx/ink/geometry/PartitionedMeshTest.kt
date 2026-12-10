@@ -16,18 +16,20 @@
 
 package androidx.ink.geometry
 
+import androidx.ink.nativeloader.InkInternalOnlyApi
 import androidx.ink.nativeloader.testing.awaitNativePointerCleanupAfter
 import androidx.kruth.assertThat
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
+@OptIn(InkInternalOnlyApi::class)
 class PartitionedMeshTest {
 
     @Test
     fun partitionedMeshNativePointers_cleanedUpWhenOutOfScope() {
         awaitNativePointerCleanupAfter {
-            val unused = PartitionedMesh()
+            @Suppress("UNUSED_VARIABLE") val unused = PartitionedMesh()
         }
     }
 
@@ -44,6 +46,27 @@ class PartitionedMeshTest {
 
         val boundingBox = partitionedMesh.computeBoundingBox()
         assertThat(partitionedMesh.computeBoundingBox()).isSameInstanceAs(boundingBox)
+    }
+
+    @Test
+    fun renderGroupFormat_reusesAllocations() {
+        val partitionedMesh = buildTestShape()
+
+        val format = partitionedMesh.renderGroupFormat(0)
+        assertThat(format).isNotNull()
+        assertThat(partitionedMesh.renderGroupFormat(0)).isSameInstanceAs(format)
+        assertThat(format).isSameInstanceAs(partitionedMesh.renderGroupMeshes(0)[0].format)
+    }
+
+    @Test
+    fun renderGroupFormat_whenEmptyShape_shouldThrow() {
+        val partitionedMesh = PartitionedMesh()
+
+        assertFailsWith<IllegalArgumentException> {
+            @Suppress("Range") partitionedMesh.renderGroupFormat(-1)
+        }
+        assertFailsWith<IllegalArgumentException> { partitionedMesh.renderGroupFormat(0) }
+        assertFailsWith<IllegalArgumentException> { partitionedMesh.renderGroupFormat(1) }
     }
 
     @Test
@@ -147,7 +170,7 @@ class PartitionedMeshTest {
         val meshes = partitionedMesh.renderGroupMeshes(0)
         assertThat(meshes).isNotEmpty()
         assertThat(shapeFormat).isNotNull()
-        assertThat(meshes[0].format.isUnpackedEquivalent(shapeFormat)).isTrue()
+        assertThat(meshes[0].format.isUnpackedEquivalent(checkNotNull(shapeFormat))).isTrue()
     }
 
     /**
@@ -245,7 +268,7 @@ class PartitionedMeshTest {
         assertThat(partitionedMesh.computeCoverage(intersectingMesh)).isGreaterThan(0f)
         assertThat(partitionedMesh.computeCoverage(externalMesh)).isEqualTo(0f)
         assertThat(partitionedMesh.computeCoverage(externalMesh, SCALE_TRANSFORM)).isEqualTo(0f)
-        val translateToIntersect = ImmutableAffineTransform.translate(ImmutableVec(-1.9f, -1.9f))
+        val translateToIntersect = ImmutableAffineTransform.translate(-1.9f, -1.9f)
         assertThat(partitionedMesh.computeCoverage(externalMesh, translateToIntersect))
             .isGreaterThan(0f)
     }
@@ -372,7 +395,7 @@ class PartitionedMeshTest {
         assertThat(partitionedMesh.computeCoverageIsGreaterThan(externalMesh, 0f)).isFalse()
         assertThat(partitionedMesh.computeCoverageIsGreaterThan(externalMesh, 0f, SCALE_TRANSFORM))
             .isFalse()
-        val translateToIntersect = ImmutableAffineTransform.translate(ImmutableVec(-1.9f, -1.9f))
+        val translateToIntersect = ImmutableAffineTransform.translate(-1.9f, -1.9f)
         assertThat(
                 partitionedMesh.computeCoverageIsGreaterThan(externalMesh, 0f, translateToIntersect)
             )

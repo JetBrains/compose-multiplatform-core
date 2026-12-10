@@ -1,0 +1,573 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.glance.adaptive.appwidget.matrix
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import androidx.collection.floatListOf
+import androidx.compose.remote.core.operations.ColorTheme
+import androidx.compose.remote.core.operations.layout.modifiers.HostActionOperation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.adaptive.appwidget.components.RenderedDocument
+import androidx.glance.adaptive.appwidget.components.TEST_VECTOR_GLYPH
+import androidx.glance.adaptive.appwidget.components.captureAndRender
+import androidx.glance.adaptive.appwidget.components.dpToPx
+import androidx.glance.adaptive.appwidget.components.layoutChildren
+import androidx.glance.adaptive.appwidget.matrix.remotecompose.RemoteComposeMatrixRenderer
+import androidx.glance.adaptive.appwidget.renderer.AppWidgetRenderOutput
+import androidx.glance.adaptive.appwidget.renderer.RemoteComposeRenderOutput
+import androidx.glance.adaptive.appwidget.selection.AppWidgetSurface
+import androidx.glance.adaptive.appwidget.templates.track.TrackMatrixSelector
+import androidx.glance.adaptive.core.action.GlanceAdaptiveAction
+import androidx.glance.adaptive.core.action.GlanceAdaptiveActionCallback
+import androidx.glance.adaptive.core.renderer.ArchetypeRenderer
+import androidx.glance.adaptive.core.selection.Dimensions
+import androidx.glance.adaptive.core.slots.Badge
+import androidx.glance.adaptive.core.slots.ChartLabel
+import androidx.glance.adaptive.core.slots.ContainedRing
+import androidx.glance.adaptive.core.slots.Graph
+import androidx.glance.adaptive.core.slots.Icon
+import androidx.glance.adaptive.core.slots.IconButton
+import androidx.glance.adaptive.core.slots.Ring
+import androidx.glance.adaptive.core.slots.TemplateText
+import androidx.glance.adaptive.core.templates.GlanceAdaptiveTemplate
+import androidx.glance.adaptive.core.templates.track.TrackTemplate
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@Suppress("RestrictedApiAndroidX")
+@Config(sdk = [37], qualifiers = "xhdpi")
+@RunWith(RobolectricTestRunner::class)
+class RemoteComposeMatrixRendererTest {
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun fullCard_absorbsSlackInHeroAndSpreadsActionsAcrossBottom() = runTest {
+        val content =
+            MatrixCardContent(
+                leading = Ring(progress = 0.55f, icon = TEST_VECTOR_GLYPH),
+                primary = TemplateText("11,056"),
+                secondary = TemplateText("Steps"),
+                hero =
+                    Graph(
+                        values = floatListOf(0.5f, 1.0f, 0.8f),
+                        labels = listOf("M", "T", "W"),
+                        goal = 1.0f,
+                        startLabel = ChartLabel("7 Day Avg"),
+                        endLabel = ChartLabel("13,843", icon = TEST_VECTOR_GLYPH),
+                    ),
+                actions =
+                    listOf(
+                        TemplateText("55%"),
+                        TemplateText("1,982 Cal"),
+                        Badge("Z2", outlineColor = 0xFFFFE347.toInt()),
+                    ),
+            )
+
+        val rendered = render(content, Dimensions(348, 264))
+        assertThat(rendered.texts())
+            .containsAtLeast("11,056", "Steps", "7 Day Avg", "13,843", "55%", "1,982 Cal", "Z2")
+
+        val cardColumn = rendered.cardColumn()
+        assertThat(cardColumn.width).isWithin(1f).of(348.dpToPx(context))
+        assertThat(cardColumn.height).isWithin(1f).of(264.dpToPx(context))
+
+        // Header + weighted hero + action row = 3 children in the card column.
+        val children = cardColumn.layoutChildren()
+        assertThat(children).hasSize(3)
+        val header = children[0]
+        val hero = children[1]
+        val actionRow = children[2]
+        // Coordinates are relative to the card's padded content box (264 - 2 * 20 = 224 dp tall).
+        assertThat(header.y).isWithin(1f).of(0f)
+        assertThat(hero.height).isGreaterThan(header.height)
+        assertThat(actionRow.y + actionRow.height).isWithin(1f).of((264 - 40).dpToPx(context))
+
+        // First action starts at left edge; third action reaches the right edge.
+        val actionChildren = actionRow.layoutChildren()
+        assertThat(actionChildren.first().x).isEqualTo(0f)
+        assertThat(actionChildren.last().x + actionChildren.last().width)
+            .isWithin(1f)
+            .of(actionRow.width)
+    }
+
+    @Test
+    fun cardWithoutHero_pinsActionsToBottomAndKeepsEmptyLeadingActionPlace() = runTest {
+        val twoActionsWithNullFirst =
+            MatrixCardContent(
+                primary = TemplateText("11,056"),
+                secondary = TemplateText("Steps"),
+                actions = listOf(null, TemplateText("1,982 Cal")),
+            )
+
+        val rendered = render(twoActionsWithNullFirst, Dimensions(260, 140))
+        val cardChildren = rendered.cardColumn().layoutChildren()
+        // Header + weighted spacer + action row = 3 children.
+        assertThat(cardChildren).hasSize(3)
+        val header = cardChildren[0]
+        val actionRow = cardChildren[2]
+        assertThat(header.y).isWithin(1f).of(0f)
+        assertThat(actionRow.y + actionRow.height).isWithin(1f).of((140 - 40).dpToPx(context))
+
+        // Missing first action keeps its weighted spacer so the second action stays at the end.
+        val trailingAction = actionRow.layoutChildren().last()
+        assertThat(trailingAction.x + trailingAction.width).isWithin(1f).of(actionRow.width)
+
+        val singleAction =
+            render(
+                MatrixCardContent(
+                    primary = TemplateText("11,056"),
+                    actions = listOf(TemplateText("55%")),
+                ),
+                Dimensions(176, 132),
+            )
+        val singleRow = singleAction.cardColumn().layoutChildren().last()
+        val centeredItem = singleRow.layoutChildren().single()
+        assertThat(centeredItem.x).isGreaterThan(0f)
+        assertThat(centeredItem.x + centeredItem.width).isLessThan(singleRow.width)
+    }
+
+    @Test
+    fun headerOnlyCard_centersVertically_and_emptyCardRendersBackgroundOnly() = runTest {
+        val headerOnly =
+            render(
+                MatrixCardContent(
+                    leading = Ring(progress = 0.55f, icon = TEST_VECTOR_GLYPH),
+                    primary = TemplateText("11,056"),
+                ),
+                Dimensions(176, 120),
+            )
+        // Content box is 120 - 32 = 88 dp tall; 56 dp header centers at y = 16 dp inside it.
+        val header = headerOnly.cardColumn().layoutChildren().single()
+        assertThat(header.y).isWithin(1f).of(16.dpToPx(context))
+        assertThat(header.y + header.height).isWithin(1f).of((88 - 16).dpToPx(context))
+
+        val empty = render(MatrixCardContent(), Dimensions(176, 88))
+        assertThat(empty.cardColumn().layoutChildren()).isEmpty()
+    }
+
+    @Test
+    fun stackedHeader_stacksSlotsDropsTrailingAndKeepsEmptyPrimaryPlace() = runTest {
+        val stacked =
+            render(
+                MatrixCardContent(
+                    leading = Ring(progress = 0.55f, icon = TEST_VECTOR_GLYPH),
+                    primary = TemplateText("11,056"),
+                    secondary = TemplateText("Steps"),
+                    trailing =
+                        IconButton(
+                            icon = TEST_VECTOR_GLYPH,
+                            contentDescription = "Action",
+                            action = GlanceAdaptiveAction.DeeplinkAction(Uri.parse("app://action")),
+                        ),
+                ),
+                Dimensions(88, 176),
+            )
+        val headerChildren = stacked.cardColumn().layoutChildren().single().layoutChildren()
+        // Leading + 8dp spacer + primary + 8dp spacer + secondary = 5 children; trailing dropped.
+        assertThat(headerChildren).hasSize(5)
+        assertThat(headerChildren[2].y).isGreaterThan(headerChildren[0].y)
+        assertThat(headerChildren[4].y).isGreaterThan(headerChildren[2].y)
+        assertThat(stacked.captured.pendingIntents.size).isEqualTo(0)
+
+        val missingPrimary =
+            render(
+                MatrixCardContent(secondary = TemplateText("Steps")),
+                Dimensions(88, 132),
+            )
+        val missingPrimaryChildren =
+            missingPrimary.cardColumn().layoutChildren().single().layoutChildren()
+        // Primary placeholder + 8dp spacer + secondary = 3 children.
+        assertThat(missingPrimaryChildren).hasSize(3)
+        assertThat(missingPrimaryChildren.last().y).isGreaterThan(0f)
+    }
+
+    @Test
+    fun compactHeaderAndForWidgetCallbacks_renderAndRouteTaps() = runTest {
+        val callbackAction = GlanceAdaptiveAction.CallbackAction<NoOpCallback>()
+        val deeplinkAction = GlanceAdaptiveAction.DeeplinkAction(Uri.parse("app://workout"))
+        val interactiveCard =
+            MatrixCardContent(
+                leading =
+                    Icon(icon = TEST_VECTOR_GLYPH, contentDescription = "Run", contained = true),
+                leadingSize = 56.dp,
+                primary = TemplateText("11,056"),
+                primaryTextSize = 20.sp,
+                secondary = TemplateText("Steps today"),
+                trailing =
+                    IconButton(
+                        icon = TEST_VECTOR_GLYPH,
+                        contentDescription = "Refresh",
+                        action = callbackAction,
+                    ),
+                hero = Graph(values = floatListOf(0.4f, 0.8f, 1.0f)),
+                actions =
+                    listOf(
+                        IconButton(
+                            icon = TEST_VECTOR_GLYPH,
+                            contentDescription = "Open workout",
+                            action = deeplinkAction,
+                        ),
+                        IconButton(
+                            icon = TEST_VECTOR_GLYPH,
+                            contentDescription = "Log lap",
+                            action = callbackAction,
+                        ),
+                    ),
+            )
+
+        // Default renderer: deeplink is tappable (1 PendingIntent), callbacks are inert.
+        val unnamed = render(interactiveCard, Dimensions(344, 264))
+        assertThat(unnamed.texts()).containsAtLeast("11,056", "Steps today")
+        assertThat(unnamed.captured.pendingIntents.size).isEqualTo(1)
+        assertThat(shadowOf(unnamed.captured.pendingIntents[0]!!).savedIntent.dataString)
+            .isEqualTo("app://workout")
+        assertThat(unnamed.operationsOfType<HostActionOperation>()).hasSize(1)
+
+        // Compact header stacks secondary below primary inside the weighted header text column,
+        // and draws the trailing pill button at 64x56dp on the right.
+        val headerRow = unnamed.cardColumn().layoutChildren().first()
+        val headerChildren = headerRow.layoutChildren()
+        val textColumn = headerChildren[2]
+        assertThat(textColumn.layoutChildren()).hasSize(2)
+        assertThat(textColumn.layoutChildren()[1].y).isGreaterThan(textColumn.layoutChildren()[0].y)
+        val trailingPill = headerChildren.last()
+        assertThat(trailingPill.width).isWithin(1f).of(64.dpToPx(context))
+        assertThat(trailingPill.height).isWithin(1f).of(56.dpToPx(context))
+
+        // Named renderer via forWidget("track_steps"): delivers all 3 tappable buttons,
+        // deduplicating the shared callback PendingIntent (1 deeplink + 1 callback = 2).
+        val named =
+            render(
+                interactiveCard,
+                Dimensions(344, 264),
+                renderer = RemoteComposeMatrixRenderer.forWidget("track_steps"),
+            )
+        assertThat(named.captured.pendingIntents.size).isEqualTo(2)
+        assertThat(named.operationsOfType<HostActionOperation>()).hasSize(3)
+    }
+
+    @Test
+    fun heroOnlyCard_hidesEmptyHeaderSoHeroTakesFullPaddedHeight() = runTest {
+        val heroOnly =
+            render(
+                MatrixCardContent(hero = Graph(values = floatListOf(0.5f, 1.0f))),
+                Dimensions(176, 132),
+            )
+        val cardChildren = heroOnly.cardColumn().layoutChildren()
+        val heroBox = cardChildren.single()
+        assertThat(heroBox.y).isWithin(1f).of(0f)
+        assertThat(heroBox.height).isWithin(1f).of((132 - 32).dpToPx(context))
+    }
+
+    @Test
+    fun bulb_centersContainedRingOrIconButtonInsideShorterAxisCircle() = runTest {
+        val ringBulb =
+            render(
+                MatrixBulbContent(
+                    ContainedRing(
+                        progress = 0.55f,
+                        value = "11,056",
+                        icon = TEST_VECTOR_GLYPH,
+                        sensitiveReplacement = "--",
+                    )
+                ),
+                Dimensions(120, 88),
+                surface = AppWidgetSurface.MOBILE_LOCK_SCREEN,
+            )
+        val ringCircle = ringBulb.firstLayoutChild().layoutChildren().single()
+        assertThat(ringCircle.width).isWithin(1f).of(88.dpToPx(context))
+        assertThat(ringCircle.height).isWithin(1f).of(88.dpToPx(context))
+        assertThat(ringBulb.texts()).containsExactly("--")
+
+        val buttonBulb =
+            render(
+                MatrixBulbContent(
+                    IconButton(
+                        icon = TEST_VECTOR_GLYPH,
+                        contentDescription = "Quick action",
+                        action = GlanceAdaptiveAction.DeeplinkAction(Uri.parse("app://quick")),
+                    )
+                ),
+                Dimensions(56, 56),
+                surface = AppWidgetSurface.MOBILE_LOCK_SCREEN,
+            )
+        val buttonCircle = buttonBulb.firstLayoutChild().layoutChildren().single()
+        assertThat(buttonCircle.width).isWithin(1f).of(56.dpToPx(context))
+        assertThat(buttonBulb.captured.pendingIntents.size).isEqualTo(1)
+    }
+
+    @Test
+    fun trackMatrixSelector_rendersAllTierShapesThroughRemoteComposeMatrixRenderer() = runTest {
+        val template =
+            TrackTemplate(
+                leading = Ring(progress = 0.55f, icon = TEST_VECTOR_GLYPH),
+                primary = TemplateText("11,056"),
+                secondary = TemplateText("Steps"),
+                hero =
+                    Graph(
+                        values = floatListOf(0.65f, 1.0f, 0.80f, 1.0f, 0.45f, 1.0f, 0.55f),
+                        labels = listOf("M", "T", "W", "T", "F", "S", "S"),
+                        emphasized = booleanArrayOf(false, true, false, true, false, true, false),
+                        startLabel = ChartLabel("7 Day Avg"),
+                        endLabel = ChartLabel("13,843", icon = TEST_VECTOR_GLYPH),
+                    ),
+                supporting =
+                    listOf(
+                        TemplateText("55%"),
+                        TemplateText("3,118 to go"),
+                        Badge("Z2"),
+                    ),
+            )
+
+        for (dimensions in
+            listOf(
+                Dimensions(88, 88), // W1H1 bulb
+                Dimensions(88, 176), // W1H3 stacked card
+                Dimensions(176, 88), // W2H1 row header card
+                Dimensions(260, 140), // W3H2 header + 2 actions
+                Dimensions(348, 264), // W4H4 full card with captioned graph + 3 actions
+            )) {
+            val sized = AppWidgetSurface.MOBILE_HOME_SCREEN.withDimensions(dimensions)
+            val matrix = TrackMatrixSelector.select(template, sized)
+            val rendered = render(matrix, dimensions)
+            assertThat(rendered.texts()).isNotEmpty()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun card_coldStartLightMode_resolvesDynamicWidgetBackground() = runTest {
+        val priorWallpaperBackground = 0xFF112233.toInt()
+        val captureContext =
+            contextWithSystemColors(
+                mapOf(android.R.color.system_accent2_50 to priorWallpaperBackground)
+            )
+
+        val rendered =
+            render(MatrixCardContent(), Dimensions(176, 88), captureContext = captureContext)
+        val theme = checkNotNull(rendered.document.themedColors).single()
+        assertThat(theme.mLightModeFallback).isEqualTo(priorWallpaperBackground)
+        val expectedBackground = context.getColor(android.R.color.system_accent2_50)
+        assertThat(expectedBackground).isNotEqualTo(theme.mLightModeFallback)
+        val centerPixel =
+            rendered.bitmap.getPixel(rendered.bitmap.width / 2, rendered.bitmap.height / 2)
+        assertThat(centerPixel).isEqualTo(expectedBackground)
+        assertThat(rendered.root.list.filterIsInstance<ColorTheme>()).isEmpty()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun card_coldStartLightMode_firstPaintEllipsizedTextUsesDynamicPrimaryColor() = runTest {
+        val activeDynamicPrimary = 0xFF8B4A00.toInt()
+        val activeDynamicBackground = 0xFFFFEEDD.toInt()
+        val staticPrimaryFallback = 0xFF6750A4.toInt()
+        val wallpaperContext =
+            contextWithSystemColors(
+                mapOf(
+                    android.R.color.system_accent1_600 to activeDynamicPrimary,
+                    android.R.color.system_accent2_50 to activeDynamicBackground,
+                )
+            )
+
+        // captureAndRender draws Frame 1 into rendered.bitmap before any second-frame variable
+        // update pass, directly exercising CoreText's StaticLayout measure/paint on cold start.
+        val rendered =
+            render(
+                MatrixCardContent(primary = TemplateText("\u2588\u2588\u2588\u2588")),
+                Dimensions(176, 88),
+                captureContext = wallpaperContext,
+                playbackContext = wallpaperContext,
+            )
+
+        assertThat(rendered.bitmap.containsColor(activeDynamicPrimary)).isTrue()
+        assertThat(rendered.bitmap.containsColor(staticPrimaryFallback)).isFalse()
+    }
+
+    @Test
+    fun card_uncontainedTrailingAndHeaderHorizontalPadding_renderWithExpectedBounds() = runTest {
+        val action = GlanceAdaptiveAction.DeeplinkAction(Uri.parse("app://refresh"))
+        val unpadded =
+            MatrixCardContent(
+                primary = TemplateText("Today"),
+                trailing = IconButton(TEST_VECTOR_GLYPH, "Refresh", action, contained = false),
+                compactHeader = true,
+            )
+        val padded =
+            MatrixCardContent(
+                primary = TemplateText("Today"),
+                trailing = IconButton(TEST_VECTOR_GLYPH, "Refresh", action, contained = false),
+                compactHeader = true,
+                headerHorizontalPadding = 12.dp,
+            )
+
+        val h1 = render(padded, Dimensions(176, 88))
+        val h1Children = h1.cardColumn().layoutChildren().single().layoutChildren()
+        val h1Trailing = h1Children.last()
+        assertThat(h1Trailing.width).isWithin(1f).of(40.dpToPx(context))
+        assertThat(h1Trailing.height).isWithin(1f).of(24.dpToPx(context))
+
+        val h2Padded = render(padded, Dimensions(176, 132))
+        val h2Unpadded = render(unpadded, Dimensions(176, 132))
+        val h2PaddedChildren = h2Padded.cardColumn().layoutChildren().single().layoutChildren()
+        val h2UnpaddedChildren = h2Unpadded.cardColumn().layoutChildren().single().layoutChildren()
+        val h2Trailing = h2PaddedChildren.last()
+        assertThat(h2Trailing.width).isWithin(1f).of(40.dpToPx(context))
+        assertThat(h2Trailing.height).isWithin(1f).of(40.dpToPx(context))
+        // 12 dp horizontal padding on each side shrinks the weighted header text column by 24 dp.
+        assertThat(h2UnpaddedChildren.first().width - h2PaddedChildren.first().width)
+            .isWithin(1f)
+            .of(24.dpToPx(context))
+
+        // In narrow W1 horizontal headers, an uncontained trailing button shrinks to 24 x 24 dp.
+        val w1 =
+            render(
+                MatrixCardContent(
+                    primary = TemplateText("Brief"),
+                    trailing = IconButton(TEST_VECTOR_GLYPH, "Refresh", action, contained = false),
+                    compactHeader = true,
+                    stackHeaderInNarrowWidth = false,
+                ),
+                Dimensions(88, 88),
+            )
+        val w1Trailing = w1.cardColumn().layoutChildren().single().layoutChildren().last()
+        assertThat(w1Trailing.width).isWithin(1f).of(24.dpToPx(context))
+        assertThat(w1Trailing.height).isWithin(1f).of(24.dpToPx(context))
+    }
+
+    @Test
+    fun lockScreenTrackCard_shrinksRingAndHeaderMinHeightToFitContainer() = runTest {
+        val template =
+            TrackTemplate(
+                leading = Ring(progress = 0.78f, icon = TEST_VECTOR_GLYPH),
+                primary = TemplateText("11,056", sensitiveReplacement = "--"),
+            )
+        val dimensions = Dimensions(176, 56)
+        val sized = AppWidgetSurface.MOBILE_LOCK_SCREEN.withDimensions(dimensions)
+        val matrix = TrackMatrixSelector.select(template, sized)
+        val rendered = render(matrix, dimensions, surface = AppWidgetSurface.MOBILE_LOCK_SCREEN)
+
+        val headerRow = rendered.cardColumn().layoutChildren().single()
+        val ringBox = headerRow.layoutChildren().first()
+        val expectedRingPx = 40.dpToPx(context)
+        assertThat(headerRow.height).isWithin(1f).of(expectedRingPx)
+        assertThat(ringBox.width).isWithin(1f).of(expectedRingPx)
+        assertThat(ringBox.height).isWithin(1f).of(expectedRingPx)
+        assertThat(rendered.texts()).containsExactly("--")
+    }
+
+    @Test
+    fun header_compactTrailingPillRenders52x48dpTouchTargetWith32dpVisualPill() = runTest {
+        val action = GlanceAdaptiveAction.DeeplinkAction(Uri.parse("app://refresh"))
+        val rendered =
+            render(
+                MatrixCardContent(
+                    primary = TemplateText("Morning Brief"),
+                    trailing = IconButton(TEST_VECTOR_GLYPH, "Refresh", action, contained = true),
+                    compactHeader = true,
+                    compactTrailingPill = true,
+                    padding = 12.dp,
+                ),
+                Dimensions(176, 132),
+            )
+        val headerRow = rendered.cardColumn().layoutChildren().single()
+        val trailingTarget = headerRow.layoutChildren().last()
+        assertThat(trailingTarget.width).isWithin(1f).of(52.dpToPx(context))
+        assertThat(trailingTarget.height).isWithin(1f).of(48.dpToPx(context))
+        val visualPill = trailingTarget.layoutChildren().single()
+        assertThat(visualPill.width).isWithin(1f).of(52.dpToPx(context))
+        assertThat(visualPill.height).isWithin(1f).of(32.dpToPx(context))
+        assertThat(rendered.captured.pendingIntents.size).isEqualTo(1)
+    }
+
+    private suspend fun render(
+        content: MatrixContent,
+        dimensions: Dimensions,
+        surface: AppWidgetSurface = AppWidgetSurface.MOBILE_HOME_SCREEN,
+        captureContext: Context = context,
+        playbackContext: Context = context,
+        renderer:
+            ArchetypeRenderer<
+                GlanceAdaptiveTemplate,
+                AppWidgetSurface,
+                MatrixContent,
+                AppWidgetRenderOutput,
+            > =
+            RemoteComposeMatrixRenderer,
+    ): RenderedDocument {
+        val sizedSurface = surface.withDimensions(dimensions)
+        val output = renderer.render(DummyTemplate, content, sizedSurface)
+        assertThat(output).isInstanceOf(RemoteComposeRenderOutput::class.java)
+        val rcOutput = output as RemoteComposeRenderOutput
+        return captureAndRender(
+            context = playbackContext,
+            widthDp = dimensions.widthDp,
+            heightDp = dimensions.heightDp,
+            captureContext = captureContext,
+            content = rcOutput.content,
+        )
+    }
+
+    private fun contextWithSystemColors(colors: Map<Int, Int>): Context =
+        object : ContextWrapper(context) {
+            @Suppress("DEPRECATION")
+            private val wrappedResources =
+                object :
+                    Resources(
+                        context.resources.assets,
+                        context.resources.displayMetrics,
+                        context.resources.configuration,
+                    ) {
+                    override fun getColor(id: Int, theme: Theme?): Int =
+                        colors[id] ?: context.resources.getColor(id, theme)
+                }
+
+            override fun getResources(): Resources = wrappedResources
+        }
+
+    private fun Bitmap.containsColor(color: Int): Boolean {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return pixels.any { it == color }
+    }
+
+    private fun RenderedDocument.cardColumn() = firstLayoutChild().layoutChildren().single()
+
+    private object DummyTemplate : GlanceAdaptiveTemplate(templateId = 0)
+
+    private class NoOpCallback : GlanceAdaptiveActionCallback {
+        override suspend fun onAction(
+            context: Context,
+            widgetName: String,
+            widgetId: String?,
+            parameters: Bundle,
+        ) {}
+    }
+}

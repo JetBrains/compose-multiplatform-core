@@ -37,8 +37,10 @@ import org.chromium.support_lib_boundary.WebViewProviderBoundaryInterface;
 import org.chromium.support_lib_boundary.WebkitToCompatConverterBoundaryInterface;
 import org.jspecify.annotations.NonNull;
 
+import java.util.concurrent.Executor;
+
 /**
- * Interface representing {@link android.webkit.WebViewFactoryProvider}. On device with a compatible
+ * Interface representing {@code android.webkit.WebViewFactoryProvider}. On device with a compatible
  * WebView APK this interface is implemented by a class defined in the WebView APK itself. On
  * devices without a compatible WebView APK this interface is implemented by a stub class {@link
  * androidx.webkit.internal.IncompatibleApkWebViewProviderFactory}.
@@ -50,7 +52,7 @@ public interface WebViewProviderFactory {
     @NonNull
     WebViewBuilderBoundaryInterface getWebViewBuilder();
 
-    /** Create a support library version of {@link android.webkit.WebViewProvider}. */
+    /** Create a support library version of {@code android.webkit.WebViewProvider}. */
     @NonNull
     WebViewProviderBoundaryInterface createWebView(@NonNull WebView webview);
 
@@ -62,7 +64,7 @@ public interface WebViewProviderFactory {
     WebkitToCompatConverterBoundaryInterface getWebkitToCompatConverter();
 
     /**
-     * Fetch the boundary interface representing {@link
+     * Fetch the boundary interface representing {@code
      * android.webkit.WebViewFactoryProvider#Statics}.
      */
     @NonNull
@@ -79,7 +81,7 @@ public interface WebViewProviderFactory {
     @NonNull
     TracingControllerBoundaryInterface getTracingController();
 
-    /** Fetch the boundary interface representing {@link android.webkit.ProxyController}. */
+    /** Fetch the boundary interface representing {@code android.webkit.ProxyController}. */
     @NonNull
     ProxyControllerBoundaryInterface getProxyController();
 
@@ -92,23 +94,33 @@ public interface WebViewProviderFactory {
     ProfileStoreBoundaryInterface getProfileStore();
 
     /**
-     * @deprecated Use the {@link OutcomeReceiverCompat} version instead.
+     * @deprecated Use the {@link androidx.webkit.OutcomeReceiverCompat} version instead.
      * Fetch the boundary interface representing {@link
-     * WebViewCompat#startUpWebView(WebViewStartUpConfig, WebViewCompat.WebViewStartUpCallback)}.
+     * WebViewCompat#startUpWebView(Context, WebViewStartUpConfig,
+     * WebViewCompat.WebViewStartUpCallback)}.
      */
     @SuppressWarnings("removal")
     @WebViewCompat.ExperimentalAsyncStartUp
     @Deprecated
     void startUpWebView(
             @NonNull WebViewStartUpConfig config,
+            @NonNull Executor callbackExecutor,
             WebViewCompat.@NonNull WebViewStartUpCallback callback);
 
     /**
      * Fetch the boundary interface representing {@link
-     * WebViewCompat#startUpWebView(Context, WebViewStartUpConfig, WebViewOutcomeReceiver)}.
+     * WebViewCompat#startUpWebView(Context, WebViewStartUpConfig, Executor,
+     * WebViewOutcomeReceiver)}.
      */
     void startUpWebView(
             @NonNull WebViewStartUpConfig config,
+            @NonNull Executor callbackExecutor,
             @NonNull WebViewOutcomeReceiver<WebViewStartUpResult,
                     WebViewStartupException> callback);
+
+    /**
+     * Dawn stable ABI version handshake, see
+     * {@link androidx.webkit.WebGPU#getWGPUProcGetProcAddress(int, long)}.
+     */
+    long getWGPUProcGetProcAddress(int majorVersion, long minorVersion);
 }

@@ -93,8 +93,8 @@ object RoomAnnotationTypeNames {
     val DAO = XClassName.get(ROOM_PACKAGE, "Dao")
     val DATABASE = XClassName.get(ROOM_PACKAGE, "Database")
     val PRIMARY_KEY = XClassName.get(ROOM_PACKAGE, "PrimaryKey")
-    val TYPE_CONVERTERS = XClassName.get(ROOM_PACKAGE, "TypeConverters")
-    val TYPE_CONVERTER = XClassName.get(ROOM_PACKAGE, "TypeConverter")
+    val COLUMN_TYPE_CONVERTERS = XClassName.get(ROOM_PACKAGE, "ColumnTypeConverters")
+    val COLUMN_TYPE_CONVERTER = XClassName.get(ROOM_PACKAGE, "ColumnTypeConverter")
     val ENTITY = XClassName.get(ROOM_PACKAGE, "Entity")
 }
 
@@ -119,6 +119,8 @@ object KotlinCollectionMemberNames {
     val MUTABLE_LIST_OF = KotlinTypeNames.COLLECTIONS_KT.packageMember("mutableListOf")
     val MUTABLE_SET_OF = KotlinTypeNames.SETS_KT.packageMember("mutableSetOf")
     val MUTABLE_MAP_OF = KotlinTypeNames.MAPS_KT.packageMember("mutableMapOf")
+    val MAP_OF = KotlinTypeNames.MAPS_KT.packageMember("mapOf")
+    val EMPTY_MAP = KotlinTypeNames.MAPS_KT.packageMember("emptyMap")
 }
 
 object KotlinPreconditionsMemberNames {
@@ -206,6 +208,7 @@ object KotlinTypeNames {
     val U_SHORT = XClassName.get("kotlin", "UShort")
     val U_INT = XClassName.get("kotlin", "UInt")
     val U_LONG = XClassName.get("kotlin", "ULong")
+    val UUID = XClassName.get("kotlin.uuid", "Uuid")
     val PAIR = XClassName.get("kotlin", "Pair")
     val TRIPLE = XClassName.get("kotlin", "Triple")
 }
@@ -229,6 +232,8 @@ object RoomMemberNames {
     val DB_UTIL_PERFORM_CLEAR = RoomTypeNames.DB_UTIL.packageMember("performClear")
     val STATEMENT_UTIL_WRAP_MAPPED_COLUMNS =
         RoomTypeNames.STATEMENT_UTIL.packageMember("wrapMappedColumns")
+    val STATEMENT_UTIL_BUFFER_STATEMENT =
+        RoomTypeNames.STATEMENT_UTIL.packageMember("bufferStatement")
     val ROOM_SQL_QUERY_ACQUIRE =
         RoomTypeNames.ROOM_SQL_QUERY.companionMember("acquire", isJvmStatic = true)
     val TABLE_INFO_READ = RoomTypeNames.TABLE_INFO.companionMember("read", isJvmStatic = true)
@@ -425,15 +430,14 @@ fun InvokeWithLambdaParameter(
                 }
                 add(");\n")
             } else {
-                val adjustedArgsFormatString =
-                    buildList {
-                            addAll(argFormat)
-                            add("%L") // the anonymous function
-                            if (continuationParamName != null) {
-                                add("%L")
-                            }
-                        }
-                        .joinToString(separator = ", ")
+                val adjustedArgsFormatString = buildList {
+                    addAll(argFormat)
+                    add("%L") // the anonymous function
+                    if (continuationParamName != null) {
+                        add("%L")
+                    }
+                }
+                    .joinToString(separator = ", ")
                 val adjustedArgs = buildList {
                     addAll(args)
                     val functionTypeSpec =

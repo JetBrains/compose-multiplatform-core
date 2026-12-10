@@ -116,7 +116,18 @@ data class StringSampleEntity2(
     primaryKeys = ["sample1Key", "sample2Key"],
     indices = [Index("sample1Key"), Index("sample2Key")],
 )
-data class Sample1Sample2XRef(val sample1Key: String, val sample2Key: String)
+data class Sample1Sample2XRef(
+    @ColumnInfo(collate = ColumnInfo.NOCASE) val sample1Key: String,
+    val sample2Key: String,
+)
+
+@Entity data class NoCaseParent(@PrimaryKey @ColumnInfo(collate = ColumnInfo.NOCASE) val id: String)
+
+@Entity
+data class NoCaseChild(
+    @PrimaryKey val id: String,
+    @ColumnInfo(collate = ColumnInfo.NOCASE) val parentId: String?,
+)
 
 @Dao
 interface SampleDao {
@@ -215,6 +226,12 @@ interface SampleDao {
 
     @Insert suspend fun insert(entity: SampleEntityCopy)
 
+    @Insert suspend fun insert(entity: Sample1Sample2XRef)
+
+    @Insert suspend fun insert(entity: NoCaseParent)
+
+    @Insert suspend fun insert(entity: NoCaseChild)
+
     @Upsert suspend fun upsert(entity: SampleEntity)
 
     @Delete suspend fun delete(entity: SampleEntity)
@@ -230,6 +247,10 @@ interface SampleDao {
     @Transaction @Query("SELECT * FROM SampleEntity") suspend fun getSample1To2(): Sample1And2
 
     @Transaction
+    @Query("SELECT * FROM SampleEntity ORDER BY RANDOM() ASC LIMIT :limit")
+    suspend fun getRandomSample1To2(limit: Int): List<Sample1And2>
+
+    @Transaction
     @Query("SELECT * FROM SampleEntity1Byte")
     suspend fun getSample1To2Byte(): Sample1And2Byte
 
@@ -239,9 +260,23 @@ interface SampleDao {
     @Query("SELECT * FROM StringSampleEntity1")
     suspend fun getSampleManyToMany(): SampleManyAndMany
 
+    @Transaction
+    @Query("SELECT * FROM StringSampleEntity1")
+    suspend fun getStringSample1To2List(): List<StringSample1And2>
+
+    @Transaction
+    @Query("SELECT * FROM NoCaseParent")
+    suspend fun getNoCaseParentsWithChildren(): List<NoCaseParentWithChildren>
+
     data class Sample1And2(
         @Embedded val sample1: SampleEntity,
         @Relation(parentColumns = ["pk"], entityColumns = ["pk2"]) val sample2: SampleEntity2,
+    )
+
+    data class StringSample1And2(
+        @Embedded val sample1: StringSampleEntity1,
+        @Relation(parentColumns = ["stringPk1"], entityColumns = ["stringPk2"])
+        val sample2: StringSampleEntity2?,
     )
 
     data class Sample1And2Byte(
@@ -251,7 +286,8 @@ interface SampleDao {
 
     data class Sample1AndMany(
         @Embedded val sample1: SampleEntity,
-        @Relation(parentColumns = ["pk"], entityColumns = ["pk2"]) val sample2s: List<SampleEntity2>,
+        @Relation(parentColumns = ["pk"], entityColumns = ["pk2"])
+        val sample2s: List<SampleEntity2>,
     )
 
     data class SampleManyAndMany(
@@ -269,6 +305,12 @@ interface SampleDao {
         val sample2s: List<StringSampleEntity2>,
     )
 
+    data class NoCaseParentWithChildren(
+        @Embedded val parent: NoCaseParent,
+        @Relation(parentColumns = ["id"], entityColumns = ["parentId"])
+        val children: List<NoCaseChild>,
+    )
+
     @Transaction suspend fun runInTransaction(tx: suspend () -> Unit) = tx()
 }
 
@@ -284,6 +326,8 @@ interface SampleDao {
             StringSampleEntity1::class,
             StringSampleEntity2::class,
             Sample1Sample2XRef::class,
+            NoCaseParent::class,
+            NoCaseChild::class,
             LibraryEntity::class,
         ],
     version = 1,

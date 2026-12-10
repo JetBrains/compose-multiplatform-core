@@ -82,9 +82,10 @@ import kotlinx.serialization.json.Json
  * update security states.
  *
  * Recommended pattern of usage:
- * - call [getVulnerabilityReportUrl] and make a request to download the JSON file containing
+ * - call [createVulnerabilityReportUrl] and make a request to download the JSON file containing
  *   vulnerability report data
- * - create SecurityPatchState object, passing in the downloaded JSON as a [String]
+ * - create SecurityPatchState object, passing in the downloaded JSON as a [String] (see
+ *   [loadVulnerabilityReport] for caching, refresh cadence, and background-threading guidance)
  * - call [getPublishedSecurityPatchLevel] or other APIs
  *
  * @param context Application context used for accessing shared preferences, resources, and other
@@ -99,7 +100,9 @@ import kotlinx.serialization.json.Json
  *
  *   If you only care about the Device SPL, this parameter is optional. If you need access to
  *   Published SPL and Available SPL, you must provide this JSON string, either here in the
- *   constructor, or later using [loadVulnerabilityReport].
+ *   constructor, or later using [loadVulnerabilityReport]. When non-null, the constructor invokes
+ *   [loadVulnerabilityReport] directly; see its documentation for caching, refresh cadence, and
+ *   background-threading guidance.
  *
  * @constructor Creates an instance of SecurityPatchState.
  */
@@ -134,8 +137,15 @@ constructor(
             )
 
         /** URL for the Google-provided data of vulnerabilities from Android Security Bulletin. */
+        @Deprecated(
+            message = "This URL will stop working. Use createVulnerabilityReportUrl instead.",
+            replaceWith = ReplaceWith("SecurityPatchState.createVulnerabilityReportUrl()"),
+            level = DeprecationLevel.WARNING,
+        )
         public const val DEFAULT_VULNERABILITY_REPORTS_URL: String =
             "https://storage.googleapis.com/osv-android-api"
+
+        private const val OSV_VULNERABILITY_REPORTS_URL: String = "https://android-api.osv.dev"
 
         /**
          * Timeout in milliseconds to wait for an [IUpdateInfoService] implementation to bind.
@@ -214,6 +224,30 @@ constructor(
          * @return A fully constructed URL pointing to the specific vulnerability report for this
          *   device.
          */
+        @JvmOverloads
+        @JvmStatic
+        @RequiresApi(26)
+        public fun createVulnerabilityReportUrl(
+            serverUrl: Uri = Uri.parse(OSV_VULNERABILITY_REPORTS_URL)
+        ): Uri {
+            val newEndpoint = "v1/android_sdk_${Build.VERSION.SDK_INT}.json"
+            return serverUrl.buildUpon().appendEncodedPath(newEndpoint).build()
+        }
+
+        /**
+         * Constructs a URL for fetching vulnerability reports based on the device's Android
+         * version.
+         *
+         * @param serverUrl The base URL of the server where vulnerability reports are stored.
+         * @return A fully constructed URL pointing to the specific vulnerability report for this
+         *   device.
+         */
+        @Suppress("DEPRECATION")
+        @Deprecated(
+            message = "Use createVulnerabilityReportUrl instead.",
+            replaceWith = ReplaceWith("SecurityPatchState.createVulnerabilityReportUrl()"),
+            level = DeprecationLevel.WARNING,
+        )
         @JvmOverloads
         @JvmStatic
         @RequiresApi(26)
@@ -544,6 +578,17 @@ constructor(
      * Parses a JSON string to extract vulnerability report data. This method validates the format
      * of the input JSON and constructs a [VulnerabilityReport] object, preparing the class to
      * provide published and available security state information.
+     *
+     * **Local Caching & Refresh Frequency:** Cache the downloaded JSON in app-private internal
+     * storage and schedule a periodic background task with `WorkManager` (for example, every 24-48
+     * hours) to refresh it. Although Android Security Bulletins are published monthly, the values
+     * this class returns are only as current as the loaded report, so a 24-48 hour refresh picks up
+     * new bulletins promptly without downloading on every launch. On app launch, load the report
+     * from the local cache on a background thread rather than waiting on the network.
+     *
+     * **Background Threading:** Invoke this method on a background thread (`Dispatchers.IO` in
+     * Kotlin or an `Executor` in Java) to avoid blocking the main UI thread while parsing CVE
+     * records.
      *
      * @param jsonString The JSON string containing the vulnerability data.
      * @throws IllegalArgumentException if the JSON input is malformed or contains invalid data.
@@ -1000,6 +1045,10 @@ constructor(
      * cache (typically refreshing at least once per hour). If a provider determines its cache is
      * stale, this call may **suspend** while it performs a network fetch.
      *
+     * **Check Times:** Each result carries the time of its provider's last successful check in
+     * [UpdateCheckResult.lastCheckTimeMillis]. That is a single time for the whole provider, so to
+     * find out when one component was last checked, use [UpdateCheckResult.getLastCheckTimeMillis].
+     *
      * @param timeoutMillis The maximum time to wait for each provider to respond, in milliseconds.
      *   Defaults to [UPDATE_INFO_SERVICE_BINDING_TIMEOUT_MS].
      * @return A list of [UpdateCheckResult] objects. Each element represents the status reported by
@@ -1018,10 +1067,9 @@ constructor(
             }
 
             // Bind to all providers concurrently to minimize total latency
-            val deferredResults =
-                trustedServices.map { serviceComponent ->
-                    async { fetchFromUpdateInfoService(serviceComponent, timeoutMillis) }
-                }
+            val deferredResults = trustedServices.map { serviceComponent ->
+                async { fetchFromUpdateInfoService(serviceComponent, timeoutMillis) }
+            }
 
             return@withContext deferredResults.awaitAll()
         }

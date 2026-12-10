@@ -16,11 +16,15 @@
 
 package androidx.camera.integration.view
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.widget.Toast
 import androidx.camera.compose.CameraXViewfinder
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA
@@ -29,16 +33,24 @@ import androidx.camera.core.CameraSelector.LENS_FACING_BACK
 import androidx.camera.core.CameraSelector.LENS_FACING_FRONT
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.integration.view.MainActivity.CAMERA_DIRECTION_BACK
 import androidx.camera.integration.view.MainActivity.CAMERA_DIRECTION_FRONT
+import androidx.camera.integration.view.MainActivity.IMPLEMENTATION_MODE_EMBEDDED
+import androidx.camera.integration.view.MainActivity.IMPLEMENTATION_MODE_EXTERNAL
 import androidx.camera.integration.view.MainActivity.INTENT_EXTRA_CAMERA_DIRECTION
+import androidx.camera.integration.view.MainActivity.INTENT_EXTRA_IMPLEMENTATION_MODE
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.testing.impl.FileUtil.writeTextToExternalFile
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
+import androidx.camera.viewfinder.core.FocusState
 import androidx.camera.viewfinder.core.ImplementationMode
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +58,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -60,22 +73,46 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.concurrent.futures.await
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val PREFIX_INFORMATION = "test_information"
+private const val KEY_ORIENTATION = "device_orientation"
+private const val KEY_STREAM_SHARING_STATE = "is_stream_sharing_enabled"
+private val EXPORT_BUTTON_COLOR = Color(0xAA2255FF)
 
 /** A fragment that demonstrates how to use [ComposeView] to display camera preview. */
 class ComposeUiFragment : Fragment() {
@@ -120,8 +157,31 @@ class ComposeUiFragment : Fragment() {
                 LENS_FACING_BACK
             }
 
+        // A null value (AUTO) lets CameraXViewfinder choose a compatible mode, e.g.
+        // EMBEDDED on API 24 and below where EXTERNAL (SurfaceView) can't be transformed.
+        val initialImplementationMode: ImplementationMode? =
+            bundle?.getString(INTENT_EXTRA_IMPLEMENTATION_MODE)?.let {
+                when (it.lowercase(Locale.ROOT)) {
+                    IMPLEMENTATION_MODE_EMBEDDED -> ImplementationMode.EMBEDDED
+                    IMPLEMENTATION_MODE_EXTERNAL -> ImplementationMode.EXTERNAL
+                    else -> null
+                }
+            }
+
+        val initialStreamSharingEnabled = MainActivity.parseEnableStreamSharing(bundle)
+
+        val window = activity?.window
         return ComposeView(requireContext()).apply {
-            setContent { CameraScreen(initialLensFacing, contentScale, alignment) }
+            setContent {
+                CameraScreen(
+                    initialLensFacing,
+                    contentScale,
+                    alignment,
+                    window,
+                    initialImplementationMode,
+                    initialStreamSharingEnabled,
+                )
+            }
         }
     }
 }
@@ -136,28 +196,35 @@ private val SCALE_OPTIONS: List<Triple<String, ContentScale, Alignment>> =
         Triple("FIT_END", ContentScale.Fit, Alignment.BottomEnd),
     )
 
+@OptIn(ExperimentalComposeUiApi::class)
+@SuppressLint("RestrictedApiAndroidX")
 @Composable
 private fun CameraScreen(
     initialLensFacing: Int,
     initialContentScale: ContentScale,
     initialAlignment: Alignment,
+    window: Window?,
+    initialImplementationMode: ImplementationMode? = null,
+    initialStreamSharingEnabled: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
 
-    var lensFacing by rememberSaveable { mutableStateOf(initialLensFacing) }
+    var lensFacing by rememberSaveable { mutableIntStateOf(initialLensFacing) }
+    // null (AUTO) means the mode is chosen automatically by CameraXViewfinder.
     var implementationMode by
         rememberSaveable(
             saver =
-                Saver<MutableState<ImplementationMode>, Int>(
-                    save = { it.value.ordinal },
-                    restore = { mutableStateOf(ImplementationMode.values()[it]) },
+                Saver<MutableState<ImplementationMode?>, Int>(
+                    save = { it.value?.ordinal ?: -1 },
+                    restore = { mutableStateOf(ImplementationMode.entries.getOrNull(it)) },
                 )
         ) {
-            mutableStateOf(ImplementationMode.EXTERNAL)
+            mutableStateOf(initialImplementationMode)
         }
     var selectedScaleIndex by rememberSaveable {
-        mutableStateOf(
+        mutableIntStateOf(
             SCALE_OPTIONS.indexOfFirst {
                     it.second == initialContentScale && it.third == initialAlignment
                 }
@@ -168,9 +235,10 @@ private fun CameraScreen(
     val alignment = SCALE_OPTIONS[selectedScaleIndex].third
 
     var hasEffect by rememberSaveable { mutableStateOf(false) }
-    var isStreamSharingEnabled by rememberSaveable { mutableStateOf(false) }
+    var isStreamSharingEnabled by rememberSaveable { mutableStateOf(initialStreamSharingEnabled) }
     var surfaceRequest by remember { mutableStateOf<SurfaceRequest?>(null) }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val deviceOrientation = remember { AtomicInteger(OrientationEventListener.ORIENTATION_UNKNOWN) }
 
     val preview = remember { Preview.Builder().build() }
     val imageCapture = remember { ImageCapture.Builder().build() }
@@ -182,6 +250,25 @@ private fun CameraScreen(
 
     val toneMappingEffect = remember {
         ToneMappingSurfaceEffect(CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE)
+    }
+
+    fun exportTestInformation() {
+        val fileName = "${PREFIX_INFORMATION}_${System.currentTimeMillis()}"
+        val information =
+            "$KEY_ORIENTATION:${deviceOrientation.get()}\n" +
+                "$KEY_STREAM_SHARING_STATE:$isStreamSharingEnabled"
+        writeTextToExternalFile(information, fileName)
+    }
+
+    DisposableEffect(context) {
+        val orientationEventListener =
+            object : OrientationEventListener(context.applicationContext) {
+                override fun onOrientationChanged(orientation: Int) {
+                    deviceOrientation.set(orientation)
+                }
+            }
+        orientationEventListener.enable()
+        onDispose { orientationEventListener.disable() }
     }
 
     DisposableEffect(toneMappingEffect) { onDispose { toneMappingEffect.release() } }
@@ -200,6 +287,9 @@ private fun CameraScreen(
 
         val cameraSelector =
             if (lensFacing == LENS_FACING_BACK) {
+                // When switching to rear camera, reset flashMode before binding to avoid
+                // IllegalArgumentException: Not a front camera despite setting FLASH_MODE_SCREEN
+                imageCapture.flashMode = ImageCapture.FLASH_MODE_OFF
                 DEFAULT_BACK_CAMERA
             } else {
                 DEFAULT_FRONT_CAMERA
@@ -220,21 +310,186 @@ private fun CameraScreen(
 
     var showImplementationMode by remember { mutableStateOf(false) }
     var showScaleMenu by remember { mutableStateOf(false) }
+    var zoomRatio by remember { mutableFloatStateOf(1.0f) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var focusState by remember { mutableIntStateOf(FocusState.INACTIVE) }
+    var currentScreenFlash by remember { mutableStateOf<ImageCapture.ScreenFlash?>(null) }
+
+    LaunchedEffect(lensFacing, currentScreenFlash) {
+        imageCapture.screenFlash = currentScreenFlash
+        if (currentScreenFlash != null && lensFacing == LENS_FACING_FRONT) {
+            imageCapture.flashMode = ImageCapture.FLASH_MODE_SCREEN
+        } else {
+            imageCapture.flashMode = ImageCapture.FLASH_MODE_OFF
+        }
+    }
+
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            delay(2000)
+            focusPoint = null
+        }
+    }
+
+    Box(
+        modifier =
+            Modifier.fillMaxSize().semantics {
+                testTagsAsResourceId = true
+            }
+    ) {
         surfaceRequest?.let { request ->
-            CameraXViewfinder(
-                surfaceRequest = request,
-                contentScale = contentScale,
-                alignment = alignment,
-                implementationMode = implementationMode,
+            val onTapToFocus: (Offset, Int) -> Unit = { offset, status ->
+                focusPoint = offset
+                focusState = status
+                Log.d("ComposeUiFragment", "Tap to focus at: $offset, status: $status")
+            }
+            val onZoomRatioChanged: (Float) -> Unit = { ratio ->
+                zoomRatio = ratio
+                Log.d("ComposeUiFragment", "Zoom ratio changed: $ratio")
+            }
+            val onScreenFlashReady: (ImageCapture.ScreenFlash) -> Unit = { screenFlash ->
+                currentScreenFlash = screenFlash
+            }
+            val onRelease: () -> Unit = { currentScreenFlash = null }
+
+            // CameraXViewfinder's implementationMode is non-nullable, so AUTO (null) must omit the
+            // argument to let CameraXViewfinder choose a compatible mode with its own logic.
+            val mode = implementationMode
+            if (mode == null) {
+                CameraXViewfinder(
+                    surfaceRequest = request,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    isTapToFocusEnabled = true,
+                    isPinchToZoomEnabled = true,
+                    onTapToFocus = onTapToFocus,
+                    onZoomRatioChanged = onZoomRatioChanged,
+                    onScreenFlashReady = onScreenFlashReady,
+                    onRelease = onRelease,
+                )
+            } else {
+                CameraXViewfinder(
+                    surfaceRequest = request,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    implementationMode = mode,
+                    isTapToFocusEnabled = true,
+                    isPinchToZoomEnabled = true,
+                    onTapToFocus = onTapToFocus,
+                    onZoomRatioChanged = onZoomRatioChanged,
+                    onScreenFlashReady = onScreenFlashReady,
+                    onRelease = onRelease,
+                )
+            }
+        }
+
+        focusPoint?.let { point ->
+            val ringColor =
+                when (focusState) {
+                    FocusState.STARTED -> Color.Yellow
+                    FocusState.FOCUSED -> Color.Green
+                    else -> Color.Red
+                }
+            val density = LocalDensity.current
+            val sizeDp = 60.dp
+            val sizePx = with(density) { sizeDp.toPx() }
+            Box(
+                modifier =
+                    Modifier.offset {
+                            IntOffset(
+                                (point.x - sizePx / 2).roundToInt(),
+                                (point.y - sizePx / 2).roundToInt(),
+                            )
+                        }
+                        .size(sizeDp)
+                        .border(2.dp, ringColor, CircleShape)
             )
+        }
+
+        Box(
+            modifier =
+                Modifier.align(Alignment.TopCenter)
+                    .padding(top = 32.dp)
+                    .background(Color(0x88000000), shape = CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = String.format(Locale.US, "%.1fx", zoomRatio),
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        Button(
+            onClick = {
+                val file = File(context.cacheDir, "test_capture_${System.currentTimeMillis()}.jpg")
+                val outputFileOptions = ImageCapture.OutputFileOptions.Builder(file).build()
+                val mainExecutor = ContextCompat.getMainExecutor(context)
+                imageCapture.takePicture(
+                    outputFileOptions,
+                    mainExecutor,
+                    object : ImageCapture.OnImageSavedCallback {
+                        override fun onImageSaved(
+                            outputFileResults: ImageCapture.OutputFileResults
+                        ) {
+                            Log.d(
+                                "ComposeUiFragment",
+                                "Photo saved successfully to: ${file.absolutePath}",
+                            )
+                            Toast.makeText(context, "Captured: ${file.name}", Toast.LENGTH_SHORT)
+                                .show()
+                        }
+
+                        override fun onError(exception: ImageCaptureException) {
+                            Log.e("ComposeUiFragment", "Photo capture failed!", exception)
+                            Toast.makeText(
+                                    context,
+                                    "Error: ${exception.message}",
+                                    Toast.LENGTH_SHORT,
+                                )
+                                .show()
+                        }
+                    },
+                )
+            },
+            enabled = surfaceRequest != null,
+            shape = CircleShape,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp).size(64.dp),
+            colors =
+                ButtonDefaults.buttonColors(
+                    backgroundColor = Color.Red,
+                    contentColor = Color.White,
+                ),
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            Text(text = "CAP", fontSize = 14.sp)
         }
 
         Column(
             modifier = Modifier.align(Alignment.CenterEnd).padding(end = 5.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Export Test Information Button
+            Button(
+                onClick = { coroutineScope.launch(Dispatchers.IO) { exportTestInformation() } },
+                shape = CircleShape,
+                modifier =
+                    Modifier.size(46.dp)
+                        .testTag("androidx.camera.integration.view:id/export_button"),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        backgroundColor = EXPORT_BUTTON_COLOR,
+                        contentColor = Color.White,
+                    ),
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(text = "EXP", fontSize = 14.sp)
+            }
+
             // Stream Sharing Toggle
             Button(
                 onClick = { isStreamSharingEnabled = !isStreamSharingEnabled },
@@ -274,6 +529,7 @@ private fun CameraScreen(
                     Text(
                         text =
                             when (implementationMode) {
+                                null -> "AUT"
                                 ImplementationMode.EXTERNAL -> "EXT"
                                 ImplementationMode.EMBEDDED -> "EMB"
                             },
@@ -284,16 +540,23 @@ private fun CameraScreen(
                     expanded = showImplementationMode,
                     onDismissRequest = { showImplementationMode = false },
                 ) {
-                    ImplementationMode.values().forEach { mode ->
+                    (listOf(null) + ImplementationMode.entries).forEach { mode ->
                         DropdownMenuItem(
                             onClick = {
+                                // Switching between AUTO and an explicit mode swaps the
+                                // CameraXViewfinder call site, so the new instance would get an
+                                // already-fulfilled SurfaceRequest. Invalidate it to get a new one.
+                                // Explicit <-> explicit is handled inside CameraXViewfinder.
+                                if ((implementationMode == null) != (mode == null)) {
+                                    surfaceRequest?.invalidate()
+                                }
                                 implementationMode = mode
                                 showImplementationMode = false
                             }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = implementationMode == mode, onClick = null)
-                                Text(text = mode.name)
+                                Text(text = mode?.name ?: "AUTO")
                             }
                         }
                     }

@@ -16,7 +16,6 @@
 
 package androidx.compose.remote.integration.view.demos.dsl
 
-import androidx.compose.remote.core.RemoteContext
 import androidx.compose.remote.creation.dsl.*
 import androidx.compose.remote.creation.dsl.Modifier
 import androidx.compose.remote.creation.profile.RcPlatformProfiles
@@ -31,7 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
  */
 @Suppress("RestrictedApiAndroidX")
 public fun dslTouchDemo(): ByteArray {
-    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX), experimental = true) {
+    return createRcBuffer(RcProfile(RcPlatformProfiles.ANDROIDX, isExperimental = true)) {
         Column(
             modifier = Modifier.fillMaxSize().background(0xFF121214.toInt()).padding(32.rdp),
             horizontal = RcHorizontalPositioning.Center,
@@ -40,7 +39,7 @@ public fun dslTouchDemo(): ByteArray {
             // Header title
             Text(
                 text = "Interactive DSL Touch & Haptic Showcase",
-                weight = RcWeight.Bold,
+                fontWeight = RcFontWeight.Bold,
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 32.rsp,
                 textAlign = RcTextAlign.Center,
@@ -71,11 +70,9 @@ public fun dslTouchDemo(): ByteArray {
                         defaultValue = 280f,
                         range = 40f..520f,
                         stopMode = RcTouchStopMode.NotchesEven,
-                        velocity = 0f,
+                        expression = touchPosX(),
                         notchHaptic = RcHaptic.SegmentTick,
                         notches = floatArrayOf(5f), // 5 snapping points
-                        easing = null,
-                        RemoteContext.FLOAT_TOUCH_POS_X,
                     )
 
                 // Draw base slider track
@@ -145,11 +142,7 @@ public fun dslTouchDemo(): ByteArray {
                         defaultValue = 280f,
                         range = 40f..520f,
                         stopMode = RcTouchStopMode.Gently,
-                        velocity = 0f,
-                        notchHaptic = RcHaptic.NoHaptics,
-                        notches = null,
-                        easing = null,
-                        RemoteContext.FLOAT_TOUCH_POS_X,
+                        expression = touchPosX(),
                     )
 
                 // Draw base track
@@ -192,7 +185,7 @@ public fun dslTouchDemo(): ByteArray {
 private fun RcScope.sectionLabel(text: String) {
     Text(
         text = text,
-        weight = RcWeight.SemiBold,
+        fontWeight = RcFontWeight.SemiBold,
         modifier = Modifier.fillMaxWidth().padding(top = 8f, bottom = 8f),
         fontSize = 18.rsp,
         textAlign = RcTextAlign.Start,
