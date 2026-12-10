@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.isUnspecified
 import kotlin.math.floor
 import org.jetbrains.skia.FontMetrics
-import org.jetbrains.skia.IRange
 import org.jetbrains.skia.PathBuilder
 import org.jetbrains.skia.paragraph.Direction
 import org.jetbrains.skia.paragraph.LineMetrics
@@ -128,6 +127,17 @@ internal class SkikoParagraph(
     private val text: String
         get() = paragraphIntrinsics.text
 
+    /**
+     * Maps offsets between [text] and the text of [paragraph], which differ when there are
+     * placeholders.
+     *
+     * Note that all the offsets [SkikoParagraph] receives and returns, including the ones in
+     * [lineMetrics], are in [text]; they must be mapped when passed to or received from
+     * [paragraph].
+     */
+    private val offsetMapping
+        get() = layouter.offsetMapping
+
     override val width: Float
         get() = constraints.maxWidth.toFloat()
 
@@ -164,13 +174,40 @@ internal class SkikoParagraph(
                 it.rect.toComposeRect()
             }
 
+    /**
+     * Returns the boxes of the given range of [text] in [paragraph].
+     *
+     * A placeholder partially covered by a non-empty range is included in it.
+     */
+    private fun getRectsForRange(
+        start: Int,
+        end: Int,
+        rectHeightMode: RectHeightMode,
+        rectWidthMode: RectWidthMode
+    ): Array<TextBox> = paragraph.getRectsForRange(
+        offsetMapping.toSkia(start),
+        offsetMapping.toSkia(end, roundUp = end > start),
+        rectHeightMode,
+        rectWidthMode
+    )
+
+    /** Returns the offset in [text] of the glyph at the given coordinates in [paragraph]. */
+    private fun getGlyphPositionAtCoordinate(x: Float, y: Float): Int =
+        offsetMapping.toCompose(paragraph.getGlyphPositionAtCoordinate(x, y).position)
+
+    /** Returns [paragraph]'s word boundary at the given offset, with offsets in [text]. */
+    private fun getParagraphWordBoundary(offset: Int): TextRange {
+        val range = paragraph.getWordBoundary(offsetMapping.toSkia(offset))
+        return TextRange(offsetMapping.toCompose(range.start), offsetMapping.toCompose(range.end))
+    }
+
     override fun getPathForRange(start: Int, end: Int): Path {
         require(start in 0..end && end <= text.length) {
             "start($start) or end($end) is out of range [0..${text.length}]," +
                 " or start > end!"
         }
 
-        val boxes = paragraph.getRectsForRange(
+        val boxes = getRectsForRange(
             start,
             end,
             RectHeightMode.MAX,
@@ -351,6 +388,20 @@ internal class SkikoParagraph(
                 .ifEmpty { layouter.emptyLineMetrics(paragraph) }
         }
 
+        // Map the offsets from the paragraph's text to ours
+        val offsetMapping = offsetMapping
+        if (!offsetMapping.isIdentity) {
+            for (i in lineMetrics.indices) {
+                val line = lineMetrics[i]
+                lineMetrics[i] = line.copy(
+                    startIndex = offsetMapping.toCompose(line.startIndex),
+                    endIndex = offsetMapping.toCompose(line.endIndex),
+                    endExcludingWhitespaces = offsetMapping.toCompose(line.endExcludingWhitespaces),
+                    endIncludingNewline = offsetMapping.toCompose(line.endIncludingNewline),
+                )
+            }
+        }
+
         val fontMetrics = defaultFont.metrics
         lineMetrics[0] = lineMetrics[0]
             .trimFirstAscent(fontMetrics, layouter.textStyle)
@@ -364,7 +415,7 @@ internal class SkikoParagraph(
         if (offset !in 0..text.length) return null
         var to = offset + 1 // TODO: Use unicode code points (CodePoint.charCount() instead of +1)
         while (to <= text.length) {
-            val box = paragraph.getRectsForRange(
+            val box = getRectsForRange(
                 offset, to,
                 RectHeightMode.STRUT, RectWidthMode.TIGHT
             ).firstOrNull()
@@ -381,7 +432,7 @@ internal class SkikoParagraph(
         var from = offset - 1
         val isRtl = paragraphIntrinsics.textDirection == ResolvedTextDirection.Rtl
         while (from >= 0) {
-            val box = paragraph.getRectsForRange(
+            val box = getRectsForRange(
                 from, end,
                 RectHeightMode.STRUT, RectWidthMode.TIGHT
             ).firstOrNull()
@@ -410,7 +461,7 @@ internal class SkikoParagraph(
                             TextBox(rect, box.direction)
                         } else {
                             // TODO: Use unicode code points (CodePoint.charCount() instead of +1)
-                            val nextBox = paragraph.getRectsForRange(
+                            val nextBox = getRectsForRange(
                                 offset, offset + 1,
                                 RectHeightMode.STRUT, RectWidthMode.TIGHT
                             ).firstOrNull() ?: return null
@@ -440,7 +491,7 @@ internal class SkikoParagraph(
         }
 
     override fun getOffsetForPosition(position: Offset): Int {
-        val glyphPosition = paragraph.getGlyphPositionAtCoordinate(position.x, position.y).position
+        val glyphPosition = getGlyphPositionAtCoordinate(position.x, position.y)
 
         // Below we apply a workaround for skiko/skia issue:
         //
@@ -470,9 +521,13 @@ internal class SkikoParagraph(
 
         val rects = if (isNotEmptyLine) {
             // expectedLine width doesn't include whitespaces. Therefore, we look at the Rectangle representing the line
+            // The line's offsets are mapped to the paragraph's text first, because "- 1" excludes
+            // the last character of the line in the paragraph's text.
+            val start = offsetMapping.toSkia(expectedLine.startIndex)
+            val end = offsetMapping.toSkia(expectedLine.endIndex)
             paragraph.getRectsForRange(
-                start = expectedLine.startIndex,
-                end = if (expectedLine.isHardBreak) expectedLine.endIndex else expectedLine.endIndex - 1,
+                start = start,
+                end = if (expectedLine.isHardBreak) end else end - 1,
                 rectHeightMode = RectHeightMode.STRUT,
                 rectWidthMode = RectWidthMode.TIGHT
             )
@@ -490,9 +545,9 @@ internal class SkikoParagraph(
         var correctedGlyphPosition = glyphPosition
 
         if (position.x <= leftX) { // when clicked to the left of a text line
-            correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(leftX + 1f, position.y).position
+            correctedGlyphPosition = getGlyphPositionAtCoordinate(leftX + 1f, position.y)
         } else if (position.x >= rightX) { // when clicked to the right of a text line
-            correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(rightX - 1f, position.y).position
+            correctedGlyphPosition = getGlyphPositionAtCoordinate(rightX - 1f, position.y)
         }
 
         return correctedGlyphPosition
@@ -541,14 +596,14 @@ internal class SkikoParagraph(
         if (offset < text.length && text[offset].isWhitespace() || offset == text.length) {
             // If it's whitespace, we're sure that it's not surrogate.
             return if (offset > 0 && !text[offset - 1].isWhitespace()) {
-                paragraph.getWordBoundary(offset - 1).toTextRange()
+                getParagraphWordBoundary(offset - 1)
             } else TextRange(offset, offset)
         }
 
         // Skia paragraph should handle unicode correctly, but it doesn't match Android behavior.
         // It uses ICU's BreakIterator under the hood, so we can use
         // `BreakIterator.makeWordInstance()` without calling skia's `getWordBoundary` at all.
-        return paragraph.getWordBoundary(offset).toTextRange()
+        return getParagraphWordBoundary(offset)
     }
 
     override fun paint(
@@ -572,9 +627,7 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            color = color,
-            brush = null,
-            alpha = 1f
+            textColor = color
         )
     }
 
@@ -604,9 +657,7 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            color = color,
-            brush = null,
-            alpha = 1f
+            textColor = color
         )
     }
 
@@ -641,9 +692,9 @@ internal class SkikoParagraph(
             canvas = canvas,
             textDirection = paragraphIntrinsics.textDirection,
             lineMetricsForOffset = ::lineMetricsForOffset,
-            color = Color.Unspecified,
-            brush = brush,
-            alpha = alpha
+            textBrush = brush,
+            textBrushSize = Size(width, height),
+            textBrushAlpha = alpha
         )
     }
 
@@ -722,8 +773,6 @@ private fun SkikoParagraph.numberOfLinesThatFitMaxHeight(maxHeight: Int): Int {
     }
     return lineCount
 }
-
-private fun IRange.toTextRange() = TextRange(start, end)
 
 /**
  * Returns the first item satisfying [predicate], or the last item in the array if none satisfy it.

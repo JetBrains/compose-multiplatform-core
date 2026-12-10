@@ -363,6 +363,7 @@ class FloatingActionButtonMenuTest {
         repeat(5) { rule.onNodeWithTag("button_$it").assertIsDisplayed() }
     }
 
+<<<<<<< HEAD
     @Test
     fun fabMenu_collapsedHeightRestoredAfterExpandAndCollapse() {
         var expanded by mutableStateOf(false)
@@ -415,6 +416,8 @@ class FloatingActionButtonMenuTest {
             .isEqualTo(initialSecondaryBounds)
     }
 
+=======
+>>>>>>> jb-main
     @Composable
     private fun FabMenuTest(initialExpanded: Boolean, items: List<Pair<ImageVector, String>>) {
         Box(Modifier.fillMaxSize()) {

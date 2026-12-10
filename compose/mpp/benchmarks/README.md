@@ -13,7 +13,7 @@ requires JDK 17 or newer. Apple targets require macOS with Xcode.
 - `benchmarks-runtime` — runs measurements and sends results.
 - `benchmarks-compose-init-1-12` / `benchmarks-compose-init-1-13` / `benchmarks-compose-init-current` — the app selects one and directly calls its `configureBenchmarkSkiko()`.
 - `benchmarks-data` — shared report models and benchmark case IDs.
-- `benchmarks-report` — a JVM library that generates a static HTML report from a session directory.
+- `benchmarks-report` — a JVM library that generates static HTML reports from one or more session directories.
 - `benchmarks-collector` — receives reports over HTTP and saves them as JSON files.
 - `benchmarks-launcher` — a console application that builds and runs benchmarks sequentially.
 - `benchmarks-ios-app` — an iOS host application for benchmarks; a separate Xcode project.
@@ -123,8 +123,14 @@ only an explicit ID can select a target of the other type; names require success
 
 Physical iOS devices require Xcode 15+, pairing, Developer Mode, and an unlocked screen. Pass
 `--apple-development-team TEAM_ID` for signing without saving the team in the Xcode project.
-The collector address is detected automatically; the iOS device must be able to reach the Mac over
-the local network. Allow local-network access on iOS device and incoming collector connections on Mac.
+To find the Team ID, run the following and use `organizationalUnitName` (OU):
+```bash
+security find-certificate -c "Apple Development:" -p | openssl x509 -noout -subject -nameopt multiline
+```
+Physical devices send benchmark and environment reports through stdout captured by
+`devicectl --console`. No HTTP collector or local-network access from the device to the Mac is needed.
+The launcher validates and saves these JSON reports in the usual session `reports` directory.
+iOS simulators continue to use the local HTTP collector.
 
 ### Example: JVM
 
@@ -260,9 +266,8 @@ await runIteration();
 
 Run the harness with `d8 --expose-gc --module <harness.mjs>`. Importing the application does not start
 benchmark workloads. `customLaunch(benchmarkName, frameCount)` returns a Promise, uses no warmup,
-and completes after the requested positive number of frames. It does not print a benchmark report;
-the external harness owns timing and result collection. Await every call and propagate Promise
-rejections as test failures. Offscreen rendering uses a 1920 × 1080 null surface and a virtual
+and prints `BENCHMARK_REPORT:<json>` to stdout after the requested positive number of frames.
+Await every call and propagate Promise rejections as test failures. Offscreen rendering uses a 1920 × 1080 null surface and a virtual
 120 FPS animation clock; this clock does not limit execution speed.
 
 ## Compose and Skiko compatibility
@@ -303,6 +308,49 @@ results by versions and target:
             logs/          # Build, collector, and per-test logs
             summary.json   # Versions, build metadata, environment reference, and benchmark runs
 ```
+
+### Comparing sessions
+
+Run benchmarks several times as usual, then compare the collected sessions without rebuilding or
+running benchmark applications:
+
+```bash
+./launcher/bin/benchmarks-launcher report \
+  './results/2026-06-01-10-00-00-000' \
+  './results/2026-06-02-10-00-00-000' \
+  --output './results/comparison.html'
+```
+
+Pass session directories as positional arguments, in comparison order. The first session is the
+baseline; the last is compared with it for regression/improvement highlighting. Names come from the
+directory names, with full paths shown when names collide. There is no label option. Use single quotes
+around paths, especially when they contain spaces or Windows backslashes: Bash (including Git Bash)
+otherwise treats backslashes as escape characters and removes them. Alternatively, use forward slashes
+(`/`) in Windows paths. The same directory cannot be supplied more than once, including through symlinks.
+
+Alternatively, select all sessions in a parent directory:
+
+```bash
+./launcher/bin/benchmarks-launcher report \
+  --input-dir './results' \
+  --output './results/comparison.html'
+```
+
+`--input-dir` selects immediate subdirectories containing `session.json` or a `summary.json` within
+four levels (the same summary search depth used by the report generator). Sessions are sorted by
+directory name, which gives chronological order for the launcher's timestamped names. The first
+session is the baseline; the last is used for regression/improvement highlighting. The command prints
+the selected sessions and baseline before generating the report. Unrelated directories and files,
+including previously generated HTML reports, are ignored. A missing input directory or one without
+sessions is an error. `--input-dir` cannot be combined with positional session paths. Its relative
+path is resolved from the current working directory.
+
+`--output` is optional. By default, the report is saved alongside the regular session directories in
+`<project>/out/benchmark-reports` (or `$OUT_DIR/benchmark-reports` when `OUT_DIR` is set) as
+`report-yyyy-MM-dd-HH-mm-ss-SSS.html`, using local time. A relative `OUT_DIR` is resolved from the
+benchmarks project. Relative session paths and explicit `--output` paths are resolved from the current
+working directory, not the benchmarks project. Missing output parent directories are created
+automatically. An existing output file is overwritten.
 
 ## How to add a new benchmark case
 

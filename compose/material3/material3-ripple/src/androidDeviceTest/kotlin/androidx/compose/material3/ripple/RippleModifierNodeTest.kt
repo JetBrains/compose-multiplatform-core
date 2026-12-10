@@ -475,6 +475,7 @@ class RippleModifierNodeTest {
         Truth.assertThat(Color(bitmap.getPixel(innerPx, centerPx))).isEqualTo(innerColor)
     }
 
+<<<<<<< HEAD
     /** Regression test for b/574113105 */
     @Test
     fun focusedHoveredThenUnfocused_insetFocusRing() {
@@ -944,6 +945,8 @@ class RippleModifierNodeTest {
         )
     }
 
+=======
+>>>>>>> jb-main
     @Test
     fun focusedHoveredThenUnhovered() {
         val interactionSource = MutableInteractionSource()

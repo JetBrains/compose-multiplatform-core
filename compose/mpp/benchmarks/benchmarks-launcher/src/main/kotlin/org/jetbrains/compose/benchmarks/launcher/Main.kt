@@ -58,7 +58,13 @@ private val availableTargets = defaultTargets + "wasmD8"
 private val modes = listOf("averageFrame", "fps", "realFrames", "startup")
 private val json = Json { prettyPrint = true; encodeDefaults = true; explicitNulls = false }
 
-fun main(args: Array<String>) = Launcher(args.toList()).main(browserArguments(args))
+fun main(args: Array<String>) {
+    if (args.firstOrNull() == "report") {
+        Report().main(args.drop(1).ifEmpty { listOf("--help") })
+    } else {
+        Launcher(args.toList()).main(browserArguments(args))
+    }
+}
 
 // Clikt's varargValues stops at punctuation, including '/' in absolute browser paths.
 // Feed each browser as an attached option value instead, preserving spaces inside paths.
@@ -103,6 +109,9 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
         and target. Each selected browser runs on every web target; non-web targets ignore browsers.
         Each configuration runs the selected cases and modes with the requested repetitions.
         Results, logs, and an HTML report are saved in a timestamped directory.
+        
+        > Regenerate reports or compare existing sessions with report; run benchmarks-launcher report --help for details.
+        
         Runs on macOS, Linux, and Windows; Apple targets require macOS.
     """.trimIndent()
 
@@ -221,9 +230,7 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
     private fun launchSeries(selectedTargets: List<String>, selectedBrowsers: List<String>) {
         val sessionStarted = System.nanoTime()
         val root = findRoot(projectDir)
-        val out = path(System.getenv("OUT_DIR") ?: root.resolve("out").toString()).let {
-            (if (it.isAbsolute) it else root.resolve(it)).toAbsolutePath().normalize()
-        }
+        val out = benchmarksOutputDirectory(root)
         val selectedKotlin = selectVersions(kotlinVersions, catalogVersion(root, "kotlin"))
         val catalogCompose = validateVersion(catalogVersion(root, "compose-multiplatform"))
         require(catalogCompose != "local") { "the catalog must contain a published Compose version" }
@@ -346,9 +353,8 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
             val targetIosSimulator = selectedIosTarget as? IosSimulator
             if (targetIosDevice != null) println("iOS device: ${targetIosDevice.name} (${targetIosDevice.udid})")
             if (targetIosSimulator != null) println("Simulator: ${targetIosSimulator.name} (${targetIosSimulator.id})")
-            val reportHost = if (targetIosDevice != null) iosCollectorHost(processes) else "127.0.0.1"
-            val collectorUrl = "http://$reportHost:$port"
-            if (targetIosDevice != null) println("Collector: $collectorUrl (must be reachable from the iOS device)")
+            val collectorUrl = "http://127.0.0.1:$port"
+            if (targetIosDevice != null) println("Reports: stdout via devicectl")
             val browserPath = if (target in listOf("js", "wasmJs")) executable(
                 requireNotNull(browser),
                 processes
@@ -366,7 +372,7 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
                 target, summary.composeCorePath?.let { Path.of(it) }, browserPath, selectedIosTarget, processes
             )
             summary.save(directory)
-            ensureFreePort(port)
+            if (targetIosDevice == null) ensureFreePort(port)
             build(
                 root, out, logs, selectedIosTarget, processes, summary.kotlinVersion,
                 summary.composeVersion,
@@ -391,20 +397,17 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
                     logs.resolve("simulator.log")
                 )
             }
-            ensureFreePort(port)
+            if (targetIosDevice == null) ensureFreePort(port)
             val collectorScript = if (isWindows) "benchmarks-collector.bat" else "benchmarks-collector"
             val collectorCommand = listOf(
                 root.resolve("benchmarks-collector/build/install/benchmarks-collector/bin/$collectorScript").toString(),
                 port.toString(), reports.toString()
-            ) + if (targetIosDevice != null) {
-                // A physical iOS device reaches the collector over LAN, so bind to all interfaces;
-                // simulator and other local runs keep the default loopback-only binding.
-                listOf("0.0.0.0")
-            } else {
-                emptyList()
-            }
-            processes.start(collectorCommand, logs.resolve("collector.log")).use { collector ->
-                waitForCollector(collector.process, port)
+            )
+            val collector = if (targetIosDevice == null) {
+                processes.start(collectorCommand, logs.resolve("collector.log"))
+            } else null
+            collector.use {
+                collector?.let { waitForCollector(it.process, port) }
                 val server = if (browserPath != null) WebServer(
                     app,
                     webPort,
@@ -432,10 +435,17 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
                     try {
                         val started = System.nanoTime()
                         run(
-                            listOf("environment", environment.id, "$collectorUrl/environment"),
+                            listOf("environment", environment.id, if (targetIosDevice != null) "stdout" else "$collectorUrl/environment"),
                             logs.resolve("environment.log"),
                         ) { isAlive ->
-                            val report = waitForEnvironment(reports, environment.id, started, timeout, isAlive, collector.process)
+                            val report = if (targetIosDevice != null) {
+                                waitForStdoutReport(
+                                    logs.resolve("environment.log"), reports, environment.id,
+                                    started, timeout, isAlive,
+                                )
+                            } else {
+                                waitForEnvironment(reports, environment.id, started, timeout, isAlive, requireNotNull(collector).process)
+                            }
                             environment.report = directory.relativize(report).toString()
                             environment.collectedAt = Instant.now().toString()
                         }
@@ -452,7 +462,7 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
                         summary.tests, summary.modes, repeat, groupStartup = webApplications != null,
                     )) {
                         if (Thread.interrupted()) throw InterruptedException()
-                        check(collector.process.isAlive) { "collector exited; see logs/collector.log" }
+                        check(collector == null || collector.process.isAlive) { "collector exited; see logs/collector.log" }
                         val id = UUID.randomUUID().toString()
                         val log = logs.resolve("$id.log")
                         val result = RunResult(id, name, mode, iteration, log = "logs/$id.log")
@@ -462,19 +472,32 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
                         println("[${summary.runs.size}/$total] $name / $mode / $id")
                         try {
                             run(
-                                listOf(mode, id, "$collectorUrl/reports", name),
+                                listOf(mode, id, if (targetIosDevice != null) "stdout" else "$collectorUrl/reports", name),
                                 log,
                             ) { isAlive ->
-                                val report = waitForReport(
-                                    reports,
-                                    id,
-                                    name,
-                                    mode,
-                                    started,
-                                    timeout,
-                                    isAlive,
-                                    collector.process
-                                )
+                                val report = if (targetIosDevice != null) {
+                                    waitForStdoutReport(
+                                        log,
+                                        reports,
+                                        id,
+                                        started,
+                                        timeout,
+                                        isAlive,
+                                        name,
+                                        mode
+                                    )
+                                } else {
+                                    waitForReport(
+                                        reports,
+                                        id,
+                                        name,
+                                        mode,
+                                        started,
+                                        timeout,
+                                        isAlive,
+                                        requireNotNull(collector).process
+                                    )
+                                }
                                 result.status = "passed"
                                 result.report = directory.relativize(report).toString()
                             }
@@ -607,7 +630,7 @@ private class Launcher(private val invocationArguments: List<String>) : CliktCom
             )
             add("--console=plain")
         }
-        processes.run(command, logs.resolve("gradle-build.log"))
+        if (iosTarget !is IosDevice) processes.run(command, logs.resolve("gradle-build.log"))
         if (target == "ios") {
             processes.run(
                 listOf(
@@ -663,7 +686,12 @@ internal fun benchmarkRuns(
 
 private fun absolutePath(value: String): Path = path(value).toAbsolutePath().normalize()
 
-private fun findRoot(explicit: Path?): Path {
+internal fun benchmarksOutputDirectory(root: Path, outDir: String? = System.getenv("OUT_DIR")): Path {
+    val directory = outDir?.let { path(it) } ?: root.resolve("out")
+    return (if (directory.isAbsolute) directory else root.resolve(directory)).toAbsolutePath().normalize()
+}
+
+internal fun findRoot(explicit: Path?): Path {
     fun valid(candidate: Path) = candidate.resolve("settings.gradle.kts").exists() &&
             candidate.resolve("gradlew").exists() && candidate.resolve("benchmarks-app").isDirectory()
     if (explicit != null) {

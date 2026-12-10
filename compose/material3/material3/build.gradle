@@ -32,7 +32,11 @@ plugins {
 
 androidXMultiplatform {
     androidLibrary {
+<<<<<<< HEAD
         compileSdk { version = release(37) { minorApiLevel = 2 } }
+=======
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
+>>>>>>> jb-main
         namespace = "androidx.compose.material3"
         androidResources.enable = true
     }

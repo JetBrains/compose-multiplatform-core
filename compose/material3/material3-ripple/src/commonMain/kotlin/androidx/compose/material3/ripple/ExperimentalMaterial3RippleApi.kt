@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+<<<<<<<< HEAD:compose/material3/material3-ripple/src/commonMain/kotlin/androidx/compose/material3/ripple/ExperimentalMaterial3RippleApi.kt
 package androidx.compose.material3.ripple
 
 /**
@@ -25,3 +26,14 @@ package androidx.compose.material3.ripple
 )
 @Retention(AnnotationRetention.BINARY)
 public annotation class ExperimentalMaterial3RippleApi
+========
+package androidx.compose.ui
+
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+
+// Dispatchers.Main on web dispatches to Dispatchers.Default, but unlike it doesn't implement Delay,
+// which postDelayed needs to avoid its slower fallback.
+internal actual val PostDelayedDispatcher: CoroutineContext
+    get() = Dispatchers.Default
+>>>>>>>> jb-main:compose/ui/ui/src/webMain/kotlin/androidx/compose/ui/Actuals.web.kt

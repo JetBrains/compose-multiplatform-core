@@ -218,7 +218,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+<<<<<<< HEAD
 import androidx.compose.ui.unit.isSpecified
+=======
+>>>>>>> jb-main
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastFirst
@@ -2819,11 +2822,23 @@ private fun PeriodToggleImpl(
     shapes: TimePickerShapes? = null,
     toggle: @Composable (() -> Unit)? = null,
 ) {
+<<<<<<< HEAD
     val style = PeriodSelectorLabelTextFont.value.withDefaultPeriodLabelSizes()
     val lineHeight =
         if (style.lineHeight.isEm) style.lineHeight
         else (style.lineHeight.value / style.fontSize.value).em
     val autoSize = remember(style.fontSize) { PeriodToggleAutoSize(maxFontSize = style.fontSize) }
+=======
+    val style = PeriodSelectorLabelTextFont.value
+    val lineHeight = (style.lineHeight.value / style.fontSize.value).em
+    val autoSize =
+        remember(style.fontSize) {
+            TextAutoSize.StepBased(
+                minFontSize = PeriodToggleMinFontSize,
+                maxFontSize = style.fontSize,
+            )
+        }
+>>>>>>> jb-main
     val contentDescription = getString(Strings.TimePickerPeriodToggle)
     val useUpdatedToggle =
         ComposeMaterial3Flags.isUpdatedTimepickerToggleEnabled || shapes.orVibrant(false, true)
@@ -4169,8 +4184,11 @@ private val PeriodTogglePaddingLarge
     get() = 16.dp
 private val PeriodToggleMinFontSize
     get() = 6.sp
+<<<<<<< HEAD
 private val PeriodToggleAutoSizeStep
     get() = 1.sp
+=======
+>>>>>>> jb-main
 
 private val TimePickerMaxHeight
     get() = 384.dp

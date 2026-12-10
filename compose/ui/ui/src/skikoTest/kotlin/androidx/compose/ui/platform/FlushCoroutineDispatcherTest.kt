@@ -24,9 +24,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -135,6 +140,39 @@ class FlushCoroutineDispatcherTest {
             actual = dispatcher.hasDelayedTasks(),
             message = "FlushCoroutineDispatcher has a delayed task that has been cancelled"
         )
+    }
+
+    @OptIn(InternalCoroutinesApi::class)
+    @Test
+    fun delayed_task_exceptions_are_forwarded_to_scope_exception_handler() = runTest {
+        var timeoutBlock: Runnable? = null
+        val timerDispatcher = object : CoroutineDispatcher(), Delay {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+
+            override fun scheduleResumeAfterDelay(
+                timeMillis: Long,
+                continuation: CancellableContinuation<Unit>
+            ) = Unit
+
+            override fun invokeOnTimeout(
+                timeMillis: Long,
+                block: Runnable,
+                context: CoroutineContext
+            ): DisposableHandle {
+                timeoutBlock = block
+                return DisposableHandle { }
+            }
+        }
+        var handledException: Throwable? = null
+        val exceptionHandler = CoroutineExceptionHandler { _, e -> handledException = e }
+        val dispatcher = FlushCoroutineDispatcher(CoroutineScope(timerDispatcher + exceptionHandler))
+
+        val exception = IllegalStateException("Test exception")
+        dispatcher.invokeOnTimeout(1, Runnable { throw exception }, EmptyCoroutineContext)
+        timeoutBlock!!.run()
+
+        assertEquals(exception, handledException)
+        assertFalse(dispatcher.hasDelayedTasks())
     }
 
     @Test

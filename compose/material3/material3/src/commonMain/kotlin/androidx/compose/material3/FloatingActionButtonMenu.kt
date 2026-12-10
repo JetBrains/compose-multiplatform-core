@@ -388,7 +388,11 @@ public fun FloatingActionButtonMenuScope.FloatingActionButtonMenuItem(
         Surface(
             modifier =
                 modifier.then(MenuItemAnimationElement(widthProgress, widthSpring, alphaSpring)),
+<<<<<<< HEAD
             shape = FabMenuBaselineTokens.ItemContainerShape.value,
+=======
+            shape = FabMenuBaselineTokens.ListItemContainerShape.value,
+>>>>>>> jb-main
             color = containerColor,
             contentColor = contentColor,
             onClick = onClick,
@@ -779,7 +783,11 @@ private class MenuItemAnimationNode(
         updateAlpha(Snapshot.withoutReadObservation { widthProgress.floatValue })
     }
 
+<<<<<<< HEAD
     override fun Density.modifyParentData(parentData: Any?) = this@MenuItemAnimationNode
+=======
+    override fun Density.modifyParentData(parentData: Any?) = this
+>>>>>>> jb-main
 
     override val shouldClearDescendantSemantics: Boolean
         get() = !isVisible
