@@ -1,20 +1,35 @@
 ---
 name: cherry-pick-release
 description: Cherry-pick completed/merged PRs (or all PRs referenced by a YouTrack issue) onto a release branch and open review PRs for them, in the JetBrains/compose-multiplatform-core or JetBrains/compose-multiplatform repositories. Use this skill whenever the user says "cherry-pick", "cherry pick", "backport", or asks to move merged PR(s) / an issue's completed PRs to a release branch (e.g. release/1.13), including "cherry-pick CMP-XXXXX" or "cherry-pick #1234".
-version: 1.0.1
+version: 2.0.0
 ---
 
 # Cherry-pick PRs to a release branch
 
 Works the same in `JetBrains/compose-multiplatform-core` and `JetBrains/compose-multiplatform`
-checkouts — the script derives everything from the `origin` remote and the `gh` CLI.
+checkouts — the script derives everything from the git remote pointing at the JetBrains repository
+and the `gh` CLI.
 
 All the mechanics — stashing, branching, cherry-picking, pushing, PR creation — are done by the
-deterministic script in this skill's directory:
+deterministic Kotlin script in this skill's directory:
 
 ```
-scripts/cherry-pick.sh     (path relative to this SKILL.md; run with bash, from anywhere inside the repo)
+scripts/cherry-pick.main.kts   (path relative to this SKILL.md; run from anywhere inside the repo)
+kotlin scripts/cherry-pick.main.kts <subcommand> ...
 ```
+
+It needs the Kotlin command-line compiler (`kotlin` from the Kotlin distribution, e.g.
+`sdk install kotlin` or `brew install kotlin`), `git` and an authenticated `gh`. The first run
+compiles the script (a few seconds); later runs are cached. Below, `cherry-pick` stands for
+`kotlin scripts/cherry-pick.main.kts`.
+
+The same script runs in GitHub Actions (`.github/workflows/cherry-pick.yml`): people can also
+cherry-pick without an agent — with `/cherry-pick <branch>` or `/cherry-pick-last-release` comments
+on a merged PR, or from the Actions tab.
+
+**Remote.** The script uses the single remote whose URL points at
+`JetBrains/compose-multiplatform(-core)`. If there are none or several, it fails with exit code 1 —
+then pass `--remote=<name>` (or set `CHERRY_PICK_REMOTE`) as the user tells you.
 
 **Do not perform these steps with raw git/gh commands.** The script encodes all the conventions and
 is the single source of truth:
@@ -23,7 +38,7 @@ is the single source of truth:
 - the PR's squashed merge commit is cherry-picked as-is (the PR may have been merged into any branch, not only the default one); the original commit message is kept **untouched** (no edits, no trailers)
 - new PR: base = the release branch, title = `[Cherry-pick] <original title> (#<PR id>)`, body = the original PR body **verbatim**
 - reviewer: the team **[ORG] Compose Multiplatform QA**
-- uncommitted local changes are stashed beforehand and restored afterwards; the run ends back on the branch it started from
+- uncommitted local changes are stashed beforehand and restored afterwards (the stash entry is found by its SHA, so other worktrees' stashes are safe); the run ends back on the branch it started from
 
 ## Workflow
 
@@ -40,13 +55,13 @@ is the single source of truth:
 
 - If the user named a branch (e.g. `release/1.13`) — use it. If several were named, repeat the whole
   batch (steps 3–4) for each of them.
-- Otherwise run: `bash scripts/cherry-pick.sh detect-release` — it prints the latest `release/<X.Y>`.
+- Otherwise run: `cherry-pick detect-release` — it prints the latest `release/<X.Y>`.
 
 ### 3. Order the PRs
 
 The exact order is not critical — dependencies just need to land before the changes that need them.
 By default use the order in which the PRs were given; if the order is unclear or there are many PRs,
-the helper `bash scripts/cherry-pick.sh order <id> [<id> ...]` prints them sorted by merge date
+the helper `cherry-pick order <id> [<id> ...]` prints them sorted by merge date
 (oldest first). If it exits with code 3, some PRs are not merged: show the warnings to the user and
 ask which ones to skip.
 
@@ -55,7 +70,7 @@ ask which ones to skip.
 For each PR id in order, run:
 
 ```
-bash scripts/cherry-pick.sh start <release-branch> <id>
+cherry-pick start <release-branch> <id>
 ```
 
 and handle the exit code:
@@ -65,22 +80,29 @@ and handle the exit code:
   - which PR conflicted (`#<id> — <title>`) and which files conflicted (the script lists them),
   - to fix the conflicts in the working tree and then say **continue**,
   - or to say **abort** to discard the cherry-pick.
-  - on "continue" → run `bash scripts/cherry-pick.sh continue` (it stages the resolutions, finishes
+  - on "continue" → run `cherry-pick continue` (it stages the resolutions, finishes
     the pick with the original commit message, pushes, and opens the PR), then proceed to the next PR;
-  - on "abort" → run `bash scripts/cherry-pick.sh abort`, then ask the user what to do with this PR.
-- **3** — needs a user decision (PR not merged / looks already cherry-picked / local release branch
-  diverged / empty pick). Show the script's `DECISION:` reason and ask. If the user says proceed →
+  - on "abort" → run `cherry-pick abort`, then ask the user what to do with this PR.
+- **3** — needs a user decision (PR not merged / looks already cherry-picked / empty pick). Show the script's `DECISION:` reason and ask. If the user says proceed →
   rerun `start --force <release-branch> <id>`; if skip → move on to the next PR.
+- **4** — (`--on-conflict=draft` only) a Draft PR was created with conflict markers. Tell the user
+  the `CREATED_PR:` URL and the `CONFLICTED_FILE:` list; they resolve the conflicts on the PR branch.
+  Continue with the next PR.
 - **1** — error. Show the message, fix the cause, rerun the same command.
+
+Conflicts pause the run by default (exit 2). Only when the user asks not to stop on conflicts
+(e.g. "just open a draft if it conflicts"), add `--on-conflict=draft` to `start`: the conflict
+markers are committed as they are, the PR is opened as a **Draft** with the conflicted files listed
+in a PR comment, and the script exits with **4**.
 
 **Never start the next cherry-pick while the previous one is paused** (exit 2) — always resolve it
 with `continue` or `abort` first. If in doubt (e.g. after a long conversation), run
-`bash scripts/cherry-pick.sh status` to see what is in progress.
+`cherry-pick status` to see what is in progress.
 
 ### 5. Report
 
 Summarize the result: for each source PR — the created cherry-pick PR URL and its target release
-branch.
+branch (mark Draft PRs with conflicts).
 
 ## Notes
 
