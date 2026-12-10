@@ -378,7 +378,7 @@ private const val IndicationInstanceDeprecationMessage =
 internal expect val isPlatformIndicationRequired: Boolean
 
 /**
- * Some platforms add additional logic to the indication.
- * For example, desktop/web in Compose Multiplatform hide focus indication depending on [InputMode].
+ * Some platforms add additional logic to the indication. For example, desktop/web in Compose
+ * Multiplatform hide focus indication depending on [InputMode].
  */
 internal expect fun platformIndication(indication: Indication?): Indication?
