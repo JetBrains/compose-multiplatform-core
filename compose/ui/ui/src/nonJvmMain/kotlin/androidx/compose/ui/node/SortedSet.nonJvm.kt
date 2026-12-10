@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.node
 
+import androidx.collection.mutableObjectIntMapOf
 
 /**
  * Implements [SortedSet] via a min-heap (implemented via an array) and a hash-map mapping the
@@ -63,7 +64,7 @@ internal actual class SortedSet<E> actual constructor(
     /**
      * Maps each element to its index in [itemTree].
      */
-    private val indexByElement = mutableMapOf<E, Int>()
+    private val indexByElement = mutableObjectIntMapOf<E>()
 
     /**
      * Inserts [element], if it's not already in the set.
@@ -78,9 +79,8 @@ internal actual class SortedSet<E> actual constructor(
         // Insert the item at the rightmost leaf
         val index = itemTree.size
         itemTree.add(element)
-        indexByElement[element] = index  // This is the initial index; heapifyUp will update it
 
-        // Fix the heap
+        // Fix the heap; this also records the index of the element
         heapifyUp(index)
 
         return true
@@ -93,7 +93,11 @@ internal actual class SortedSet<E> actual constructor(
      */
     actual fun remove(element: E): Boolean {
         // Get the index in the tree and remove it
-        val index = indexByElement.remove(element) ?: return false
+        val index = indexByElement.getOrDefault(element, -1)
+        if (index < 0) {
+            return false
+        }
+        indexByElement.remove(element)
 
         // Remove the rightmost leaf (to move it in place of the remove element)
         val rightMostLeafElement = itemTree.removeLast()
@@ -102,19 +106,12 @@ internal actual class SortedSet<E> actual constructor(
         // the heap. This also takes care of the case when the set is empty after removal.
         if (index < itemTree.size) {
             itemTree[index] = rightMostLeafElement
-            indexByElement[rightMostLeafElement] = index
 
-            // Restore min-heap invariant
+            // Restore min-heap invariant; this also records the new index of the moved element
             if (!index.isRootIndex && (itemTree[index.parentIndex] >= itemTree[index])) {
                 heapifyUp(index)
             } else {
                 heapifyDown(index)
-            }
-
-            // FIXME: https://youtrack.jetbrains.com/issue/KT-82783
-            if (indexByElement.size != itemTree.size) {
-                indexByElement.clear()
-                itemTree.forEachIndexed { index, element -> indexByElement[element] = index }
             }
         }
 
@@ -138,33 +135,44 @@ internal actual class SortedSet<E> actual constructor(
 
     /**
      * Bubbles up the element at the given index until the min-heap invariant is restored.
+     *
+     * The elements on the way are moved down one by one, and the bubbling element is written only
+     * once, at its final position. Its index in [indexByElement] is always (re)written.
      */
     private fun heapifyUp(index: Int) {
         val element = itemTree[index]  // The element being bubbled up
-        var currentIndex = index  // The index we're currently comparing to its parent
+        var currentIndex = index  // The (vacant) index we're currently comparing to its parent
 
         while (!currentIndex.isRootIndex) {
             val parentIndex = currentIndex.parentIndex
+            val parentElement = itemTree[parentIndex]
 
             // If the order is correct, stop
-            if (itemTree[parentIndex] <= element) {
+            if (parentElement <= element) {
                 break
             }
 
-            // Swap
-            swap(currentIndex, parentIndex)
+            // Move the parent down
+            itemTree[currentIndex] = parentElement
+            indexByElement[parentElement] = currentIndex
 
             // Continue with parent
             currentIndex = parentIndex
         }
+
+        itemTree[currentIndex] = element
+        indexByElement[element] = currentIndex
     }
 
     /**
      * Sinks down the element at the given index until the min-heap invariant is restored.
+     *
+     * The elements on the way are moved up one by one, and the sinking element is written only
+     * once, at its final position. Its index in [indexByElement] is always (re)written.
      */
     private fun heapifyDown(index: Int) {
         val element = itemTree[index]  // The element being sunk down
-        var currentIndex = index  // The index we're currently comparing to its children
+        var currentIndex = index  // The (vacant) index we're currently comparing to its children
 
         while (true) {
             val leftChildIndex = currentIndex.leftChildIndex
@@ -196,26 +204,14 @@ internal actual class SortedSet<E> actual constructor(
                 break
             }
 
-            swap(currentIndex, indexOfSmallerElement)
+            // Move the smaller child up
+            itemTree[currentIndex] = smallerElement
+            indexByElement[smallerElement] = currentIndex
+
             currentIndex = indexOfSmallerElement
         }
-    }
 
-    /**
-     * Swaps the elements at the given indices in [itemTree], and updates the indices in
-     * [indexByElement].
-     */
-    private fun swap(index1: Int, index2: Int) {
-        // Get the items
-        val item1 = itemTree[index1]
-        val item2 = itemTree[index2]
-
-        // Swap the items
-        itemTree[index1] = item2
-        itemTree[index2] = item1
-
-        // Update the indices
-        indexByElement[item1] = index2
-        indexByElement[item2] = index1
+        itemTree[currentIndex] = element
+        indexByElement[element] = currentIndex
     }
 }
