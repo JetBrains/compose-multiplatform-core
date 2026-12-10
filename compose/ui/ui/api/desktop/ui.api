@@ -3960,11 +3960,27 @@ public final class androidx/compose/ui/platform/AccessibilityManager$DefaultImpl
 
 public final class androidx/compose/ui/platform/ClipEntry {
 	public static final field $stable I
+	public static final field Companion Landroidx/compose/ui/platform/ClipEntry$Companion;
 	public final fun getClipMetadata ()Landroidx/compose/ui/platform/ClipMetadata;
+	public final fun readHtml (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun readPlainText (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun readText (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun readUrl (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class androidx/compose/ui/platform/ClipEntry$Companion {
+	public final fun withText (Ljava/lang/String;Ljava/lang/String;)Landroidx/compose/ui/platform/ClipEntry;
+	public static synthetic fun withText$default (Landroidx/compose/ui/platform/ClipEntry$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Landroidx/compose/ui/platform/ClipEntry;
+	public final fun withUrl (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroidx/compose/ui/platform/ClipEntry;
+	public static synthetic fun withUrl$default (Landroidx/compose/ui/platform/ClipEntry$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Landroidx/compose/ui/platform/ClipEntry;
 }
 
 public final class androidx/compose/ui/platform/ClipMetadata {
 	public static final field $stable I
+	public final fun hasHtml ()Z
+	public final fun hasPlainText ()Z
+	public final fun hasText ()Z
+	public final fun hasUrl ()Z
 }
 
 public abstract interface class androidx/compose/ui/platform/Clipboard {

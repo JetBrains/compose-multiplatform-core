@@ -27,7 +27,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.createClipData
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -36,9 +35,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.FocusedWindowTest
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
 import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
+import androidx.compose.foundation.text.contextmenu.test.FakeTextContextMenuProvider
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
 import androidx.compose.foundation.text.contextmenu.test.assertShown
@@ -54,14 +59,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.nativeClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -346,6 +355,73 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
             assertTextToolbarHasItem(AUTOFILL)
         }
 
+    // Regression test for b/481087608
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun autofillItemClick_afterTextFieldRemoved_doesNotCrash() =
+        runTest(readOnly = false) {
+            clickOffset(2)
+            Handle.Cursor.click()
+            assertTextToolbarHasItem(AUTOFILL)
+            val autofillItem = rule.runOnIdle {
+                assertNotNull(latestDataProvider)
+                    .data()
+                    .components
+                    .filterIsInstance<TextContextMenuItem>()
+                    .single { it.key == TextContextMenuKeys.AutofillKey }
+            }
+
+            showTextField = false
+            assertTextToolbarNotShown()
+
+            var sessionClosed = false
+            val session =
+                object : TextContextMenuSession {
+                    override fun close() {
+                        sessionClosed = true
+                    }
+                }
+            // Invoke the pre-detach item directly (matching a queued FloatingToolbar button click)
+            // because onPrepareActionMode may have already cleared MenuBuilder by id.
+            rule.runOnUiThread { autofillItem.onClick(session) }
+            assertThat(sessionClosed).isTrue()
+        }
+
+    // Regression test for b/481087608
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun autofillItemClick_afterTextFieldStateSwappedAndRemoved_doesNotCrash() =
+        runTest(readOnly = false) {
+            clickOffset(2)
+            Handle.Cursor.click()
+            assertTextToolbarHasItem(AUTOFILL)
+            val autofillItem = rule.runOnIdle {
+                assertNotNull(latestDataProvider)
+                    .data()
+                    .components
+                    .filterIsInstance<TextContextMenuItem>()
+                    .single { it.key == TextContextMenuKeys.AutofillKey }
+            }
+
+            textFieldState = TextFieldState("World")
+            assertTextToolbarNotShown()
+
+            showTextField = false
+            assertTextToolbarNotShown()
+
+            var sessionClosed = false
+            val session =
+                object : TextContextMenuSession {
+                    override fun close() {
+                        sessionClosed = true
+                    }
+                }
+            // Invoke the pre-swap item directly (matching a queued FloatingToolbar button click)
+            // because onPrepareActionMode may have already cleared MenuBuilder by id.
+            rule.runOnUiThread { autofillItem.onClick(session) }
+            assertThat(sessionClosed).isTrue()
+        }
+
     @Test
     fun toolbarDoesNotShowSelectAll_whenAllTextIsAlreadySelected() =
         runTest(singleLine = true) {
@@ -599,6 +675,75 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         assertTextToolbarShown()
     }
 
+    @Test
+    fun semantics_onLongClick_collapsedSelection_showsToolbar() = runTest {
+        assertTextToolbarNotShown()
+
+        tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+        assertTextToolbarShown()
+        assertSelection(5 to 5)
+        assertTextToolbarHasItem(SELECT_ALL)
+    }
+
+    @Test
+    fun semantics_onLongClick_withSelection_showsToolbar() =
+        runTest(textFieldState = TextFieldState("Hello", initialSelection = TextRange(0, 5))) {
+            assertTextToolbarNotShown()
+
+            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+            // TextClassifier runs asynchronously on Dispatchers.IO for non-collapsed selections.
+            rule.waitUntil(2000) { spyTextActionModeCallback.menu != null }
+            assertTextToolbarShown()
+            assertSelection(0 to 5)
+            assertTextToolbarHasItem(COPY)
+        }
+
+    @Test
+    fun semantics_onLongClick_inKeyboardInputMode_showsToolbar() =
+        runTest(inputMode = InputMode.Keyboard) {
+            assertTextToolbarNotShown()
+
+            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+            assertTextToolbarShown()
+            assertSelection(5 to 5)
+            assertTextToolbarHasItem(SELECT_ALL)
+        }
+
+    @Test
+    fun semantics_onLongClick_withSelection_inKeyboardInputMode_showsToolbar() =
+        runTest(
+            textFieldState = TextFieldState("Hello", initialSelection = TextRange(0, 5)),
+            inputMode = InputMode.Keyboard,
+        ) {
+            assertTextToolbarNotShown()
+
+            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+            // TextClassifier runs asynchronously on Dispatchers.IO for non-collapsed selections.
+            rule.waitUntil(2000) { spyTextActionModeCallback.menu != null }
+            assertTextToolbarShown()
+            assertSelection(0 to 5)
+            assertTextToolbarHasItem(COPY)
+        }
+
+    @Test
+    fun semantics_onLongClick_whenDisabled_doesNotShowToolbar() = runTest {
+        enabled = false
+        rule.waitForIdle()
+
+        tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+        assertTextToolbarNotShown()
+
+        enabled = true
+        requestTextFieldFocus()
+
+        assertTextToolbarNotShown()
+    }
+
     @Ignore("b/520540939")
     @Test
     fun toolbar_showsLocalizedStrings_whenLocaleChanges() =
@@ -622,6 +767,7 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         modifier: Modifier = Modifier,
         inputTransformation: InputTransformation? = null,
         overrideLocales: Boolean = false,
+        inputMode: InputMode? = null,
         block: suspend TestScope.() -> Unit,
     ) = coroutineRunTest {
         TestScope(
@@ -632,6 +778,7 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
                 modifier = modifier,
                 filter = inputTransformation,
                 overrideLocales = overrideLocales,
+                inputMode = inputMode,
             )
             .block()
     }
@@ -644,6 +791,7 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         private val modifier: Modifier,
         private val filter: InputTransformation?,
         private val overrideLocales: Boolean,
+        private val inputMode: InputMode?,
     ) {
         var textFieldState by mutableStateOf(initialTextFieldState)
         var showTextField by mutableStateOf(true)
@@ -654,6 +802,7 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
 
         private lateinit var view: View
         val spyTextActionModeCallback = SpyTextActionModeCallback()
+        var latestDataProvider: TextContextMenuDataProvider? = null
 
         init {
             rule.setTextFieldTestContent {
@@ -662,7 +811,36 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
                     ProvidePlatformTextContextMenuToolbar(
                         callbackInjector = { spyTextActionModeCallback.apply { delegate = it } }
                     ) {
-                        CompositionLocalProvider(LocalClipboard provides clipboard) {
+                        val platformToolbarProvider =
+                            checkNotNull(LocalTextContextMenuToolbarProvider.current)
+                        val recordingToolbarProvider =
+                            remember(platformToolbarProvider) {
+                                FakeTextContextMenuProvider { dataProvider ->
+                                    latestDataProvider = dataProvider
+                                    platformToolbarProvider.showTextContextMenu(dataProvider)
+                                }
+                            }
+                        val providedValues = buildList {
+                            add(
+                                LocalTextContextMenuToolbarProvider provides
+                                    recordingToolbarProvider
+                            )
+                            add(LocalClipboard provides clipboard)
+                            inputMode?.let { targetInputMode ->
+                                add(
+                                    LocalInputModeManager provides
+                                        object : InputModeManager {
+                                            override val inputMode: InputMode = targetInputMode
+
+                                            override fun requestInputMode(
+                                                inputMode: InputMode
+                                            ): Boolean = false
+                                        }
+                                )
+                            }
+                        }
+                            .toTypedArray()
+                        CompositionLocalProvider(*providedValues) {
                             Column {
                                 Box(
                                     modifier =

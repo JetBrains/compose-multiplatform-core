@@ -73,6 +73,7 @@ package androidx.compose.ui {
 
   @SuppressCompatibility @androidx.compose.ui.ExperimentalComposeUiApi public final class AndroidComposeUiFlags {
     property public boolean isAlwaysScrollDuringScrollCaptureEnabled;
+    property public boolean isContentCaptureSemanticsBatchingEnabled;
     property public boolean isDelayAndroidViewsHandlerCreationEnabled;
     property public boolean isFrameworkVelocityTrackerEnabled;
     property public boolean isHardwareNavigationHandlingEnabled;
@@ -81,11 +82,11 @@ package androidx.compose.ui {
     property public boolean isOutOfFrameSchedulerForTextInputEventsEnabled;
     property public boolean isPointerInteropFilterNodeEnabled;
     property public boolean isScrollAccessibilityFocusEventEnabled;
-    property public boolean isShowOnScreenContentPaddingEnabled;
     property public boolean isSkipRedundantRestartInputOnInitialFocusEnabled;
     property public boolean isViewBasedSemanticsHandlerEnabled;
     field public static final androidx.compose.ui.AndroidComposeUiFlags INSTANCE;
     field public static boolean isAlwaysScrollDuringScrollCaptureEnabled;
+    field public static boolean isContentCaptureSemanticsBatchingEnabled;
     field public static boolean isDelayAndroidViewsHandlerCreationEnabled;
     field public static boolean isFrameworkVelocityTrackerEnabled;
     field public static boolean isHardwareNavigationHandlingEnabled;
@@ -94,7 +95,6 @@ package androidx.compose.ui {
     field public static boolean isOutOfFrameSchedulerForTextInputEventsEnabled;
     field public static boolean isPointerInteropFilterNodeEnabled;
     field public static boolean isScrollAccessibilityFocusEventEnabled;
-    field public static boolean isShowOnScreenContentPaddingEnabled;
     field public static boolean isSkipRedundantRestartInputOnInitialFocusEnabled;
     field public static boolean isViewBasedSemanticsHandlerEnabled;
   }
@@ -174,6 +174,7 @@ package androidx.compose.ui {
     property public boolean isFocusRestorationEnabled;
     property public boolean isInitialFocusOnFocusableAvailable;
     property public boolean isMediaQueryIntegrationEnabled;
+    property public boolean isSemanticsSortUnclippedFallbackEnabled;
     property public boolean isSkipNonImportantSemanticsNodesHitTestEnabled;
     property public boolean isTriggerMoveEventsWhenLocationHasNotChangedEnabled;
     property public boolean isVectorDrawCacheSharingEnabled;
@@ -184,6 +185,7 @@ package androidx.compose.ui {
     field public static boolean isFocusRestorationEnabled;
     field public static boolean isInitialFocusOnFocusableAvailable;
     field public static boolean isMediaQueryIntegrationEnabled;
+    field public static boolean isSemanticsSortUnclippedFallbackEnabled;
     field public static boolean isSkipNonImportantSemanticsNodesHitTestEnabled;
     field public static boolean isTriggerMoveEventsWhenLocationHasNotChangedEnabled;
     field public static boolean isVectorDrawCacheSharingEnabled;
@@ -4396,13 +4398,29 @@ package androidx.compose.ui.platform {
     ctor public ClipEntry(android.content.ClipData clipData);
     method @InaccessibleFromKotlin public android.content.ClipData getClipData();
     method @InaccessibleFromKotlin public androidx.compose.ui.platform.ClipMetadata getClipMetadata();
+    method public suspend Object? readHtml(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readPlainText(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readText(kotlin.coroutines.Continuation<? super java.lang.String?>);
+    method public suspend Object? readUrl(kotlin.coroutines.Continuation<? super java.lang.String?>);
     property public android.content.ClipData clipData;
     property public androidx.compose.ui.platform.ClipMetadata clipMetadata;
+    field public static final androidx.compose.ui.platform.ClipEntry.Companion Companion;
+  }
+
+  public static final class ClipEntry.Companion {
+    method public androidx.compose.ui.platform.ClipEntry withText(String plainText, optional String? html);
+    method @BytecodeOnly public static androidx.compose.ui.platform.ClipEntry! withText$default(androidx.compose.ui.platform.ClipEntry.Companion!, String!, String!, int, Object!);
+    method public androidx.compose.ui.platform.ClipEntry withUrl(String url, optional String plainText, optional String? html);
+    method @BytecodeOnly public static androidx.compose.ui.platform.ClipEntry! withUrl$default(androidx.compose.ui.platform.ClipEntry.Companion!, String!, String!, String!, int, Object!);
   }
 
   public final class ClipMetadata {
     ctor public ClipMetadata(android.content.ClipDescription clipDescription);
     method @InaccessibleFromKotlin public android.content.ClipDescription getClipDescription();
+    method public boolean hasHtml();
+    method public boolean hasPlainText();
+    method public boolean hasText();
+    method public boolean hasUrl();
     property public android.content.ClipDescription clipDescription;
   }
 
@@ -4655,6 +4673,12 @@ package androidx.compose.ui.platform {
   }
 
   public interface PlatformTextInputSessionScope extends androidx.compose.ui.platform.PlatformTextInputSession kotlinx.coroutines.CoroutineScope {
+  }
+
+  @SuppressCompatibility public final class ScrollCaptureInProgress_androidKt {
+    method @InaccessibleFromKotlin @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean isComposeScrollCaptureInProgress(android.view.View);
+    method @InaccessibleFromKotlin @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static void setComposeScrollCaptureInProgress(android.view.View, boolean);
+    property @SuppressCompatibility @UiThread @androidx.compose.ui.platform.ExperimentalComposeUiHostApi public static boolean android.view.View.isComposeScrollCaptureInProgress;
   }
 
   @androidx.compose.runtime.Stable public interface SoftwareKeyboardController {
