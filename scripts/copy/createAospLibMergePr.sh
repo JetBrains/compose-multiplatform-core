@@ -271,19 +271,32 @@ PREV_JSON=$(gh pr view "$PREVIOUS_PR" --json title,body,headRefName)
 PREV_TITLE=$(echo "$PREV_JSON" | jq -r '.title')
 PREV_HEAD=$(echo "$PREV_JSON" | jq -r '.headRefName')
 
-if ! [[ "$PREV_HEAD" =~ ^integration-copy/.*/([0-9a-f]+)/to- ]]; then
+if ! [[ "$PREV_HEAD" =~ ^integration-copy/([a-zA-Z0-9-]+)/([0-9a-f]+)/to- ]]; then
     echo "ERROR: the previous PR #$PREVIOUS_PR has an unexpected head branch '$PREV_HEAD'." >&2
     echo "       It does not contain a library copy (e.g. the previous merge was empty:" >&2
     echo "       PR #3667 skipped the empty #3457 in favor of the older #3419)." >&2
     echo "       Find the last NON-EMPTY merge PR of this library and pass it via --previous-pr." >&2
     exit 1
 fi
-PREV_COPY="${BASH_REMATCH[1]}"
+PREV_LIB="${BASH_REMATCH[1]}"
+PREV_COPY="${BASH_REMATCH[2]}"
+
+if [ "$PREV_LIB" != "$LIB" ]; then
+    echo "ERROR: the previous PR #$PREVIOUS_PR belongs to '$PREV_LIB', but this branch copies '$LIB'." >&2
+    echo "       Pass the previous merge PR of the same library." >&2
+    exit 1
+fi
 
 PREV_AOSP=$(echo "$PREV_JSON" | jq -r '.body' | grep -oE '[0-9a-f]{40}' | head -1 || true)
 if [ -z "$PREV_AOSP" ]; then
     echo "ERROR: cannot find the AOSP commit in the body of PR #$PREVIOUS_PR." >&2
     echo "       Check that PR; maybe pick another one via --previous-pr." >&2
+    exit 1
+fi
+
+if ! git merge-base --is-ancestor "$PREV_AOSP" "$AOSP_SHA"; then
+    echo "ERROR: the AOSP commit of PR #$PREVIOUS_PR ($PREV_AOSP) is not an ancestor of the" >&2
+    echo "       current release commit ($AOSP_SHA). Probably a wrong previous PR." >&2
     exit 1
 fi
 
