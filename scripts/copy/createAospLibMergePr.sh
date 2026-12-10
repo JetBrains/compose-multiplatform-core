@@ -9,10 +9,10 @@
 ## then asks "Create PR? [y/N]". Pass --create to create without asking (for pipelines).
 ##
 ## Usage:
-##   ./scripts/pr/createAospLibMergePr.sh --issue CMP-11042 [options]
+##   ./scripts/copy/createAospLibMergePr.sh --issue CMP-11042 [options]
 ##
 ## Usual usage:
-##   ./scripts/pr/createAospLibMergePr.sh --issue CMP-11042 --previous-pr 3649 --create
+##   ./scripts/copy/createAospLibMergePr.sh --issue CMP-11042 --previous-pr 3649 --create
 ##
 ## Options:
 ##   --issue <id>            Required. The YouTrack umbrella task for this merge wave,
@@ -30,7 +30,7 @@
 ##   -h, --help              Print this help.
 ##
 ## The script works from anywhere inside the work tree (the repository root,
-## scripts/pr, ...) and uses the work tree's current branch, which must be the copy
+## scripts/copy, ...) and uses the work tree's current branch, which must be the copy
 ## branch: integration-copy/<lib>/<hash>/to-<destination-branch>. The destination
 ## branch is derived from the "to-" suffix of the copy branch name.
 
@@ -71,7 +71,7 @@ done
 
 if [ -z "$TASK" ]; then
     echo "ERROR: --issue is required, e.g. --issue CMP-11042" >&2
-    echo "       Usual usage: ./scripts/pr/createMergePr.sh --issue CMP-11042 --previous-pr 3649 --create" >&2
+    echo "       Usual usage: ./scripts/copy/createAospLibMergePr.sh --issue CMP-11042 --previous-pr 3649 --create" >&2
     exit 1
 fi
 
