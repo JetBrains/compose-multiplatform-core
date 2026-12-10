@@ -6,8 +6,8 @@
  *   kotlin cherry-pick.main.kts <subcommand> [options] [args]
  *
  * Works in any checkout of JetBrains/compose-multiplatform-core or JetBrains/compose-multiplatform
- * (branch conventions are the same in both). Used by the `cherry-pick-release` AI skill and by the
- * `.github/workflows/cherry-pick.yml` GitHub workflow. Requires `git` and an authenticated `gh` CLI.
+ * (branch conventions are the same in both). Used by the `cherry-pick-release` AI skill.
+ * Requires `git` and an authenticated `gh` CLI.
  *
  * Subcommands:
  *   detect-release                  print the latest release/<X.Y> branch of the remote
@@ -27,9 +27,6 @@
  *                                   conflicts and runs `continue`;
  *                                   draft: commit the conflict markers as they are, open the PR as a
  *                                   Draft and list the conflicted files in a PR comment (exit code 4)
- *   --branch-prefix=<prefix>        cherry-pick branch prefix (default: git user.name, lowercased,
- *                                   spaces replaced with dots)
- *   --assignee=<login>              assign the new PR to this GitHub user
  *
  * Global option (any subcommand):
  *   --remote=<name>                 git remote pointing at the JetBrains repository. Default: the
@@ -45,7 +42,6 @@
  *   4  conflicts committed with markers, Draft PR created (`--on-conflict=draft`)
  *
  * Machine-readable output lines (stdout): `CREATED_PR: <url>`, `CONFLICTED_FILE: <path>`.
- * When GITHUB_OUTPUT is set (GitHub Actions), `pr_url` and `conflicts` are also written there.
  *
  * Conventions:
  *   - cherry-pick branch: <prefix>/cherry-pick-<PR id>, e.g. andrei.salavei/cherry-pick-3767
@@ -195,14 +191,13 @@ class State(
     val stashSha: String,
     val title: String,
     val mergeOid: String,
-    val assignee: String,
     val remote: String,
 ) {
     fun save() {
         val p = Properties()
         p["PR"] = pr; p["RELEASE"] = release; p["CHERRY_BRANCH"] = cherryBranch
         p["ORIG_BRANCH"] = origBranch; p["ORIG_SHA"] = origSha; p["STASH_SHA"] = stashSha
-        p["TITLE"] = title; p["MERGE_OID"] = mergeOid; p["ASSIGNEE"] = assignee
+        p["TITLE"] = title; p["MERGE_OID"] = mergeOid
         p["REMOTE"] = remote
         stateFile.outputStream().use { p.store(it, "cherry-pick-release in progress") }
     }
@@ -213,7 +208,7 @@ fun loadState(): State {
     fun get(key: String) = p.getProperty(key, "")
     return State(
         get("PR"), get("RELEASE"), get("CHERRY_BRANCH"), get("ORIG_BRANCH"), get("ORIG_SHA"),
-        get("STASH_SHA"), get("TITLE"), get("MERGE_OID"), get("ASSIGNEE"), get("REMOTE")
+        get("STASH_SHA"), get("TITLE"), get("MERGE_OID"), get("REMOTE")
     )
 }
 
@@ -266,11 +261,6 @@ fun restoreWorktree(state: State) {
 
 fun conflictedFiles(): List<String> =
     git("diff", "--name-only", "--diff-filter=U").out.lines().filter { it.isNotBlank() }
-
-fun githubOutput(vararg values: Pair<String, String>) {
-    val path = System.getenv("GITHUB_OUTPUT")?.takeIf { it.isNotBlank() } ?: return
-    File(path).appendText(values.joinToString("") { (k, v) -> "$k=$v\n" })
-}
 
 // --- fetching --------------------------------------------------------------------------------
 
@@ -337,7 +327,6 @@ fun publish(state: State, conflicts: List<String> = emptyList()) {
         "--title", "[Cherry-pick] ${state.title} (#${state.pr})", "--body-file", bodyFile.path,
         "--reviewer", QA_TEAM
     )
-    if (state.assignee.isNotBlank()) create += listOf("--assignee", state.assignee)
     if (conflicts.isNotEmpty()) create += "--draft"
     val created = gh(*create.toTypedArray())
     if (!created.ok) {
@@ -345,7 +334,6 @@ fun publish(state: State, conflicts: List<String> = emptyList()) {
     }
     val url = created.out.lines().last { it.isNotBlank() }
     info("CREATED_PR: $url")
-    githubOutput("pr_url" to url, "conflicts" to conflicts.isNotEmpty().toString())
 
     if (conflicts.isNotEmpty()) {
         val comment = buildString {
@@ -395,15 +383,14 @@ fun cmdOrder(ids: List<String>) {
 }
 
 fun branchPrefix(): String {
-    options["branch-prefix"]?.takeIf { it.isNotBlank() }?.let { return it }
     val name = git("config", "user.name").out.trim()
-    if (name.isEmpty()) die("git config user.name is not set — cannot build the cherry-pick branch name (or pass --branch-prefix).")
+    if (name.isEmpty()) die("git config user.name is not set — cannot build the cherry-pick branch name.")
     // "Andrei Salavei" -> "andrei.salavei"
     return name.lowercase().replace(Regex("\\s+"), ".")
 }
 
 fun cmdStart(rest: List<String>) {
-    if (rest.size != 2) die("Usage: start [--force] [--on-conflict=stop|draft] [--branch-prefix=<p>] [--assignee=<login>] <release-branch> <pr-id>")
+    if (rest.size != 2) die("Usage: start [--force] [--on-conflict=stop|draft] <release-branch> <pr-id>")
     val (release, pr) = rest
     if (!pr.all { it.isDigit() } || pr.isEmpty()) die("PR id must be a number, got '$pr'")
     val force = options["force"] == "true"
@@ -436,7 +423,6 @@ fun cmdStart(rest: List<String>) {
         stashSha = stashLocalChanges(),
         title = meta.title,
         mergeOid = meta.mergeOid,
-        assignee = options["assignee"] ?: "",
         remote = remote,
     )
     if (!gitOk("checkout", "--quiet", "-B", cherryBranch, remoteRef(release))) {
