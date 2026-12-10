@@ -377,14 +377,6 @@ public final class androidx/compose/material3/adaptive/layout/PaneScaffoldDirect
 	public static synthetic fun calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth-A-ymEG0$default (Landroidx/compose/material3/adaptive/WindowAdaptiveInfo;IILjava/lang/Object;)Landroidx/compose/material3/adaptive/layout/PaneScaffoldDirective;
 }
 
-public abstract interface class androidx/compose/material3/adaptive/layout/PaneScaffoldHorizontalOrder {
-	public abstract fun forEach (Lkotlin/jvm/functions/Function1;)V
-	public abstract fun forEachIndexed (Lkotlin/jvm/functions/Function2;)V
-	public abstract fun forEachIndexedReversed (Lkotlin/jvm/functions/Function2;)V
-	public abstract fun getSize ()I
-	public abstract fun indexOf (Landroidx/compose/material3/adaptive/layout/PaneScaffoldRole;)I
-}
-
 public abstract interface class androidx/compose/material3/adaptive/layout/PaneScaffoldMotionDataProvider {
 	public abstract fun get (I)Landroidx/compose/material3/adaptive/layout/PaneMotionData;
 	public abstract fun get (Landroidx/compose/material3/adaptive/layout/PaneScaffoldRole;)Landroidx/compose/material3/adaptive/layout/PaneMotionData;
@@ -484,19 +476,6 @@ public final class androidx/compose/material3/adaptive/layout/ThreePaneScaffoldD
 	public final fun getPane ()Landroidx/compose/material3/adaptive/layout/ThreePaneScaffoldRole;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class androidx/compose/material3/adaptive/layout/ThreePaneScaffoldHorizontalOrder : androidx/compose/material3/adaptive/layout/PaneScaffoldHorizontalOrder {
-	public static final field $stable I
-	public fun equals (Ljava/lang/Object;)Z
-	public fun forEach (Lkotlin/jvm/functions/Function1;)V
-	public fun forEachIndexed (Lkotlin/jvm/functions/Function2;)V
-	public fun forEachIndexedReversed (Lkotlin/jvm/functions/Function2;)V
-	public final fun get (I)Landroidx/compose/material3/adaptive/layout/ThreePaneScaffoldRole;
-	public fun getSize ()I
-	public fun hashCode ()I
-	public synthetic fun indexOf (Landroidx/compose/material3/adaptive/layout/PaneScaffoldRole;)I
-	public fun indexOf (Landroidx/compose/material3/adaptive/layout/ThreePaneScaffoldRole;)I
 }
 
 public abstract interface class androidx/compose/material3/adaptive/layout/ThreePaneScaffoldPaneScope : androidx/compose/material3/adaptive/layout/ExtendedPaneScaffoldPaneScope, androidx/compose/material3/adaptive/layout/ThreePaneScaffoldScope {
