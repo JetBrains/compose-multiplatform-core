@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.isNativeTextInput
 import androidx.compose.foundation.text.selection.MouseSelectionObserver
 import androidx.compose.foundation.text.selection.SelectionAdjustment
 import androidx.compose.foundation.text.selection.awaitSelectionGestures
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -389,7 +390,8 @@ internal actual class ClipboardPasteState actual constructor(private val clipboa
 
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
-    coroutineScope: CoroutineScope
+    coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = addTextContextMenuComponents {
     fun TextContextMenuBuilderScope.textFieldItem(
         key: Any,

@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.internal.hasText
 import androidx.compose.foundation.text.TextDragObserver
 import androidx.compose.foundation.text.selection.MouseSelectionObserver
+import androidx.compose.runtime.State
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -43,7 +44,8 @@ internal actual suspend fun TextFieldSelectionState.textFieldSelectionGestures(
 
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
-    coroutineScope: CoroutineScope
+    coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = this
 
 internal actual class ClipboardPasteState actual constructor(private val clipboard: Clipboard) {
