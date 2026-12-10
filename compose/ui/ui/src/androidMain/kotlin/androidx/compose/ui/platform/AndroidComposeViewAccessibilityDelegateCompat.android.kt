@@ -1860,12 +1860,7 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             scrollableAncestor.layoutInfo.coordinates.parentLayoutCoordinates?.positionInRoot()
                 ?: Offset.Zero
         val outerViewport = viewportInParent.translate(parentInRoot)
-        val viewport =
-            if (AndroidComposeUiFlags.isShowOnScreenContentPaddingEnabled) {
-                insetViewportByContentPadding(scrollableAncestor, outerViewport)
-            } else {
-                outerViewport
-            }
+        val viewport = insetViewportByContentPadding(scrollableAncestor, outerViewport)
         val target = Rect(positionInRoot + offsetAdjustment, size.toSize())
 
         // Given the desired scroll value to align either side of the target with the
@@ -2705,6 +2700,17 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         // Prune drawing orders for nodes no longer present in currentSemanticsNodes.
         drawingOrder.removeIf { id, _ -> !currentSemanticsNodes.containsKey(id) }
 
+        if (accessibilityFocusedVirtualViewId != InvalidId) {
+            val focusedNode = currentSemanticsNodes[accessibilityFocusedVirtualViewId]
+            if (
+                focusedNode == null ||
+                    focusedNode.semanticsNode.isHidden ||
+                    focusedNode.isInMergingHiddenSubtree
+            ) {
+                clearAccessibilityFocus(accessibilityFocusedVirtualViewId)
+            }
+        }
+
         // TODO(b/172606324): removed this compose specific fix when talkback has a proper solution.
         val toRemove = MutableIntSet()
         paneDisplayed.forEach { id ->
@@ -3196,6 +3202,9 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
         id: Int,
         oldScrollObservationScopes: List<ScrollObservationScope>,
     ): Boolean {
+        if (scrollObservationScopes.findById(id) != null) {
+            return false
+        }
         var newlyObservingScroll = false
         val oldScope = oldScrollObservationScopes.findById(id)
         val newScope =
@@ -3614,7 +3623,8 @@ internal class AndroidComposeViewAccessibilityDelegateCompat(val view: AndroidCo
             return when (focus) {
                 // TODO(b/364744967): add test for  FOCUS_ACCESSIBILITY
                 FOCUS_ACCESSIBILITY ->
-                    createAccessibilityNodeInfo(accessibilityFocusedVirtualViewId)
+                    if (accessibilityFocusedVirtualViewId == InvalidId) null
+                    else createAccessibilityNodeInfo(accessibilityFocusedVirtualViewId)
                 FOCUS_INPUT ->
                     if (focusedVirtualViewId == InvalidId) null
                     else createAccessibilityNodeInfo(focusedVirtualViewId)

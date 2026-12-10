@@ -1,5 +1,5 @@
 /*
- * Copyright 2020 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,18 +14,14 @@
  * limitations under the License.
  */
 
-package androidx.compose.ui.node
+package androidx.compose.ui.test.snapshots
 
-import androidx.compose.ui.implementedInJetBrainsFork
+internal actual class StateChangeTracer {
+    actual fun recordWrite(state: Any) {}
 
-internal actual class SortedSet<E> actual constructor(comparator: Comparator<in E>) {
-    actual fun add(element: E): Boolean = implementedInJetBrainsFork()
+    actual fun retainWrites(states: Set<Any>) {}
 
-    actual fun remove(element: E): Boolean = implementedInJetBrainsFork()
+    actual fun forgetWrites(states: Set<Any>) {}
 
-    actual fun first(): E = implementedInJetBrainsFork()
-
-    actual fun contains(element: E): Boolean = implementedInJetBrainsFork()
-
-    actual fun isEmpty(): Boolean = implementedInJetBrainsFork()
+    actual fun explain(failure: Throwable, changed: Map<Any, String>, registeredAt: Throwable) {}
 }

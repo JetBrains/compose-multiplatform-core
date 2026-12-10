@@ -34,6 +34,7 @@ import androidx.collection.mutableIntObjectMapOf
 import androidx.compose.ui.AndroidComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.internal.checkPreconditionNotNull
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.SemanticsNodeCopy
 import androidx.compose.ui.platform.getTextLayoutResult
@@ -129,6 +130,7 @@ internal class AndroidContentCaptureManager(
                 field =
                     view.semanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(
                         customRootNodeId = AccessibilityNodeProviderCompat.HOST_VIEW_ID,
+                        skipDisabledUserInteraction = false,
                         shouldIgnoreNode = { it.isAccessibilityIgnoredLink },
                     )
                 currentSemanticsNodesSnapshotTimestampMillis = System.currentTimeMillis()
@@ -149,8 +151,7 @@ internal class AndroidContentCaptureManager(
     private var checkingForSemanticsChanges = false
 
     private val contentCaptureChangeChecker = Runnable {
-        if (!isEnabled) return@Runnable
-        if (!view.isAttachedToWindow) {
+        if (!isEnabled || !view.isAttachedToWindow) {
             checkingForSemanticsChanges = false
             return@Runnable
         }
@@ -185,6 +186,7 @@ internal class AndroidContentCaptureManager(
         // TODO: b/498432814 - Handler shouldn't be null on detach; investigate re-entrant
         //  detachment to see if handler? can be removed.
         handler?.removeCallbacks(contentCaptureChangeChecker)
+        checkingForSemanticsChanges = false
         contentCaptureSession = null
     }
 
@@ -213,28 +215,33 @@ internal class AndroidContentCaptureManager(
         for (notification in boundsUpdateChannel) {
             if (isEnabled) {
                 notifyContentCaptureChanges()
-            }
-            val localHandler = handler
-            if (!checkingForSemanticsChanges && localHandler != null) {
-                checkingForSemanticsChanges = true
-                localHandler.post(contentCaptureChangeChecker)
+                val localHandler = handler
+                if (!checkingForSemanticsChanges && localHandler != null) {
+                    checkingForSemanticsChanges = true
+                    localHandler.post(contentCaptureChangeChecker)
+                }
             }
 
             delay(SendRecurringContentCaptureEventsIntervalMillis)
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     internal fun onSemanticsChange() {
         // When content capture is turned off, we still want to keep
         // currentSemanticsNodesInvalidated up to date so that when content capture is turned on
         // later, we can refresh currentSemanticsNodes if currentSemanticsNodes is stale.
         currentSemanticsNodesInvalidated = true
 
-        val localHandler = handler
-        if (isEnabled && !checkingForSemanticsChanges && localHandler != null) {
-            checkingForSemanticsChanges = true
-
-            localHandler.post(contentCaptureChangeChecker)
+        if (!isEnabled) return
+        if (AndroidComposeUiFlags.isContentCaptureSemanticsBatchingEnabled) {
+            notifySubtreeStateChangeIfNeeded()
+        } else {
+            val localHandler = handler
+            if (!checkingForSemanticsChanges && localHandler != null) {
+                checkingForSemanticsChanges = true
+                localHandler.post(contentCaptureChangeChecker)
+            }
         }
     }
 
@@ -500,6 +507,7 @@ internal class AndroidContentCaptureManager(
     }
 
     private fun updateTranslationOnAppeared(node: SemanticsNode) {
+        if (node.isInUserInteractionDisabledSubtree()) return
         val config = node.unmergedConfig
         val isShowingTextSubstitution =
             config.getOrNull(SemanticsProperties.IsShowingTextSubstitution)
@@ -533,6 +541,7 @@ internal class AndroidContentCaptureManager(
 
     private fun showTranslatedText() {
         currentSemanticsNodes.forEachValue { node ->
+            if (node.semanticsNode.isInUserInteractionDisabledSubtree()) return@forEachValue
             val config = node.semanticsNode.unmergedConfig
             if (config.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == false) {
                 config.getOrNull(SemanticsActions.ShowTextSubstitution)?.action?.invoke(true)
@@ -542,6 +551,7 @@ internal class AndroidContentCaptureManager(
 
     private fun hideTranslatedText() {
         currentSemanticsNodes.forEachValue { node ->
+            if (node.semanticsNode.isInUserInteractionDisabledSubtree()) return@forEachValue
             val config = node.semanticsNode.unmergedConfig
             if (config.getOrNull(SemanticsProperties.IsShowingTextSubstitution) == true) {
                 config.getOrNull(SemanticsActions.ShowTextSubstitution)?.action?.invoke(false)
@@ -551,6 +561,7 @@ internal class AndroidContentCaptureManager(
 
     private fun clearTranslatedText() {
         currentSemanticsNodes.forEachValue { node ->
+            if (node.semanticsNode.isInUserInteractionDisabledSubtree()) return@forEachValue
             val config = node.semanticsNode.unmergedConfig
             if (config.getOrNull(SemanticsProperties.IsShowingTextSubstitution) != null) {
                 config.getOrNull(SemanticsActions.ClearTextSubstitution)?.action?.invoke()
@@ -572,6 +583,7 @@ internal class AndroidContentCaptureManager(
                 val node =
                     contentCaptureManager.currentSemanticsNodes[it.toInt()]?.semanticsNode
                         ?: return@forEach
+                if (node.isInUserInteractionDisabledSubtree()) return@forEach
                 val requestBuilder =
                     ViewTranslationRequest.Builder(
                         contentCaptureManager.view.autofillId,
@@ -617,10 +629,12 @@ internal class AndroidContentCaptureManager(
                 response.get(key)?.getValue(ViewTranslationRequest.ID_TEXT)?.text?.let {
                     contentCaptureManager.currentSemanticsNodes[key.toInt()]?.semanticsNode?.let {
                         semanticsNode ->
-                        semanticsNode.unmergedConfig
-                            .getOrNull(SemanticsActions.SetTextSubstitution)
-                            ?.action
-                            ?.invoke(AnnotatedString(it.toString()))
+                        if (!semanticsNode.isInUserInteractionDisabledSubtree()) {
+                            semanticsNode.unmergedConfig
+                                .getOrNull(SemanticsActions.SetTextSubstitution)
+                                ?.action
+                                ?.invoke(AnnotatedString(it.toString()))
+                        }
                     }
                 }
             }

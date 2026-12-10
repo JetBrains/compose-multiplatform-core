@@ -1,5 +1,5 @@
 /*
- * Copyright 2020 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,7 +14,20 @@
  * limitations under the License.
  */
 
-package androidx.compose.ui.node
+package androidx.compose.ui.text.benchmark
 
-internal actual class SortedSet<E> actual constructor(comparator: Comparator<in E>) :
-    java.util.TreeSet<E>(comparator)
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SmallTest
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@SmallTest
+@RunWith(AndroidJUnit4::class)
+class TextBenchmarkHelperTest {
+
+    @Test
+    fun doFullBenchmark_isFalse() {
+        assertThat(DoFullBenchmark).isFalse()
+    }
+}

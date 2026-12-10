@@ -17,7 +17,6 @@
 package androidx.compose.ui.text
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.BlendMode
@@ -33,7 +32,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.isUnspecified
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextForegroundStyle.Unspecified
+import androidx.compose.ui.text.style.TextForegroundStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.modulate
 import androidx.compose.ui.unit.Constraints
@@ -56,9 +55,8 @@ public object TextPainter {
         if (needClipping) {
             val width = textLayoutResult.size.width.toFloat()
             val height = textLayoutResult.size.height.toFloat()
-            val bounds = Rect(Offset.Zero, Size(width, height))
             canvas.save()
-            canvas.clipRect(bounds)
+            canvas.clipRect(0f, 0f, width, height)
         }
 
         /* inline resolveSpanStyleDefaults to avoid an allocation in draw */
@@ -67,14 +65,50 @@ public object TextPainter {
         val shadow = style.shadow ?: Shadow.None
         val drawStyle = style.drawStyle ?: Fill
         try {
+            val legacySpanStyle = style.legacySpanStyle
+            if (legacySpanStyle != null) {
+                val brush = legacySpanStyle.brush
+                if (brush != null) {
+                    val alpha =
+                        if (
+                            legacySpanStyle.textForegroundStyle !== TextForegroundStyle.Unspecified
+                        ) {
+                            legacySpanStyle.textForegroundStyle.alpha
+                        } else {
+                            1.0f
+                        }
+                    textLayoutResult.multiParagraph.paint(
+                        canvas = canvas,
+                        brush = brush,
+                        alpha = alpha,
+                        shadow = shadow,
+                        decoration = textDecoration,
+                        drawStyle = drawStyle,
+                    )
+                } else {
+                    val color =
+                        if (
+                            legacySpanStyle.textForegroundStyle !== TextForegroundStyle.Unspecified
+                        ) {
+                            legacySpanStyle.textForegroundStyle.color
+                        } else {
+                            Color.Black
+                        }
+                    textLayoutResult.multiParagraph.paint(
+                        canvas = canvas,
+                        color = color,
+                        shadow = shadow,
+                        decoration = textDecoration,
+                        drawStyle = drawStyle,
+                    )
+                }
+                return
+            }
             val brush = style.brush
             if (brush != null) {
-                val alpha =
-                    if (style.textForegroundStyle !== Unspecified) {
-                        style.textForegroundStyle.alpha
-                    } else {
-                        1.0f
-                    }
+                // When style.brush is non-null (a ShaderBrush in style.extras), style.alpha reads
+                // extras.alpha directly (Float.NaN if unspecified); see SpanStyle.alpha.
+                val alpha = style.alpha
                 textLayoutResult.multiParagraph.paint(
                     canvas = canvas,
                     brush = brush,
@@ -84,12 +118,11 @@ public object TextPainter {
                     drawStyle = drawStyle,
                 )
             } else {
-                val color =
-                    if (style.textForegroundStyle !== Unspecified) {
-                        style.textForegroundStyle.color
-                    } else {
-                        Color.Black
-                    }
+                // When style.brush is null, style.color decodes style.colorXor (returning
+                // Color.Unspecified when 0L, or the alpha-modulated Color if constructed from a
+                // SolidColor brush; see SpanStyle.color), so takeOrElse falls back to Color.Black
+                // just like the former textForegroundStyle !== Unspecified check.
+                val color = style.color.takeOrElse { Color.Black }
                 textLayoutResult.multiParagraph.paint(
                     canvas = canvas,
                     color = color,
@@ -170,7 +203,7 @@ public fun DrawScope.drawText(
         clip(textLayoutResult)
     }) {
         drawAnnotationsBehind(text, textLayoutResult)
-        textLayoutResult.multiParagraph.paint(canvas = drawContext.canvas, blendMode = blendMode)
+        paint(textLayoutResult, blendMode = blendMode)
         drawAnnotationsOver(text, textLayoutResult)
     }
 }
@@ -234,7 +267,7 @@ public fun DrawScope.drawText(
         translate(topLeft.x, topLeft.y)
         clip(textLayoutResult)
     }) {
-        textLayoutResult.multiParagraph.paint(canvas = drawContext.canvas, blendMode = blendMode)
+        paint(textLayoutResult, blendMode = blendMode)
     }
 }
 
@@ -251,7 +284,7 @@ public fun DrawScope.drawText(
  *   transparent to fully opaque respectively
  * @param shadow The shadow effect applied on the text.
  * @param textDecoration The decorations to paint on the text (e.g., an underline).
- * @param drawStyle Whether or not the text is stroked or filled in.
+ * @param drawStyle Whether the text is stroked or filled in.
  * @param blendMode Blending algorithm to be applied to the text
  * @sample androidx.compose.ui.text.samples.DrawTextMeasureInLayoutSample
  * @sample androidx.compose.ui.text.samples.DrawTextDrawWithCacheSample
@@ -266,38 +299,20 @@ public fun DrawScope.drawText(
     drawStyle: DrawStyle? = null,
     blendMode: BlendMode = DrawScope.DefaultBlendMode,
 ) {
-    val newShadow = shadow ?: textLayoutResult.layoutInput.style.shadow
-    val newTextDecoration = textDecoration ?: textLayoutResult.layoutInput.style.textDecoration
-    val newDrawStyle = drawStyle ?: textLayoutResult.layoutInput.style.drawStyle
-
     withTransform({
         translate(topLeft.x, topLeft.y)
         clip(textLayoutResult)
     }) {
         drawAnnotationsBehind(textLayoutResult.layoutInput.text, textLayoutResult)
-        // if text layout was created using brush, and [color] is unspecified, we should treat this
-        // like drawText(brush) call
-        val brush = textLayoutResult.layoutInput.style.brush
-        if (brush != null && color.isUnspecified) {
-            textLayoutResult.multiParagraph.paint(
-                drawContext.canvas,
-                brush,
-                if (!alpha.isNaN()) alpha else textLayoutResult.layoutInput.style.alpha,
-                newShadow,
-                newTextDecoration,
-                newDrawStyle,
-                blendMode,
-            )
-        } else {
-            textLayoutResult.multiParagraph.paint(
-                drawContext.canvas,
-                color.takeOrElse { textLayoutResult.layoutInput.style.color }.modulate(alpha),
-                newShadow,
-                newTextDecoration,
-                newDrawStyle,
-                blendMode,
-            )
-        }
+        paint(
+            textLayoutResult = textLayoutResult,
+            color = color,
+            alpha = alpha,
+            shadow = shadow,
+            textDecoration = textDecoration,
+            drawStyle = drawStyle,
+            blendMode = blendMode,
+        )
         drawAnnotationsOver(textLayoutResult.layoutInput.text, textLayoutResult)
     }
 }
@@ -315,7 +330,7 @@ public fun DrawScope.drawText(
  *   fully opaque respectively.
  * @param shadow The shadow effect applied on the text.
  * @param textDecoration The decorations to paint on the text (e.g., an underline).
- * @param drawStyle Whether or not the text is stroked or filled in.
+ * @param drawStyle Whether the text is stroked or filled in.
  * @param blendMode Blending algorithm to be applied to the text
  */
 public fun DrawScope.drawText(
@@ -328,25 +343,67 @@ public fun DrawScope.drawText(
     drawStyle: DrawStyle? = null,
     blendMode: BlendMode = DrawScope.DefaultBlendMode,
 ) {
-    val newShadow = shadow ?: textLayoutResult.layoutInput.style.shadow
-    val newTextDecoration = textDecoration ?: textLayoutResult.layoutInput.style.textDecoration
-    val newDrawStyle = drawStyle ?: textLayoutResult.layoutInput.style.drawStyle
-
     withTransform({
         translate(topLeft.x, topLeft.y)
         clip(textLayoutResult)
     }) {
         drawAnnotationsBehind(textLayoutResult.layoutInput.text, textLayoutResult)
-        textLayoutResult.multiParagraph.paint(
-            drawContext.canvas,
-            brush,
-            if (!alpha.isNaN()) alpha else textLayoutResult.layoutInput.style.alpha,
-            newShadow,
-            newTextDecoration,
-            newDrawStyle,
-            blendMode,
+        paint(
+            textLayoutResult = textLayoutResult,
+            alpha = alpha,
+            shadow = shadow,
+            textDecoration = textDecoration,
+            drawStyle = drawStyle,
+            blendMode = blendMode,
+            brush = brush,
         )
         drawAnnotationsOver(textLayoutResult.layoutInput.text, textLayoutResult)
+    }
+}
+
+private fun DrawScope.paint(
+    textLayoutResult: TextLayoutResult,
+    color: Color = Color.Unspecified,
+    alpha: Float = Float.NaN,
+    shadow: Shadow? = null,
+    textDecoration: TextDecoration? = null,
+    drawStyle: DrawStyle? = null,
+    blendMode: BlendMode = DrawScope.DefaultBlendMode,
+    brush: Brush? = null,
+) {
+    val spanStyle = textLayoutResult.layoutInput.style.spanStyle
+    val newShadow = shadow ?: spanStyle.shadow ?: Shadow.None
+    val newTextDecoration = textDecoration ?: spanStyle.textDecoration ?: TextDecoration.None
+    val newDrawStyle = drawStyle ?: spanStyle.drawStyle ?: Fill
+
+    // if [brush] is unspecified, but text layout was created using brush, and [color] is
+    // unspecified, we should treat this like drawText(brush) call
+    val newBrush = brush ?: if (color.isUnspecified) spanStyle.brush else null
+    if (newBrush != null) {
+        val newAlpha =
+            when {
+                !alpha.isNaN() -> alpha
+                !spanStyle.alpha.isNaN() -> spanStyle.alpha
+                else -> 1.0f
+            }
+        textLayoutResult.multiParagraph.paint(
+            canvas = drawContext.canvas,
+            brush = newBrush,
+            alpha = newAlpha,
+            shadow = newShadow,
+            decoration = newTextDecoration,
+            drawStyle = newDrawStyle,
+            blendMode = blendMode,
+        )
+    } else {
+        textLayoutResult.multiParagraph.paint(
+            canvas = drawContext.canvas,
+            color = color.takeOrElse { spanStyle.color }.takeOrElse { Color.Black }.modulate(alpha),
+            shadow = newShadow,
+            decoration = newTextDecoration,
+            drawStyle = newDrawStyle,
+            blendMode = blendMode,
+        )
     }
 }
 

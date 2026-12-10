@@ -80,6 +80,19 @@ internal class ParseContext {
      * Opens a new [ParseBlock] on [currentLine], falling back to [ParagraphParseBlock] for plain
      * text.
      *
+     * A block start reads only the line, from the scanner position, so the same line always opens
+     * the same block. It never reads:
+     * - The container that will hold the block. That container is not known yet: a container can
+     *   refuse the block, and then an ancestor attaches it. Where the block goes is decided when a
+     *   container accepts it (see [ParseBlock.prepareForAttach]).
+     * - [isLazyContinuation]. It depends on the blocks that earlier lines left open, so an edit to
+     *   an earlier line can change it for an unchanged line. The only exception is in
+     *   [tryStartInterruptingBlock].
+     *
+     * A container block start consumes only its own prefix and returns an empty container. This
+     * function then opens the container's first child on the rest of the line (and, if that child
+     * is a container too, its first child, and so on), so block starts never build children.
+     *
      * Incremental parsing relies on this function returning the same block for an unchanged line
      * (see [ContainerParseBlock.processLine]).
      */
@@ -91,10 +104,34 @@ internal class ParseContext {
     /**
      * Attempts to open a [ParseBlock] that interrupts an open [ParagraphParseBlock] on
      * [currentLine], or returns `null` (consuming nothing) if none matches.
+     *
+     * Only the returned block must be able to interrupt a paragraph. If it is a container, its
+     * first child is opened on the rest of the line as in [startBlock], with a normal block start.
+     *
+     * This is the only block start that may read [isLazyContinuation] (the first child of a
+     * returned container is a normal block start, and may not). It may use it only to decide
+     * whether it returns a block or `null`, never which block it returns. Returning `null` is safe
+     * for incremental parsing: the paragraph takes the line and no block opens, so no old block is
+     * reused for this line (see [ContainerParseBlock.processLine]).
      */
     fun tryStartInterruptingBlock(): ParseBlock? = startBlock(isInterrupting = true)
 
     private fun startBlock(isInterrupting: Boolean): ParseBlock? {
+        val block = matchBlockStart(isInterrupting) ?: return null
+        if (block is ContainerParseBlock) {
+            // The child is complete (with its own first child) before it is attached, because
+            // initFirstChild takes the child's line count. A new container accepts any first child
+            // (see BaseContainerParseBlock.canAcceptChild), possibly wrapped by prepareForAttach.
+            block.initFirstChild(startBlock().prepareForAttach(block, this))
+        }
+        return block
+    }
+
+    /**
+     * Matches the block that starts on [currentLine] and returns it without any children, or `null`
+     * (consuming nothing) if [isInterrupting] and no block can interrupt a paragraph.
+     */
+    private fun matchBlockStart(isInterrupting: Boolean): ParseBlock? {
         val scanner = currentLine
 
         // 1. Empty Line
@@ -107,7 +144,7 @@ internal class ParseContext {
         // of a few marker  characters, so most text lines fail [mayStartMarkedBlock] can skip all
         // the matchers.
         if (scanner.mayStartMarkedBlock()) {
-            val block = matchMarkedBlockStart()
+            val block = matchMarkedBlockStart(isInterrupting)
             if (block != null) {
                 return block
             }
@@ -136,10 +173,10 @@ internal class ParseContext {
     }
 
     /**
-     * Matches a block that starts with a marker character (step 2 of [startBlock]), or returns
+     * Matches a block that starts with a marker character (step 2 of [matchBlockStart]), or returns
      * `null` (consuming nothing) if none matches.
      */
-    private fun matchMarkedBlockStart(): ParseBlock? {
+    private fun matchMarkedBlockStart(isInterrupting: Boolean): ParseBlock? {
         val scanner = currentLine
 
         // 2.1. ATX Heading (# Heading)
@@ -164,7 +201,24 @@ internal class ParseContext {
             return DividerParseBlock(id = generateBlockId())
         }
 
-        return null
+        // 2.4. Block Quote (> quoted)
+        if (scanner.matchesBlockQuotePrefix()) {
+            return BlockQuoteParseBlock(id = generateBlockId())
+        }
+
+        // 2.5. List item (-, *, +, or 1. / 1)). The item does not know whether it continues a
+        // list: a list of the same type adopts it, and any other container wraps it in a new list
+        // (see [ListItemParseBlock.prepareForAttach]).
+        val listStartPosition = scanner.position
+        val marker = scanner.matchesListMarker() ?: return null
+        // To interrupt a paragraph, a list item must not be empty and, if ordered, must start at 1.
+        // On a lazy continuation line the paragraph is not a direct child of the container where
+        // the item lands, so any list item is accepted (e.g. a sibling item `2. item`).
+        if (isInterrupting && !isLazyContinuation && !marker.canInterruptParagraph) {
+            scanner.restore(listStartPosition)
+            return null
+        }
+        return ListItemParseBlock(id = generateBlockId(), marker = marker)
     }
 
     /**
@@ -179,11 +233,16 @@ internal class ParseContext {
 
 /**
  * Whether this line may start a block with a marker character: at most [MAX_BLOCK_START_INDENT]
- * leading spaces followed by a character that begins an ATX heading, fenced code block, or divider.
- * A cheap pre-check before running the full matchers.
+ * leading spaces followed by a character that begins an ATX heading, fenced code block, divider,
+ * block quote, or list marker. A cheap pre-check before running the full matchers.
  */
 private fun LineScanner.mayStartMarkedBlock(): Boolean {
     if (leadingSpaceCount > MAX_BLOCK_START_INDENT) return false
-    val c = firstNonSpaceChar
-    return c == ATX_HEADING_MARKER || c.isFenceChar() || c.isDividerMarker()
+    val firstChar = firstNonSpaceChar
+    return firstChar == ATX_HEADING_MARKER ||
+        firstChar.isFenceChar() ||
+        firstChar.isDividerMarker() ||
+        firstChar == BLOCK_QUOTE_MARKER ||
+        firstChar.isBulletListMarker() ||
+        firstChar.isAsciiDigit()
 }

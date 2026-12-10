@@ -26,7 +26,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.createClipData
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +37,7 @@ import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
 import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
 import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
+import androidx.compose.foundation.text.contextmenu.test.assertNotNull
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -55,11 +55,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.AndroidClipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.TextToolbar
@@ -118,6 +121,8 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
     private val TAG = "BasicTextField"
 
     private var enabled by mutableStateOf(true)
+
+    private var showTextField by mutableStateOf(true)
 
     private lateinit var view: View
 
@@ -491,6 +496,34 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown) }
         rule.runOnIdle { assertThat(autofillOptionAvailable).isTrue() }
+    }
+
+    // Regression test for b/481087608
+    @Test
+    fun autofillItemClick_afterTextFieldRemoved_doesNotCrash() {
+        var autofillOption: (() -> Unit)? = null
+        val textToolbar =
+            FakeTextToolbar(
+                onShowMenu = { _, _, _, _, _, onAutofillRequested ->
+                    autofillOption = onAutofillRequested
+                },
+                onHideMenu = {},
+            )
+        val state = TextFieldState("Hello")
+        setupContent(state, textToolbar, readOnly = false)
+
+        rule.onNodeWithTag(TAG).performTouchInput { click(Offset(fontSizePx * 2, fontSizePx / 2)) }
+        rule.onNode(isSelectionHandle(Handle.Cursor)).performClick()
+
+        val action = rule.runOnIdle {
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
+            assertNotNull(autofillOption)
+        }
+
+        showTextField = false
+        rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
+
+        rule.runOnUiThread { action.invoke() }
     }
 
     @Test
@@ -991,6 +1024,54 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
         }
     }
 
+    @Test
+    fun semantics_onLongClick_collapsedSelection_showsToolbar() {
+        val textToolbar = FakeTextToolbar()
+        val state = TextFieldState("Hello")
+        setupContent(state, textToolbar)
+
+        rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
+
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+        rule.runOnIdle {
+            assertThat(state.selection).isEqualTo(TextRange(5))
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
+        }
+    }
+
+    @Test
+    fun semantics_onLongClick_withSelection_showsToolbar() {
+        val textToolbar = FakeTextToolbar()
+        val state = TextFieldState("Hello", initialSelection = TextRange(0, 5))
+        setupContent(state, textToolbar)
+
+        rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
+
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+        rule.runOnIdle {
+            assertThat(state.selection).isEqualTo(TextRange(0, 5))
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
+        }
+    }
+
+    @Test
+    fun semantics_onLongClick_inKeyboardInputMode_showsToolbar() {
+        val textToolbar = FakeTextToolbar()
+        val state = TextFieldState("Hello")
+        setupContent(state, textToolbar, inputMode = InputMode.Keyboard)
+
+        rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
+
+        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+
+        rule.runOnIdle {
+            assertThat(state.selection).isEqualTo(TextRange(5))
+            assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Shown)
+        }
+    }
+
     private fun setupContent(
         state: TextFieldState = TextFieldState(),
         toolbar: TextToolbar = FakeTextToolbar(),
@@ -999,6 +1080,7 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
         clipboard: Clipboard = FakeClipboard(),
         modifier: Modifier = Modifier,
         filter: InputTransformation? = null,
+        inputMode: InputMode? = null,
         lineLimits: TextFieldLineLimits =
             if (singleLine) {
                 TextFieldLineLimits.SingleLine
@@ -1008,19 +1090,33 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
     ) {
         rule.setTextFieldTestContent {
             view = LocalView.current
-            CompositionLocalProvider(
-                LocalTextToolbar provides toolbar,
-                LocalClipboard provides clipboard,
-            ) {
-                BasicTextField(
-                    state = state,
-                    modifier = modifier.width(100.dp).testTag(TAG),
-                    textStyle = TextStyle(fontFamily = TEST_FONT_FAMILY, fontSize = fontSize),
-                    enabled = enabled,
-                    lineLimits = lineLimits,
-                    inputTransformation = filter,
-                    readOnly = readOnly,
-                )
+            val providedValues = buildList {
+                add(LocalTextToolbar provides toolbar)
+                add(LocalClipboard provides clipboard)
+                inputMode?.let { targetInputMode ->
+                    add(
+                        LocalInputModeManager provides
+                            object : InputModeManager {
+                                override val inputMode: InputMode = targetInputMode
+
+                                override fun requestInputMode(inputMode: InputMode): Boolean = false
+                            }
+                    )
+                }
+            }
+                .toTypedArray()
+            CompositionLocalProvider(*providedValues) {
+                if (showTextField) {
+                    BasicTextField(
+                        state = state,
+                        modifier = modifier.width(100.dp).testTag(TAG),
+                        textStyle = TextStyle(fontFamily = TEST_FONT_FAMILY, fontSize = fontSize),
+                        enabled = enabled,
+                        lineLimits = lineLimits,
+                        inputTransformation = filter,
+                        readOnly = readOnly,
+                    )
+                }
             }
         }
     }

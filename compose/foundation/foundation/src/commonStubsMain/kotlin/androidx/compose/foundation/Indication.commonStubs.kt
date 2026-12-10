@@ -1,5 +1,5 @@
 /*
- * Copyright 2020 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,16 +14,10 @@
  * limitations under the License.
  */
 
-package androidx.compose.ui.node
+package androidx.compose.foundation
 
-internal expect class SortedSet<E>(comparator: Comparator<in E>) {
-    fun add(element: E): Boolean
+internal actual fun platformIndication(indication: Indication?): Indication? =
+    implementedInJetBrainsFork()
 
-    fun remove(element: E): Boolean
-
-    fun first(): E
-
-    fun contains(element: E): Boolean
-
-    fun isEmpty(): Boolean
-}
+internal actual val isPlatformIndicationRequired: Boolean
+    get() = implementedInJetBrainsFork()
