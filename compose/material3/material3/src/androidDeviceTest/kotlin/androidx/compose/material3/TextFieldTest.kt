@@ -38,10 +38,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
@@ -65,6 +68,8 @@ import androidx.compose.testutils.assertPixels
 import androidx.compose.testutils.assertShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
@@ -87,6 +92,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -97,6 +103,7 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
@@ -1344,6 +1351,74 @@ class TextFieldTest {
     }
 
     @Test
+    fun testTextField_prefixAndSuffixAndPlaceholderInitiallyNull_becomeDisplayed() {
+        val prefix = mutableStateOf<String?>(null)
+        val suffix = mutableStateOf<String?>(null)
+        val placeholder = mutableStateOf<String?>(null)
+        rule.setMaterialContent(lightColorScheme()) {
+            TextField(
+                state = rememberTextFieldState(),
+                prefix = prefix.value?.let { { Text(it, modifier = Modifier.testTag("Prefix")) } },
+                suffix = suffix.value?.let { { Text(it, modifier = Modifier.testTag("Suffix")) } },
+                placeholder =
+                    placeholder.value?.let {
+                        { Text(it, modifier = Modifier.testTag("Placeholder")) }
+                    },
+            )
+        }
+
+        rule.onNodeWithTag("Prefix", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("Placeholder", useUnmergedTree = true).assertDoesNotExist()
+
+        prefix.value = "$"
+        suffix.value = "-10%"
+        placeholder.value = "Hint"
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Prefix", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("Placeholder", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun testTextField_suffixToggledNullAndBack_respectsVisibilityState() {
+        val hasSuffix = mutableStateOf(true)
+        val state = TextFieldState()
+        rule.setMaterialContent(lightColorScheme()) {
+            TextField(
+                state = state,
+                label = { Text("Label") },
+                suffix =
+                    if (hasSuffix.value) {
+                        { Text("-10%", modifier = Modifier.testTag("Suffix")) }
+                    } else null,
+            )
+        }
+
+        // Empty + unfocused + expandable label -> affix is hidden.
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+
+        // Remove suffix, make text non-empty, then re-add suffix -> should become displayed.
+        hasSuffix.value = false
+        rule.waitForIdle()
+        rule.runOnIdle { state.setTextAndPlaceCursorAtEnd("ABC") }
+        hasSuffix.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertIsDisplayed()
+
+        // Remove suffix, clear text so label expands again, then re-add suffix -> should be hidden.
+        hasSuffix.value = false
+        rule.waitForIdle()
+        rule.runOnIdle { state.clearText() }
+        hasSuffix.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("Suffix", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun testTextField_prefixAndSuffixPosition_withLabel() {
         val prefixPosition = Ref<Offset>()
         val prefixSize = MinTextLineHeight
@@ -2372,6 +2447,30 @@ class TextFieldTest {
         val rootNode = rule.onNodeWithTag("TextField", useUnmergedTree = false).fetchSemanticsNode()
         val textList = rootNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text }
         assertThat(textList).containsExactly("www.", "google", ".com").inOrder()
+    }
+
+    @Test
+    fun testTextField_contentTypeAndHintText_appliedToEditableNode() {
+        rule.setMaterialContent(lightColorScheme()) {
+            TextField(
+                state = rememberTextFieldState(),
+                label = { Text("Label") },
+                modifier =
+                    Modifier.contentType(ContentType.EmailAddress).semantics { hintText = "Hint" },
+            )
+        }
+
+        // Autofill and accessibility services read these properties from the editable node itself,
+        // so they must not end up on a wrapper or child node.
+        rule
+            .onNode(hasSetTextAction(), useUnmergedTree = true)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentType,
+                    ContentType.EmailAddress,
+                )
+            )
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.HintText, "Hint"))
     }
 }
 

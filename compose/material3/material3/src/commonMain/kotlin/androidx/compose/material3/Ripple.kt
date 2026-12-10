@@ -26,7 +26,7 @@ import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.RippleThemeConfiguration.Focus
 import androidx.compose.material3.ripple.RippleNodeConfiguration
 import androidx.compose.material3.ripple.createRippleModifierNode
-import androidx.compose.material3.tokens.StateTokens
+import androidx.compose.material3.tokens.StateLayerTokens
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
@@ -333,10 +333,10 @@ public object RippleDefaults {
     )
     public val RippleAlpha: RippleAlpha =
         RippleAlpha(
-            pressedAlpha = StateTokens.PressedStateLayerOpacity,
-            focusedAlpha = StateTokens.FocusStateLayerOpacity,
-            draggedAlpha = StateTokens.DraggedStateLayerOpacity,
-            hoveredAlpha = StateTokens.HoverStateLayerOpacity,
+            pressedAlpha = StateLayerTokens.PressedOpacity,
+            focusedAlpha = StateLayerTokens.FocusOpacity,
+            draggedAlpha = StateLayerTokens.DraggedOpacity,
+            hoveredAlpha = StateLayerTokens.HoverOpacity,
         )
 
     /** A [RippleThemeConfiguration] that corresponds to an opacity based indication style. */
@@ -405,12 +405,16 @@ public class RippleThemeConfiguration(public val focus: Focus) {
          * An inset ring focus indication. This is drawn using two strokes, an outer stroke and an
          * inner stroke. The inner stroke is drawn first, followed by the outer stroke.
          *
+         * Negative inset values are not supported and are treated as `0.dp` (no inset).
+         *
          * As this describes the overall ripple theme, and the inset ring colors are use-site
          * specific, the colors are configured in [RippleConfiguration.Focus.InsetRing] instead.
          *
-         * @param outerStrokeInset the amount the outer stroke is inset
+         * @param outerStrokeInset the amount the outer stroke is inset. Must not be negative;
+         *   negative values are treated as `0.dp`
          * @param outerStrokeWidth the width of the outer stroke
-         * @param innerStrokeInset the amount the inner stroke is inset
+         * @param innerStrokeInset the amount the inner stroke is inset. Must not be negative;
+         *   negative values are treated as `0.dp`
          * @param innerStrokeWidth the width of the inner stroke
          */
         public class InsetRing(
@@ -828,7 +832,7 @@ private class DelegatingThemeAwareRippleNode(
                 if (enablePressIndication) {
                     RippleNodeConfiguration.PressConfiguration.Opacity(
                         @Suppress("DEPRECATION") rippleConfiguration?.rippleAlpha?.pressedAlpha
-                            ?: StateTokens.PressedStateLayerOpacity
+                            ?: StateLayerTokens.PressedOpacity
                     )
                 } else {
                     RippleNodeConfiguration.PressConfiguration.None
@@ -841,7 +845,7 @@ private class DelegatingThemeAwareRippleNode(
                             @Suppress("DEPRECATION")
                             val focusedAlpha =
                                 rippleConfiguration?.rippleAlpha?.focusedAlpha
-                                    ?: StateTokens.FocusStateLayerOpacity
+                                    ?: StateLayerTokens.FocusOpacity
                             RippleNodeConfiguration.FocusConfiguration.Opacity(focusedAlpha)
                         }
                         is RippleThemeConfiguration.Focus.InsetRing -> {
@@ -874,7 +878,7 @@ private class DelegatingThemeAwareRippleNode(
                 if (enableHoverIndication) {
                     RippleNodeConfiguration.HoverConfiguration.Opacity(
                         @Suppress("DEPRECATION") rippleConfiguration?.rippleAlpha?.hoveredAlpha
-                            ?: StateTokens.HoverStateLayerOpacity
+                            ?: StateLayerTokens.HoverOpacity
                     )
                 } else {
                     RippleNodeConfiguration.HoverConfiguration.None
@@ -884,7 +888,7 @@ private class DelegatingThemeAwareRippleNode(
                 if (enableDragIndication) {
                     RippleNodeConfiguration.DragConfiguration.Opacity(
                         @Suppress("DEPRECATION") rippleConfiguration?.rippleAlpha?.draggedAlpha
-                            ?: StateTokens.DraggedStateLayerOpacity
+                            ?: StateLayerTokens.DraggedOpacity
                     )
                 } else {
                     RippleNodeConfiguration.DragConfiguration.None

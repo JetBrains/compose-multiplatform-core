@@ -478,6 +478,12 @@ package androidx.compose.material3 {
     method @InaccessibleFromKotlin public boolean isShowing();
     method public void show();
     property public boolean isShowing;
+    field public static final androidx.compose.material3.ButtonGroupMenuState.Companion Companion;
+  }
+
+  public static final class ButtonGroupMenuState.Companion {
+    method @InaccessibleFromKotlin public androidx.compose.runtime.saveable.Saver<androidx.compose.material3.ButtonGroupMenuState,? extends java.lang.Object?> getSaver();
+    property public androidx.compose.runtime.saveable.Saver<androidx.compose.material3.ButtonGroupMenuState,? extends java.lang.Object?> Saver;
   }
 
   public sealed nonexhaustive interface ButtonGroupScope {
@@ -1983,6 +1989,57 @@ package androidx.compose.material3 {
     property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.unit.Dp> LocalMinimumInteractiveComponentSize;
     property public static androidx.compose.ui.layout.VerticalAlignmentLine MinimumInteractiveLeftAlignmentLine;
     property public static androidx.compose.ui.layout.HorizontalAlignmentLine MinimumInteractiveTopAlignmentLine;
+  }
+
+  @androidx.compose.runtime.Immutable public final class InteractiveScrollbarColors {
+    ctor @KotlinOnly public InteractiveScrollbarColors(androidx.compose.ui.graphics.Color thumbColor, androidx.compose.ui.graphics.Color hoveredThumbColor, androidx.compose.ui.graphics.Color pressedThumbColor, androidx.compose.ui.graphics.Color draggedThumbColor, androidx.compose.ui.graphics.Color trackColor);
+    ctor @BytecodeOnly public InteractiveScrollbarColors(long, long, long, long, long, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @KotlinOnly public androidx.compose.material3.InteractiveScrollbarColors copy(optional androidx.compose.ui.graphics.Color thumbColor, optional androidx.compose.ui.graphics.Color hoveredThumbColor, optional androidx.compose.ui.graphics.Color pressedThumbColor, optional androidx.compose.ui.graphics.Color draggedThumbColor, optional androidx.compose.ui.graphics.Color trackColor);
+    method @BytecodeOnly public androidx.compose.material3.InteractiveScrollbarColors copy-t635Npw(long, long, long, long, long);
+    method @BytecodeOnly public static androidx.compose.material3.InteractiveScrollbarColors! copy-t635Npw$default(androidx.compose.material3.InteractiveScrollbarColors!, long, long, long, long, long, int, Object!);
+    method @BytecodeOnly public long getDraggedThumbColor-0d7_KjU();
+    method @BytecodeOnly public long getHoveredThumbColor-0d7_KjU();
+    method @BytecodeOnly public long getPressedThumbColor-0d7_KjU();
+    method @BytecodeOnly public long getThumbColor-0d7_KjU();
+    method @BytecodeOnly public long getTrackColor-0d7_KjU();
+    property public androidx.compose.ui.graphics.Color draggedThumbColor;
+    property public androidx.compose.ui.graphics.Color hoveredThumbColor;
+    property public androidx.compose.ui.graphics.Color pressedThumbColor;
+    property public androidx.compose.ui.graphics.Color thumbColor;
+    property public androidx.compose.ui.graphics.Color trackColor;
+  }
+
+  public final class InteractiveScrollbarDefaults {
+    method @KotlinOnly @androidx.compose.runtime.Composable public androidx.compose.material3.InteractiveScrollbarColors colors();
+    method @BytecodeOnly @androidx.compose.runtime.Composable public androidx.compose.material3.InteractiveScrollbarColors colors(androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public androidx.compose.material3.InteractiveScrollbarColors colors(optional androidx.compose.ui.graphics.Color thumbColor, optional androidx.compose.ui.graphics.Color hoveredThumbColor, optional androidx.compose.ui.graphics.Color pressedThumbColor, optional androidx.compose.ui.graphics.Color draggedThumbColor, optional androidx.compose.ui.graphics.Color trackColor);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public androidx.compose.material3.InteractiveScrollbarColors colors-zjMxDiM(long, long, long, long, long, androidx.compose.runtime.Composer?, int, int);
+    method @BytecodeOnly public float getCrossAxisTrackInset-D9Ej5fM();
+    method @InaccessibleFromKotlin public float getHoveredThumbOpacity();
+    method @BytecodeOnly public float getMainAxisTrackInset-D9Ej5fM();
+    method @InaccessibleFromKotlin public float getPressedThumbOpacity();
+    method @BytecodeOnly public float getThickness-D9Ej5fM();
+    method @InaccessibleFromKotlin public int getThumbFadeDelayMillis();
+    method @InaccessibleFromKotlin public int getThumbFadeDurationMillis();
+    method @InaccessibleFromKotlin public float getThumbMaxLengthFraction();
+    method @BytecodeOnly public float getThumbMinLength-D9Ej5fM();
+    method @InaccessibleFromKotlin public float getThumbOpacity();
+    property public androidx.compose.ui.unit.Dp CrossAxisTrackInset;
+    property public float HoveredThumbOpacity;
+    property public androidx.compose.ui.unit.Dp MainAxisTrackInset;
+    property public float PressedThumbOpacity;
+    property public androidx.compose.ui.unit.Dp Thickness;
+    property public int ThumbFadeDelayMillis;
+    property public int ThumbFadeDurationMillis;
+    property public float ThumbMaxLengthFraction;
+    property public androidx.compose.ui.unit.Dp ThumbMinLength;
+    property public float ThumbOpacity;
+    field public static final androidx.compose.material3.InteractiveScrollbarDefaults INSTANCE;
+  }
+
+  public final class InteractiveScrollbarKt {
+    method @KotlinOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.Modifier interactiveScrollbar(androidx.compose.ui.Modifier, androidx.compose.foundation.ScrollIndicatorState state, androidx.compose.foundation.gestures.Orientation orientation, kotlin.jvm.functions.Function1<java.lang.Float,kotlin.Unit> onThumbDrag, kotlin.jvm.functions.Function1<java.lang.Float,kotlin.Unit> onTrackPress, optional androidx.compose.ui.unit.Dp thickness, optional androidx.compose.ui.unit.Dp thumbMinLength, optional @FloatRange(from=0.0, to=1.0) float thumbMaxLengthFraction, optional boolean isFadeEnabled, optional int fadeDurationMillis, optional int fadeDelayMillis, optional androidx.compose.ui.unit.Dp mainAxisTrackInset, optional androidx.compose.ui.unit.Dp crossAxisTrackInset, optional androidx.compose.material3.InteractiveScrollbarColors colors, optional androidx.compose.foundation.interaction.MutableInteractionSource? thumbInteractionSource);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.ui.Modifier interactiveScrollbar-p4Js-fc(androidx.compose.ui.Modifier, androidx.compose.foundation.ScrollIndicatorState, androidx.compose.foundation.gestures.Orientation, kotlin.jvm.functions.Function1<? super java.lang.Float!,kotlin.Unit!>, kotlin.jvm.functions.Function1<? super java.lang.Float!,kotlin.Unit!>, float, float, @FloatRange(from=0.0, to=1.0) float, boolean, int, int, float, float, androidx.compose.material3.InteractiveScrollbarColors?, androidx.compose.foundation.interaction.MutableInteractionSource?, androidx.compose.runtime.Composer?, int, int, int);
   }
 
   @SuppressCompatibility public final class LabelKt {
@@ -3498,46 +3555,58 @@ package androidx.compose.material3 {
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraLarge();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraLargeIncreased();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraSmall();
+    method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getFull();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getLarge();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getLargeIncreased();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getMedium();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.Shape getNone();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getSmall();
     property public androidx.compose.foundation.shape.CornerBasedShape ExtraExtraLarge;
     property public androidx.compose.foundation.shape.CornerBasedShape ExtraLarge;
     property public androidx.compose.foundation.shape.CornerBasedShape ExtraLargeIncreased;
     property public androidx.compose.foundation.shape.CornerBasedShape ExtraSmall;
+    property public androidx.compose.foundation.shape.CornerBasedShape Full;
     property public androidx.compose.foundation.shape.CornerBasedShape Large;
     property public androidx.compose.foundation.shape.CornerBasedShape LargeIncreased;
     property public androidx.compose.foundation.shape.CornerBasedShape Medium;
+    property public androidx.compose.ui.graphics.Shape None;
     property public androidx.compose.foundation.shape.CornerBasedShape Small;
     field public static final androidx.compose.material3.ShapeDefaults INSTANCE;
   }
 
   @androidx.compose.runtime.Immutable public final class Shapes {
     ctor public Shapes();
-    ctor public Shapes(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge);
-    ctor public Shapes(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge, optional androidx.compose.foundation.shape.CornerBasedShape largeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraLargeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraExtraLarge);
-    ctor @BytecodeOnly public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    ctor @BytecodeOnly public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
-    method public androidx.compose.material3.Shapes copy(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge);
-    method public androidx.compose.material3.Shapes copy(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge, optional androidx.compose.foundation.shape.CornerBasedShape largeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraLargeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraExtraLarge);
-    method @BytecodeOnly public static androidx.compose.material3.Shapes! copy$default(androidx.compose.material3.Shapes!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, Object!);
-    method @BytecodeOnly public static androidx.compose.material3.Shapes! copy$default(androidx.compose.material3.Shapes!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, Object!);
+    ctor @BytecodeOnly @Deprecated public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!);
+    ctor @BytecodeOnly @Deprecated public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!);
+    ctor public Shapes(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge, optional androidx.compose.foundation.shape.CornerBasedShape largeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraLargeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraExtraLarge, optional androidx.compose.foundation.shape.CornerBasedShape full, optional androidx.compose.ui.graphics.Shape none);
+    ctor @BytecodeOnly public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.ui.graphics.Shape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    ctor @BytecodeOnly @Deprecated public Shapes(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, kotlin.jvm.internal.DefaultConstructorMarker!);
+    method @BytecodeOnly @Deprecated public androidx.compose.material3.Shapes! copy(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!);
+    method @BytecodeOnly @Deprecated public androidx.compose.material3.Shapes! copy(androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!);
+    method public androidx.compose.material3.Shapes copy(optional androidx.compose.foundation.shape.CornerBasedShape extraSmall, optional androidx.compose.foundation.shape.CornerBasedShape small, optional androidx.compose.foundation.shape.CornerBasedShape medium, optional androidx.compose.foundation.shape.CornerBasedShape large, optional androidx.compose.foundation.shape.CornerBasedShape extraLarge, optional androidx.compose.foundation.shape.CornerBasedShape largeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraLargeIncreased, optional androidx.compose.foundation.shape.CornerBasedShape extraExtraLarge, optional androidx.compose.foundation.shape.CornerBasedShape full, optional androidx.compose.ui.graphics.Shape none);
+    method @BytecodeOnly public static androidx.compose.material3.Shapes! copy$default(androidx.compose.material3.Shapes!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.ui.graphics.Shape!, int, Object!);
+    method @BytecodeOnly @Deprecated public static androidx.compose.material3.Shapes! copy$default(androidx.compose.material3.Shapes!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, Object!);
+    method @BytecodeOnly @Deprecated public static androidx.compose.material3.Shapes! copy$default(androidx.compose.material3.Shapes!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, androidx.compose.foundation.shape.CornerBasedShape!, int, Object!);
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraExtraLarge();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraLarge();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraLargeIncreased();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getExtraSmall();
+    method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getFull();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getLarge();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getLargeIncreased();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getMedium();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.Shape getNone();
     method @InaccessibleFromKotlin public androidx.compose.foundation.shape.CornerBasedShape getSmall();
     property public androidx.compose.foundation.shape.CornerBasedShape extraExtraLarge;
     property public androidx.compose.foundation.shape.CornerBasedShape extraLarge;
     property public androidx.compose.foundation.shape.CornerBasedShape extraLargeIncreased;
     property public androidx.compose.foundation.shape.CornerBasedShape extraSmall;
+    property public androidx.compose.foundation.shape.CornerBasedShape full;
     property public androidx.compose.foundation.shape.CornerBasedShape large;
     property public androidx.compose.foundation.shape.CornerBasedShape largeIncreased;
     property public androidx.compose.foundation.shape.CornerBasedShape medium;
+    property public androidx.compose.ui.graphics.Shape none;
     property public androidx.compose.foundation.shape.CornerBasedShape small;
   }
 
