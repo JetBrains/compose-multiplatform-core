@@ -198,7 +198,7 @@ private class OnClickModifierNode(
                     keyboardModifiers = { keyboardModifiers(this) },
                     onDoubleTap = if (hasDoubleClick) {
                         {
-                            if (isRequestFocusOnClickEnabled()) {
+                            if (isRequestFocusOnMouseDown()) {
                                 requestFocus()
                             }
                             onDoubleClick?.invoke()
@@ -208,7 +208,7 @@ private class OnClickModifierNode(
                     },
                     onLongPress = if (hasLongClick) {
                         {
-                            if (isRequestFocusOnClickEnabled()) {
+                            if (isRequestFocusOnMouseDown()) {
                                 requestFocus()
                             }
                             onLongClick?.invoke()
@@ -217,7 +217,7 @@ private class OnClickModifierNode(
                         null
                     },
                     onTap = {
-                        if (isRequestFocusOnClickEnabled()) {
+                        if (isRequestFocusOnMouseDown()) {
                             requestFocus()
                         }
                         onClick()

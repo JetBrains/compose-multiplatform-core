@@ -18,6 +18,7 @@ package androidx.compose.foundation
 
 import androidx.annotation.CallSuper
 import androidx.annotation.EmptySuper
+import androidx.annotation.VisibleForTesting
 import androidx.collection.mutableLongObjectMapOf
 import androidx.compose.foundation.gestures.changedToDownIgnoreConsumed
 import androidx.compose.foundation.gestures.isChangedToDown
@@ -29,9 +30,7 @@ import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.focus.FocusRequesterModifierNode
 import androidx.compose.ui.focus.Focusability
-import androidx.compose.ui.focus.requestFocus
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -50,6 +49,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isOutOfBounds
@@ -930,9 +930,11 @@ internal open class ClickableNode(
         down.consume()
         this.downEvent = down
         if (enabled) {
-            requestFocusWhenInMouseInputMode()
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
+            if (down.type == PointerType.Mouse) {
+                requestFocusOnMouseDownIfNeeded()
+            }
         }
     }
 
@@ -941,7 +943,6 @@ internal open class ClickableNode(
         down.consume()
         this.indirectDownEvent = down
         if (enabled) {
-            requestFocusWhenInMouseInputMode()
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
         }
@@ -1645,7 +1646,6 @@ internal abstract class AbstractClickableNode(
     DelegatingNode(),
     PointerInputModifierNode,
     KeyInputModifierNode,
-    FocusRequesterModifierNode,
     SemanticsModifierNode,
     CompositionLocalConsumerModifierNode,
     ObserverModifierNode,
@@ -1891,11 +1891,16 @@ internal abstract class AbstractClickableNode(
         val indicationFactory =
             if (useLocalIndication) localIndicationNodeFactory else indicationNodeFactory
         indicationFactory?.let { factory ->
-            val platformFactory = platformIndication(factory) as IndicationNodeFactory
             if (interactionSource == null) {
                 interactionSource = MutableInteractionSource()
             }
             focusableNode.update(interactionSource)
+            val platformFactory =
+                if (isPlatformIndicationRequired) {
+                    platformIndication(factory)
+                } else {
+                    factory
+                }
             val node = platformFactory.create(interactionSource!!)
             delegate(node)
             indicationNode = node
@@ -2171,6 +2176,12 @@ internal abstract class AbstractClickableNode(
             hoverInteraction = null
         }
     }
+
+    protected fun requestFocusOnMouseDownIfNeeded() {
+        if (isRequestFocusOnMouseDown()) {
+            focusableNode.requestFocus()
+        }
+    }
 }
 
 internal fun DelegatingNode.hasWaitingParent(): Boolean {
@@ -2198,9 +2209,11 @@ private fun IndirectPointerInputChange.changedToUp() = !isConsumed && previousPr
 
 private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPressed && !pressed
 
-private fun FocusRequesterModifierNode.requestFocusWhenInMouseInputMode() {
-    if (isRequestFocusOnClickEnabled()) {
-        requestFocus()
-    }
-}
+// https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
+internal expect val isRequestFocusOnMouseDown: Boolean
 
+// For testing only
+@VisibleForTesting internal var isRequestFocusOnMouseDownOverride: Boolean? = null
+
+internal fun isRequestFocusOnMouseDown() =
+    isRequestFocusOnMouseDownOverride ?: isRequestFocusOnMouseDown
