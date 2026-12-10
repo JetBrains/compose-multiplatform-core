@@ -1,5 +1,5 @@
 /*
- * Copyright 2021 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,20 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// VERSION: 41.1.19
-// GENERATED CODE - DO NOT MODIFY BY HAND
 
-<<<<<<<< HEAD:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/StateLayerTokens.kt
-package androidx.compose.material3.tokens
-
-internal object StateLayerTokens {
-    const val DisabledOpacity = 0.38f
-    const val DraggedOpacity = 0.16f
-    const val FocusOpacity = 0.1f
-    const val HoverOpacity = 0.08f
-    const val PressedOpacity = 0.1f
-}
-========
 package androidx.compose.material3.internal
 
 import androidx.compose.runtime.Composable
@@ -42,4 +29,3 @@ internal actual fun rememberAccessibilityServiceState(
     listenToSwitchAccessState: Boolean,
     listenToVoiceAccessState: Boolean,
 ): State<Boolean> = AccessibilityServiceEnabled
->>>>>>>> jb-main:compose/material3/material3/src/wasmJsMain/kotlin/androidx/compose/material3/internal/AccessibilityServiceStateProvider.wasm.kt

@@ -16,7 +16,6 @@
 // VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
-<<<<<<<< HEAD:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/StateLayerTokens.kt
 package androidx.compose.material3.tokens
 
 internal object StateLayerTokens {
@@ -26,20 +25,3 @@ internal object StateLayerTokens {
     const val HoverOpacity = 0.08f
     const val PressedOpacity = 0.1f
 }
-========
-package androidx.compose.material3.internal
-
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateOf
-
-// TODO https://youtrack.jetbrains.com/issue/COMPOSE-1394/Implement-rememberAccessibilityServiceState
-private val AccessibilityServiceEnabled = mutableStateOf(false)
-
-@Composable
-internal actual fun rememberAccessibilityServiceState(
-    listenToTouchExplorationState: Boolean,
-    listenToSwitchAccessState: Boolean,
-    listenToVoiceAccessState: Boolean,
-): State<Boolean> = AccessibilityServiceEnabled
->>>>>>>> jb-main:compose/material3/material3/src/wasmJsMain/kotlin/androidx/compose/material3/internal/AccessibilityServiceStateProvider.wasm.kt

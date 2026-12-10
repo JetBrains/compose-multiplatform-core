@@ -94,10 +94,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
-<<<<<<< HEAD
 import androidx.compose.ui.text.TextStyle
-=======
->>>>>>> jb-main
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
@@ -1748,7 +1745,6 @@ class TimePickerTest {
         assertThat(pmResults[0].didOverflowWidth).isFalse()
         assertThat(pmResults[0].didOverflowHeight).isFalse()
     }
-<<<<<<< HEAD
 
     @Test
     fun timePicker_periodToggle_themeWithoutTitleMediumSizes_usesDefaults() {
@@ -1770,8 +1766,6 @@ class TimePickerTest {
         assertThat(amResults).hasSize(1)
         assertThat(amResults[0].layoutInput.style.fontSize).isEqualTo(16.sp)
     }
-=======
->>>>>>> jb-main
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

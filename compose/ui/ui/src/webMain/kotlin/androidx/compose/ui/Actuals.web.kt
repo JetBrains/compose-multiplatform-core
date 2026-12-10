@@ -14,19 +14,6 @@
  * limitations under the License.
  */
 
-<<<<<<<< HEAD:compose/material3/material3-ripple/src/commonMain/kotlin/androidx/compose/material3/ripple/ExperimentalMaterial3RippleApi.kt
-package androidx.compose.material3.ripple
-
-/**
- * Marks Material 3 ripple APIs that are experimental and may change or be removed in the future.
- */
-@RequiresOptIn(
-    "This material3-ripple API is experimental and is likely to change or to be removed in the" +
-        " future."
-)
-@Retention(AnnotationRetention.BINARY)
-public annotation class ExperimentalMaterial3RippleApi
-========
 package androidx.compose.ui
 
 import kotlin.coroutines.CoroutineContext
@@ -36,4 +23,3 @@ import kotlinx.coroutines.Dispatchers
 // which postDelayed needs to avoid its slower fallback.
 internal actual val PostDelayedDispatcher: CoroutineContext
     get() = Dispatchers.Default
->>>>>>>> jb-main:compose/ui/ui/src/webMain/kotlin/androidx/compose/ui/Actuals.web.kt

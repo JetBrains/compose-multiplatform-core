@@ -145,15 +145,10 @@ internal abstract class RippleNode(
 
     private val animatedFocusRingInterpolation = Animatable(0f)
 
-<<<<<<< HEAD
     // Separate renderers for the inner and outer focus ring, as BorderRenderer caches drawing
     // logic per instance and a new instance should be used for each concurrently drawn border.
     private var innerFocusRingBorder: FocusRingBorder? = null
     private var outerFocusRingBorder: FocusRingBorder? = null
-=======
-    private var innerFocusedBorderLogic: BorderLogicLayerDelegate? = null
-    private var outerFocusedBorderLogic: BorderLogicLayerDelegate? = null
->>>>>>> jb-main
 
     private var _rippleNodeConfiguration: RippleNodeConfiguration? = null
 
@@ -356,17 +351,10 @@ internal abstract class RippleNode(
     }
 
     override fun onDetach() {
-<<<<<<< HEAD
         innerFocusRingBorder?.release()
         innerFocusRingBorder = null
         outerFocusRingBorder?.release()
         outerFocusRingBorder = null
-=======
-        innerFocusedBorderLogic?.release()
-        innerFocusedBorderLogic = null
-        outerFocusedBorderLogic?.release()
-        outerFocusedBorderLogic = null
->>>>>>> jb-main
         _rippleNodeConfiguration = null
         hasValidSize = false
         rippleSize = Size.Zero
@@ -402,12 +390,8 @@ internal abstract class RippleNode(
             }
         }
 
-<<<<<<< HEAD
         val focusRingInterpolation = animatedFocusRingInterpolation.value
         if (focusRingInterpolation > 0f) {
-=======
-        if (animatedFocusRingInterpolation.value > 0f) {
->>>>>>> jb-main
             val config = resolveRippleNodeConfiguration()
             val insetRing =
                 config.focusConfiguration as? RippleNodeConfiguration.FocusConfiguration.InsetRing
@@ -419,32 +403,18 @@ internal abstract class RippleNode(
                     layoutDirection = layoutDirection,
                     density = this,
                 )
-<<<<<<< HEAD
             val innerBorder =
                 innerFocusRingBorder ?: FocusRingBorder().also { innerFocusRingBorder = it }
             val outerBorder =
                 outerFocusRingBorder ?: FocusRingBorder().also { outerFocusRingBorder = it }
             innerBorder.drawBorder(
-=======
-            val innerBorderLogic =
-                innerFocusedBorderLogic
-                    ?: BorderLogicLayerDelegate().also { innerFocusedBorderLogic = it }
-            val outerBorderLogic =
-                outerFocusedBorderLogic
-                    ?: BorderLogicLayerDelegate().also { outerFocusedBorderLogic = it }
-            innerBorderLogic.drawBorder(
->>>>>>> jb-main
                 drawScope = this,
                 width = insetRing.innerStrokeWidth * focusRingInterpolation,
                 inset = insetRing.innerStrokeInset * focusRingInterpolation,
                 brush = SolidColor(insetRing.innerStrokeColor()),
                 outline = outline,
             )
-<<<<<<< HEAD
             outerBorder.drawBorder(
-=======
-            outerBorderLogic.drawBorder(
->>>>>>> jb-main
                 drawScope = this,
                 width = insetRing.outerStrokeWidth * focusRingInterpolation,
                 inset = insetRing.outerStrokeInset * focusRingInterpolation,
@@ -502,17 +472,10 @@ internal abstract class RippleNode(
             borderLayer ?: requireGraphicsContext().createGraphicsLayer().also { borderLayer = it }
 
         fun release() {
-<<<<<<< HEAD
             borderLayer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
             borderLayer = null
             insetLayer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
             insetLayer = null
-=======
-            layer?.let {
-                requireGraphicsContext().releaseGraphicsLayer(it)
-                layer = null
-            }
->>>>>>> jb-main
         }
     }
 }
