@@ -37,7 +37,22 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# 0. Parse the arguments
+# 0. Check the dependencies
+# ---------------------------------------------------------------------------
+
+for tool in git gh jq; do
+    if ! command -v "$tool" > /dev/null 2>&1; then
+        echo "ERROR: '$tool' is required but not found in PATH." >&2
+        exit 1
+    fi
+done
+if ! gh auth status > /dev/null 2>&1; then
+    echo "ERROR: gh is not authenticated. Run: gh auth login" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 1. Parse the arguments
 # ---------------------------------------------------------------------------
 
 TASK=""
@@ -70,7 +85,7 @@ fi
 YT_LINK="https://youtrack.jetbrains.com/issue/$TASK"
 
 # ---------------------------------------------------------------------------
-# 1. Validate the current branch: integration-copy/<lib>/<hash>/to-<destination-branch>
+# 2. Validate the current branch: integration-copy/<lib>/<hash>/to-<destination-branch>
 # ---------------------------------------------------------------------------
 
 BRANCH=$(git branch --show-current)
@@ -100,7 +115,7 @@ if [ -z "$DESTINATION_BRANCH" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Per-library configuration.
+# 3. Per-library configuration.
 #    PATHSPEC is used in both review commands (and executed for the commit list).
 #    RELEASE_NAME is the library name in the release table (androidx.compose.ui for
 #    the whole compose group - the release table lists ui).
@@ -171,7 +186,7 @@ for element in "${PATHSPEC[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
-# 3. Find the copy commit ("Copy <lib> from <hash>") and the copy source commit.
+# 4. Find the copy commit ("Copy <lib> from <hash>") and the copy source commit.
 #    The copy source commit is the integration commit the folder was copied from;
 #    its hash must match the hash embedded in the branch name.
 # ---------------------------------------------------------------------------
@@ -191,7 +206,7 @@ if [ "$COPY_SRC" != "$BRANCH_HASH" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Resolve the AOSP release commit from the "(AOSP <hash>)" marker that the
+# 5. Resolve the AOSP release commit from the "(AOSP <hash>)" marker that the
 #    integration branch leaves in the copy source commit message.
 #    If there is no marker, the branch is not a regular AOSP copy - do not guess.
 # ---------------------------------------------------------------------------
@@ -210,7 +225,7 @@ if ! AOSP_SHA=$(git rev-parse "$AOSP_MARKER" 2>/dev/null); then
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------
-# 5. Derive the version from the redirectversions.toml bump commit on this branch
+# 6. Derive the version from the redirectversions.toml bump commit on this branch
 #    (the merge process commits it with the message "<toml key>" = "<version>").
 #    If there is no bump commit, the merge process was not completed properly.
 # ---------------------------------------------------------------------------
@@ -226,7 +241,7 @@ VERSION_COMMIT=$(echo "$BUMP_LINE" | cut -d' ' -f1)
 VERSION=$(echo "$BUMP_LINE" | sed -E "s/^[0-9a-f]+ \"$TOML_KEY\" = \"([^\"]+)\"$/\1/")
 
 # ---------------------------------------------------------------------------
-# 6. The previous merge PR of this library:
+# 7. The previous merge PR of this library:
 #    - it must be the last NON-EMPTY merge of this library;
 #    - its body gives the previous AOSP release commit (review command, item 2);
 #    - its head branch name gives the previous copy source (review command, item 3).
@@ -273,7 +288,7 @@ if [ -z "$PREV_AOSP" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 7. Generate the commit list for the "Review this PR commit-by-commit" block
+# 8. Generate the commit list for the "Review this PR commit-by-commit" block
 #    by running the very command the PR will contain.
 # ---------------------------------------------------------------------------
 
@@ -281,7 +296,7 @@ COMMIT_LIST=$(git log --first-parent --no-merges --oneline \
     "$PREV_COPY..$COPY_SRC" -- "${PATHSPEC[@]}")
 
 # ---------------------------------------------------------------------------
-# 8. Compose the PR title and body
+# 9. Compose the PR title and body
 # ---------------------------------------------------------------------------
 
 TITLE="Merge $TITLE_PREFIX $VERSION"
@@ -294,12 +309,6 @@ BODY_FILE=$(mktemp)
     echo "$RELEASE_NAME"
     echo "$VERSION	$AOSP_SHA	TODO-release-date"
     echo "\`\`\`"
-    echo ""
-    echo "<!-- Optional blocks: uncomment and fill when applicable."
-    echo "     See PR #3649 for the conflicts resolution block format."
-    echo "[compose-multiplatform PR](LINK)"
-    echo "[teamcity-config PR](LINK)"
-    echo "-->"
     echo ""
     echo "## Review"
     echo ""
@@ -332,16 +341,14 @@ BODY_FILE=$(mktemp)
     echo ""
     echo "## Testing"
     echo ""
-    echo "<!-- TODO: replace with the TeamCity snapshot build link before inviting reviewers:"
-    echo "[TeamCity build](LINK)"
-    echo "-->"
+    echo "TODO: add the TeamCity snapshot build link"
     echo ""
     echo "## Release Notes"
     echo "N/A"
 } > "$BODY_FILE"
 
 # ---------------------------------------------------------------------------
-# 9. Dry run: print everything that was derived and the composed PR
+# 10. Dry run: print everything that was derived and the composed PR
 # ---------------------------------------------------------------------------
 
 cat << EOF
@@ -365,7 +372,7 @@ EOF
 cat "$BODY_FILE"
 
 # ---------------------------------------------------------------------------
-# 10. Create the PR (ask first unless --create)
+# 11. Create the PR (ask first unless --create)
 # ---------------------------------------------------------------------------
 
 if [ -z "$CREATE" ]; then
@@ -398,4 +405,4 @@ fi
 gh pr create --base "$DESTINATION_BRANCH" --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
 echo ""
 echo "NOTE: the release block contains 'TODO-release-date' - replace it with the date from"
-echo "      the AOSP release table, and fill the hidden TeamCity TODO before inviting reviewers."
+echo "      the AOSP release table, and replace the TeamCity TODO with the build link"
