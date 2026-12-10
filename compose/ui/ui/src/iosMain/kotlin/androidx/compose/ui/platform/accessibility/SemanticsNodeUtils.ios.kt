@@ -18,13 +18,17 @@
 
 package androidx.compose.ui.platform.accessibility
 
+import androidx.collection.IntObjectMap
 import androidx.collection.IntSet
 import androidx.collection.mutableIntSetOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.node.HitTestResult
+import androidx.compose.ui.node.requireLayoutNode
 import androidx.compose.ui.platform.Strings
 import androidx.compose.ui.platform.getString
 import androidx.compose.ui.semantics.AccessibilityAction
+import androidx.compose.ui.semantics.AdjustedSemanticsNode
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -38,6 +42,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.sortByGeometryGroupings
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.unit.toSize
 import platform.Foundation.NSAttributedString
 import platform.UIKit.UIAccessibilityScrollDirection
@@ -263,6 +268,35 @@ private fun LinkAnnotation.getTag(): String? =
         is LinkAnnotation.Clickable -> this.tag
         else -> null
     }
+
+/**
+ * Returns the bounds of the visible part of this node, or `null` if the node is fully covered.
+ */
+internal fun SemanticsNode.uncoveredBounds(
+    uncoveredNodes: IntObjectMap<AdjustedSemanticsNode>
+): Rect? {
+    uncoveredNodes[id]?.let {
+        return it.adjustedBounds.toRect()
+    }
+
+    return uncoveredTextLinkBounds(uncoveredNodes)
+}
+
+private fun SemanticsNode.uncoveredTextLinkBounds(
+    uncoveredNodes: IntObjectMap<AdjustedSemanticsNode>
+): Rect? {
+    if (!isTextLink()) return null
+
+    val text = parent ?: return null
+    val textBounds = uncoveredNodes[text.id]?.adjustedBounds?.toRect() ?: return null
+    val bounds = boundsInRoot.intersect(textBounds).takeUnless { it.isEmpty } ?: return null
+    val root = layoutNode.owner?.root ?: return null
+
+    val hitResult = HitTestResult()
+    root.hitTestSemantics(bounds.center, hitResult)
+    val topmostId = hitResult.lastOrNull()?.requireLayoutNode()?.semanticsId
+    return bounds.takeIf { topmostId == id || topmostId == text.id }
+}
 
 internal fun SemanticsNode.canBeAccessibilityElement(): Boolean {
     if (isHiddenFromAccessibility || isFake) return false
