@@ -86,6 +86,7 @@ public fun MaterialTheme(
  * @param motionScheme A complete definition of the Material Motion scheme for this hierarchy
  * @param shapes A set of corner shapes to be used as this hierarchy's shape system
  * @param typography A set of text styles to be used as this hierarchy's typography system
+ * @param content The content inheriting this theme
  */
 @Composable
 public fun MaterialTheme(
@@ -149,9 +150,6 @@ public object MaterialTheme {
     public val motionScheme: MotionScheme
         @Composable @ReadOnlyComposable get() = LocalMaterialTheme.current.motionScheme
 
-    internal val componentProperties: ComponentProperties
-        @Composable @ReadOnlyComposable get() = LocalMaterialTheme.current.componentProperties
-
     /**
      * [CompositionLocal] providing [MaterialTheme] subsystems throughout the hierarchy. You can use
      * properties in the companion object to access specific subsystems, for example [colorScheme].
@@ -180,8 +178,6 @@ public object MaterialTheme {
         public val shapes: Shapes = Shapes(),
         public val motionScheme: MotionScheme = standard(),
     ) {
-        internal val componentProperties: ComponentProperties = ComponentProperties.Default
-
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other == null || this::class != other::class) return false

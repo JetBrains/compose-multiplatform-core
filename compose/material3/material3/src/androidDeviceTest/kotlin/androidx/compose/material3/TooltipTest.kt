@@ -24,8 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.internal.BasicTooltipDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,11 +46,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -1188,35 +1194,282 @@ class TooltipTest {
 
     @Test
     fun fullWidthTooltipCaret_xPositioning() {
-        val screenWidth = 1080
         val tooltipWidth = 1080f
 
         // Test for when the anchor is near the left side of the screen
         var caretX: Float =
             caretX(
-                screenWidthPx = screenWidth,
                 tooltipWidth = tooltipWidth,
                 anchorBounds = Rect(left = 135f, right = 185f, top = 0f, bottom = 0f),
+                tooltipLeft = 0f,
             )
         assertThat(caretX).isEqualTo(160f)
 
         // Test for when the anchor is in the middle of the screen
         caretX =
             caretX(
-                screenWidthPx = screenWidth,
                 tooltipWidth = tooltipWidth,
                 anchorBounds = Rect(left = 515.5f, right = 565.5f, top = 0f, bottom = 0f),
+                tooltipLeft = 0f,
             )
         assertThat(caretX).isEqualTo(540.5f)
 
         // Test for when the anchor is in the right side of the screen
         caretX =
             caretX(
-                screenWidthPx = screenWidth,
                 tooltipWidth = tooltipWidth,
                 anchorBounds = Rect(left = 920.88f, right = 970.88f, top = 0f, bottom = 0f),
+                tooltipLeft = 0f,
             )
         assertThat(caretX).isEqualTo(945.88f)
+    }
+
+    @Test
+    fun tooltipCaret_xPositioning_nearScreenEdges() {
+        val screenWidth = 1080f
+        val tooltipWidth = 600f
+
+        // Anchor near the left edge (anchorMid = 100f): tooltip is clamped to left=0f,
+        // so caretX should be right over anchorMid (100f).
+        val leftCaretX =
+            caretX(
+                tooltipWidth = tooltipWidth,
+                anchorBounds = Rect(left = 75f, right = 125f, top = 0f, bottom = 0f),
+                tooltipLeft = 0f,
+            )
+        assertThat(leftCaretX).isEqualTo(100f)
+
+        // Anchor near the right edge (anchorMid = 1000f): tooltip is clamped to left=480f,
+        // so caretX should be at 1000f - 480f = 520f (80px from right edge of tooltip).
+        val rightCaretX =
+            caretX(
+                tooltipWidth = tooltipWidth,
+                anchorBounds = Rect(left = 975f, right = 1025f, top = 0f, bottom = 0f),
+                tooltipLeft = screenWidth - tooltipWidth,
+            )
+        assertThat(rightCaretX).isEqualTo(520f)
+    }
+
+    @Test
+    fun richTooltip_restoresVisibilityState() {
+        val restorationTester = StateRestorationTester(rule)
+        lateinit var state: TooltipState
+        lateinit var scope: CoroutineScope
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                state = rememberTooltipState(isPersistent = true)
+                scope = rememberCoroutineScope()
+                RichTooltipTest(
+                    text = { Text("Text") },
+                    action = {
+                        TextButton(
+                            onClick = { scope.launch { state.dismiss() } },
+                            modifier = Modifier.testTag(ActionTestTag),
+                        ) {
+                            Text("Action")
+                        }
+                    },
+                    tooltipState = state,
+                )
+            }
+        }
+
+        scope.launch { state.show() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(shownState)
+        assertThat(state.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        rule.onNodeWithTag(ActionTestTag).performTouchInput { click() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+
+        val dismissedState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(dismissedState)
+        assertThat(state.isVisible).isFalse()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun plainTooltip_doesNotRestoreVisibilityState() {
+        val restorationTester = StateRestorationTester(rule)
+        lateinit var state: TooltipState
+        lateinit var scope: CoroutineScope
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                state = rememberTooltipState(isPersistent = false)
+                scope = rememberCoroutineScope()
+                PlainTooltipTest(tooltipContent = { Text("Text") }, tooltipState = state)
+            }
+        }
+
+        scope.launch { state.show() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(shownState)
+        assertThat(state.isVisible).isFalse()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun richTooltip_restoresMutatorMutexExclusion() {
+        val restorationTester = StateRestorationTester(rule)
+        val mutatorMutex = MutatorMutex()
+        val secondContainerTag = "SecondContainer"
+        lateinit var firstState: TooltipState
+        lateinit var secondState: TooltipState
+        lateinit var scope: CoroutineScope
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                firstState = rememberTooltipState(isPersistent = true, mutatorMutex = mutatorMutex)
+                secondState = rememberTooltipState(isPersistent = true, mutatorMutex = mutatorMutex)
+                scope = rememberCoroutineScope()
+                RichTooltipTest(text = { Text("First") }, tooltipState = firstState)
+                TooltipBox(
+                    positionProvider =
+                        TooltipDefaults.rememberTooltipPositionProvider(
+                            TooltipAnchorPosition.Above
+                        ),
+                    tooltip = {
+                        RichTooltip(modifier = Modifier.testTag(secondContainerTag)) {
+                            Text("Second")
+                        }
+                    },
+                    state = secondState,
+                ) {
+                    Icon(Icons.Filled.Favorite, contentDescription = null)
+                }
+            }
+        }
+
+        scope.launch { firstState.show() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownFirstState = firstState
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(firstState).isNotSameInstanceAs(shownFirstState)
+        assertThat(firstState.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        scope.launch { secondState.show() }
+        rule.waitForIdle()
+        assertThat(firstState.isVisible).isFalse()
+        assertThat(secondState.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+        rule.onNodeWithTag(secondContainerTag).assertIsDisplayed()
+    }
+
+    @Test
+    fun richTooltip_restoresVisibilityState_doesNotPreemptCallerLaunchedEffect() {
+        val restorationTester = StateRestorationTester(rule)
+        var showTooltip by mutableStateOf(true)
+        lateinit var state: TooltipState
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                state = rememberTooltipState(isPersistent = true)
+                LaunchedEffect(showTooltip) {
+                    if (showTooltip) {
+                        state.show()
+                    }
+                }
+                RichTooltipTest(text = { Text("Text") }, tooltipState = state)
+            }
+        }
+
+        rule.waitForIdle()
+        assertThat(state.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(shownState)
+        assertThat(state.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        showTooltip = false
+        rule.waitForIdle()
+        assertThat(state.isVisible).isFalse()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun richTooltip_restoresVisibilityState_dismissedBeforeRestoreEffect_doesNotReopen() {
+        val restorationTester = StateRestorationTester(rule)
+        var shouldDismissOnRestore = false
+        lateinit var state: TooltipState
+        lateinit var scope: CoroutineScope
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                state = rememberTooltipState(isPersistent = true)
+                scope = rememberCoroutineScope()
+                DisposableEffect(Unit) { onDispose { shouldDismissOnRestore = true } }
+                LaunchedEffect(state) {
+                    if (shouldDismissOnRestore) {
+                        state.dismiss()
+                    }
+                }
+                RichTooltipTest(text = { Text("Text") }, tooltipState = state)
+            }
+        }
+
+        scope.launch { state.show() }
+        rule.waitForIdle()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(shownState)
+        assertThat(state.isVisible).isFalse()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
+    }
+
+    @Test
+    fun richTooltip_restoresVisibilityState_callerLaunchedEffectAfterTooltipBox() {
+        val restorationTester = StateRestorationTester(rule)
+        var showTooltip by mutableStateOf(true)
+        lateinit var state: TooltipState
+        restorationTester.setContent {
+            MaterialTheme(lightColorScheme()) {
+                state = rememberTooltipState(isPersistent = true)
+                RichTooltipTest(text = { Text("Text") }, tooltipState = state)
+                LaunchedEffect(showTooltip) {
+                    if (showTooltip) {
+                        state.show()
+                    }
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        assertThat(state.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        val shownState = state
+        restorationTester.emulateSavedInstanceStateRestore()
+        rule.waitForIdle()
+        assertThat(state).isNotSameInstanceAs(shownState)
+        assertThat(state.isVisible).isTrue()
+        rule.onNodeWithTag(ContainerTestTag).assertIsDisplayed()
+
+        showTooltip = false
+        rule.waitForIdle()
+        assertThat(state.isVisible).isFalse()
+        rule.onNodeWithTag(ContainerTestTag).assertDoesNotExist()
     }
 }
 
