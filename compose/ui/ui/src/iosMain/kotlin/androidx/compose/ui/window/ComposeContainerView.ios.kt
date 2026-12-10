@@ -59,6 +59,12 @@ internal class ComposeContainerView(
     private var onTraitCollectionDidChange: () -> Unit = {}
     private var onDraw: (needsSynchronousDraw: Boolean) -> Unit = {}
     private var foregroundStateListener: SceneForegroundStateListener? = null
+
+    /**
+     * The GPU refused a frame while the scene was in the background. The redrawer has replaced its
+     * context; the frame is drawn again once the scene returns to the foreground.
+     */
+    private var needsRedrawAfterGpuWorkRejection = false
     private var onIntrinsicContentSizeInvalidated: (() -> Unit)? = null
     var onSizeThatFits: (CValue<CGSize>) -> CValue<CGSize>? = { null }
     var onIntrinsicContentSize: () -> CValue<CGSize>? = { null }
@@ -146,8 +152,12 @@ internal class ComposeContainerView(
             }) { isSceneInForeground ->
                 if (!isSceneInForeground) {
                     metalView.redrawer.awaitRenderingCompletion()
+                } else if (needsRedrawAfterGpuWorkRejection) {
+                    needsRedrawAfterGpuWorkRejection = false
+                    setNeedsSynchronousDraw()
                 }
             }
+            metalView.redrawer.onGpuWorkRejected = ::onGpuWorkRejected
         }
         updateRedrawerState()
     }
@@ -223,6 +233,15 @@ internal class ComposeContainerView(
         super.safeAreaInsetsDidChange()
 
         setNeedsLayout()
+    }
+
+    private fun onGpuWorkRejected() {
+        // Redrawing right away in the background would most likely be refused again.
+        if (foregroundStateListener?.isSceneInForeground == true) {
+            setNeedsSynchronousDraw()
+        } else {
+            needsRedrawAfterGpuWorkRejection = true
+        }
     }
 
     private fun updateRedrawerState() {
