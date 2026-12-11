@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+<<<<<<< HEAD
 // TODO: https://youtrack.jetbrains.com/issue/CMP-7502
 //  aosp/3466924 reverts naming commonization in last minute before 1.8.0-beta01
 //  so it had to be re-done during 1.9 development cycle
@@ -21,6 +22,9 @@
 @file:JvmName("ExposedDropdownMenu_skikoKt")
 @file:JvmMultifileClass
 @file:Suppress("DEPRECATION")
+=======
+@file:JvmName("ExposedDropdownMenu_androidKt")
+>>>>>>> b6128d1e6a1ca00af81412b403b156a045ca270f
 
 package androidx.compose.material
 
