@@ -128,6 +128,7 @@ private class BasicTextFieldOverlayNode(
             this.transformedState.holder = null
             this.transformedState = transformedState
             transformedState.holder = holder
+            holder?.resetTextToolbarHidden()
             delegate.transformedState = transformedState
             observeMirroredState()
         }
