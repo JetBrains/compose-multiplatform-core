@@ -76,8 +76,8 @@ internal class SurfaceMetalRedrawer(
     // A guard flag to have proper assertion when draw() method is called recursively.
     private var isDrawRecursiveCall = false
 
-    private var latestFrame = 0
-    private var latestPresentedFrame = 0
+    private var latestRequestedFrameId = 0
+    private var highestResolvedFrameId = 0
 
     /**
      * Important! Thread safety instructions.
@@ -102,7 +102,7 @@ internal class SurfaceMetalRedrawer(
     override var isForcedToPresentWithTransactionEveryFrame: Boolean = false
 
     override val hasInvalidations: Boolean
-        get() = latestPresentedFrame < latestFrame
+        get() = highestResolvedFrameId < latestRequestedFrameId
 
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal
@@ -189,6 +189,10 @@ internal class SurfaceMetalRedrawer(
         metalLayer.disableDrawableAcquisitionRetries = true
         dispatch_sync(renderingQueue) {}
         metalLayer.disableDrawableAcquisitionRetries = false
+
+        // The render queue can intentionally drop an active frame while retries are disabled.
+        // Such a frame is canceled by this barrier and must not keep the redrawer invalid.
+        highestResolvedFrameId = maxOf(highestResolvedFrameId, latestRequestedFrameId)
     }
 
     override fun awaitRenderingCompletion() {
@@ -241,19 +245,25 @@ internal class SurfaceMetalRedrawer(
                 val transaction = retrieveInteropTransaction()
                 isInteropActive = transaction.isInteropActive
                 val index = transactionQueue.scheduleTransaction(transaction)
-                val frameId = ++latestFrame
 
+                if (waitUntilCompletion) {
+                    // The barrier resolves only frames requested before this synchronous frame.
+                    awaitRenderingQueueTasksCompletion()
+                }
+
+                val frameId = ++latestRequestedFrameId
                 val frame = Frame(
                     picture = picture,
                     onDisplay = {
-                        transactionQueue.performScheduledTransactions(index)
-                        latestPresentedFrame = maxOf(latestPresentedFrame, frameId)
+                        if (!isDisposed) {
+                            transactionQueue.performScheduledTransactions(index)
+                            highestResolvedFrameId = maxOf(highestResolvedFrameId, frameId)
+                        }
                     },
                     waitUntilCompletion = waitUntilCompletion
                 )
 
                 if (waitUntilCompletion) {
-                    awaitRenderingQueueTasksCompletion()
                     renderAndPresentFrame(frame)
                 } else {
                     if (submitNextFrameForRenderLoop(frame)) {

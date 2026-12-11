@@ -18,3 +18,6 @@ package androidx.compose.foundation
 
 // Equals to UIScrollView's delay with `delaysContentTouches` enabled.
 internal actual val TapIndicationDelay: Long = 150L
+
+internal actual val isRequestFocusOnMouseDown: Boolean
+    get() = false

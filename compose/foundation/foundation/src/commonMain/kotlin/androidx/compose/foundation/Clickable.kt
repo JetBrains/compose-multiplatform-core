@@ -30,9 +30,7 @@ import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.focus.FocusRequesterModifierNode
 import androidx.compose.ui.focus.Focusability
-import androidx.compose.ui.focus.requestFocus
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -932,7 +930,6 @@ internal open class ClickableNode(
         down.consume()
         this.downEvent = down
         if (enabled) {
-            requestFocusWhenInMouseInputMode()
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
             if (down.type == PointerType.Mouse) {
@@ -946,7 +943,6 @@ internal open class ClickableNode(
         down.consume()
         this.indirectDownEvent = down
         if (enabled) {
-            requestFocusWhenInMouseInputMode()
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
         }
@@ -1650,7 +1646,6 @@ internal abstract class AbstractClickableNode(
     DelegatingNode(),
     PointerInputModifierNode,
     KeyInputModifierNode,
-    FocusRequesterModifierNode,
     SemanticsModifierNode,
     CompositionLocalConsumerModifierNode,
     ObserverModifierNode,
@@ -1896,11 +1891,20 @@ internal abstract class AbstractClickableNode(
         val indicationFactory =
             if (useLocalIndication) localIndicationNodeFactory else indicationNodeFactory
         indicationFactory?.let { factory ->
+<<<<<<< HEAD
             val platformFactory = platformIndication(factory)
+=======
+>>>>>>> origin/jb-main
             if (interactionSource == null) {
                 interactionSource = MutableInteractionSource()
             }
             focusableNode.update(interactionSource)
+            val platformFactory =
+                if (isPlatformIndicationRequired) {
+                    platformIndication(factory)
+                } else {
+                    factory
+                }
             val node = platformFactory.create(interactionSource!!)
             delegate(node)
             indicationNode = node
@@ -2209,15 +2213,15 @@ private fun IndirectPointerInputChange.changedToUp() = !isConsumed && previousPr
 
 private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPressed && !pressed
 
-private fun FocusRequesterModifierNode.requestFocusWhenInMouseInputMode() {
-    if (isRequestFocusOnClickEnabled()) {
-        requestFocus()
-    }
-}
-
 // https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 internal expect val isRequestFocusOnMouseDown: Boolean
 
+<<<<<<< HEAD
+// https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
+internal expect val isRequestFocusOnMouseDown: Boolean
+
+=======
+>>>>>>> origin/jb-main
 // For testing only
 @VisibleForTesting internal var isRequestFocusOnMouseDownOverride: Boolean? = null
 
