@@ -172,6 +172,7 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             if (widthPx.isNaN() || heightPx.isNaN() || gapPx.isNaN()) return@fastForEachIndexed
 
             val line = lineMetricsForOffset(range.start) ?: return@fastForEachIndexed
+            if (isOnLineCutOffByMaxLines(range.start, line)) return@fastForEachIndexed
             val lineTop = (line.baseline - line.ascent).toFloat()
             val lineBottom = (line.baseline + line.descent).toFloat()
             val yCenter = (lineTop + lineBottom) / 2f
@@ -196,6 +197,22 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             canvas.drawOutline(outline, paint)
             canvas.restore()
         }
+    }
+
+    /**
+     * The line lookup falls back to the last laid out line for an offset on a line cut off by
+     * maxLines. Skia counts a trailing line break into the line it ends, so an offset at the end of
+     * the text may also belong to a following empty line that was not laid out.
+     */
+    private fun isOnLineCutOffByMaxLines(offset: Int, line: LineMetrics): Boolean {
+        if (offset < line.endIncludingNewline) return false
+        val text = layouter.text
+        if (line.endIncludingNewline < text.length) return true
+        var lineBreaks = 0
+        for (i in 0 until offset) {
+            if (text[i] == '\n' && ++lineBreaks > line.lineNumber) return true
+        }
+        return false
     }
 
     /**
