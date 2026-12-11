@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.accessibility.linkAttributedString
 import androidx.compose.ui.platform.accessibility.scrollIfPossible
 import androidx.compose.ui.platform.accessibility.scrollToCenterRectIfNeeded
 import androidx.compose.ui.platform.accessibility.sortFlattenChildren
+import androidx.compose.ui.platform.accessibility.uncoveredBounds
 import androidx.compose.ui.platform.accessibility.unclippedBoundsInWindow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
@@ -1500,18 +1501,8 @@ internal class AccessibilityMediator(
             customRootNodeId = rootNode.id,
             shouldIgnoreNode = { false }
         )
-        // TODO(https://youtrack.jetbrains.com/issue/CMP-11182) Verify accessible bounds for inline links on iOS.
-        fun uncoveredBounds(node: SemanticsNode): Rect? {
-            nodes[node.id]?.let { return it.adjustedBounds.toRect() }
-            // The shared traversal skips inline link markers. iOS exposes links as separate
-            // elements, so derive their visible bounds from the containing text instead.
-            if (!node.unmergedConfig.contains(SemanticsProperties.LinkTestMarker)) return null
-            val parentBounds = node.parent?.let { nodes[it.id]?.adjustedBounds?.toRect() }
-                ?: return null
-            return node.boundsInRoot.intersect(parentBounds).takeUnless { it.isEmpty }
-        }
         keyboardFocusedElementKey?.id?.let {
-            if (!nodes.contains(it)) {
+            if (!nodes.contains(it) && owner[it]?.uncoveredBounds(nodes) == null) {
                 // The keyboard-focused node is removed. It's important to trigger focus reload
                 // before the node is actually removed from the accessibility elements tree.
                 refocusKeyboardElementIfNeeded()
@@ -1543,7 +1534,7 @@ internal class AccessibilityMediator(
                 val canBeAccessibilityElement = child.canBeAccessibilityElement()
                 if (child.isValid && (!collectOnlyAccessibilityElements || canBeAccessibilityElement)) {
                     presentIds.add(child.id)
-                    if (uncoveredBounds(child) != null) {
+                    if (child.uncoveredBounds(nodes) != null) {
                         semanticsChildren.add(child)
                     } else if (child.size != IntSize.Zero && (child.isScreenReaderFocusable() ||
                             child.unmergedConfig.contains(NativeAccessibilityViewSemanticsKey))
@@ -1574,7 +1565,7 @@ internal class AccessibilityMediator(
             isBeyondBounds: Boolean,
             flatten: Boolean
         ): AccessibilityElement {
-            val frame = uncoveredBounds(node) ?: node.unclippedBoundsInWindow
+            val frame = node.uncoveredBounds(nodes) ?: node.unclippedBoundsInWindow
 
             if (node.unmergedConfig.getOrNull(SemanticsProperties.Focused) == true) {
                 focusedKey = node.semanticsKey
