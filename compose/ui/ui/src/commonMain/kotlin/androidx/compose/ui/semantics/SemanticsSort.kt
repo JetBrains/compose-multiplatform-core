@@ -24,7 +24,7 @@ import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastForEach
 import kotlin.math.max
@@ -74,7 +74,7 @@ internal fun SemanticsNode.subtreeSortedByGeometryGrouping(
     )
 }
 
-@OptIn(ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalUiHostApi::class)
 private fun SemanticsNode.geometryDepthFirstSearch(
     geometryList: ArrayList<SemanticsNode>,
     isVisible: (SemanticsNode) -> Boolean,
@@ -140,7 +140,7 @@ private fun SemanticsNode.geometryDepthFirstSearch(
  * stay grouped with them; non-focusable merging wrappers only enter unclipped subtree sorting if
  * `isTraversalGroup = true` was set explicitly.
  */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalUiHostApi::class)
 private fun SemanticsNode.isClippedMergingContainer(
     explicitTraversalGroup: Boolean?,
     hasChildren: Boolean,
@@ -258,6 +258,9 @@ private fun SemanticsNode.sortingBoundsInWindow(useUnclippedBounds: Boolean): Re
 
 private val SemanticsNode.isClipped: Boolean
     get() {
+        treeBacking?.let {
+            return it.boundsInWindow != it.unclippedBoundsInWindow
+        }
         val coordinator = findCoordinatorToGetBounds()?.takeIf { it.isAttached } ?: return false
         return coordinator.boundsInWindow(clipBounds = true) !=
             coordinator.boundsInWindow(clipBounds = false)
@@ -265,7 +268,10 @@ private val SemanticsNode.isClipped: Boolean
 
 private val SemanticsNode.unclippedBoundsInWindow: Rect
     get() =
-        findCoordinatorToGetBounds()?.takeIf { it.isAttached }?.boundsInWindow(clipBounds = false)
+        treeBacking?.unclippedBoundsInWindow
+            ?: findCoordinatorToGetBounds()
+                ?.takeIf { it.isAttached }
+                ?.boundsInWindow(clipBounds = false)
             ?: Rect.Zero
 
 // check to see if this entry overlaps with any groupings in rowGroupings
@@ -304,13 +310,16 @@ private fun placedEntryRowOverlaps(
     return false
 }
 
-@OptIn(ExperimentalComposeUiHostApi::class)
 private object ZAndPlaceOrderComparator : Comparator<SemanticsNode> {
     override fun compare(a: SemanticsNode, b: SemanticsNode): Int {
-        // compare by layoutInfo's zIndex and placement order, then by semanticsId
-        val zCmp = a.layoutInfo.zIndex.compareTo(b.layoutInfo.zIndex)
+        // compare by layoutNode's zIndex and placement order, then by semanticsId
+        val aZ = a.treeBacking?.zIndex ?: a.layoutNodeOrNull?.zIndex ?: 0f
+        val bZ = b.treeBacking?.zIndex ?: b.layoutNodeOrNull?.zIndex ?: 0f
+        val zCmp = aZ.compareTo(bZ)
         if (zCmp != 0) return zCmp
-        val placeCmp = a.layoutInfo.placeOrder.compareTo(b.layoutInfo.placeOrder)
+        val aPlace = a.treeBacking?.placeOrder ?: a.layoutNodeOrNull?.placeOrder ?: Int.MAX_VALUE
+        val bPlace = b.treeBacking?.placeOrder ?: b.layoutNodeOrNull?.placeOrder ?: Int.MAX_VALUE
+        val placeCmp = aPlace.compareTo(bPlace)
         if (placeCmp != 0) return placeCmp
         return a.id.compareTo(b.id)
     }
@@ -392,7 +401,7 @@ private object TopBottomBoundsComparator : Comparator<Pair<Rect, MutableList<Sem
 
 // Kotlin `sortWith` should just pull out the highest traversal indices, but keep everything
 // else in place. If the element does not have a `traversalIndex` then `0f` will be used.
-@OptIn(ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalUiHostApi::class)
 internal object UnmergedConfigComparator : Comparator<SemanticsNode> {
     override fun compare(a: SemanticsNode, b: SemanticsNode): Int =
         (a.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f).compareTo(

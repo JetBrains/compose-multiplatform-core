@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(androidx.compose.ui.platform.ExperimentalComposeUiHostApi::class)
+@file:OptIn(androidx.compose.ui.platform.ExperimentalUiHostApi::class)
 
 package androidx.compose.ui.platform.accessibility
 

@@ -20,16 +20,16 @@ import androidx.collection.MutableScatterMap
 import androidx.collection.MutableScatterSet
 import androidx.collection.mutableScatterMapOf
 import androidx.collection.mutableScatterSetOf
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.platform.simpleIdentityToString
 
 /**
  * Read-only view of semantics properties.
  *
- * [SemanticsConfiguration] implements this interface. [SemanticsNode.unmergedConfig] and
- * [SemanticsNode.mergedConfig] return it so that hosts can read semantics without mutating them.
+ * [SemanticsConfiguration] implements this interface. Hosts read unmerged or merged semantics
+ * properties through this interface without mutating them.
  */
-@ExperimentalComposeUiHostApi
+@ExperimentalUiHostApi
 public interface SemanticsPropertyProvider {
 
     /**
@@ -78,11 +78,17 @@ public interface SemanticsPropertyProvider {
      * Whether this configuration declares that it merges the semantics of its descendants
      * (`Modifier.semantics(mergeDescendants = true)`).
      *
-     * This is the declared value only. [SemanticsNode.isMergingSemanticsOfDescendants] is `true`
-     * only when this value is `true` **and** the node was created with
-     * [SemanticsNode.mergingEnabled].
+     * This is the declared value only. [SemanticsPropertyProvider.isMergingSemanticsOfDescendants]
+     * reflects the node's own declaration; descendant semantics are merged only when
+     * [SemanticsNode.mergingEnabled] is `true`.
      */
     public val isMergingSemanticsOfDescendants: Boolean
+
+    /**
+     * Whether this configuration clears the semantics of its descendants
+     * (`Modifier.clearAndSetSemantics`).
+     */
+    public val isClearingSemantics: Boolean
 
     /**
      * Invokes [action] for each property key and value in this provider.
@@ -107,7 +113,7 @@ public interface SemanticsPropertyProvider {
  *
  * The information provided in the configuration is used to to generate the semantics tree.
  */
-@OptIn(ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalUiHostApi::class)
 public class SemanticsConfiguration :
     SemanticsPropertyProvider,
     SemanticsPropertyReceiver,
@@ -119,7 +125,7 @@ public class SemanticsConfiguration :
     internal var _accessibilityExtraKeys: MutableScatterSet<SemanticsPropertyKey<*>>? = null
     private var setWrapper: Set<SemanticsPropertyKey<*>>? = null
 
-    @ExperimentalComposeUiHostApi
+    @ExperimentalUiHostApi
     override val accessibilityExtraKeys: Set<SemanticsPropertyKey<*>>
         get() {
             val extraKeys = _accessibilityExtraKeys ?: return emptySet()
@@ -191,6 +197,7 @@ public class SemanticsConfiguration :
         return props.containsKey(key)
     }
 
+    @OptIn(ExperimentalUiHostApi::class)
     internal fun containsImportantForAccessibility() = props.any { key, _ ->
         key.isImportantForAccessibility
     }
@@ -203,14 +210,14 @@ public class SemanticsConfiguration :
      * semantic information into the [SemanticsNode] representing the owning component.
      */
     override public var isMergingSemanticsOfDescendants: Boolean = false
-    public var isClearingSemantics: Boolean = false
+    override public var isClearingSemantics: Boolean = false
 
-    @ExperimentalComposeUiHostApi
+    @ExperimentalUiHostApi
     override fun forEachProperty(action: (key: SemanticsPropertyKey<*>, value: Any?) -> Unit) {
         props.forEach(action)
     }
 
-    @ExperimentalComposeUiHostApi
+    @ExperimentalUiHostApi
     override fun anyProperty(
         predicate: (key: SemanticsPropertyKey<*>, value: Any?) -> Boolean
     ): Boolean {
@@ -228,6 +235,29 @@ public class SemanticsConfiguration :
     @Suppress("UNCHECKED_CAST")
     internal fun mergeChild(child: SemanticsConfiguration) {
         child.props.forEach { key, nextValue ->
+            val existingValue = props[key]
+            val mergeResult = (key as SemanticsPropertyKey<Any?>).merge(existingValue, nextValue)
+            if (mergeResult != null) {
+                props[key] = mergeResult
+                addAccessibilityExtraKey(key)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalUiHostApi::class)
+    internal fun copyFrom(provider: SemanticsPropertyProvider) {
+        isMergingSemanticsOfDescendants = provider.isMergingSemanticsOfDescendants
+        isClearingSemantics = provider.isClearingSemantics
+        provider.forEachProperty { key, value ->
+            props[key] = value
+            addAccessibilityExtraKey(key)
+        }
+    }
+
+    @OptIn(ExperimentalUiHostApi::class)
+    @Suppress("UNCHECKED_CAST")
+    internal fun mergeProvider(child: SemanticsPropertyProvider) {
+        child.forEachProperty { key, nextValue ->
             val existingValue = props[key]
             val mergeResult = (key as SemanticsPropertyKey<Any?>).merge(existingValue, nextValue)
             if (mergeResult != null) {
@@ -336,7 +366,7 @@ private val NullDefault: () -> Nothing? = { null }
  * @param key Property key to retrieve.
  * @return Value associated with [key], or `null` if not present.
  */
-@ExperimentalComposeUiHostApi
+@ExperimentalUiHostApi
 public fun <T> SemanticsPropertyProvider.getOrNull(key: SemanticsPropertyKey<T>): T? {
     return getOrElseNullable(key, NullDefault)
 }
@@ -347,6 +377,7 @@ public fun <T> SemanticsConfiguration.getOrNull(key: SemanticsPropertyKey<T>): T
     return props.getOrElse(key) { null } as T?
 }
 
+@OptIn(ExperimentalUiHostApi::class)
 private val IsImportantForAccessibilityPredicate: (SemanticsPropertyKey<*>, Any?) -> Boolean =
     { key, _ ->
         key.isImportantForAccessibility
@@ -360,7 +391,7 @@ private val IsImportantForAccessibilityPredicate: (SemanticsPropertyKey<*>, Any?
  *
  * @param other The provider to check keys against.
  */
-@ExperimentalComposeUiHostApi
+@ExperimentalUiHostApi
 public fun SemanticsPropertyProvider.hasKeysMissingFrom(other: SemanticsPropertyProvider): Boolean {
     if (this is SemanticsConfiguration && other is SemanticsConfiguration) {
         val otherProps = other.props
@@ -369,7 +400,7 @@ public fun SemanticsPropertyProvider.hasKeysMissingFrom(other: SemanticsProperty
     return anyProperty { key, _ -> key !in other }
 }
 
-@OptIn(ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalUiHostApi::class)
 internal fun SemanticsPropertyProvider.containsImportantForAccessibility(): Boolean {
     return anyProperty(IsImportantForAccessibilityPredicate)
 }

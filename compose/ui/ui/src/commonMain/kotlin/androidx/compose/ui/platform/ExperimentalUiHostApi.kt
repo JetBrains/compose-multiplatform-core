@@ -17,13 +17,14 @@
 package androidx.compose.ui.platform
 
 /**
- * Marks APIs for hosting Compose UI outside of `ComposeView`, intended for framework integrations
- * that implement their own host (for example, a custom `View` that drives a Compose hierarchy).
+ * Marks experimental APIs for hosting UI hierarchies outside of `ComposeView`.
  *
- * These APIs are experimental and may change or be removed in future releases.
+ * Intended for framework integrations that implement a custom host (for example, a custom `View`
+ * driving a Compose or compatible UI hierarchy). These APIs may change or be removed in future
+ * releases.
  */
 @RequiresOptIn(
-    "This API is experimental and intended for Compose hosting integrations. It may change or be " +
+    "This API is experimental and intended for UI hosting integrations. It may change or be " +
         "removed in future releases."
 )
 @Retention(AnnotationRetention.BINARY)
@@ -33,4 +34,4 @@ package androidx.compose.ui.platform
     AnnotationTarget.PROPERTY,
     AnnotationTarget.TYPEALIAS,
 )
-public annotation class ExperimentalComposeUiHostApi
+public annotation class ExperimentalUiHostApi
