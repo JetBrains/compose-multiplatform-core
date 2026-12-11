@@ -17,7 +17,12 @@
  *                                   stash local changes, branch from <release>, cherry-pick the PR's
  *                                   squashed merge commit, push, open a PR reviewed by the
  *                                   [ORG] Compose Multiplatform QA team
- *   continue                        finish a cherry-pick paused on conflicts (user resolved them)
+ *   commit-conflicts                commit a cherry-pick paused on conflicts as it is (with the
+ *                                   conflict markers, original message and author), so that the
+ *                                   resolution can be made as a separate commit; then resolve the
+ *                                   listed files and run `continue`
+ *   continue                        finish a cherry-pick paused on conflicts (resolved by the user,
+ *                                   or after `commit-conflicts`: commit the resolution separately)
  *   abort                           abort a paused cherry-pick and restore the worktree
  *   status                          show the in-progress cherry-pick state, if any
  *
@@ -192,13 +197,17 @@ class State(
     val title: String,
     val mergeOid: String,
     val remote: String,
+    /** Set by `commit-conflicts`: the files committed with conflict markers, newline-separated. */
+    var conflictFiles: String = "",
+    /** Set by `commit-conflicts`: the commit holding the conflict markers. */
+    var conflictCommit: String = "",
 ) {
     fun save() {
         val p = Properties()
         p["PR"] = pr; p["RELEASE"] = release; p["CHERRY_BRANCH"] = cherryBranch
         p["ORIG_BRANCH"] = origBranch; p["ORIG_SHA"] = origSha; p["STASH_SHA"] = stashSha
         p["TITLE"] = title; p["MERGE_OID"] = mergeOid
-        p["REMOTE"] = remote
+        p["REMOTE"] = remote; p["CONFLICT_FILES"] = conflictFiles; p["CONFLICT_COMMIT"] = conflictCommit
         stateFile.outputStream().use { p.store(it, "cherry-pick-release in progress") }
     }
 }
@@ -208,7 +217,8 @@ fun loadState(): State {
     fun get(key: String) = p.getProperty(key, "")
     return State(
         get("PR"), get("RELEASE"), get("CHERRY_BRANCH"), get("ORIG_BRANCH"), get("ORIG_SHA"),
-        get("STASH_SHA"), get("TITLE"), get("MERGE_OID"), get("REMOTE")
+        get("STASH_SHA"), get("TITLE"), get("MERGE_OID"), get("REMOTE"),
+        get("CONFLICT_FILES"), get("CONFLICT_COMMIT")
     )
 }
 
@@ -261,6 +271,21 @@ fun restoreWorktree(state: State) {
 
 fun conflictedFiles(): List<String> =
     git("diff", "--name-only", "--diff-filter=U").out.lines().filter { it.isNotBlank() }
+
+/** Paths whose working-tree copy still contains conflict markers. */
+fun filesWithMarkers(paths: List<String>): List<String> = paths.filter { path ->
+    File(workDir, path).takeIf { it.isFile }?.useLines { lines ->
+        lines.any { it.startsWith("<<<<<<< ") || it.startsWith(">>>>>>> ") || it == "<<<<<<<" || it == ">>>>>>>" }
+    } == true
+}
+
+/** Commits the paused cherry-pick as it is: conflict markers included, original message and author (-C). */
+fun commitConflictMarkers(mergeOid: String) {
+    if (!gitOk("add", "-A") || !gitOk("commit", "--quiet", "--no-verify", "-C", mergeOid)) {
+        die("Failed to commit the conflicted cherry-pick. Run 'abort' to discard it.")
+    }
+    git("cherry-pick", "--quit")
+}
 
 // --- fetching --------------------------------------------------------------------------------
 
@@ -448,11 +473,7 @@ fun cmdStart(rest: List<String>) {
 
     if (onConflict == "draft") {
         conflicts.forEach { info("CONFLICTED_FILE: $it") }
-        // -C keeps the original message and author; the markers are committed as they are
-        if (!gitOk("add", "-A") || !gitOk("commit", "--quiet", "--no-verify", "-C", meta.mergeOid)) {
-            die("Failed to commit the conflicted cherry-pick. Run 'abort' to discard it.")
-        }
-        git("cherry-pick", "--quit")
+        commitConflictMarkers(meta.mergeOid)
         publish(state, conflicts)
         throw ScriptExit(EXIT_DRAFT_WITH_CONFLICTS)
     }
@@ -463,30 +484,60 @@ fun cmdStart(rest: List<String>) {
     conflicts.forEach { info("  - $it") }
     info("")
     info("Resolve the conflicts in the working tree, then tell the agent to 'continue'.")
+    info("To let the agent resolve them (as a separate commit), tell it to 'resolve'.")
     info("To discard this cherry-pick, tell the agent to 'abort'.")
     throw ScriptExit(EXIT_CONFLICT)
 }
 
-fun cmdContinue() {
-    if (!stateFile.exists()) die("No cherry-pick is in progress — nothing to continue.")
+fun loadStateOnCherryBranch(): State {
+    if (!stateFile.exists()) die("No cherry-pick is in progress.")
     val state = loadState()
     val current = git("rev-parse", "--abbrev-ref", "HEAD").out
     if (current != state.cherryBranch) {
         die("Expected to be on '${state.cherryBranch}' but HEAD is '$current'. Resolve manually or run 'abort'.")
     }
+    return state
+}
+
+fun cmdCommitConflicts() {
+    val state = loadStateOnCherryBranch()
+    if (state.conflictCommit.isNotEmpty()) die("The conflicts are already committed — resolve them, then run 'continue'.")
+    if (!File(gitDir, "CHERRY_PICK_HEAD").exists()) die("The cherry-pick is not paused on conflicts — nothing to commit.")
+    val conflicts = conflictedFiles()
+    if (conflicts.isEmpty()) die("No conflicted files — run 'continue' instead.")
+    commitConflictMarkers(state.mergeOid)
+    state.conflictFiles = conflicts.joinToString("\n")
+    state.conflictCommit = git("rev-parse", "HEAD").out
+    state.save()
+    info("Committed the cherry-pick with conflict markers as ${state.conflictCommit.take(10)}.")
+    conflicts.forEach { info("CONFLICTED_FILE: $it") }
+    info("Resolve the conflicts in these files (do not commit), then run 'continue' — it commits the resolution separately.")
+}
+
+fun cmdContinue() {
+    val state = loadStateOnCherryBranch()
 
     // paths whose working-tree copy still contains conflict markers are genuinely unresolved;
     // the rest were fixed but possibly not staged yet — `git add -A` below stages them
-    val unresolved = conflictedFiles().filter { path ->
-        File(workDir, path).takeIf { it.isFile }?.useLines { lines -> lines.any { it.startsWith("<<<<<<<") } } == true
-    }
+    val candidates = if (state.conflictCommit.isNotEmpty()) state.conflictFiles.lines().filter { it.isNotBlank() } else conflictedFiles()
+    val unresolved = filesWithMarkers(candidates)
     if (unresolved.isNotEmpty()) {
         System.err.println("These files still contain conflict markers:")
         unresolved.forEach { System.err.println("  - $it") }
         die("Fix them, then run 'continue' again.")
     }
 
-    if (File(gitDir, "CHERRY_PICK_HEAD").exists()) {
+    if (state.conflictCommit.isNotEmpty()) {
+        if (worktreeDirty()) {
+            val message = "Resolve conflicts of the cherry-pick of #${state.pr}"
+            if (!gitOk("add", "-A") || !gitOk("commit", "--quiet", "--no-verify", "-m", message)) {
+                die("Failed to commit the conflict resolution. Fix the repository state and re-run 'continue', or run 'abort'.")
+            }
+            info("Committed the conflict resolution: $message")
+        } else if (git("rev-parse", "HEAD").out == state.conflictCommit) {
+            die("Nothing was changed since 'commit-conflicts' — resolve the conflicts first.")
+        }
+    } else if (File(gitDir, "CHERRY_PICK_HEAD").exists()) {
         git("add", "-A")
         if (!execVisible("git", "cherry-pick", "--continue", env = mapOf("GIT_EDITOR" to "true"))) {
             die("'git cherry-pick --continue' failed. Fix the repository state and re-run 'continue', or run 'abort'.")
@@ -521,7 +572,8 @@ fun cmdStatus() {
     info("  PR: #${state.pr} — ${state.title}")
     info("  target release branch: ${state.release}")
     info("  cherry-pick branch: ${state.cherryBranch} (was on: ${state.origBranch}, stashed: ${state.stashSha.isNotEmpty()})")
-    if (File(gitDir, "CHERRY_PICK_HEAD").exists()) info("  state: paused on CONFLICTS — user resolves, then run 'continue' (or 'abort')")
+    if (state.conflictCommit.isNotEmpty()) info("  state: conflict markers committed (${state.conflictCommit.take(10)}) — resolve them, then run 'continue' (or 'abort')")
+    else if (File(gitDir, "CHERRY_PICK_HEAD").exists()) info("  state: paused on CONFLICTS — user resolves, then run 'continue' (or 'abort')")
     else info("  state: no cherry-pick in progress — run 'continue' to publish (or 'abort')")
 }
 
@@ -529,19 +581,20 @@ fun usage(): Nothing {
     val header = __FILE__.takeIf { it.isFile }?.readLines()
         ?.dropWhile { !it.startsWith("/*") }?.drop(1)?.takeWhile { !it.startsWith(" */") }
         ?.joinToString("\n") { it.removePrefix(" *").removePrefix(" ") }
-    System.err.println(header ?: "Usage: kotlin cherry-pick.main.kts detect-release|order|start|continue|abort|status")
+    System.err.println(header ?: "Usage: kotlin cherry-pick.main.kts detect-release|order|start|commit-conflicts|continue|abort|status")
     throw ScriptExit(EXIT_ERROR)
 }
 
 val exitCode = try {
     val command = positional.firstOrNull()
-    if (command !in setOf("detect-release", "order", "start", "continue", "abort", "status")) usage()
+    if (command !in setOf("detect-release", "order", "start", "commit-conflicts", "continue", "abort", "status")) usage()
     initRepository()
     val rest = positional.drop(1)
     when (command) {
         "detect-release" -> cmdDetectRelease()
         "order" -> cmdOrder(rest)
         "start" -> cmdStart(rest)
+        "commit-conflicts" -> cmdCommitConflicts()
         "continue" -> cmdContinue()
         "abort" -> cmdAbort()
         "status" -> cmdStatus()
