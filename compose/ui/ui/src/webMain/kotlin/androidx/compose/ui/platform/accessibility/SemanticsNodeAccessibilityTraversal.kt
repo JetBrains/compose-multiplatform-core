@@ -17,7 +17,7 @@
 package androidx.compose.ui.platform.accessibility
 
 import androidx.collection.MutableIntObjectMap
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.containsImportantForAccessibility

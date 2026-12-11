@@ -23,7 +23,7 @@ import androidx.compose.ui.autofill.FillableData
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -506,28 +506,28 @@ public class SemanticsPropertyKey<T>(
      * false` on the AccessibilityNodeInfo to inform accessibility services that they are best
      * ignored.
      *
-     * The default value is false and it is not exposed as a public API. That's because it is
-     * impossible in the first place for `SemanticsPropertyKey`s defined outside the UI package to
-     * be relevant to accessibility, because for each accessibility-relevant SemanticsProperty type
-     * to get plumbed into the AccessibilityNodeInfo, the private `createNodeInfo` implementation
-     * must also have a line of code.
+     * The default value is false. Exposed under [ExperimentalUiHostApi] so custom `SemanticsTree`
+     * implementations can determine whether a semantics property is relevant to accessibility
+     * services.
      */
-    internal var isImportantForAccessibility = false
+    @ExperimentalUiHostApi
+    public var isImportantForAccessibility: Boolean = false
         private set
 
     /**
      * If this value is non-null, this semantics property will be exposed as an accessibility extra
      * via AccessibilityNodeInfo.getExtras with this value used as the key for the extra.
      */
-    @ExperimentalComposeUiHostApi
+    @ExperimentalUiHostApi
     public var accessibilityExtraKey: String? = null
         internal set
 
+    @OptIn(ExperimentalUiHostApi::class)
     internal constructor(name: String, isImportantForAccessibility: Boolean) : this(name) {
         this.isImportantForAccessibility = isImportantForAccessibility
     }
 
-    @OptIn(ExperimentalComposeUiHostApi::class)
+    @OptIn(ExperimentalUiHostApi::class)
     internal constructor(
         name: String,
         isImportantForAccessibility: Boolean,

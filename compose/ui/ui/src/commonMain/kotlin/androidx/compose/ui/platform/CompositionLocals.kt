@@ -26,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.compositionLocalWithComputedDefaultOf
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.retain.LocalRetainedValuesStore
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
@@ -322,21 +323,62 @@ public val LocalCursorBlinkEnabled: ProvidableCompositionLocal<Boolean> = static
 
 @ExperimentalComposeUiApi
 @Composable
-internal fun ProvideCommonCompositionLocals(owner: Owner, content: @Composable () -> Unit) {
-    CompositionLocalProvider(
-        LocalOwner provides owner,
-        LocalRetainedValuesStore provides owner.retainedValuesStore,
-        LocalDensity provides owner.density,
-        LocalLayoutDirection provides owner.layoutDirection,
-        LocalFocusManager provides owner.focusOwner,
-        LocalWindowInfo provides owner.windowInfo,
-        LocalViewConfiguration provides owner.viewConfiguration,
-        LocalFontFamilyResolver providesDefault owner.fontFamilyResolver,
-        LocalGraphicsContext provides owner.graphicsContext,
-        LocalClipboard provides owner.clipboard,
-        LocalProvidableLocaleList provides owner.localeList,
-        content = content,
-    )
+internal fun ProvideCommonCompositionLocals(
+    owner: Owner,
+    isSameWindowParentedHierarchy: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    if (isSameWindowParentedHierarchy) {
+        val parentProvidesRetainedValuesStore =
+            (currentComposer.currentCompositionLocalMap as? Map<*, *>)?.containsKey(
+                LocalRetainedValuesStore
+            ) == true
+        if (parentProvidesRetainedValuesStore) {
+            CompositionLocalProvider(
+                LocalOwner provides owner,
+                LocalDensity providesDefault owner.density,
+                LocalLayoutDirection providesDefault owner.layoutDirection,
+                LocalFocusManager provides owner.focusOwner,
+                LocalWindowInfo provides owner.windowInfo,
+                LocalViewConfiguration providesDefault owner.viewConfiguration,
+                LocalFontFamilyResolver providesDefault owner.fontFamilyResolver,
+                LocalGraphicsContext provides owner.graphicsContext,
+                LocalClipboard providesDefault owner.clipboard,
+                LocalProvidableLocaleList providesDefault owner.localeList,
+                content = content,
+            )
+        } else {
+            CompositionLocalProvider(
+                LocalOwner provides owner,
+                LocalRetainedValuesStore providesDefault owner.retainedValuesStore,
+                LocalDensity providesDefault owner.density,
+                LocalLayoutDirection providesDefault owner.layoutDirection,
+                LocalFocusManager provides owner.focusOwner,
+                LocalWindowInfo provides owner.windowInfo,
+                LocalViewConfiguration providesDefault owner.viewConfiguration,
+                LocalFontFamilyResolver providesDefault owner.fontFamilyResolver,
+                LocalGraphicsContext provides owner.graphicsContext,
+                LocalClipboard providesDefault owner.clipboard,
+                LocalProvidableLocaleList providesDefault owner.localeList,
+                content = content,
+            )
+        }
+    } else {
+        CompositionLocalProvider(
+            LocalOwner provides owner,
+            LocalRetainedValuesStore provides owner.retainedValuesStore,
+            LocalDensity provides owner.density,
+            LocalLayoutDirection provides owner.layoutDirection,
+            LocalFocusManager provides owner.focusOwner,
+            LocalWindowInfo provides owner.windowInfo,
+            LocalViewConfiguration provides owner.viewConfiguration,
+            LocalFontFamilyResolver providesDefault owner.fontFamilyResolver,
+            LocalGraphicsContext provides owner.graphicsContext,
+            LocalClipboard provides owner.clipboard,
+            LocalProvidableLocaleList provides owner.localeList,
+            content = content,
+        )
+    }
 }
 
 internal fun noLocalProvidedFor(name: String): Nothing {

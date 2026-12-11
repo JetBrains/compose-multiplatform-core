@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalComposeUiHostApi::class)
+@file:OptIn(ExperimentalUiHostApi::class)
 
 package androidx.compose.ui.platform
 
@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.node.HitTestResult
 import androidx.compose.ui.node.LayoutNode
+import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.requireLayoutNode
 import androidx.compose.ui.platform.accessibility.AccessibilityScrollEventResult
 import androidx.compose.ui.platform.accessibility.accessibilityAttributedValue
@@ -1502,7 +1503,7 @@ internal class AccessibilityMediator(
             shouldIgnoreNode = { false }
         )
         keyboardFocusedElementKey?.id?.let {
-            if (!nodes.contains(it) && owner[it]?.uncoveredBounds(nodes) == null) {
+            if (!nodes.contains(it) && owner.unmergedSemanticsNode(it)?.uncoveredBounds(nodes) == null) {
                 // The keyboard-focused node is removed. It's important to trigger focus reload
                 // before the node is actually removed from the accessibility elements tree.
                 refocusKeyboardElementIfNeeded()
@@ -2155,4 +2156,10 @@ private fun AccessibilityElement.collectContentDescription(collector: NodeDescri
         }
     }
     return true
+}
+
+private fun SemanticsOwner.unmergedSemanticsNode(semanticsId: Int): SemanticsNode? {
+    val layoutNode = getSemanticsInfo(semanticsId) as? LayoutNode ?: return null
+    if (!layoutNode.isAttached || !layoutNode.nodes.has(Nodes.Semantics)) return null
+    return SemanticsNode(layoutNode, mergingEnabled = false)
 }
