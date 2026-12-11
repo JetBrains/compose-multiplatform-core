@@ -1891,10 +1891,6 @@ internal abstract class AbstractClickableNode(
         val indicationFactory =
             if (useLocalIndication) localIndicationNodeFactory else indicationNodeFactory
         indicationFactory?.let { factory ->
-<<<<<<< HEAD
-            val platformFactory = platformIndication(factory)
-=======
->>>>>>> origin/jb-main
             if (interactionSource == null) {
                 interactionSource = MutableInteractionSource()
             }
@@ -2216,12 +2212,6 @@ private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPre
 // https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 internal expect val isRequestFocusOnMouseDown: Boolean
 
-<<<<<<< HEAD
-// https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
-internal expect val isRequestFocusOnMouseDown: Boolean
-
-=======
->>>>>>> origin/jb-main
 // For testing only
 @VisibleForTesting internal var isRequestFocusOnMouseDownOverride: Boolean? = null
 

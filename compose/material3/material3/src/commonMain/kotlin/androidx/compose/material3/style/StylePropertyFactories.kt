@@ -16,13 +16,16 @@
 
 package androidx.compose.material3.style
 
+import androidx.compose.foundation.style.Breadth
 import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.Fill
 import androidx.compose.foundation.style.ProvidableStyleProperty
 import androidx.compose.foundation.style.StylePropertyAccessorScope
 import androidx.compose.foundation.style.StylePropertyProviderScope
 import androidx.compose.foundation.style.lerp as dpLerp
 import androidx.compose.foundation.style.stylePropertyOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Interpolatable
 import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.unit.Dp
 
@@ -64,8 +67,6 @@ internal fun colorStylePropertyOf(
     interpolate: (a: Color, b: Color, t: Float) -> Color = ::colorLerp,
     defaultValue: () -> Color = { Color.Unspecified },
 ): ProvidableStyleProperty<Color> = stylePropertyOf(name, interpolate, defaultValue)
-<<<<<<< HEAD
-=======
 
 /**
  * Creates a [ProvidableStyleProperty] of [Breadth] that can be set from a
@@ -147,4 +148,3 @@ internal fun <T> nullableStylePropertyOf(
 
 @Suppress("UNCHECKED_CAST")
 private fun <T> interpolatableLerp(a: T, b: T, t: Float): T = Interpolatable.lerp(a, b, t) as T
->>>>>>> origin/jb-main

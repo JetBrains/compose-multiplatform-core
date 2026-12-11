@@ -31,20 +31,11 @@ import kotlinx.coroutines.flow.flow
 internal actual val isPlatformIndicationRequired: Boolean
     get() = true
 
-<<<<<<< HEAD
-internal actual fun platformIndication(indication: Indication): Indication =
-    inputModeFilterIndication(indication)
-
-internal actual fun platformIndication(
-    indicationNodeFactory: IndicationNodeFactory
-): IndicationNodeFactory = InputModeFilterIndicationNodeFactory(indicationNodeFactory)
-=======
 internal actual fun platformIndication(indication: Indication) =
     inputModeFilterIndication(indication)
 
 internal actual fun platformIndication(indicationNodeFactory: IndicationNodeFactory) =
     inputModeFilterIndication(indicationNodeFactory) as IndicationNodeFactory
->>>>>>> origin/jb-main
 
 // TODO https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 /**
@@ -52,13 +43,9 @@ internal actual fun platformIndication(indicationNodeFactory: IndicationNodeFact
  */
 internal fun inputModeFilterIndication(indication: Indication): Indication {
     return when (indication) {
-<<<<<<< HEAD
-        is IndicationNodeFactory -> InputModeFilterIndicationNodeFactory(indication)
-=======
         // Must return IndicationNodeFactory if input is IndicationNodeFactory; see
         // platformIndication(IndicationNodeFactory)
         is IndicationNodeFactory -> InputModeFilterIndicationNodeFactory(indication) as Indication
->>>>>>> origin/jb-main
         else -> InputModeFilterIndication(indication)
     }
 }
