@@ -50,6 +50,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -60,11 +61,13 @@ import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitTabButton
 import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitTextView
 import androidx.compose.ui.platform.accessibility.CMPAccessibilityTraitToggle
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -103,8 +106,10 @@ import org.jetbrains.skiko.OSVersion
 import org.jetbrains.skiko.available
 import platform.Foundation.NSAttributedString
 import platform.Foundation.NSNumber
+import platform.UIKit.UIAccessibilityAnnouncementNotification
 import platform.UIKit.UIAccessibilityContainerTypeNone
 import platform.UIKit.UIAccessibilityContainerTypeSemanticGroup
+import platform.UIKit.UIAccessibilityLayoutChangedNotification
 import platform.UIKit.UIAccessibilitySpeechAttributeLanguage
 import platform.UIKit.UIAccessibilitySpeechAttributeSpellOut
 import platform.UIKit.UIAccessibilityTraitAdjustable
@@ -123,6 +128,8 @@ import platform.UIKit.accessibilityActivate
 import platform.UIKit.accessibilityDecrement
 import platform.UIKit.accessibilityHint
 import platform.UIKit.accessibilityIncrement
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.accessibilityValue
 import platform.UIKit.setAccessibilityLabel
 import platform.UIKit.setIsAccessibilityElement
 
@@ -498,6 +505,143 @@ class ComponentsAccessibilitySemanticTest {
 
         findNodeWithTag("TriStateCheckbox").element?.accessibilityActivate()
         assertEquals(ToggleableState.On, triStateCheckbox)
+    }
+
+    @Test
+    fun testRadioButtonStateIsUpdatedOnActivation() = runUIKitInstrumentedTest {
+        var selected by mutableStateOf(false)
+        setContent {
+            RadioButton(
+                selected = selected,
+                onClick = { selected = !selected },
+                modifier = Modifier.semantics {
+                    stateDescription = selected.toString()
+                    testTag = "RadioButton"
+                }
+            )
+        }
+
+        // VoiceOver reads the new state of the element right after activating it, so the state
+        // changed by the action must already be reflected when the activation returns.
+        val element = findNodeWithTag("RadioButton").element!!
+        fun assertState(isSelected: Boolean) {
+            assertEquals(
+                isSelected,
+                element.accessibilityTraits and UIAccessibilityTraitSelected != 0UL,
+                "Selected trait"
+            )
+            assertEquals(isSelected.toString(), element.accessibilityValue, "Value")
+        }
+
+        element.accessibilityActivate()
+        assertState(isSelected = true)
+
+        waitForIdle()
+        element.accessibilityActivate()
+        assertState(isSelected = false)
+    }
+
+    @Test
+    fun testSelectionAndToggleableStateIsUpdatedOnActivation() = runUIKitInstrumentedTest {
+        var radioButton by mutableStateOf(false)
+        var checkbox by mutableStateOf(false)
+        var switch by mutableStateOf(false)
+        setContent {
+            Column {
+                RadioButton(
+                    selected = radioButton,
+                    onClick = { radioButton = !radioButton },
+                    modifier = Modifier.testTag("RadioButton")
+                )
+                Checkbox(
+                    checked = checkbox,
+                    onCheckedChange = { checkbox = it },
+                    modifier = Modifier.testTag("Checkbox")
+                )
+                Switch(
+                    checked = switch,
+                    onCheckedChange = { switch = it },
+                    modifier = Modifier.testTag("Switch")
+                )
+            }
+        }
+
+        val radioButtonElement = findNodeWithTag("RadioButton").element!!
+        radioButtonElement.accessibilityActivate()
+        assertTrue(radioButtonElement.accessibilityTraits and UIAccessibilityTraitSelected != 0UL)
+
+        for (tag in listOf("Checkbox", "Switch")) {
+            val element = findNodeWithTag(tag).element!!
+            element.accessibilityActivate()
+            assertEquals("1", element.accessibilityValue, tag)
+        }
+    }
+
+    @Test
+    fun testActivationPostsNotificationsOnceAfterReturning() = runUIKitInstrumentedTest {
+        var count by mutableStateOf(0)
+        setContent {
+            Column {
+                Button(onClick = { count++ }, modifier = Modifier.testTag("Button")) {
+                    Text("Add")
+                }
+                Text(
+                    "Count: $count",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
+        }
+
+        val element = findNodeWithTag("Button").element!!
+        waitForIdle()
+        accessibilityNotifications.clear()
+
+        element.accessibilityActivate()
+        assertTrue(accessibilityNotifications.isEmpty(), "Notifications posted during activation")
+
+        UIKitInstrumentedTest.waitUntil {
+            accessibilityNotifications.any {
+                it.notification == UIAccessibilityAnnouncementNotification
+            }
+        }
+        // Waits for the main loop to process the invalidations, so a redundant sync would be posted.
+        waitForIdle()
+
+        assertEquals(
+            listOf(UIAccessibilityLayoutChangedNotification, UIAccessibilityAnnouncementNotification),
+            accessibilityNotifications.map { it.notification }
+        )
+        assertEquals("Count: 1", accessibilityNotifications.last().message)
+    }
+
+    @Test
+    fun testActivationWithQueuedInvalidationPostsOneLayoutChange() = runUIKitInstrumentedTest {
+        var label by mutableStateOf("A")
+        setContent {
+            Column {
+                Button(onClick = {}, modifier = Modifier.testTag("Button")) {
+                    Text("Button")
+                }
+                Text("Label", modifier = Modifier.semantics { contentDescription = label })
+            }
+        }
+
+        val element = findNodeWithTag("Button").element!!
+        waitForIdle()
+        accessibilityNotifications.clear()
+
+        // Queues an invalidation that the main loop hasn't processed before the activation.
+        label = "B"
+        Snapshot.sendApplyNotifications()
+        element.accessibilityActivate()
+
+        UIKitInstrumentedTest.waitUntil { accessibilityNotifications.isNotEmpty() }
+        waitForIdle()
+
+        assertEquals(
+            listOf(UIAccessibilityLayoutChangedNotification),
+            accessibilityNotifications.map { it.notification }
+        )
     }
 
     @Test

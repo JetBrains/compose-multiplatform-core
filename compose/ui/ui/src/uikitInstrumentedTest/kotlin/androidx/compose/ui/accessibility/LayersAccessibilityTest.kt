@@ -16,14 +16,25 @@
 
 package androidx.compose.ui.accessibility
 
+import androidx.compose.material.Button
 import androidx.compose.material.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.AccessibilityTestNode
 import androidx.compose.ui.test.assertAccessibilityTree
+import androidx.compose.ui.test.findNodeWithTag
+import androidx.compose.ui.test.getAccessibilityTree
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import platform.UIKit.accessibilityActivate
 
 class LayersAccessibilityTest {
 
@@ -129,6 +140,34 @@ class LayersAccessibilityTest {
             node {
                 label = "Popup"
             }
+        }
+    }
+
+    @Test
+    fun testDialogOpenedByActivation() = runUIKitInstrumentedTest {
+        var showDialog by mutableStateOf(false)
+        setContent {
+            if (showDialog) {
+                Dialog(onDismissRequest = {}) {
+                    Text("Dialog")
+                }
+            } else {
+                Button(onClick = { showDialog = true }, modifier = Modifier.testTag("Button")) {
+                    Text("Open")
+                }
+            }
+        }
+
+        fun AccessibilityTestNode.containsIdentifier(identifier: String): Boolean =
+            this.identifier == identifier || children.orEmpty().any { it.containsIdentifier(identifier) }
+
+        // The action removes the activated element and creates a dialog layer. The main tree must
+        // be already updated when the activation returns, so it is read without waiting for idle.
+        // The dialog layer syncs its own tree later.
+        assertTrue(findNodeWithTag("Button").element!!.accessibilityActivate())
+        assertFalse(getAccessibilityTree().containsIdentifier("Button"))
+        assertAccessibilityTree {
+            label = "Dialog"
         }
     }
 
