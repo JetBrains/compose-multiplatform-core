@@ -21,7 +21,6 @@ import androidx.compose.ui.awt.hasMacOsShadow
 import androidx.compose.ui.awt.toAwtRectangle
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.toRect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.platform.PlatformWindowContext
@@ -109,8 +108,6 @@ internal class WindowComposeSceneLayer(
             layerWindow.focusableWindowState = value
             mediator?.contentComponent?.isFocusable = value
         }
-
-    override var scrimColor: Color? = null
 
     // Blocking pointer input outside is not supported for window-based popup layers.
     override var consumePointerInputOutside: Boolean
@@ -206,9 +203,7 @@ internal class WindowComposeSceneLayer(
         val renderDelegate = OverlayRenderDecorator(
             recordDrawBounds(mediator)
         ) { canvas, width, height ->
-            composeContainer.layersAbove(this).forEach {
-                it.onRenderOverlay(canvas, width, height, transparent)
-            }
+            composeContainer.drawWindowScrims(canvas, width, height, transparent, layer = this)
         }
         return SkiaLayerComponent(
             mediator = mediator,
