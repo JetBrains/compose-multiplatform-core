@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.accessibility.allScrollableParentNodeIds
 import androidx.compose.ui.platform.accessibility.attributedContentDescription
 import androidx.compose.ui.platform.accessibility.canBeAccessibilityElement
 import androidx.compose.ui.platform.accessibility.canScroll
+import androidx.compose.ui.platform.accessibility.hasCollectionInfo
+import androidx.compose.ui.platform.accessibility.hasCollectionItemDescendant
 import androidx.compose.ui.platform.accessibility.isRTL
 import androidx.compose.ui.platform.accessibility.isScreenReaderFocusable
 import androidx.compose.ui.platform.accessibility.linkTag
@@ -45,6 +47,8 @@ import androidx.compose.ui.platform.accessibility.scrollToCenterRectIfNeeded
 import androidx.compose.ui.platform.accessibility.sortFlattenChildren
 import androidx.compose.ui.platform.accessibility.uncoveredBounds
 import androidx.compose.ui.platform.accessibility.unclippedBoundsInWindow
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
@@ -115,15 +119,20 @@ import platform.CoreGraphics.CGSizeZero
 import platform.Foundation.NSAttributedString
 import platform.Foundation.NSMutableAttributedString
 import platform.Foundation.create
+import platform.Foundation.NSNotFound
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSMakeRange
+import platform.Foundation.NSRange
 import platform.Foundation.NSSelectorFromString
 import platform.Foundation.appendAttributedString
 import platform.Foundation.length
 import platform.QuartzCore.CACurrentMediaTime
 import platform.UIKit.NSStringFromCGRect
 import platform.UIKit.UIAccessibilityAnnouncementNotification
+import platform.UIKit.UIAccessibilityContainerDataTableCellProtocol
 import platform.UIKit.UIAccessibilityContainerType
+import platform.UIKit.UIAccessibilityContainerTypeDataTable
 import platform.UIKit.UIAccessibilityContainerTypeNone
 import platform.UIKit.UIAccessibilityContainerTypeSemanticGroup
 import platform.UIKit.UIAccessibilityCustomAction
@@ -164,6 +173,13 @@ import platform.objc.protocol_isEqual
 private val DUMMY_UI_ACCESSIBILITY_CONTAINER = NSObject()
 private val USE_HIERARCHICAL_COORDINATE_SPACE = available(OS.Ios to OSVersion(major = 18))
 
+// The default row/column range of an element that does not map to a collection item { NSNotFound, 0 }
+private val notFoundCellRange: CValue<NSRange> = NSMakeRange(loc = NSNotFound.toULong(), len = 0u)
+
+private val scrollableContainerProtocol = objc_getProtocol("UIFocusItemScrollableContainer")!!
+private val dataTableProtocol = objc_getProtocol("UIAccessibilityContainerDataTable")!!
+private val dataTableCellProtocol = objc_getProtocol("UIAccessibilityContainerDataTableCell")!!
+
 internal sealed interface AccessibilityElementKey {
     val id: Int
 
@@ -186,6 +202,19 @@ private sealed interface AccessibilityNode {
     val accessibilityTraits: UIAccessibilityTraits get() = UIAccessibilityTraitNone
     val accessibilityContainerType: UIAccessibilityContainerType
         get() = UIAccessibilityContainerTypeNone
+
+    val accessibilityRowCount: ULong get() = 0u
+    val accessibilityColumnCount: ULong get() = 0u
+    fun accessibilityDataTableCellElementForRow(
+        row: ULong,
+        column: ULong
+    ): CMPAccessibilityElement? = null
+    val accessibilityRowRange: CValue<NSRange> get() = notFoundCellRange
+    val accessibilityColumnRange: CValue<NSRange> get() = notFoundCellRange
+
+    val isDataTableContainer: Boolean get() = false
+    val isDataTableCell: Boolean get() = false
+
     val accessibilityIdentifier: String? get() = null
     val accessibilityInteropView: InteropWrappingView? get() = null
     val accessibilityCustomActions: List<UIAccessibilityCustomAction> get() = emptyList()
@@ -236,9 +265,113 @@ private sealed interface AccessibilityNode {
         override val accessibilityContainerType: UIAccessibilityContainerType
             get() = when {
                 semanticsNode.canBeAccessibilityElement() -> UIAccessibilityContainerTypeNone
+                isDataTableContainer -> UIAccessibilityContainerTypeDataTable
                 semanticsNode.isTraversalGroup -> UIAccessibilityContainerTypeSemanticGroup
                 else -> UIAccessibilityContainerTypeNone
             }
+
+        private val collectionInfo
+            get() = cachedConfig.getOrNull(SemanticsProperties.CollectionInfo)
+
+        private val collectionItemInfo
+            get() = cachedConfig.getOrNull(SemanticsProperties.CollectionItemInfo)
+
+        private val hasPositionedItems by lazy { semanticsNode.hasCollectionItemDescendant() }
+
+        private val closestCollectionInfo: CollectionInfo? by lazy {
+            var iterator: SemanticsNode? = semanticsNode
+            while (iterator != null) {
+                val info = iterator.unmergedConfig.getOrNull(SemanticsProperties.CollectionInfo)
+                if (info != null) return@lazy info
+                iterator = iterator.parent
+            }
+            null
+        }
+
+        private val hidesRowDimension get() = closestCollectionInfo?.rowCount == 1
+        private val hidesColumnDimension get() = closestCollectionInfo?.columnCount == 1
+
+        override val isDataTableContainer: Boolean
+            get() = !semanticsNode.canBeAccessibilityElement() &&
+                semanticsNode.hasCollectionInfo() && hasPositionedItems
+
+        override val accessibilityRowCount: ULong
+            get() = if (isDataTableContainer) collectionInfo?.rowCount.toDataTableCellCount() else 0u
+
+        override val accessibilityColumnCount: ULong
+            get() = if (isDataTableContainer) collectionInfo?.columnCount.toDataTableCellCount() else 0u
+
+        override fun accessibilityDataTableCellElementForRow(
+            row: ULong,
+            column: ULong
+        ): CMPAccessibilityElement? {
+            val info = collectionInfo ?: return null
+            if (!isDataTableContainer) return null
+            // Negative counts mean the dimension is unknown and cannot be used for the lookup.
+            if (info.rowCount >= 0 && row >= info.rowCount.toULong()) return null
+            if (info.columnCount >= 0 && column >= info.columnCount.toULong()) return null
+            return semanticsNode.findDataTableCellElement(row, column)
+        }
+
+        private fun SemanticsNode.findDataTableCellElement(
+            row: ULong,
+            column: ULong
+        ): CMPAccessibilityElement? {
+            if (!isValid) return null
+
+            // An item node either matches the requested cell or ends the lookup: the nodes
+            // inside a merged item are its content, not separate collection items.
+            val itemInfo = unmergedConfig.getOrNull(SemanticsProperties.CollectionItemInfo)
+            if (itemInfo != null) {
+                return if (itemInfo.coversDataTableCell(row, column)) {
+                    mediator.getAccessibilityElement(semanticsKey)
+                } else {
+                    null
+                }
+            }
+
+            // The lookup deliberately ignores the visibility of the items: items beyond the
+            // visible bounds of the collection are composed into the semantics tree and
+            // their elements can be focused by iOS accessibility services (see
+            // [AccessibilityNode.Semantics.isBeyondBoundsOrFocusable]), so the container must
+            // resolve their positions as well.
+            replacedChildren.fastForEach { child ->
+                child.findDataTableCellElement(row, column)?.let { return it }
+            }
+            return null
+        }
+
+        private fun CollectionItemInfo.coversDataTableCell(row: ULong, column: ULong): Boolean {
+            fun covers(index: Int, span: Int, cell: ULong): Boolean {
+                if (index < 0) return false
+                val location = index.toULong()
+                return cell >= location && cell < location + span.coerceAtLeast(1).toULong()
+            }
+            return covers(rowIndex, rowSpan, row) && covers(columnIndex, columnSpan, column)
+        }
+
+        override val accessibilityRowRange: CValue<NSRange>
+            get() = if (hidesRowDimension) {
+                notFoundCellRange
+            } else {
+                collectionItemInfo.toDataTableCellRange(
+                    index = { rowIndex },
+                    span = { rowSpan }
+                )
+            }
+
+        override val accessibilityColumnRange: CValue<NSRange>
+            get() = if (hidesColumnDimension) {
+                notFoundCellRange
+            } else {
+                collectionItemInfo.toDataTableCellRange(
+                    index = { columnIndex },
+                    span = { columnSpan }
+                )
+            }
+
+        override val isDataTableCell: Boolean
+            get() = collectionItemInfo != null
 
         override val accessibilityInteropView: InteropWrappingView?
             get() = cachedConfig.getOrNull(NativeAccessibilityViewSemanticsKey)?.also {
@@ -567,10 +700,15 @@ private class AccessibilityElement(
      */
     private val cachedProperties = mutableMapOf<CachedAccessibilityPropertyKey<*>, Any?>()
 
-    private val scrollableProtocol = objc_getProtocol("UIFocusItemScrollableContainer")!!
     override fun conformsToProtocol(aProtocol: Protocol?): Boolean {
-        if (protocol_isEqual(proto = aProtocol, other = scrollableProtocol)) {
+        if (protocol_isEqual(proto = aProtocol, other = scrollableContainerProtocol)) {
             return getIfAlive { node.canScroll } ?: false
+        }
+        if (protocol_isEqual(proto = aProtocol, other = dataTableProtocol)) {
+            return getIfAlive { node.isDataTableContainer } ?: false
+        }
+        if (protocol_isEqual(proto = aProtocol, other = dataTableCellProtocol)) {
+            return getIfAlive { node.isDataTableCell } ?: false
         }
         return super.conformsToProtocol(aProtocol)
     }
@@ -743,6 +881,29 @@ private class AccessibilityElement(
         getIfAlive {
             node.accessibilityContainerType
         } ?: UIAccessibilityContainerTypeNone
+
+    override fun accessibilityRowCount(): ULong = getIfAlive {
+        node.accessibilityRowCount
+    } ?: 0u
+
+    override fun accessibilityColumnCount(): ULong = getIfAlive {
+        node.accessibilityColumnCount
+    } ?: 0u
+
+    override fun accessibilityDataTableCellElementForRow(
+        row: ULong,
+        column: ULong
+    ): UIAccessibilityContainerDataTableCellProtocol? = getIfAlive {
+        node.accessibilityDataTableCellElementForRow(row, column)
+    }
+
+    override fun accessibilityRowRange(): CValue<NSRange> = getIfAlive {
+        node.accessibilityRowRange
+    } ?: notFoundCellRange
+
+    override fun accessibilityColumnRange(): CValue<NSRange> = getIfAlive {
+        node.accessibilityColumnRange
+    } ?: notFoundCellRange
 
     private fun debugContainmentChain() = debugContainmentChain(this)
 
@@ -1546,7 +1707,11 @@ internal class AccessibilityMediator(
                         }
                     }
                 }
-                if (!child.isTraversalGroup && flatten) {
+
+                if (!child.isTraversalGroup &&
+                    !(child.hasCollectionInfo() && child.hasCollectionItemDescendant()) &&
+                    flatten
+                ) {
                     flattenAccessibilityChildren(
                         child,
                         semanticsChildren,
@@ -1610,7 +1775,15 @@ internal class AccessibilityMediator(
             }
 
             val flattenChildren = flatten && !node.canBeAccessibilityElement()
-            return if (node.isTraversalGroup || node.id == rootNode.id || !flattenChildren) {
+            val isCollectionContainer =
+                !node.canBeAccessibilityElement() && node.hasCollectionInfo() &&
+                    node.hasCollectionItemDescendant()
+            return if (
+                node.isTraversalGroup ||
+                node.id == rootNode.id ||
+                !flattenChildren ||
+                isCollectionContainer
+            ) {
                 val visibleChildren = ArrayList<SemanticsNode>()
                 val beforeChildren = ArrayList<SemanticsNode>()
                 val afterChildren = ArrayList<SemanticsNode>()
@@ -2155,4 +2328,18 @@ private fun AccessibilityElement.collectContentDescription(collector: NodeDescri
         }
     }
     return true
+}
+private fun Int?.toDataTableCellCount(): ULong = when {
+    this == null || this < 1 -> 0u
+    else -> toULong()
+}
+
+private fun CollectionItemInfo?.toDataTableCellRange(
+    index: CollectionItemInfo.() -> Int,
+    span: CollectionItemInfo.() -> Int
+): CValue<NSRange> {
+    val info = this ?: return notFoundCellRange
+    val location = info.index()
+    if (location < 0) return notFoundCellRange
+    return NSMakeRange(location.toULong(), info.span().coerceAtLeast(0).toULong())
 }
