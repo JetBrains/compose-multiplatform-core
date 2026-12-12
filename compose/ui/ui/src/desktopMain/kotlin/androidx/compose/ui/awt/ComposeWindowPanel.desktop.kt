@@ -73,7 +73,8 @@ internal class ComposeWindowPanel(
         // Swing graphics is not supposed to be used here.
         // TODO: Add isVsyncEnabled flag to ComposeWindowPanel constructor
         renderSettings = RenderSettings.SkiaSurface(),
-        coroutineContext = coroutineContext
+        coroutineContext = coroutineContext,
+        onHasInteropViewsChanged = ::onHasInteropViewsChanged,
     )
     private val composeContainer
         get() = requireNotNull(_composeContainer) {
@@ -127,6 +128,7 @@ internal class ComposeWindowPanel(
 
     override fun addNotify() {
         super.addNotify()
+        rootPane?.setWindowDoubleBuffered(false)  // Avoids allocating a window-sized buffer
         _composeContainer?.addNotify()
         _composeContainer?.contentComponent?.requestFocus()
     }
@@ -134,6 +136,11 @@ internal class ComposeWindowPanel(
     override fun removeNotify() {
         _composeContainer?.removeNotify()
         super.removeNotify()
+    }
+
+    private fun onHasInteropViewsChanged(hasInteropViews: Boolean) {
+        println("Setting double buffering to $hasInteropViews")
+        rootPane?.setWindowDoubleBuffered(hasInteropViews)
     }
 
     fun setContent(
