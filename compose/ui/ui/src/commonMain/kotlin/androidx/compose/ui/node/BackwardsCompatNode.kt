@@ -15,7 +15,6 @@
  */
 
 @file:Suppress("DEPRECATION")
-@file:OptIn(ExperimentalComposeUiHostApi::class)
 
 package androidx.compose.ui.node
 
@@ -58,7 +57,6 @@ import androidx.compose.ui.modifier.ModifierLocalModifierNode
 import androidx.compose.ui.modifier.ModifierLocalProvider
 import androidx.compose.ui.modifier.ModifierLocalReadScope
 import androidx.compose.ui.modifier.modifierLocalMapOf
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsModifier
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver

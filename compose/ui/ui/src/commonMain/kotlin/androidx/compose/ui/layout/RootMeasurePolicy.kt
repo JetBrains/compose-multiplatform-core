@@ -16,15 +16,13 @@
 
 package androidx.compose.ui.layout
 
-import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastMap
 
-internal object RootMeasurePolicy :
-    LayoutNode.NoIntrinsicsMeasurePolicy("Undefined intrinsics block and it is required") {
+internal object RootMeasurePolicy : MeasurePolicy {
     override fun MeasureScope.measure(
         measurables: List<Measurable>,
         constraints: Constraints,
@@ -59,5 +57,49 @@ internal object RootMeasurePolicy :
                 }
             }
         }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int {
+        var maxWidth = 0
+        measurables.fastForEach { measurable ->
+            maxWidth = maxOf(maxWidth, measurable.minIntrinsicWidth(height))
+        }
+        return maxWidth
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int {
+        var maxWidth = 0
+        measurables.fastForEach { measurable ->
+            maxWidth = maxOf(maxWidth, measurable.maxIntrinsicWidth(height))
+        }
+        return maxWidth
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(
+        measurables: List<IntrinsicMeasurable>,
+        width: Int,
+    ): Int {
+        var maxHeight = 0
+        measurables.fastForEach { measurable ->
+            maxHeight = maxOf(maxHeight, measurable.minIntrinsicHeight(width))
+        }
+        return maxHeight
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurables: List<IntrinsicMeasurable>,
+        width: Int,
+    ): Int {
+        var maxHeight = 0
+        measurables.fastForEach { measurable ->
+            maxHeight = maxOf(maxHeight, measurable.maxIntrinsicHeight(width))
+        }
+        return maxHeight
     }
 }

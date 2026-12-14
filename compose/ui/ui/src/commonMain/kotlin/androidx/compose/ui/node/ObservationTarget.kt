@@ -16,20 +16,16 @@
 
 package androidx.compose.ui.node
 
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
-
 /**
- * A target of snapshot read observation, passed to `ComposeUiHost.observeReads`.
+ * A target of snapshot read observation.
  *
- * Hosts that observe reads on behalf of a Compose hierarchy can use [isObservationValid] to discard
- * observations whose target has been removed, for example with `SnapshotStateObserver.clearIf {
- * !(it as ObservationTarget).isObservationValid }`.
+ * Observers can use [isObservationValid] to discard observations whose target has been removed, for
+ * example with `SnapshotStateObserver.clearIf { !(it as ObservationTarget).isObservationValid }`.
  */
-@ExperimentalComposeUiHostApi
-public interface ObservationTarget {
+internal interface ObservationTarget {
     /**
      * `true` while the target is part of the hierarchy. `false` once it has been removed, after
      * which its observations are no longer needed and can be discarded.
      */
-    public val isObservationValid: Boolean
+    val isObservationValid: Boolean
 }

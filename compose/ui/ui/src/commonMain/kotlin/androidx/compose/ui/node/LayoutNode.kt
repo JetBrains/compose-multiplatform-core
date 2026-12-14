@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:OptIn(ExperimentalComposeUiHostApi::class)
+@file:OptIn(ExperimentalUiHostApi::class)
 
 package androidx.compose.ui.node
 
@@ -51,7 +51,7 @@ import androidx.compose.ui.layout.Remeasurement
 import androidx.compose.ui.node.LayoutNode.Companion.NotPlacedPlaceOrder
 import androidx.compose.ui.node.LayoutNode.LayoutState.Idle
 import androidx.compose.ui.node.Nodes.PointerInput
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -256,6 +256,12 @@ internal class LayoutNode(
      */
     internal var interopViewFactoryHolder: InteropViewFactoryHolder? = null
 
+    /**
+     * Platform-typed embedded child hierarchy attached to this node (Android `UiHierarchy`), stored
+     * as `Any?` in commonMain to keep common/native ABI unaffected.
+     */
+    internal var embeddedUiHierarchyRaw: Any? = null
+
     @InternalComposeUiApi
     override fun getInteropView(): InteropView? = interopViewFactoryHolder?.getInteropView()
 
@@ -449,10 +455,16 @@ internal class LayoutNode(
             // We are not currently updating the modifier, so instead of scheduling invalidation,
             // we update the semantics configuration and send the notification event right away.
             val prev = _semanticsConfiguration
-            _semanticsConfiguration = calculateSemanticsConfiguration()
+            val owner = requireOwner()
+            _semanticsConfiguration =
+                if (nodes.has(Nodes.Semantics)) {
+                    calculateSemanticsConfiguration()
+                } else {
+                    owner.snapshotObserver.observeSemanticsReads(this) {}
+                    null
+                }
             isSemanticsInvalidated = false
 
-            val owner = requireOwner()
             owner.semanticsOwner.notifySemanticsChange(this, prev)
 
             // This is needed for Accessibility and ContentCapture. Remove after these systems
@@ -862,8 +874,7 @@ internal class LayoutNode(
      * nextChildPlaceOrder and increments this counter. Not placed items will still have
      * [NotPlacedPlaceOrder] set.
      */
-    @OptIn(ExperimentalComposeUiHostApi::class)
-    override val placeOrder: Int
+    internal val placeOrder: Int
         get() = measurePassDelegate.placeOrder
 
     /** Remembers how the node was measured by the parent. */
@@ -894,8 +905,7 @@ internal class LayoutNode(
      * is 0. We use sum of the values passed as zIndex to place() by the parent layout and all the
      * applied modifiers.
      */
-    @OptIn(ExperimentalComposeUiHostApi::class)
-    override val zIndex: Float
+    internal val zIndex: Float
         get() = measurePassDelegate.zIndex
 
     /** The inner state associated with [androidx.compose.ui.layout.SubcomposeLayout]. */
@@ -1520,9 +1530,7 @@ internal class LayoutNode(
             }
 
         /** Constant used by [placeOrder]. */
-        @OptIn(ExperimentalComposeUiHostApi::class)
-        @Suppress("ConstPropertyName")
-        internal const val NotPlacedPlaceOrder = LayoutInfo.NotPlacedPlaceOrder
+        @Suppress("ConstPropertyName") internal const val NotPlacedPlaceOrder = Int.MAX_VALUE
 
         /** Pre-allocated constructor to be used with ComposeNode */
         internal val Constructor: () -> LayoutNode = { LayoutNode() }

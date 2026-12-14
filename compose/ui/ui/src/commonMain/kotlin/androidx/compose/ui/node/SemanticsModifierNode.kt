@@ -20,7 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
@@ -126,7 +126,7 @@ public interface SemanticsModifierNode : DelegatableNode {
 public fun SemanticsModifierNode.invalidateSemantics(): Unit =
     requireLayoutNode().invalidateSemantics()
 
-@OptIn(ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalUiHostApi::class)
 internal val SemanticsPropertyProvider.useMinimumTouchTarget: Boolean
     get() = getOrNull(SemanticsActions.OnClick) != null
 

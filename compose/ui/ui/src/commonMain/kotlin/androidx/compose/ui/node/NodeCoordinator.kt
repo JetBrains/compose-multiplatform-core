@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalComposeUiHostApi::class)
+@file:OptIn(ExperimentalUiHostApi::class)
 
 package androidx.compose.ui.node
 
@@ -59,8 +59,10 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
+import androidx.compose.ui.platform.ExperimentalUiHostApi
+import androidx.compose.ui.platform.invertTo
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.isHidden
 import androidx.compose.ui.semantics.isImportantForAccessibility
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -1102,6 +1104,9 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     private fun LayoutCoordinates.toCoordinator() =
         (this as? LookaheadLayoutCoordinates)?.coordinator ?: this as NodeCoordinator
 
+    private fun LayoutCoordinates.toCoordinatorOrNull(): NodeCoordinator? =
+        (this as? LookaheadLayoutCoordinates)?.coordinator ?: (this as? NodeCoordinator)
+
     override fun localPositionOf(
         sourceCoordinates: LayoutCoordinates,
         relativeToSource: Offset,
@@ -1126,12 +1131,21 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             )
         }
 
-        val nodeCoordinator = sourceCoordinates.toCoordinator()
+        val nodeCoordinator = sourceCoordinates.toCoordinatorOrNull()
+        if (nodeCoordinator == null) {
+            val inRoot = sourceCoordinates.localToRoot(relativeToSource)
+            val rootCoords = findRootCoordinates()
+            if (this === rootCoords) return inRoot
+            val thisToRoot = Matrix()
+            rootCoords.transformFrom(this, thisToRoot)
+            val rootToThis = Matrix()
+            return if (thisToRoot.invertTo(rootToThis)) rootToThis.map(inRoot) else Offset.Zero
+        }
         nodeCoordinator.onCoordinatesUsed()
         val commonAncestor = findCommonAncestor(nodeCoordinator)
 
         var position = relativeToSource
-        var coordinator = nodeCoordinator
+        var coordinator: NodeCoordinator = nodeCoordinator
         while (coordinator !== commonAncestor) {
             position = coordinator.toParentPosition(position, includeMotionFrameOfReference)
             coordinator = coordinator.wrappedBy!!
@@ -1141,7 +1155,27 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     }
 
     override fun transformFrom(sourceCoordinates: LayoutCoordinates, matrix: Matrix) {
-        val coordinator = sourceCoordinates.toCoordinator()
+        val coordinator = sourceCoordinates.toCoordinatorOrNull()
+        if (coordinator == null) {
+            matrix.reset()
+            val rootCoords = findRootCoordinates()
+            val thisToRoot = Matrix()
+            rootCoords.transformFrom(this, thisToRoot)
+            val rootToThis = Matrix()
+            if (!thisToRoot.invertTo(rootToThis)) {
+                matrix.scale(0f, 0f, 0f)
+                return
+            }
+            val sourceRoot = sourceCoordinates.findRootCoordinates()
+            if (sourceRoot !== this && sourceRoot !is NodeCoordinator) {
+                sourceRoot.transformFrom(sourceCoordinates, matrix)
+                matrix.timesAssign(rootToThis)
+            } else {
+                val origin = rootToThis.map(sourceCoordinates.localToRoot(Offset.Zero))
+                matrix.translate(origin.x, origin.y)
+            }
+            return
+        }
         coordinator.onCoordinatesUsed()
         val commonAncestor = findCommonAncestor(coordinator)
 
@@ -1213,7 +1247,50 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         checkPrecondition(sourceCoordinates.isAttached) {
             "LayoutCoordinates $sourceCoordinates is not attached!"
         }
-        val srcCoordinator = sourceCoordinates.toCoordinator()
+        val srcCoordinator = sourceCoordinates.toCoordinatorOrNull()
+        if (srcCoordinator == null) {
+            val rootCoords = findRootCoordinates()
+            val sourceRoot = sourceCoordinates.findRootCoordinates()
+            if (this === rootCoords && sourceRoot !== this && sourceRoot !is NodeCoordinator) {
+                val rect = sourceRoot.localBoundingBoxOf(sourceCoordinates, clipBounds)
+                bounds.set(rect.left, rect.top, rect.right, rect.bottom)
+                return
+            }
+            val thisToRoot = Matrix()
+            rootCoords.transformFrom(this, thisToRoot)
+            val rootToThis = Matrix()
+            if (!thisToRoot.invertTo(rootToThis)) {
+                bounds.set(0f, 0f, 0f, 0f)
+                return
+            }
+            val w = sourceCoordinates.size.width.toFloat()
+            val h = sourceCoordinates.size.height.toFloat()
+            if (sourceRoot !== this && sourceRoot !is NodeCoordinator) {
+                val sourceToThis = Matrix()
+                sourceRoot.transformFrom(sourceCoordinates, sourceToThis)
+                sourceToThis.timesAssign(rootToThis)
+                bounds.set(0f, 0f, w, h)
+                sourceToThis.map(bounds)
+            } else {
+                val p0 = rootToThis.map(sourceCoordinates.localToRoot(Offset.Zero))
+                val p1 = rootToThis.map(sourceCoordinates.localToRoot(Offset(w, 0f)))
+                val p2 = rootToThis.map(sourceCoordinates.localToRoot(Offset(0f, h)))
+                val p3 = rootToThis.map(sourceCoordinates.localToRoot(Offset(w, h)))
+                bounds.set(
+                    minOf(minOf(p0.x, p1.x), minOf(p2.x, p3.x)),
+                    minOf(minOf(p0.y, p1.y), minOf(p2.y, p3.y)),
+                    maxOf(maxOf(p0.x, p1.x), maxOf(p2.x, p3.x)),
+                    maxOf(maxOf(p0.y, p1.y), maxOf(p2.y, p3.y)),
+                )
+            }
+            if (clipBounds && isClipping) {
+                bounds.intersect(0f, 0f, size.width.toFloat(), size.height.toFloat())
+                if (bounds.isEmpty) {
+                    bounds.set(0f, 0f, 0f, 0f)
+                }
+            }
+            return
+        }
         srcCoordinator.onCoordinatesUsed()
         val commonAncestor = findCommonAncestor(srcCoordinator)
 
@@ -1222,7 +1299,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         bounds.right = sourceCoordinates.size.width.toFloat()
         bounds.bottom = sourceCoordinates.size.height.toFloat()
 
-        var coordinator = srcCoordinator
+        var coordinator: NodeCoordinator = srcCoordinator
         while (coordinator !== commonAncestor) {
             coordinator.rectInParent(bounds, clipBounds)
             if (bounds.isEmpty) {
@@ -1773,12 +1850,14 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                         isInLayer,
                     )
 
-                @OptIn(ExperimentalComposeUiApi::class, ExperimentalComposeUiHostApi::class)
+                @OptIn(ExperimentalComposeUiApi::class, ExperimentalUiHostApi::class)
                 override fun shouldHitTest(node: Modifier.Node): Boolean {
                     if (!ComposeUiFlags.isSkipNonImportantSemanticsNodesHitTestEnabled) return true
 
-                    return SemanticsNode(node.requireLayoutNode(), mergingEnabled = false)
-                        .isImportantForAccessibility
+                    val layoutNode = node.requireLayoutNode()
+                    val semanticsNode = SemanticsNode(layoutNode, mergingEnabled = false)
+                    return semanticsNode.isImportantForAccessibility ||
+                        (layoutNode.embeddedUiHierarchyRaw != null && !semanticsNode.isHidden)
                 }
 
                 override fun shareWithSiblings(

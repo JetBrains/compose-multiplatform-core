@@ -17,7 +17,6 @@
 package androidx.compose.ui.node
 
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 
 /**
  * Performs snapshot observation for blocks like draw and layout which should be re-invoked
@@ -27,10 +26,20 @@ import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
     "CallbackName", // TODO rename this and SnapshotStateObserver. b/173401548
     "NOTHING_TO_INLINE",
 )
-@OptIn(ExperimentalComposeUiHostApi::class)
-internal class OwnerSnapshotObserver(onChangedExecutor: (callback: () -> Unit) -> Unit) {
+internal class OwnerSnapshotObserver
+private constructor(
+    private val observer: SnapshotStateObserver?,
+    private val delegate: ObservationDelegate?,
+) {
+    constructor(
+        onChangedExecutor: (callback: () -> Unit) -> Unit
+    ) : this(observer = SnapshotStateObserver(onChangedExecutor), delegate = null)
 
-    private val observer = SnapshotStateObserver(onChangedExecutor)
+    /**
+     * Routes all observation and lifecycle operations through [delegate], which owns the underlying
+     * observer.
+     */
+    constructor(delegate: ObservationDelegate) : this(observer = null, delegate = delegate)
 
     private val onCommitAffectingLookaheadMeasure: (LayoutNode) -> Unit = { layoutNode ->
         if (layoutNode.isObservationValid) {
@@ -137,23 +146,66 @@ internal class OwnerSnapshotObserver(onChangedExecutor: (callback: () -> Unit) -
         noinline onChanged: (T) -> Unit,
         noinline block: () -> Unit,
     ) {
-        observer.observeReads(target, onChanged, block)
+        val observer = observer
+        if (observer != null) {
+            observer.observeReads(target, onChanged, block)
+        } else {
+            // Non-null whenever observer == null; enforced by private constructors.
+            delegate!!.observeReads(target, onChanged, block)
+        }
     }
 
     internal fun clearInvalidObservations() {
-        observer.clearIf { !(it as ObservationTarget).isObservationValid }
+        val observer = observer
+        if (observer != null) {
+            observer.clearIf { !(it as ObservationTarget).isObservationValid }
+        } else {
+            delegate!!.clearInvalidObservations()
+        }
     }
 
     internal fun clear(target: Any) {
-        observer.clear(target)
+        val observer = observer
+        if (observer != null) {
+            observer.clear(target)
+        } else {
+            delegate!!.clear(target)
+        }
     }
 
     internal fun startObserving() {
-        observer.start()
+        val observer = observer
+        if (observer != null) {
+            observer.start()
+        } else {
+            delegate!!.startObserving()
+        }
     }
 
     internal fun stopObserving() {
-        observer.stop()
-        observer.clear()
+        val observer = observer
+        if (observer != null) {
+            observer.stop()
+            observer.clear()
+        } else {
+            delegate!!.stopObserving()
+        }
     }
+}
+
+/** Receives all snapshot read observation and lifecycle calls of an [OwnerSnapshotObserver]. */
+internal interface ObservationDelegate {
+    /**
+     * Executes [block], observing the snapshot state it reads, and calls [onChanged] with [target]
+     * when any of that state changes.
+     */
+    fun <T : ObservationTarget> observeReads(target: T, onChanged: (T) -> Unit, block: () -> Unit)
+
+    fun clear(target: Any)
+
+    fun clearInvalidObservations()
+
+    fun startObserving()
+
+    fun stopObserving()
 }

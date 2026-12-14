@@ -155,6 +155,10 @@ public final class androidx/compose/ui/ComposedModifierKt {
 	public static final fun materializeModifier (Landroidx/compose/runtime/Composer;Landroidx/compose/ui/Modifier;)Landroidx/compose/ui/Modifier;
 }
 
+public final class androidx/compose/ui/EnableUserInteractionKt {
+	public static final fun enableUserInteraction (Landroidx/compose/ui/Modifier;Z)Landroidx/compose/ui/Modifier;
+}
+
 public final class androidx/compose/ui/FrameRateCategory {
 	public static final field Companion Landroidx/compose/ui/FrameRateCategory$Companion;
 	public static final synthetic fun box-impl (F)Landroidx/compose/ui/FrameRateCategory;
@@ -202,6 +206,11 @@ public final class androidx/compose/ui/ImageComposeScene_skikoMainKt {
 	public static final fun renderComposeScene (IILandroidx/compose/ui/unit/Density;Lkotlin/jvm/functions/Function2;)Lorg/jetbrains/skia/Image;
 	public static synthetic fun renderComposeScene$default (IILandroidx/compose/ui/unit/Density;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lorg/jetbrains/skia/Image;
 	public static final fun use (Landroidx/compose/ui/ImageComposeScene;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class androidx/compose/ui/InteractionBarrierKt {
+	public static final fun interactionBarrier (Landroidx/compose/ui/Modifier;Z)Landroidx/compose/ui/Modifier;
+	public static synthetic fun interactionBarrier$default (Landroidx/compose/ui/Modifier;ZILjava/lang/Object;)Landroidx/compose/ui/Modifier;
 }
 
 public final class androidx/compose/ui/KeepScreenOnKt {
@@ -2910,32 +2919,19 @@ public abstract interface class androidx/compose/ui/layout/LayoutIdParentData {
 }
 
 public abstract interface class androidx/compose/ui/layout/LayoutInfo {
-	public static final field Companion Landroidx/compose/ui/layout/LayoutInfo$Companion;
-	public static final field NotPlacedPlaceOrder I
 	public abstract fun getCoordinates ()Landroidx/compose/ui/layout/LayoutCoordinates;
 	public abstract fun getDensity ()Landroidx/compose/ui/unit/Density;
 	public abstract fun getHeight ()I
 	public abstract fun getLayoutDirection ()Landroidx/compose/ui/unit/LayoutDirection;
 	public abstract fun getModifierInfo ()Ljava/util/List;
 	public abstract fun getParentInfo ()Landroidx/compose/ui/layout/LayoutInfo;
-	public fun getPlaceOrder ()I
 	public abstract fun getSemanticsId ()I
 	public abstract fun getViewConfiguration ()Landroidx/compose/ui/platform/ViewConfiguration;
 	public abstract fun getWidth ()I
-	public fun getZIndex ()F
 	public abstract fun isAttached ()Z
 	public fun isDeactivated ()Z
 	public abstract fun isPlaced ()Z
 	public fun isVirtual ()Z
-}
-
-public final class androidx/compose/ui/layout/LayoutInfo$Companion {
-	public static final field NotPlacedPlaceOrder I
-}
-
-public final class androidx/compose/ui/layout/LayoutInfoKt {
-	public static final fun calculateOuterBoundsInRoot (Landroidx/compose/ui/layout/LayoutInfo;Landroidx/compose/ui/geometry/MutableRect;)V
-	public static final fun isTransparent (Landroidx/compose/ui/layout/LayoutInfo;)Z
 }
 
 public final class androidx/compose/ui/layout/LayoutKt {
@@ -3820,10 +3816,6 @@ public abstract class androidx/compose/ui/node/ModifierNodeElement : androidx/co
 	public abstract fun update (Landroidx/compose/ui/Modifier$Node;)V
 }
 
-public abstract interface class androidx/compose/ui/node/ObservationTarget {
-	public abstract fun isObservationValid ()Z
-}
-
 public abstract interface class androidx/compose/ui/node/ObserverModifierNode : androidx/compose/ui/node/DelegatableNode {
 	public abstract fun onObservedReadsChanged ()V
 }
@@ -4041,7 +4033,7 @@ public final class androidx/compose/ui/platform/DefaultViewConfiguration : andro
 	public fun getTouchSlop ()F
 }
 
-public abstract interface annotation class androidx/compose/ui/platform/ExperimentalComposeUiHostApi : java/lang/annotation/Annotation {
+public abstract interface annotation class androidx/compose/ui/platform/ExperimentalUiHostApi : java/lang/annotation/Annotation {
 }
 
 public abstract interface class androidx/compose/ui/platform/InfiniteAnimationPolicy : kotlin/coroutines/CoroutineContext$Element {
@@ -4472,11 +4464,11 @@ public final class androidx/compose/ui/semantics/SemanticsConfiguration : androi
 	public fun getOrElse (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public fun getOrElseNullable (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public fun hashCode ()I
-	public final fun isClearingSemantics ()Z
+	public fun isClearingSemantics ()Z
 	public fun isMergingSemanticsOfDescendants ()Z
 	public fun iterator ()Ljava/util/Iterator;
 	public fun set (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Ljava/lang/Object;)V
-	public final fun setClearingSemantics (Z)V
+	public fun setClearingSemantics (Z)V
 	public fun setMergingSemanticsOfDescendants (Z)V
 	public fun toString ()Ljava/lang/String;
 }
@@ -4509,14 +4501,7 @@ public final class androidx/compose/ui/semantics/SemanticsModifierKt {
 
 public final class androidx/compose/ui/semantics/SemanticsNode {
 	public static final field $stable I
-	public final fun anyMergedProperty (Lkotlin/jvm/functions/Function2;)Z
-	public final fun calculateBoundsInParent (Landroidx/compose/ui/geometry/MutableRect;)V
-	public final fun calculateShapeBoundsInRoot (Landroidx/compose/ui/geometry/MutableRect;)Z
-	public final fun collectAccessibilityChildren (Ljava/util/List;)V
 	public final fun computeEffectiveAlpha ()F
-	public final fun forEachAccessibilityChild (Lkotlin/jvm/functions/Function1;)V
-	public final fun forEachMergedProperty (Lkotlin/jvm/functions/Function2;)V
-	public final fun forEachSemanticsAncestor (Lkotlin/jvm/functions/Function2;)Landroidx/compose/ui/layout/LayoutInfo;
 	public final fun getAlignmentLinePosition (Landroidx/compose/ui/layout/AlignmentLine;)I
 	public final fun getBoundsInRoot ()Landroidx/compose/ui/geometry/Rect;
 	public final fun getBoundsInWindow ()Landroidx/compose/ui/geometry/Rect;
@@ -4524,8 +4509,6 @@ public final class androidx/compose/ui/semantics/SemanticsNode {
 	public final fun getConfig ()Landroidx/compose/ui/semantics/SemanticsConfiguration;
 	public final fun getId ()I
 	public final fun getLayoutInfo ()Landroidx/compose/ui/layout/LayoutInfo;
-	public final fun getMergedConfig ()Landroidx/compose/ui/semantics/SemanticsPropertyProvider;
-	public final fun getMergedOrNull (Landroidx/compose/ui/semantics/SemanticsPropertyKey;)Ljava/lang/Object;
 	public final fun getMergingEnabled ()Z
 	public final fun getParent ()Landroidx/compose/ui/semantics/SemanticsNode;
 	public final fun getPositionInRoot-F1C5BW0 ()J
@@ -4534,32 +4517,19 @@ public final class androidx/compose/ui/semantics/SemanticsNode {
 	public final fun getRoot ()Landroidx/compose/ui/node/RootForTest;
 	public final fun getSize-YbymL2g ()J
 	public final fun getTouchBoundsInRoot ()Landroidx/compose/ui/geometry/Rect;
-	public final fun getUnmergedConfig ()Landroidx/compose/ui/semantics/SemanticsPropertyProvider;
-	public final fun hasAccessibilityChild ()Z
-	public final fun isMergingSemanticsOfDescendants ()Z
 	public final fun isRoot ()Z
-}
-
-public final class androidx/compose/ui/semantics/SemanticsNodeKt {
-	public static final fun getSemanticsConfiguration (Landroidx/compose/ui/layout/LayoutInfo;)Landroidx/compose/ui/semantics/SemanticsPropertyProvider;
 }
 
 public final class androidx/compose/ui/semantics/SemanticsOwner {
 	public static final field $stable I
-	public final fun get (I)Landroidx/compose/ui/semantics/SemanticsNode;
-	public final fun getLayoutInfo (I)Landroidx/compose/ui/layout/LayoutInfo;
 	public final fun getRootSemanticsNode ()Landroidx/compose/ui/semantics/SemanticsNode;
 	public final fun getUnmergedRootSemanticsNode ()Landroidx/compose/ui/semantics/SemanticsNode;
-	public final fun hitTest-3MmeM6k (JLkotlin/jvm/functions/Function1;)Landroidx/compose/ui/layout/LayoutInfo;
 }
 
 public final class androidx/compose/ui/semantics/SemanticsOwnerKt {
-	public static final fun forEachUncoveredSemanticsNode (Landroidx/compose/ui/semantics/SemanticsOwner;Landroidx/compose/ui/semantics/UncoveredSemanticsNodeVisitor;)V
 	public static final synthetic fun getAllSemanticsNodes (Landroidx/compose/ui/semantics/SemanticsOwner;Z)Ljava/util/List;
 	public static final fun getAllSemanticsNodes (Landroidx/compose/ui/semantics/SemanticsOwner;ZZ)Ljava/util/List;
 	public static synthetic fun getAllSemanticsNodes$default (Landroidx/compose/ui/semantics/SemanticsOwner;ZZILjava/lang/Object;)Ljava/util/List;
-	public static final fun isHidden (Landroidx/compose/ui/semantics/SemanticsNode;)Z
-	public static final fun isImportantForAccessibility (Landroidx/compose/ui/semantics/SemanticsNode;)Z
 }
 
 public final class androidx/compose/ui/semantics/SemanticsProperties {
@@ -4767,6 +4737,7 @@ public final class androidx/compose/ui/semantics/SemanticsPropertyKey {
 	public final fun getAccessibilityExtraKey ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getValue (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Lkotlin/reflect/KProperty;)Ljava/lang/Object;
+	public final fun isImportantForAccessibility ()Z
 	public final fun merge (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 	public final fun setValue (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Lkotlin/reflect/KProperty;Ljava/lang/Object;)V
 	public fun toString ()Ljava/lang/String;
@@ -4780,15 +4751,12 @@ public abstract interface class androidx/compose/ui/semantics/SemanticsPropertyP
 	public abstract fun getAccessibilityExtraKeys ()Ljava/util/Set;
 	public abstract fun getOrElse (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public abstract fun getOrElseNullable (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public abstract fun isClearingSemantics ()Z
 	public abstract fun isMergingSemanticsOfDescendants ()Z
 }
 
 public abstract interface class androidx/compose/ui/semantics/SemanticsPropertyReceiver {
 	public abstract fun set (Landroidx/compose/ui/semantics/SemanticsPropertyKey;Ljava/lang/Object;)V
-}
-
-public abstract interface class androidx/compose/ui/semantics/UncoveredSemanticsNodeVisitor {
-	public abstract fun visit (Landroidx/compose/ui/semantics/SemanticsNode;IIIIZ)V
 }
 
 public final class androidx/compose/ui/spatial/RelativeLayoutBounds {

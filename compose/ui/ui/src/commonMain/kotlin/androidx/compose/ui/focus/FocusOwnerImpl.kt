@@ -47,6 +47,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
 import androidx.compose.ui.internal.requirePrecondition
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.NodeKind
@@ -94,6 +95,9 @@ internal class FocusOwnerImpl(
     internal var rootFocusNode = FocusTargetNode(focusability = Focusability.Never)
 
     private val focusInvalidationManager = FocusInvalidationManager(this, owner)
+
+    internal var currentSearchPreviouslyFocusedRect: Rect? = null
+        private set
 
     /**
      * A [Modifier] that can be added to the [Owners][androidx.compose.ui.node.Owner] modifier list
@@ -166,6 +170,7 @@ internal class FocusOwnerImpl(
         if (activeFocusTargetNode != null) {
             val previousActive = activeFocusTargetNode
             activeFocusTargetNode = null
+            previousActive?.interopTargetDelegate?.onClearFocus(force = true)
             previousActive?.dispatchFocusCallbacks(previousState = Active, newState = Inactive)
         }
     }
@@ -244,6 +249,7 @@ internal class FocusOwnerImpl(
         }
         val previousActiveFocusTargetNode = activeFocusTargetNode
         activeFocusTargetNode = null
+        previousActiveFocusTargetNode?.interopTargetDelegate?.onClearFocus(forced)
         if (refreshFocusEvents && previousActiveFocusTargetNode != null) {
             previousActiveFocusTargetNode.dispatchFocusCallbacks(
                 if (isFocusCaptured) Captured else Active,
@@ -281,7 +287,12 @@ internal class FocusOwnerImpl(
         focusDirection: FocusDirection,
         wrapAroundForOneDimensionalFocus: Boolean,
     ): Boolean {
-        // First check to see if the focus should move within child Views
+        // First check if a non-View focus interop target holds focus and can move internally.
+        val activeInterop = activeFocusTargetNode?.interopTargetDelegate
+        if (activeInterop != null && activeInterop.onMoveFocus(focusDirection)) {
+            return true
+        }
+        // Check to see if the focus should move within child Views
         @OptIn(ExperimentalComposeUiApi::class)
         if (
             ComposeUiFlags.isViewFocusFixEnabled ||
@@ -294,10 +305,24 @@ internal class FocusOwnerImpl(
         }
         var requestFocusSuccess: Boolean? = false
         val activeNodeBefore = activeFocusTargetNode
+        val focusedRect =
+            activeInterop?.onGetFocusedRectInRoot() ?: platformFocusOwner.getEmbeddedViewFocusRect()
         val focusSearchSuccess =
-            focusSearch(focusDirection, platformFocusOwner.getEmbeddedViewFocusRect()) {
-                requestFocusSuccess = it.requestFocus(focusDirection)
-                requestFocusSuccess
+            if (activeInterop != null) {
+                activeInterop.beginExit()
+                try {
+                    focusSearch(focusDirection, focusedRect) {
+                        requestFocusSuccess = it.requestFocus(focusDirection)
+                        requestFocusSuccess
+                    }
+                } finally {
+                    activeInterop.endExit()
+                }
+            } else {
+                focusSearch(focusDirection, focusedRect) {
+                    requestFocusSuccess = it.requestFocus(focusDirection)
+                    requestFocusSuccess
+                }
             }
         if (focusSearchSuccess == true && activeNodeBefore !== activeFocusTargetNode) {
             // There was a successful requestFocus() during the focusSearch
@@ -343,27 +368,36 @@ internal class FocusOwnerImpl(
         focusedRect: Rect?,
         onFound: (FocusTargetNode) -> Boolean,
     ): Boolean? {
-        val source =
-            findFocusTargetNode()?.also {
-                // Check if a custom focus traversal order is specified.
-                when (
-                    val customDest = it.customFocusSearch(focusDirection, owner.layoutDirection)
-                ) {
-                    Cancel -> return null
-                    Redirect -> return findFocusTargetNode()?.let(onFound)
-                    Default -> {
-                        /* Do Nothing */
+        val previousSearchRect = currentSearchPreviouslyFocusedRect
+        currentSearchPreviouslyFocusedRect = focusedRect
+        try {
+            val source =
+                findFocusTargetNode()?.also {
+                    // Check if a custom focus traversal order is specified.
+                    when (
+                        val customDest = it.customFocusSearch(focusDirection, owner.layoutDirection)
+                    ) {
+                        Cancel -> return null
+                        Redirect -> return findFocusTargetNode()?.let(onFound)
+                        Default -> {
+                            /* Do Nothing */
+                        }
+                        else ->
+                            return customDest.findFocusTarget {
+                                !it.isInUserInteractionDisabledSubtree() && onFound(it)
+                            }
                     }
-                    else -> return customDest.findFocusTarget(onFound)
+                }
+
+            return rootFocusNode.focusSearch(focusDirection, owner.layoutDirection, focusedRect) {
+                when (it) {
+                    source -> false
+                    rootFocusNode -> error("Focus search landed at the root.")
+                    else -> onFound(it)
                 }
             }
-
-        return rootFocusNode.focusSearch(focusDirection, owner.layoutDirection, focusedRect) {
-            when (it) {
-                source -> false
-                rootFocusNode -> error("Focus search landed at the root.")
-                else -> onFound(it)
-            }
+        } finally {
+            currentSearchPreviouslyFocusedRect = previousSearchRect
         }
     }
 
@@ -378,17 +412,25 @@ internal class FocusOwnerImpl(
             if (!validateKeyEvent(keyEvent)) return false
 
             val activeFocusTarget = findFocusTargetNode()
+            val interopDelegate = activeFocusTarget?.interopTargetDelegate
             val focusedKeyInputNode =
                 activeFocusTarget?.lastLocalNode(Nodes.KeyInput)
                     ?: activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.KeyInput)?.node
                     ?: rootFocusNode.nearestAncestor(Nodes.KeyInput)?.node
 
-            focusedKeyInputNode?.traverseAncestorsIncludingSelf(
-                type = Nodes.KeyInput,
-                onPreVisit = { if (it.onPreKeyEvent(keyEvent)) return true },
-                onVisit = { if (onFocusedItem.invoke()) return true },
-                onPostVisit = { if (it.onKeyEvent(keyEvent)) return true },
-            )
+            if (focusedKeyInputNode != null) {
+                focusedKeyInputNode.traverseAncestorsIncludingSelf(
+                    type = Nodes.KeyInput,
+                    onPreVisit = { if (it.onPreKeyEvent(keyEvent)) return true },
+                    onVisit = {
+                        if (interopDelegate?.onKeyEvent(keyEvent) == true) return true
+                        if (onFocusedItem.invoke()) return true
+                    },
+                    onPostVisit = { if (it.onKeyEvent(keyEvent)) return true },
+                )
+            } else if (interopDelegate?.onKeyEvent(keyEvent) == true) {
+                return true
+            }
             return false
         }
     }
@@ -404,15 +446,22 @@ internal class FocusOwnerImpl(
         }
 
         val activeFocusTarget = rootFocusNode.findActiveFocusNode()
+        val interopDelegate = activeFocusTarget?.interopTargetDelegate
         val focusedSoftKeyboardInterceptionNode =
             activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.SoftKeyboardKeyInput)
 
-        focusedSoftKeyboardInterceptionNode?.traverseAncestorsIncludingSelf(
-            type = Nodes.SoftKeyboardKeyInput,
-            onPreVisit = { if (it.onPreInterceptKeyBeforeSoftKeyboard(keyEvent)) return true },
-            onVisit = { /* TODO(b/320510084): dispatch soft keyboard events to embedded views. */ },
-            onPostVisit = { if (it.onInterceptKeyBeforeSoftKeyboard(keyEvent)) return true },
-        )
+        if (focusedSoftKeyboardInterceptionNode != null) {
+            focusedSoftKeyboardInterceptionNode.traverseAncestorsIncludingSelf(
+                type = Nodes.SoftKeyboardKeyInput,
+                onPreVisit = { if (it.onPreInterceptKeyBeforeSoftKeyboard(keyEvent)) return true },
+                onVisit = {
+                    if (interopDelegate?.onKeyEventPreIme(keyEvent) == true) return true
+                },
+                onPostVisit = { if (it.onInterceptKeyBeforeSoftKeyboard(keyEvent)) return true },
+            )
+        } else if (interopDelegate?.onKeyEventPreIme(keyEvent) == true) {
+            return true
+        }
         return false
     }
 
@@ -430,15 +479,23 @@ internal class FocusOwnerImpl(
         }
 
         val activeFocusTarget = findFocusTargetNode()
+        val interopDelegate = activeFocusTarget?.interopTargetDelegate
         val focusedRotaryInputNode =
             activeFocusTarget?.nearestAncestorIncludingSelf(Nodes.RotaryInput)
 
-        focusedRotaryInputNode?.traverseAncestorsIncludingSelf(
-            type = Nodes.RotaryInput,
-            onPreVisit = { if (it.onPreRotaryScrollEvent(event)) return true },
-            onVisit = { if (onFocusedItem()) return true },
-            onPostVisit = { if (it.onRotaryScrollEvent(event)) return true },
-        )
+        if (focusedRotaryInputNode != null) {
+            focusedRotaryInputNode.traverseAncestorsIncludingSelf(
+                type = Nodes.RotaryInput,
+                onPreVisit = { if (it.onPreRotaryScrollEvent(event)) return true },
+                onVisit = {
+                    if (interopDelegate?.onRotaryScrollEvent(event) == true) return true
+                    if (onFocusedItem()) return true
+                },
+                onPostVisit = { if (it.onRotaryScrollEvent(event)) return true },
+            )
+        } else if (interopDelegate?.onRotaryScrollEvent(event) == true) {
+            return true
+        }
 
         return false
     }
@@ -539,14 +596,19 @@ internal class FocusOwnerImpl(
 
     /** Searches for the currently focused item, and returns its coordinates as a rect. */
     override fun getFocusRect(): Rect? {
-        return findFocusTargetNode()?.focusRect()
+        val active = findFocusTargetNode() ?: return null
+        return active.interopTargetDelegate?.onGetFocusedRectInRoot() ?: active.focusRect()
     }
 
     override fun hasFocusableContent(): Boolean {
         if (!rootFocusNode.isAttached) return false
 
         rootFocusNode.visitSubtree(Nodes.FocusTarget) {
-            if (it.isAttached && it.fetchFocusProperties().canFocus) {
+            if (
+                it.isAttached &&
+                    !it.isInUserInteractionDisabledSubtree() &&
+                    it.fetchFocusProperties().canFocus
+            ) {
                 return true
             }
         }
@@ -557,7 +619,7 @@ internal class FocusOwnerImpl(
         if (!rootFocusNode.isAttached) return false
 
         rootFocusNode.visitSubtree(Nodes.FocusTarget) {
-            if (!it.isAttached) {
+            if (!it.isAttached || it.isInUserInteractionDisabledSubtree()) {
                 return@visitSubtree
             }
             val focusProperties = it.fetchFocusProperties()

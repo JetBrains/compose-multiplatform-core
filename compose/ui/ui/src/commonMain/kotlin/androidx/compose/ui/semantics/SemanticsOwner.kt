@@ -31,7 +31,6 @@ import androidx.compose.ui.node.HitTestResult
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.requireLayoutNode
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.semantics.SemanticsProperties.HideFromAccessibility
 import androidx.compose.ui.semantics.SemanticsProperties.InvisibleToUser
 import androidx.compose.ui.unit.IntRect
@@ -40,28 +39,62 @@ import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.trace
 
+/** Internal delegate backing a `SemanticsTree`-driven [SemanticsOwner]. */
+internal interface TreeBackedSemanticsOwnerDelegate {
+    val rootSemanticsNode: SemanticsNode
+    val unmergedRootSemanticsNode: SemanticsNode
+}
+
 /** Owns [SemanticsNode] objects and notifies listeners of changes to the semantics tree */
 public class SemanticsOwner
-internal constructor(
-    private val rootNode: LayoutNode,
-    private val outerSemanticsNode: EmptySemanticsModifier,
-    private val nodes: IntObjectMap<LayoutNode>,
+private constructor(
+    private val rootNode: LayoutNode?,
+    private val outerSemanticsNode: EmptySemanticsModifier?,
+    private val nodes: IntObjectMap<LayoutNode>?,
+    private val treeBackedDelegate: TreeBackedSemanticsOwnerDelegate?,
 ) {
+    internal constructor(
+        rootNode: LayoutNode,
+        outerSemanticsNode: EmptySemanticsModifier,
+        nodes: IntObjectMap<LayoutNode>,
+    ) : this(rootNode, outerSemanticsNode, nodes, treeBackedDelegate = null)
+
+    internal constructor(
+        treeBackedDelegate: TreeBackedSemanticsOwnerDelegate
+    ) : this(
+        rootNode = null,
+        outerSemanticsNode = null,
+        nodes = null,
+        treeBackedDelegate = treeBackedDelegate,
+    )
+
+    /**
+     * Lazy virtual-ID map used on Android when a [LayoutNode]-backed [SemanticsOwner] traverses
+     * embedded `UiHierarchy` subtrees.
+     */
+    internal var embeddedVirtualIdMap: Any? = null
+
     /**
      * The root node of the semantics tree. Does not contain any unmerged data. May contain merged
      * data.
      */
     public val rootSemanticsNode: SemanticsNode
         get() {
-            return SemanticsNode(rootNode, mergingEnabled = true)
+            treeBackedDelegate?.let {
+                return it.rootSemanticsNode
+            }
+            return SemanticsNode(rootNode!!, mergingEnabled = true)
         }
 
     /** Root node of the unmerged semantics tree. */
     public val unmergedRootSemanticsNode: SemanticsNode
         get() {
+            treeBackedDelegate?.let {
+                return it.unmergedRootSemanticsNode
+            }
             return SemanticsNode(
-                outerSemanticsNode = outerSemanticsNode,
-                layoutNode = rootNode,
+                _outerSemanticsNode = outerSemanticsNode!!,
+                _layoutNode = rootNode!!,
                 mergingEnabled = false,
                 // Forcing an empty SemanticsConfiguration here since the root node will always
                 // have an empty config, but if we don't pass this in explicitly here it will try
@@ -74,56 +107,24 @@ internal constructor(
     internal val listeners = MutableObjectList<SemanticsListener>(2)
 
     internal val rootInfo: SemanticsInfo
-        get() = rootNode
+        get() = checkNotNull(rootNode) { "Tree-backed SemanticsOwner has no LayoutNode rootInfo" }
 
     internal fun getSemanticsInfo(semanticsId: Int): SemanticsInfo? {
-        return nodes[semanticsId]
+        return nodes?.get(semanticsId)
     }
-
-    /**
-     * Returns the unmerged [SemanticsNode] with [semanticsId], or `null` if no attached layout with
-     * that id has semantics.
-     *
-     * Allocates a [SemanticsNode]. Use [getLayoutInfo] with [LayoutInfo.semanticsConfiguration]
-     * when only the layout or its unmerged configuration is needed.
-     *
-     * @param semanticsId The [LayoutInfo.semanticsId] of the node.
-     */
-    @ExperimentalComposeUiHostApi
-    public operator fun get(semanticsId: Int): SemanticsNode? {
-        val layoutNode = nodes[semanticsId] ?: return null
-        if (!layoutNode.isAttached || !layoutNode.nodes.has(Nodes.Semantics)) return null
-        return SemanticsNode(layoutNode, mergingEnabled = false)
-    }
-
-    /**
-     * Returns the attached [LayoutInfo] with [semanticsId], or `null` if there is none. Doesn't
-     * allocate.
-     *
-     * @param semanticsId The [LayoutInfo.semanticsId] of the layout.
-     */
-    @ExperimentalComposeUiHostApi
-    public fun getLayoutInfo(semanticsId: Int): LayoutInfo? = nodes[semanticsId]
 
     /**
      * Performs semantics hit testing at [position] and calls [onHit] for each hit layout that has
      * semantics, top-most first, until [onHit] returns `true`. Each layout is reported once.
-     *
-     * Results include hidden nodes; filter them with [SemanticsNode.isHidden] or
-     * [LayoutInfo.semanticsConfiguration] as needed. Inline text link test markers
-     * ([SemanticsProperties.LinkTestMarker]) are skipped. Hit testing uses the most recent layout,
-     * so measure and lay out pending changes first.
-     *
-     * @sample androidx.compose.ui.samples.SemanticsOwnerHitTestSample
-     * @param position Pointer position in root coordinates.
-     * @param onHit Called with each hit layout. Return `true` to stop at that layout.
-     * @return the layout for which [onHit] returned `true`, or `null` if it never did.
      */
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    @ExperimentalComposeUiHostApi
-    public fun hitTest(position: Offset, onHit: (layoutInfo: LayoutInfo) -> Boolean): LayoutInfo? {
+    internal fun hitTest(
+        position: Offset,
+        onHit: (layoutInfo: LayoutInfo) -> Boolean,
+    ): LayoutInfo? {
+        val root = rootNode ?: return null
         val hitSemanticsEntities = HitTestResult()
-        rootNode.hitTestSemantics(
+        root.hitTestSemantics(
             pointerPosition = position,
             hitSemanticsEntities = hitSemanticsEntities,
         )
@@ -194,7 +195,7 @@ internal fun SemanticsOwner.getAllSemanticsNodesToMap(
     }
 
     val root = if (useUnmergedTree) unmergedRootSemanticsNode else rootSemanticsNode
-    if (!skipDeactivatedNodes || !root.layoutNode.isDeactivated) {
+    if (!skipDeactivatedNodes || !root.isDeactivated) {
         findAllSemanticNodesRecursive(root)
     }
     return nodes
@@ -205,22 +206,34 @@ internal fun SemanticsOwner.getAllSemanticsNodesToMap(
  * inline text link test marker, and it merges descendants, sets a property that accessibility
  * reads, or has an interaction barrier.
  */
-@ExperimentalComposeUiHostApi
-public val SemanticsNode.isImportantForAccessibility: Boolean
-    get() =
-        when {
-            isHidden -> false
-            _unmergedConfig.contains(SemanticsProperties.LinkTestMarker) -> false
-            _unmergedConfig.isMergingSemanticsOfDescendants -> true
-            _unmergedConfig.containsImportantForAccessibility() -> true
-            layoutNode.hasInteractionBarrierNode() -> true
-            else -> false
+internal val SemanticsNode.isImportantForAccessibility: Boolean
+    get() = isImportantForAccessibility(includeInteractionBarriers = true)
+
+private fun SemanticsNode.isImportantForAccessibility(
+    includeInteractionBarriers: Boolean
+): Boolean {
+    treeBacking?.let { backing ->
+        if (!backing.isImportantForAccessibility) return false
+        return if (includeInteractionBarriers) {
+            true
+        } else {
+            _unmergedConfig.isMergingSemanticsOfDescendants ||
+                _unmergedConfig.containsImportantForAccessibility()
         }
+    }
+    return when {
+        isHidden -> false
+        _unmergedConfig.contains(SemanticsProperties.LinkTestMarker) -> false
+        _unmergedConfig.isMergingSemanticsOfDescendants -> true
+        _unmergedConfig.containsImportantForAccessibility() -> true
+        includeInteractionBarriers && layoutNodeOrNull?.hasInteractionBarrierNode() == true -> true
+        else -> false
+    }
+}
 
 /** Returns whether this node is hidden from accessibility services. */
 @Suppress("DEPRECATION")
-@ExperimentalComposeUiHostApi
-public val SemanticsNode.isHidden: Boolean
+internal val SemanticsNode.isHidden: Boolean
     // A node is considered hidden if it is transparent, or explicitly is hidden from accessibility.
     // This also checks if the node has been marked as `invisibleToUser`, which is what the
     // `hiddenFromAccessibility` API used to  be named.
@@ -241,26 +254,8 @@ internal class AdjustedSemanticsNode(
     val isInMergingHiddenSubtree: Boolean = false,
 )
 
-/**
- * Receives the nodes visited by [SemanticsOwner.forEachUncoveredSemanticsNode].
- *
- * Bounds are passed as primitives so that visiting doesn't allocate.
- */
-@ExperimentalComposeUiHostApi
-public fun interface UncoveredSemanticsNodeVisitor {
-    /**
-     * Called for each uncovered node.
-     *
-     * @param node The node, from the unmerged tree. Includes the synthetic accessibility nodes
-     *   produced by [SemanticsNode.collectAccessibilityChildren].
-     * @param left Left edge of the uncovered bounds, in pixels, in root coordinates.
-     * @param top Top edge of the uncovered bounds, in pixels, in root coordinates.
-     * @param right Right edge of the uncovered bounds, in pixels, in root coordinates.
-     * @param bottom Bottom edge of the uncovered bounds, in pixels, in root coordinates.
-     * @param isInMergingHiddenSubtree `true` if [node] or an enclosing merging node is hidden with
-     *   [hideFromAccessibility]. Hosts report such nodes as not visible to the user.
-     */
-    public fun visit(
+private fun interface UncoveredSemanticsNodeCallback {
+    fun visit(
         node: SemanticsNode,
         left: Int,
         top: Int,
@@ -270,35 +265,12 @@ public fun interface UncoveredSemanticsNodeVisitor {
     )
 }
 
-/**
- * Visits the semantics nodes in the unmerged tree that aren't completely covered by siblings drawn
- * on top of them.
- *
- * Starts at [SemanticsOwner.unmergedRootSemanticsNode], which is always visited (hosts usually map
- * its id to their own root). Children come from [SemanticsNode.collectAccessibilityChildren], so
- * descendants of [clearAndSetSemantics] nodes and inline text link test markers
- * ([SemanticsProperties.LinkTestMarker]) are not visited. The bounds passed to [visitor] are the
- * bounding box of the uncovered part of each node's touch bounds; synthetic nodes use the bounds of
- * the node that owns them. Nothing is visited if the root isn't attached and placed.
- *
- * @param visitor Called for each uncovered node.
- */
-@ExperimentalComposeUiHostApi
-public fun SemanticsOwner.forEachUncoveredSemanticsNode(visitor: UncoveredSemanticsNodeVisitor) {
-    trace("forEachUncoveredSemanticsNode") {
-        val root = unmergedRootSemanticsNode
-        if (!root.layoutNode.isPlaced || !root.layoutNode.isAttached) {
-            return
-        }
-        UncoveredSemanticsNodeTraversal(root, visitor).traverse()
-    }
-}
-
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalComposeUiHostApi::class)
+@OptIn(ExperimentalComposeUiApi::class)
 private class UncoveredSemanticsNodeTraversal(
     private val root: SemanticsNode,
-    private val visitor: UncoveredSemanticsNodeVisitor,
+    private val visitor: UncoveredSemanticsNodeCallback,
     private val skipDisabledUserInteraction: Boolean = true,
+    private val applyInteractionBarriers: Boolean = true,
 ) {
     /** Children of every node on the current path. Each level uses its own index range. */
     private val children = ArrayList<SemanticsNode>()
@@ -371,15 +343,13 @@ private class UncoveredSemanticsNodeTraversal(
         isInDisabledSubtree: Boolean,
     ) {
         val isCurrentDisabled =
-            isInDisabledSubtree || currentNode.layoutNode.isUserInteractionDisabled()
+            isInDisabledSubtree ||
+                (currentNode.treeBacking?.isInUserInteractionDisabledSubtree
+                    ?: (currentNode.layoutNodeOrNull?.isUserInteractionDisabled() == true))
         if (skipDisabledUserInteraction && isCurrentDisabled) {
             return
         }
-        if (
-            !currentNode.layoutNode.isPlaced ||
-                !currentNode.layoutNode.isAttached ||
-                unaccountedSpace.isEmpty
-        ) {
+        if (!currentNode.isPlaced || !currentNode.isAttached || unaccountedSpace.isEmpty) {
             // The node not attached because this could be a fake node, so we should add it
             if (currentNode.isFake) addFakeNode(currentNode, isInMergingHiddenSubtree)
             return
@@ -418,7 +388,7 @@ private class UncoveredSemanticsNodeTraversal(
                 )
             }
             removeChildren(start)
-            if (!isCurrentDisabled && currentNode.isImportantForAccessibility) {
+            if (!isCurrentDisabled && currentNode.shouldSubtractFromUnaccountedSpace()) {
                 unaccountedSpace.difference(left, top, right, bottom)
             }
         }
@@ -433,12 +403,14 @@ private class UncoveredSemanticsNodeTraversal(
     ) {
         val isRoot = currentNode.id == root.id
         val isCurrentDisabled =
-            isInDisabledSubtree || (!isRoot && currentNode.layoutNode.isUserInteractionDisabled())
+            isInDisabledSubtree ||
+                (!isRoot &&
+                    (currentNode.treeBacking?.isInUserInteractionDisabledSubtree
+                        ?: (currentNode.layoutNodeOrNull?.isUserInteractionDisabled() == true)))
         if (!isRoot && skipDisabledUserInteraction && isCurrentDisabled) {
             return
         }
-        val notAttachedOrPlaced =
-            !currentNode.layoutNode.isPlaced || !currentNode.layoutNode.isAttached
+        val notAttachedOrPlaced = !currentNode.isPlaced || !currentNode.isAttached
         if ((unaccountedSpace.isEmpty && !isRoot) || (notAttachedOrPlaced && !currentNode.isFake)) {
             return
         }
@@ -518,7 +490,7 @@ private class UncoveredSemanticsNodeTraversal(
                 }
             }
             removeChildren(start)
-            if (!isCurrentDisabled && currentNode.isImportantForAccessibility) {
+            if (!isCurrentDisabled && currentNode.shouldSubtractFromUnaccountedSpace()) {
                 unaccountedSpace.difference(clippedLeft, clippedTop, clippedRight, clippedBottom)
             }
         } else if (isRoot) {
@@ -529,6 +501,9 @@ private class UncoveredSemanticsNodeTraversal(
             visitRegion(currentNode, region, isCurrentHidden)
         }
     }
+
+    private fun SemanticsNode.shouldSubtractFromUnaccountedSpace(): Boolean =
+        isImportantForAccessibility(includeInteractionBarriers = applyInteractionBarriers)
 }
 
 private fun SemanticsRegion.setRounded(rect: Rect) {
@@ -544,17 +519,17 @@ private fun SemanticsRegion.setRounded(rect: Rect) {
  * Finds pruned [SemanticsNode]s in the tree owned by this [SemanticsOwner]. A semantics node
  * completely covered by siblings drawn on top of it will be pruned. Return the results in a map.
  */
-@OptIn(ExperimentalComposeUiHostApi::class)
 internal fun SemanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(
     customRootNodeId: Int,
     skipDisabledUserInteraction: Boolean = true,
+    applyInteractionBarriers: Boolean = true,
     shouldIgnoreNode: (SemanticsNode) -> Boolean,
 ): IntObjectMap<AdjustedSemanticsNode> {
     // Default capacity chosen to accommodate common scenarios
     val nodes = MutableIntObjectMap<AdjustedSemanticsNode>(48)
-    val rootId = rootInfo.semanticsId
     val root = unmergedRootSemanticsNode
-    if (!root.layoutNode.isPlaced || !root.layoutNode.isAttached) {
+    val rootId = root.id
+    if (!root.isPlaced || !root.isAttached) {
         return nodes
     }
     trace("forEachUncoveredSemanticsNode") {
@@ -568,6 +543,7 @@ internal fun SemanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(
                     }
                 },
                 skipDisabledUserInteraction = skipDisabledUserInteraction,
+                applyInteractionBarriers = applyInteractionBarriers,
             )
             .traverse()
     }
@@ -577,6 +553,9 @@ internal fun SemanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(
 /** This is true if the node is partially within the bounds of the scrolling container. */
 private val SemanticsNode.isPartiallyOffscreenInScrollParent: Boolean
     get() {
+        treeBacking?.let {
+            return it.isPartiallyOffscreenInScrollParent
+        }
         getScrollableParent()?.let { scrollParent ->
             val nodeCoordinates =
                 findCoordinatorToGetBounds()?.takeIf { it.isAttached }?.coordinates
@@ -602,13 +581,14 @@ private fun SemanticsNode.getScrollableParent(): SemanticsNode? {
 }
 
 private val SemanticsNode.isScrollNode: Boolean
-    @OptIn(ExperimentalComposeUiHostApi::class)
     get() {
         return unmergedConfig.contains(SemanticsProperties.VerticalScrollAxisRange) ||
             unmergedConfig.contains(SemanticsProperties.HorizontalScrollAxisRange)
     }
 
 internal fun LayoutNode.hasInteractionBarrierNode(): Boolean {
+    val activeBarriers = owner?.focusOwner?.activeInteractionBarriers
+    if (activeBarriers != null && activeBarriers.isEmpty()) return false
     val head = nodes.head(Nodes.Semantics) ?: return false
     var curr: Modifier.Node? = head.node
     while (curr != null) {

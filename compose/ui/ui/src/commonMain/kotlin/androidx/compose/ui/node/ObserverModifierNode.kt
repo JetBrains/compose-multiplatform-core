@@ -14,12 +14,9 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalComposeUiHostApi::class)
-
 package androidx.compose.ui.node
 
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 
 /**
  * [Modifier.Node]s that implement ObserverNode can provide their own implementation of

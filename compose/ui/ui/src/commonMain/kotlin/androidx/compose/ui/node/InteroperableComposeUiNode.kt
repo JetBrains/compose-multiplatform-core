@@ -17,6 +17,7 @@
 package androidx.compose.ui.node
 
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.viewinterop.InteropView
 
 /**
@@ -28,3 +29,10 @@ import androidx.compose.ui.viewinterop.InteropView
 public sealed interface InteroperableComposeUiNode {
     public fun getInteropView(): InteropView?
 }
+
+/**
+ * Internal non-sealed subtype enabling non-[LayoutNode] [LayoutInfo] adapters in platform source
+ * sets to expose embedded interop views via [InteroperableComposeUiNode].
+ */
+@OptIn(InternalComposeUiApi::class)
+internal interface InteroperableLayoutInfo : LayoutInfo, InteroperableComposeUiNode

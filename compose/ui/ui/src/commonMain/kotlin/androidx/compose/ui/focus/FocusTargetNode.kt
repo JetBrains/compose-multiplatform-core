@@ -34,6 +34,9 @@ import androidx.compose.ui.focus.FocusStateImpl.Captured
 import androidx.compose.ui.focus.FocusStateImpl.Inactive
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.rotary.RotaryScrollEvent
+import androidx.compose.ui.isInUserInteractionDisabledSubtree
 import androidx.compose.ui.layout.BeyondBoundsLayout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.registerOnLayoutRectChanged
@@ -54,6 +57,36 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.trace
 
+/**
+ * Internal bridge between a [FocusTargetNode] and a platform-provided non-View focus interop target
+ * (`FocusInteropTargetNode` on Android).
+ */
+internal interface FocusInteropTargetDelegate {
+    val hasTargetFocusableContent: Boolean
+    val isExitingTarget: Boolean
+    val isSyncingFromTarget: Boolean
+
+    fun beginExit()
+
+    fun endExit()
+
+    fun rootRectToLocal(rootRect: Rect): Rect
+
+    fun onTakeFocus(direction: FocusDirection, previouslyFocusedRect: Rect?): Boolean
+
+    fun onMoveFocus(direction: FocusDirection): Boolean
+
+    fun onClearFocus(force: Boolean)
+
+    fun onGetFocusedRectInRoot(): Rect?
+
+    fun onKeyEvent(keyEvent: KeyEvent): Boolean
+
+    fun onKeyEventPreIme(keyEvent: KeyEvent): Boolean
+
+    fun onRotaryScrollEvent(event: RotaryScrollEvent): Boolean
+}
+
 internal class FocusTargetNode(
     focusability: Focusability = Focusability.Always,
     val isInteropViewHost: Boolean = false,
@@ -66,6 +99,8 @@ internal class FocusTargetNode(
     ModifierLocalModifierNode,
     UnplacedAwareModifierNode,
     Modifier.Node() {
+
+    internal var interopTargetDelegate: FocusInteropTargetDelegate? = null
 
     private var isProcessingCustomExit = false
     private var isProcessingCustomEnter = false
@@ -106,6 +141,7 @@ internal class FocusTargetNode(
 
     override fun requestFocus(focusDirection: FocusDirection): Boolean {
         trace("FocusTransactions:requestFocus") {
+            if (isInUserInteractionDisabledSubtree()) return false
             if (fetchFocusProperties().canFocus) {
                 return assignFocus(focusDirection)
             } else {
@@ -117,6 +153,34 @@ internal class FocusTargetNode(
     }
 
     private fun assignFocus(focusDirection: FocusDirection): Boolean {
+        if (isInUserInteractionDisabledSubtree()) return false
+        val interop = interopTargetDelegate
+        if (interop != null && !interop.isSyncingFromTarget) {
+            if (isOccludedByInteractionBarrier()) return false
+            val focusOwner = requireOwner().focusOwner
+            if (focusOwner.activeFocusTargetNode !== this && focusOwner.isFocusCaptured) {
+                return false
+            }
+            return when (performCustomRequestFocus(focusDirection)) {
+                None -> {
+                    val previousRectInRoot =
+                        focusOwner.getFocusRect()
+                            ?: (focusOwner as? FocusOwnerImpl)?.currentSearchPreviouslyFocusedRect
+                    val localPrevRect = previousRectInRoot?.let { interop.rootRectToLocal(it) }
+                    if (!interop.onTakeFocus(focusDirection, localPrevRect)) {
+                        return false
+                    }
+                    val granted = performRequestFocus()
+                    if (!granted || focusOwner.activeFocusTargetNode !== this) {
+                        interop.onClearFocus(force = true)
+                    }
+                    granted
+                }
+                Redirected -> true
+                Cancelled,
+                RedirectCancelled -> false
+            }
+        }
         return when (performCustomRequestFocus(focusDirection)) {
             None -> performRequestFocus()
             Redirected -> true
@@ -247,9 +311,20 @@ internal class FocusTargetNode(
      */
     internal fun fetchFocusProperties(): FocusProperties {
         val properties = FocusPropertiesImpl()
-        properties.canFocus = focusability.canFocus(this)
+        val interop = interopTargetDelegate
+        properties.canFocus =
+            if (interop != null) {
+                focusability.canFocus(this) &&
+                    !interop.isExitingTarget &&
+                    interop.hasTargetFocusableContent
+            } else {
+                focusability.canFocus(this)
+            }
         visitSelfAndAncestors(Nodes.FocusProperties, untilType = Nodes.FocusTarget) {
             it.applyFocusProperties(properties)
+        }
+        if (interop != null && (interop.isExitingTarget || !interop.hasTargetFocusableContent)) {
+            properties.canFocus = false
         }
         return properties
     }
@@ -358,7 +433,11 @@ internal class FocusTargetNode(
             Captured -> {
                 lateinit var focusProperties: FocusProperties
                 observeReads { focusProperties = fetchFocusProperties() }
-                if (!focusProperties.canFocus || isOccludedByInteractionBarrier()) {
+                if (
+                    !focusProperties.canFocus ||
+                        isOccludedByInteractionBarrier() ||
+                        isInUserInteractionDisabledSubtree()
+                ) {
                     requireOwner().focusOwner.clearFocus(force = true)
                 }
             }
