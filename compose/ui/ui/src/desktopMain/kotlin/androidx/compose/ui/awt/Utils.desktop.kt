@@ -27,6 +27,7 @@ import java.awt.EventQueue
 import java.awt.Rectangle
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
+import javax.swing.JRootPane
 import javax.swing.RootPaneContainer
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -148,9 +149,9 @@ internal class DebouncingEdtExecutor {
 }
 
 /**
- * Disables double-buffering for the given window.
+ * Enables or disables double-buffering for the window of the given root pane.
  */
-internal fun RootPaneContainer.disableDoubleBuffering() {
-    rootPane.isDoubleBuffered = false
-    (contentPane as? JComponent)?.isDoubleBuffered = false
+internal fun JRootPane.setWindowDoubleBuffered(isDoubleBuffered: Boolean) {
+    this.isDoubleBuffered = isDoubleBuffered
+    (contentPane as? JComponent)?.isDoubleBuffered = isDoubleBuffered
 }
