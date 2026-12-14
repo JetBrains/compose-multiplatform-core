@@ -139,7 +139,6 @@ internal class ComposeWindowPanel(
     }
 
     private fun onHasInteropViewsChanged(hasInteropViews: Boolean) {
-        println("Setting double buffering to $hasInteropViews")
         rootPane?.setWindowDoubleBuffered(hasInteropViews)
     }
 
