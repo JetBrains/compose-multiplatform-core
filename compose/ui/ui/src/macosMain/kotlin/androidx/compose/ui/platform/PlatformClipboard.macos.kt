@@ -75,43 +75,33 @@ internal actual fun createPlatformClipboardManager(): ClipboardManager = NSPaste
 
 internal actual fun createPlatformClipboard(): Clipboard = NSPasteboardPlatformClipboard()
 
-/**
- * A wrapper for [platform.AppKit.NSPasteboard] items.
- * Currently, it operates only with string(s) - [platform.AppKit.NSPasteboardTypeString].
- * To access or set other data items, consider using [Clipboard.nativeClipboard].
- */
-actual class ClipEntry internal constructor() {
+// The native macOS pasteboard currently only transfers the plain-text representation.
+actual class ClipEntry internal constructor(
+    internal val plainText: String?,
+    private val html: String?,
+    private val url: String?
+) {
+    actual val clipMetadata: ClipMetadata = ClipMetadata(plainText != null, html != null, url != null)
 
-    // TODO: https://youtrack.jetbrains.com/issue/CMP-1260
-    actual val clipMetadata: ClipMetadata
-        get() = ClipMetadata()
+    actual suspend fun readText(): String? = plainText ?: html ?: url
 
-    // TODO(Merge) Major, Implement after merging 437520c6f81b48618204661cefa664e599147763
-    // Implement clipboard metadata inspection and HTML/URL support for macOS.
-    // Until then metadata is false, HTML/URL reads return null, and factories create empty entries.
-    actual suspend fun readText(): String? = readPlainText()
+    actual suspend fun readPlainText(): String? = plainText
 
-    actual suspend fun readPlainText(): String? = getPlainText()
+    actual suspend fun readHtml(): String? = html
 
-    actual suspend fun readHtml(): String? = null
-
-    actual suspend fun readUrl(): String? = null
-
-    internal var plainText: String? = null
+    actual suspend fun readUrl(): String? = url
 
     @ExperimentalComposeUiApi
     fun getPlainText(): String? = plainText
 
     actual companion object {
-        @Suppress("UNUSED_PARAMETER")
-        actual fun withText(plainText: String, html: String?): ClipEntry = ClipEntry()
+        actual fun withText(plainText: String, html: String?): ClipEntry =
+            ClipEntry(plainText, html, null)
 
-        @Suppress("UNUSED_PARAMETER")
-        actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry = ClipEntry()
+        actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry =
+            ClipEntry(plainText, html, url)
 
         @ExperimentalComposeUiApi
-        fun withPlainText(text: String): ClipEntry = ClipEntry().apply {
-            plainText = text
-        }
+        fun withPlainText(text: String): ClipEntry = withText(text)
     }
 }

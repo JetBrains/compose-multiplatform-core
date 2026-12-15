@@ -18,34 +18,47 @@ package androidx.compose.ui.platform
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.text.AnnotatedString
+import kotlinx.cinterop.BetaInteropApi
+import platform.Foundation.NSData
+import platform.Foundation.NSString
+import platform.Foundation.NSURL
+import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.create
+import platform.Foundation.dataUsingEncoding
 import platform.UIKit.UIPasteboard
 
 actual typealias NativeClipboard = UIPasteboard
 
-private class IosClipboard : Clipboard {
+private const val PlainTextType = "public.utf8-plain-text"
+private const val HtmlType = "public.html"
+private const val UrlType = "public.url"
+
+internal class IosClipboard(
+    override val nativeClipboard: UIPasteboard = UIPasteboard.generalPasteboard
+) : Clipboard {
     override suspend fun getClipEntry(): ClipEntry? {
         if (nativeClipboard.numberOfItems() == 0L) return null
-        return ClipEntry().apply {
-            getPlainTextLambda = {
-                nativeClipboard.string
-            }
-            hasPlainText = nativeClipboard.hasStrings
-        }
+        return ClipEntry(nativeClipboard)
     }
 
+    @Suppress("CAST_NEVER_SUCCEEDS") // Kotlin/Native bridges String to NSString.
     override suspend fun setClipEntry(clipEntry: ClipEntry?) {
         if (clipEntry == null) {
             nativeClipboard.items = emptyList<Map<String, Any>>()
-        } else {
-            nativeClipboard.string = clipEntry.getPlainText()
+            return
         }
-    }
 
-    /**
-     * Provides the [platform.UIKit.UIPasteboard] instance.
-     */
-    override val nativeClipboard: NativeClipboard
-        get() = UIPasteboard.generalPasteboard
+        val item = buildMap<String, Any> {
+            clipEntry.readPlainText()?.let { put(PlainTextType, it) }
+            clipEntry.readHtml()?.let { html ->
+                (html as NSString).dataUsingEncoding(NSUTF8StringEncoding)?.let { put(HtmlType, it) }
+            }
+            clipEntry.readUrl()?.let { url ->
+                NSURL.URLWithString(url)?.let { put(UrlType, it) }
+            }
+        }
+        if (item.isNotEmpty()) nativeClipboard.items = listOf(item)
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -70,50 +83,59 @@ internal actual fun createPlatformClipboardManager(): ClipboardManager = IosClip
 
 internal actual fun createPlatformClipboard(): Clipboard = IosClipboard()
 
-/**
- * A wrapper for [UIPasteboard] items.
- * Currently, it operates only with string(s) - [UIPasteboard.string].
- * To access or set other data items, consider using [Clipboard.nativeClipboard].
- */
-actual class ClipEntry internal constructor() {
+/** Reads pasteboard content lazily so inspecting metadata doesn't request paste permission. */
+actual class ClipEntry private constructor(
+    actual val clipMetadata: ClipMetadata,
+    private val plainText: () -> String?,
+    private val html: () -> String?,
+    private val url: () -> String?
+) {
+    internal constructor(pasteboard: UIPasteboard, changeCount: Long = pasteboard.changeCount) : this(
+        clipMetadata = ClipMetadata(
+            hasPlainText = pasteboard.hasStrings,
+            hasHtml = pasteboard.containsPasteboardTypes(listOf(HtmlType), inItemSet = null),
+            hasUrl = pasteboard.hasURLs
+        ),
+        plainText = { if (pasteboard.changeCount == changeCount) pasteboard.string else null },
+        html = { if (pasteboard.changeCount == changeCount) pasteboard.readHtml() else null },
+        url = { if (pasteboard.changeCount == changeCount) pasteboard.URL?.absoluteString else null }
+    )
 
-    // TODO: https://youtrack.jetbrains.com/issue/CMP-1260
-    actual val clipMetadata: ClipMetadata
-        get() = ClipMetadata()
-
-    // TODO(Merge) Major, Implement after merging 437520c6f81b48618204661cefa664e599147763
-    // Implement clipboard metadata inspection and HTML/URL support for iOS.
-    // Until then metadata is false, HTML/URL reads return null, and factories create empty entries.
-    actual suspend fun readText(): String? = readPlainText()
+    actual suspend fun readText(): String? = readPlainText() ?: readHtml() ?: readUrl()
 
     actual suspend fun readPlainText(): String? = getPlainText()
 
-    actual suspend fun readHtml(): String? = null
+    actual suspend fun readHtml(): String? = if (clipMetadata.hasHtml()) html() else null
 
-    actual suspend fun readUrl(): String? = null
-
-    internal var getPlainTextLambda: () -> String? = { null }
-    internal var hasPlainText: Boolean = false
+    actual suspend fun readUrl(): String? = if (clipMetadata.hasUrl()) url() else null
 
     @ExperimentalComposeUiApi
-    fun getPlainText(): String? = getPlainTextLambda.invoke()
+    fun getPlainText(): String? = if (clipMetadata.hasPlainText()) plainText() else null
 
     @ExperimentalComposeUiApi
-    fun hasPlainText(): Boolean {
-        return hasPlainText
-    }
+    fun hasPlainText(): Boolean = clipMetadata.hasPlainText()
 
     actual companion object {
-        @Suppress("UNUSED_PARAMETER")
-        actual fun withText(plainText: String, html: String?): ClipEntry = ClipEntry()
+        actual fun withText(plainText: String, html: String?): ClipEntry =
+            create(plainText, html, null)
 
-        @Suppress("UNUSED_PARAMETER")
-        actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry = ClipEntry()
+        actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry =
+            create(plainText, html, url)
+
+        private fun create(plainText: String, html: String?, url: String?): ClipEntry =
+            ClipEntry(ClipMetadata(true, html != null, url != null), { plainText }, { html }, { url })
 
         @ExperimentalComposeUiApi
-        fun withPlainText(text: String): ClipEntry = ClipEntry().apply {
-            getPlainTextLambda = { text }
-            hasPlainText = true
-        }
+        fun withPlainText(text: String): ClipEntry = withText(text)
     }
 }
+
+@OptIn(BetaInteropApi::class)
+private fun UIPasteboard.readHtml(): String? =
+    valuesForPasteboardType(HtmlType, inItemSet = null)?.firstNotNullOfOrNull { value ->
+        when (value) {
+            is String -> value
+            is NSData -> NSString.create(data = value, encoding = NSUTF8StringEncoding)?.toString()
+            else -> null
+        }
+    }
