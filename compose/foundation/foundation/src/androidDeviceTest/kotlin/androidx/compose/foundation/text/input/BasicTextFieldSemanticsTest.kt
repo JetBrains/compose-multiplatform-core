@@ -16,7 +16,6 @@
 
 package androidx.compose.foundation.text.input
 
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -121,7 +120,7 @@ class BasicTextFieldSemanticsTest : FocusedWindowTest {
 
         val textLayoutResults = mutableListOf<TextLayoutResult>()
         rule.onNodeWithTag(Tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-            it(textLayoutResults)
+            val _ = it(textLayoutResults)
         }
         assert(textLayoutResults.size == 1) { "TextLayoutResult is null" }
     }

@@ -42,7 +42,6 @@ import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.max
 import kotlinx.coroutines.Job
@@ -90,7 +89,7 @@ internal class TextFieldMagnifierNodeImpl(
     private var sourceCenter by mutableStateOf(Offset.Unspecified)
     private var color by mutableStateOf(Color.Unspecified)
     private var density by mutableStateOf(Density(1f,1f))
-    private var magnifierSize by mutableStateOf(DpSize.Zero)
+    private var magnifierSize by mutableStateOf(IntSize.Zero)
 
     private val magnifierNode = delegate(
         MagnifierNode(
@@ -155,12 +154,7 @@ internal class TextFieldMagnifierNodeImpl(
                         textFieldState = textFieldState,
                         selectionState = textFieldSelectionState,
                         textLayoutState = textLayoutState,
-                        magnifierSize = with(density) {
-                            IntSize(
-                                magnifierSize.width.roundToPx(),
-                                magnifierSize.height.roundToPx(),
-                            )
-                        },
+                        magnifierSize = magnifierSize,
                         density = density.density
                     )
                 }.collect {

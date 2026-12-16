@@ -241,7 +241,6 @@ public final class androidx/compose/animation/core/ComposeAnimationCoreFlags {
 	public static final field $stable I
 	public static final field INSTANCE Landroidx/compose/animation/core/ComposeAnimationCoreFlags;
 	public static field isNanosecondAnimationSpecEnabled Z
-	public static field isSeekableTransitionStateStartAfterLayoutEnabled Z
 }
 
 public final class androidx/compose/animation/core/CubicBezierEasing : androidx/compose/animation/core/Easing {

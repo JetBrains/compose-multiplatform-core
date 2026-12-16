@@ -21,19 +21,28 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.navigationevent.BackGestureRecognizer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.test.utils.hold
+import androidx.compose.ui.test.utils.leftCenter
+import androidx.compose.ui.test.utils.moveToLocationOnWindow
+import androidx.compose.ui.test.utils.offsetBy
+import androidx.compose.ui.test.utils.rightCenter
 import androidx.compose.ui.test.utils.up
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.navigationevent.NavigationEventInfo
@@ -41,9 +50,12 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.NavigationEventTransitionState.InProgress
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import platform.UIKit.UITraitEnvironmentLayoutDirection
 import platform.UIKit.UITraitEnvironmentLayoutDirectionLeftToRight
 import platform.UIKit.UITraitEnvironmentLayoutDirectionRightToLeft
 
@@ -60,6 +72,97 @@ internal class PopupSwipeBackInHostingViewControllerTest : PopupSwipeBackTest(
 internal abstract class PopupSwipeBackTest(
     private val runUIKitInstrumentedTest: (UIKitInstrumentedTest.() -> Unit) -> Unit
 ) {
+    @Test
+    fun testBackSwipeProgressFromOffsetPopupLtr() = testBackSwipeProgressFromOffsetPopup(
+        UITraitEnvironmentLayoutDirectionLeftToRight
+    )
+
+    @Test
+    fun testBackSwipeProgressFromOffsetPopupRtl() = testBackSwipeProgressFromOffsetPopup(
+        UITraitEnvironmentLayoutDirectionRightToLeft
+    )
+
+    private fun testBackSwipeProgressFromOffsetPopup(
+        layoutDirection: UITraitEnvironmentLayoutDirection
+    ) = runComposeContainerTest {
+        var transitionState: NavigationEventTransitionState = NavigationEventTransitionState.Idle
+        var showPopup by mutableStateOf(false)
+
+        setContent(layoutDirection = layoutDirection) {
+            BackGestureHost(
+                onTransitionStateChanged = { transitionState = it },
+                onBackCompletedCountChanged = {}
+            ) {
+                if (showPopup) {
+                    Popup(
+                        alignment = Alignment.Center,
+                        properties = PopupProperties(usePlatformInsets = false)
+                    ) {
+                        Box(Modifier.size(80.dp))
+                    }
+                }
+            }
+        }
+
+        // Both inputs attach at the window's direct subview, above the hosting view.
+        // Capture the root input before the popup installs its own recognizers there.
+        var gestureView = viewController.view
+        while (gestureView.superview != gestureView.window) {
+            gestureView = checkNotNull(gestureView.superview)
+        }
+        val rootRecognizers = gestureView.gestureRecognizers.orEmpty()
+            .filterIsInstance<BackGestureRecognizer>()
+        assertEquals(
+            expected = 2,
+            actual = rootRecognizers.size,
+            message = "Expected the root input's two edge recognizers before showing the popup"
+        )
+        showPopup = true
+        waitForIdle()
+
+        // Make the popup's input own the gesture instead of racing the root input.
+        rootRecognizers.forEach { it.enabled = false }
+
+        val isLtr = layoutDirection == UITraitEnvironmentLayoutDirectionLeftToRight
+        val start = if (isLtr) screenBounds.leftCenter() else {
+            screenBounds.rightCenter().offsetBy(dx = (-1).dp)
+        }
+        val step = if (isLtr) 4.dp else (-4).dp
+        val swipe = touchDown(start, fromEdge = true)
+        try {
+            var position = start
+            for (move in 1..20) {
+                position = position.offsetBy(dx = step)
+                swipe.moveToLocationOnWindow(position)
+                waitForIdle()
+                if (transitionState is InProgress) break
+            }
+            val initialEvent = assertIs<InProgress>(
+                transitionState,
+                "Back swipe should start from the popup input within 80dp of travel"
+            ).latestEvent
+            assertEquals(0f, initialEvent.progress, "Back swipe should start at zero progress")
+
+            swipe.moveToLocationOnWindow(position.offsetBy(dx = step))
+            waitUntil("back swipe should report the next touch position") {
+                (transitionState as? InProgress)?.latestEvent?.let {
+                    it.touchX != initialEvent.touchX
+                } == true
+            }
+
+            val latestEvent = assertIs<InProgress>(transitionState).latestEvent
+            val widthPx = with(density) { screenSize.width.toPx() }
+            assertEquals(
+                expected = abs(latestEvent.touchX - initialEvent.touchX) / widthPx,
+                actual = latestEvent.progress,
+                absoluteTolerance = 0.001f,
+                message = "Back progress should depend on finger travel, not the popup position"
+            )
+        } finally {
+            swipe.up()
+        }
+    }
+
     @Test
     fun testEdgeBackSwipeOverPopupDoesNotDispatchHorizontalDragToComposeLtr() = runComposeContainerTest {
         var dragDistance = Float.NaN

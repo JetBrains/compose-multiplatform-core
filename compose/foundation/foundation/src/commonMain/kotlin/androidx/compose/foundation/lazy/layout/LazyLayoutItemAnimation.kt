@@ -31,10 +31,16 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimation.Companion
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -67,6 +73,13 @@ internal sealed interface LazyLayoutItemAnimation {
     var exitTransition: ExitTransition?
 
     var placementSpec: FiniteAnimationSpec<IntOffset>?
+
+    var layoutDirection: LayoutDirection
+
+    var reverseLayout: Boolean
+
+    var isVertical: Boolean
+
     val isRunningMovingAwayAnimation: Boolean
 
     /**
@@ -108,6 +121,9 @@ internal sealed interface LazyLayoutItemAnimation {
      */
     var placementOffset: IntOffset
 
+    val isPlacementMainAxisReversed: Boolean
+        get() = reverseLayout xor (!isVertical && layoutDirection == LayoutDirection.Rtl)
+
     /**
      * Tracks the offset of the item in the lookahead pass. When set, this is the animation target
      * that placementDelta should be applied to.
@@ -123,7 +139,21 @@ internal sealed interface LazyLayoutItemAnimation {
      */
     val placementDelta: IntOffset
 
-    fun applyScrollOffset(offset: IntOffset)
+    /**
+     * Moves this item by the scroll [delta] along the main axis, so changes in its position caused
+     * by scrolling aren't animated.
+     *
+     * [placementOffset] is moved as well, so items running a disappearance animation, which are no
+     * longer placed, keep moving with the content. For items that are still placed,
+     * [placementOffset] is overwritten when the item is next placed.
+     */
+    fun applyScrollOffset(delta: Int) {
+        targetOffset += mainAxisOffset(delta)
+        placementOffset += mainAxisOffset(if (isPlacementMainAxisReversed) -delta else delta)
+    }
+
+    private fun mainAxisOffset(delta: Int): IntOffset =
+        if (isVertical) IntOffset(0, delta) else IntOffset(delta, 0)
 
     /** Cancels the ongoing placement animation if there is one. */
     fun cancelPlacementAnimation()
@@ -131,7 +161,7 @@ internal sealed interface LazyLayoutItemAnimation {
     /** Animate the placement by the given [delta] offset. */
     fun animatePlacementDelta(delta: IntOffset, isMovingAway: Boolean)
 
-    fun animateEnterTransition()
+    fun animateEnterTransition(expands: Boolean)
 
     fun animateExitTransition()
 
@@ -158,7 +188,41 @@ internal class StateBasedLazyLayoutItemAnimation(
     override var enterTransition: EnterTransition? = null
     override var exitTransition: ExitTransition? = null
     override var placementSpec: FiniteAnimationSpec<IntOffset>? = null
+    override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
+    override var reverseLayout: Boolean = false
+    override var isVertical: Boolean = true
     var itemSize: IntSize = IntSize.Zero
+        set(value) {
+            if (field != value) {
+                field = value
+                enterTransitionScope?.launchUndispatched {
+                    sizeAnimation.retargetExpandIn(enterTransition?.config?.changeSize, value)
+                }
+            }
+        }
+
+    private var enterTransitionScope: CoroutineScope? = null
+
+    var crossAxisHorizontalAlignment: Alignment.Horizontal = Alignment.Start
+    var crossAxisVerticalAlignment: Alignment.Vertical = Alignment.Top
+
+    private val scopeInvalidator = ObservableScopeInvalidator()
+
+    var animatedSize: IntSize = UnspecifiedSize
+        get() {
+            scopeInvalidator.attachToScope()
+            return field
+        }
+        private set(value) {
+            if (field != value) {
+                field = value
+                scopeInvalidator.invalidateScope()
+            }
+        }
+
+    fun observeAnimatedSize() {
+        scopeInvalidator.attachToScope()
+    }
 
     private var transitionState by mutableStateOf(TransitionState.New)
 
@@ -167,6 +231,30 @@ internal class StateBasedLazyLayoutItemAnimation(
     private val fadeAnimation = EnterExitFadeAnimation(::updateLayerProperties)
 
     private val slideAnimation = EnterExitSlideAnimation(::updateLayerProperties)
+
+    private val scaleAnimation = EnterExitScaleAnimation(::updateLayerProperties)
+
+    private val sizeAnimation = EnterExitSizeAnimation(::updateLayerProperties)
+
+    private var placedSize = UnspecifiedSize
+
+    private var placedContentOffset = IntOffset.Zero
+
+    val isClippedToBounds: Boolean
+        get() = sizeAnimation.shouldClip
+
+    fun onPlaced(size: IntSize, contentOffset: IntOffset) {
+        if (placedSize != size || placedContentOffset != contentOffset) {
+            placedSize = size
+            placedContentOffset = contentOffset
+            updateLayerProperties()
+        }
+    }
+
+    fun contentOffsetIn(size: IntSize): IntOffset {
+        val alignment = sizeAnimation.alignment ?: return IntOffset.Zero
+        return alignment.align(itemSize, size, LayoutDirection.Ltr)
+    }
 
     override var isRunningMovingAwayAnimation = false
         private set
@@ -199,10 +287,6 @@ internal class StateBasedLazyLayoutItemAnimation(
 
     private val containerSize
         get() = layer?.size?.takeIf { it != IntSize.Zero } ?: itemSize
-
-    override fun applyScrollOffset(offset: IntOffset) {
-        targetOffset += offset
-    }
 
     override fun cancelPlacementAnimation() {
         if (isPlacementAnimationInProgress) {
@@ -253,18 +337,34 @@ internal class StateBasedLazyLayoutItemAnimation(
         }
     }
 
-    override fun animateEnterTransition() {
-        if (layer == null || transitionState == TransitionState.Entering) return
+    override fun animateEnterTransition(expands: Boolean) = Snapshot.withoutReadObservation {
+        if (layer == null || transitionState == TransitionState.Entering) {
+            return@withoutReadObservation
+        }
         val config = enterTransition?.config
         val size = containerSize
+        val isReentering =
+            transitionState == TransitionState.Exiting ||
+                transitionState == TransitionState.Finished
         runTransition(TransitionState.Entering, TransitionState.Placed) {
+            enterTransitionScope = this
             launchUndispatched { fadeAnimation.animateFadeIn(config?.fade) }
             launchUndispatched { slideAnimation.animateSlideIn(config?.slide, size) }
+            launchUndispatched { scaleAnimation.animateScaleIn(config?.scale) }
+            launchUndispatched {
+                sizeAnimation.animateExpandIn(
+                    config?.changeSize?.takeIf { expands },
+                    itemSize,
+                    isReentering,
+                )
+            }
         }
     }
 
-    override fun animateExitTransition() {
-        if (layer == null || transitionState == TransitionState.Exiting) return
+    override fun animateExitTransition() = Snapshot.withoutReadObservation {
+        if (layer == null || transitionState == TransitionState.Exiting) {
+            return@withoutReadObservation
+        }
         val config = exitTransition?.config
         val size = containerSize
         runTransition(TransitionState.Exiting, TransitionState.Finished) {
@@ -272,19 +372,23 @@ internal class StateBasedLazyLayoutItemAnimation(
             launchUndispatched {
                 slideAnimation.animateSlideOut(config?.slide, size, { IntOffset.Zero })
             }
+            launchUndispatched { scaleAnimation.animateScaleOut(config?.scale) }
+            launchUndispatched { sizeAnimation.animateShrinkOut(config?.changeSize, itemSize) }
         }
     }
 
-    private fun runTransition(
+    private inline fun runTransition(
         startState: TransitionState,
         endState: TransitionState,
-        animations: CoroutineScope.() -> Unit,
+        crossinline animations: CoroutineScope.() -> Unit,
     ) {
         transitionJob?.cancel()
+        enterTransitionScope = null
         transitionState = startState
         updateLayerProperties()
         transitionJob = coroutineScope.launchUndispatched {
             coroutineScope { animations() }
+            enterTransitionScope = null
             transitionState = endState
             updateLayerProperties()
         }
@@ -301,9 +405,12 @@ internal class StateBasedLazyLayoutItemAnimation(
         val job = transitionJob
         transitionJob = null
         job?.cancel()
+        enterTransitionScope = null
         transitionState = TransitionState.New
         fadeAnimation.release()
         slideAnimation.release()
+        scaleAnimation.release()
+        sizeAnimation.release()
         isRunningMovingAwayAnimation = false
         placementDelta = IntOffset.Zero
         targetOffset = NotInitialized
@@ -313,17 +420,81 @@ internal class StateBasedLazyLayoutItemAnimation(
         exitTransition = null
         placementSpec = null
         itemSize = IntSize.Zero
+        animatedSize = UnspecifiedSize
+        placedSize = UnspecifiedSize
+        placedContentOffset = IntOffset.Zero
+        crossAxisHorizontalAlignment = Alignment.Start
+        crossAxisVerticalAlignment = Alignment.Top
     }
 
     private fun updateLayerProperties() {
+        val boundsSize = sizeAnimation.value
+        animatedSize = boundsSize ?: UnspecifiedSize
         val layer = layer ?: return
-        val offset = slideAnimation.value ?: IntOffset.Zero
+        val isShrinking =
+            boundsSize != null &&
+                Snapshot.withoutReadObservation { isDisappearanceAnimationInProgress }
+        val slideOffset = slideAnimation.value ?: IntOffset.Zero
+        val contentOffset = if (isShrinking) contentOffsetIn(boundsSize) else placedContentOffset
+        val offset =
+            if (isShrinking) {
+                slideOffset + shrunkBoundsOffset(boundsSize) + contentOffset - placedContentOffset
+            } else {
+                slideOffset
+            }
+        val scale = scaleAnimation.value ?: 1f
+        val size = containerSize
+        val origin = scaleAnimation.transformOrigin
 
         layer.alpha = fadeAnimation.value ?: 1f
         layer.translationX = offset.x.toFloat()
         layer.translationY = offset.y.toFloat()
+        layer.scaleX = scale
+        layer.scaleY = scale
+        layer.pivotOffset =
+            Offset(origin.pivotFractionX * size.width, origin.pivotFractionY * size.height)
+
+        if (boundsSize != null && sizeAnimation.shouldClip) {
+            val clipSize =
+                if (isShrinking || placedSize == UnspecifiedSize) boundsSize else placedSize
+            val pivot = layer.pivotOffset
+            val inverseScale = if (scale > 0f) 1f / scale else 1f
+            val boundsLeft = -(slideOffset.x + contentOffset.x).toFloat()
+            val boundsTop = -(slideOffset.y + contentOffset.y).toFloat()
+            val left = pivot.x + (boundsLeft - pivot.x) * inverseScale
+            val top = pivot.y + (boundsTop - pivot.y) * inverseScale
+            val right = pivot.x + (boundsLeft + clipSize.width - pivot.x) * inverseScale
+            val bottom = pivot.y + (boundsTop + clipSize.height - pivot.y) * inverseScale
+            layer.setRectOutline(
+                topLeft = Offset(minOf(left, right), minOf(top, bottom)),
+                size = Size(abs(right - left), abs(bottom - top)),
+            )
+            layer.clip = true
+        } else {
+            layer.clip = false
+        }
 
         onLayerPropertyChanged()
+    }
+
+    private fun shrunkBoundsOffset(shrunkSize: IntSize): IntOffset {
+        val space = if (placedSize == UnspecifiedSize) itemSize else placedSize
+        return if (isVertical) {
+            IntOffset(
+                x =
+                    crossAxisHorizontalAlignment.align(
+                        shrunkSize.width,
+                        space.width,
+                        layoutDirection,
+                    ),
+                y = if (isPlacementMainAxisReversed) space.height - shrunkSize.height else 0,
+            )
+        } else {
+            IntOffset(
+                x = if (isPlacementMainAxisReversed) space.width - shrunkSize.width else 0,
+                y = crossAxisVerticalAlignment.align(shrunkSize.height, space.height),
+            )
+        }
     }
 }
 
@@ -335,6 +506,10 @@ internal class BooleanBasedLazyLayoutItemAnimation(
     override var enterTransition: EnterTransition? = null
     override var exitTransition: ExitTransition? = null
     override var placementSpec: FiniteAnimationSpec<IntOffset>? = null
+
+    override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
+    override var reverseLayout: Boolean = false
+    override var isVertical: Boolean = true
 
     override var isRunningMovingAwayAnimation = false
         private set
@@ -376,10 +551,6 @@ internal class BooleanBasedLazyLayoutItemAnimation(
     override var placementDelta by mutableStateOf(IntOffset.Zero)
         private set
 
-    override fun applyScrollOffset(offset: IntOffset) {
-        targetOffset += offset
-    }
-
     override fun cancelPlacementAnimation() {
         if (isPlacementAnimationInProgress) {
             coroutineScope.launch {
@@ -429,7 +600,7 @@ internal class BooleanBasedLazyLayoutItemAnimation(
         }
     }
 
-    override fun animateEnterTransition() {
+    override fun animateEnterTransition(expands: Boolean) {
         layer?.let { layer -> animateFadeIn(layer) }
     }
 
@@ -519,3 +690,8 @@ private val InterruptionSpec =
         stiffness = Spring.StiffnessMediumLow,
         visibilityThreshold = IntOffset.VisibilityThreshold,
     )
+
+internal val UnspecifiedSize = IntSize(Int.MIN_VALUE, Int.MIN_VALUE)
+
+internal fun IntOffset.mirroredForRtl(layoutWidth: Int, itemWidth: Int): IntOffset =
+    IntOffset(layoutWidth - x - itemWidth, y)

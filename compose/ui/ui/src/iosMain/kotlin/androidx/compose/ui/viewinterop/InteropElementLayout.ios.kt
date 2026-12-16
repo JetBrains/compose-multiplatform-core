@@ -125,6 +125,9 @@ internal class InteropElementLayout(
 
         group.translatesAutoresizingMaskIntoConstraints = true
         userComponent.translatesAutoresizingMaskIntoConstraints = false
+        // Auto Layout anchors use alignment rectangles, so the host must mirror the child
+        // insets to align the child's visual frame with the host frame.
+        userComponentHostView.alignmentRectInsetsOverride = userComponent.alignmentRectInsets
 
         NSLayoutConstraint.activateConstraints(
             listOf(

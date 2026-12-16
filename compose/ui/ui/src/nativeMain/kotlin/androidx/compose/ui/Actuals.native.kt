@@ -16,7 +16,9 @@
 
 package androidx.compose.ui
 
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
 
 internal actual fun areObjectsOfSameType(a: Any, b: Any): Boolean {
     return a::class == b::class
@@ -28,3 +30,5 @@ internal actual fun currentTimeMillis(): Long {
     return markNow.elapsedNow().inWholeMilliseconds
 }
 
+internal actual val PostDelayedDispatcher: CoroutineContext
+    get() = Dispatchers.Main

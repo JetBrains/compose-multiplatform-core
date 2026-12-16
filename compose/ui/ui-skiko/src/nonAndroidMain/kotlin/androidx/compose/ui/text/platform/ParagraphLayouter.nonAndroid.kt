@@ -122,6 +122,7 @@ internal class ParagraphLayouter(
     val bullets get() = builder.bullets
     val density get() = builder.density
     val firstLineIndentPx get() = builder.firstLineIndentPx
+    val offsetMapping get() = builder.offsetMapping
 
     private fun invalidateParagraph(onlyForeground: Boolean = false) {
         // skia's updateForegroundPaint applies the same style to every span,

@@ -28,13 +28,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
@@ -45,6 +49,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
@@ -1866,5 +1871,316 @@ class DeferredAnimatedContentTest {
         rule.waitForIdle()
 
         assertEquals(0f, targetWidth, 1f)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun deferredTransition_alphaOnlyGesture_updatesRenderedAlphaEveryFrame() {
+        val state = DeferredTransitionState("A")
+        var progress by mutableFloatStateOf(0.5f)
+
+        rule.setContent {
+            Box(Modifier.size(100.dp).background(Color.White).testTag("root")) {
+                val transition = rememberDeferredTransition(state)
+                val mutableTransform = remember {
+                    MutableContentTransform { initialContentTransform { alpha = progress } }
+                }
+                transition.DeferredAnimatedContent(
+                    mutableTransformSpec = { mutableTransform },
+                    transitionSpec = { fadeIn(tween(100)) togetherWith fadeOut(tween(100)) },
+                ) { target ->
+                    if (target == "A") Box(Modifier.size(100.dp).background(Color.Red))
+                    else Box(Modifier.size(100.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.runOnIdle { state.defer("B") }
+        rule.waitForIdle()
+        // Red content with alpha 0.5 over white.
+        val firstPixel =
+            rule.onNodeWithTag("root").captureToImage().toPixelMap().let {
+                it[it.width / 2, it.height / 2]
+            }
+        assertEquals(0.5f, firstPixel.green, 0.05f)
+
+        rule.runOnIdle { progress = 0.2f }
+        rule.waitForIdle()
+        val secondPixel =
+            rule.onNodeWithTag("root").captureToImage().toPixelMap().let {
+                it[it.width / 2, it.height / 2]
+            }
+        assertEquals(0.8f, secondPixel.green, 0.05f)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun deferredTransition_veilOnlyGesture_updatesRenderedVeilEveryFrame() {
+        val state = DeferredTransitionState("A")
+        var progress by mutableFloatStateOf(0.5f)
+
+        rule.setContent {
+            Box(Modifier.size(100.dp).background(Color.White).testTag("root")) {
+                val transition = rememberDeferredTransition(state)
+                val mutableTransform = remember {
+                    MutableContentTransform {
+                        initialContentTransform { veil = Color.Black.copy(alpha = progress) }
+                    }
+                }
+                transition.DeferredAnimatedContent(
+                    mutableTransformSpec = { mutableTransform },
+                    transitionSpec = { fadeIn(tween(100)) togetherWith fadeOut(tween(100)) },
+                ) { target ->
+                    if (target == "A") Box(Modifier.size(100.dp).background(Color.Red))
+                    else Box(Modifier.size(100.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.runOnIdle { state.defer("B") }
+        rule.waitForIdle()
+        // Red content under a black veil with alpha 0.5.
+        val firstPixel =
+            rule.onNodeWithTag("root").captureToImage().toPixelMap().let {
+                it[it.width / 2, it.height / 2]
+            }
+        assertEquals(0.5f, firstPixel.red, 0.05f)
+
+        rule.runOnIdle { progress = 0.2f }
+        rule.waitForIdle()
+        val secondPixel =
+            rule.onNodeWithTag("root").captureToImage().toPixelMap().let {
+                it[it.width / 2, it.height / 2]
+            }
+        assertEquals(0.8f, secondPixel.red, 0.05f)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun deferredTransition_scaleGesture_updatesRenderedScaleAndTransformOriginEveryFrame() {
+        val state = DeferredTransitionState("A")
+        var scale by mutableFloatStateOf(1f)
+        var transformOrigin by mutableStateOf(TransformOrigin.Center)
+
+        rule.setContent {
+            Box(Modifier.size(100.dp).background(Color.White).testTag("root")) {
+                val transition = rememberDeferredTransition(state)
+                val mutableTransform = remember {
+                    MutableContentTransform {
+                        initialContentTransform {
+                            this.scale = scale
+                            this.transformOrigin = transformOrigin
+                        }
+                    }
+                }
+                transition.DeferredAnimatedContent(
+                    mutableTransformSpec = { mutableTransform },
+                    transitionSpec = { fadeIn(tween(100)) togetherWith fadeOut(tween(100)) },
+                ) { target ->
+                    if (target == "A") Box(Modifier.size(100.dp).background(Color.Red))
+                    else Box(Modifier.size(100.dp))
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        fun topLeftPixel() =
+            rule.onNodeWithTag("root").captureToImage().toPixelMap().let {
+                it[it.width / 10, it.height / 10]
+            }
+
+        rule.runOnIdle { state.defer("B") }
+        rule.waitForIdle()
+        // Unscaled red content covers the whole root.
+        assertEquals(Color.Red, topLeftPixel())
+
+        rule.runOnIdle { scale = 0.5f }
+        rule.waitForIdle()
+        // Scaled around the center, the content covers only the middle half of the root.
+        assertEquals(Color.White, topLeftPixel())
+
+        rule.runOnIdle { transformOrigin = TransformOrigin(0f, 0f) }
+        rule.waitForIdle()
+        // Scaled around the top left corner, the content covers the top left quarter.
+        assertEquals(Color.Red, topLeftPixel())
+    }
+
+    @Test
+    fun animatedContent_cancelAtRestingProgress_doesNotOvershoot() {
+        val state = DeferredTransitionState("A")
+        var progress by mutableFloatStateOf(0f)
+
+        var outgoingWidth = 0f
+        var outgoingLeft = 0f
+
+        rule.setContent {
+            val transition = rememberDeferredTransition(state)
+            transition.DeferredAnimatedContent(
+                transitionSpec = { fadeIn(tween(100)) togetherWith fadeOut(tween(100)) },
+                mutableTransformSpec = {
+                    MutableContentTransform {
+                        initialContentTransform { fullSize ->
+                            scale = lerp(1f, 0.7f, progress)
+                            offset = IntOffset(lerp(0, fullSize.width / 2, progress), 0)
+                        }
+                    }
+                },
+            ) { target ->
+                Box(
+                    Modifier.size(100.dp).onGloballyPositioned { coords ->
+                        if (target == "A") {
+                            val bounds =
+                                coords
+                                    .findRootCoordinates()
+                                    .localBoundingBoxOf(coords, clipBounds = false)
+                            outgoingWidth = bounds.width
+                            outgoingLeft = bounds.left
+                        }
+                    }
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        val fullWidth = outgoingWidth
+
+        try {
+            rule.mainClock.autoAdvance = false
+            rule.runOnIdle { state.defer("B") }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+
+            // Swipe out, then simulate a platform cancel spring swiftly returning to progress = 0f.
+            for (p in listOf(0.2f, 0.5f, 0.35f, 0.2f, 0.08f, 0f)) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.runOnIdle { progress = p }
+                rule.waitForIdle()
+            }
+
+            rule.runOnIdle { state.animateTo("A") }
+
+            var maxOutgoingWidth = outgoingWidth
+            var minOutgoingLeft = outgoingLeft
+            repeat(10) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+                maxOutgoingWidth = maxOf(maxOutgoingWidth, outgoingWidth)
+                minOutgoingLeft = minOf(minOutgoingLeft, outgoingLeft)
+            }
+
+            assertEquals(fullWidth, maxOutgoingWidth, 0.5f)
+            assertEquals(0f, minOutgoingLeft, 0.5f)
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun animatedContent_cancelWithCoalescedFinalFrame_doesNotBounceOrOvershoot() {
+        val state = DeferredTransitionState("A")
+        // Use neverEqualPolicy so the trailing duplicate 0.001f frame invalidates placement and
+        // records a duplicate sample in VelocityTracker.
+        var progress by mutableStateOf(0f, neverEqualPolicy())
+
+        var outgoingWidth = 0f
+        var enteringLeft = Float.NaN
+
+        rule.setContent {
+            val transition = rememberDeferredTransition(state)
+            transition.DeferredAnimatedContent(
+                transitionSpec = {
+                    if (targetState == "B") {
+                        slideInHorizontally { -it / 2 } togetherWith scaleOut(targetScale = 0.7f)
+                    } else {
+                        fadeIn() togetherWith slideOutHorizontally { -it / 2 }
+                    }
+                },
+                mutableTransformSpec = {
+                    MutableContentTransform {
+                        initialContentTransform { scale = lerp(1f, 0.7f, progress) }
+                        targetContentTransform { fullSize ->
+                            offset = IntOffset(lerp(-fullSize.width / 2, 0, progress), 0)
+                        }
+                    }
+                },
+            ) { target ->
+                Box(
+                    Modifier.size(200.dp).onGloballyPositioned { coords ->
+                        val bounds =
+                            coords
+                                .findRootCoordinates()
+                                .localBoundingBoxOf(coords, clipBounds = false)
+                        if (target == "A") {
+                            outgoingWidth = bounds.width
+                        } else if (target == "B") {
+                            enteringLeft = bounds.left
+                        }
+                    }
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        val fullWidth = outgoingWidth
+
+        try {
+            rule.mainClock.autoAdvance = false
+            rule.runOnIdle { state.defer("B") }
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+
+            // Simulate a platform cancel spring decelerating sharply toward 0 and coalescing the
+            // final 0f update with cancel before Compose renders it (stopping within the resting
+            // visibility threshold at progress = 0.001f with one duplicate frame).
+            for (p in listOf(0.5f, 0.25f, 0.16f, 0.06f, 0.035f, 0.01f, 0.001f, 0.001f)) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.runOnIdle { progress = p }
+                rule.waitForIdle()
+            }
+
+            val handoffOutgoingWidth = outgoingWidth
+            val handoffEnteringLeft = enteringLeft
+            val restingEnteringLeft = -fullWidth / 2f
+
+            rule.runOnIdle { state.animateTo("A") }
+
+            var minOutgoingWidth = handoffOutgoingWidth
+            var maxOutgoingWidth = handoffOutgoingWidth
+            var minEnteringLeft = handoffEnteringLeft
+            var maxEnteringLeft = handoffEnteringLeft
+            repeat(15) {
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+                minOutgoingWidth = minOf(minOutgoingWidth, outgoingWidth)
+                maxOutgoingWidth = maxOf(maxOutgoingWidth, outgoingWidth)
+                minEnteringLeft = minOf(minEnteringLeft, enteringLeft)
+                maxEnteringLeft = maxOf(maxEnteringLeft, enteringLeft)
+            }
+
+            assertTrue(
+                "Outgoing content should not shrink back below handoff width " +
+                    "($handoffOutgoingWidth), min was $minOutgoingWidth",
+                minOutgoingWidth >= handoffOutgoingWidth - 0.5f,
+            )
+            assertTrue(
+                "Outgoing content should not overshoot full width ($fullWidth), " +
+                    "max was $maxOutgoingWidth",
+                maxOutgoingWidth <= fullWidth + 0.5f,
+            )
+            assertTrue(
+                "Entering content should not bounce rightward past handoff left " +
+                    "($handoffEnteringLeft), max was $maxEnteringLeft",
+                maxEnteringLeft <= handoffEnteringLeft + 0.5f,
+            )
+            assertTrue(
+                "Entering content should not overshoot PreEnter left ($restingEnteringLeft), " +
+                    "min was $minEnteringLeft",
+                minEnteringLeft >= restingEnteringLeft - 0.5f,
+            )
+        } finally {
+            rule.mainClock.autoAdvance = true
+        }
     }
 }

@@ -19,7 +19,6 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ComposeFoundationFlags
-import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldSizeOptimizationEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,7 +26,6 @@ import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.handwriting.stylusHandwriting
@@ -54,6 +52,7 @@ import androidx.compose.runtime.DontMemoize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.RecomposeScope
+import androidx.compose.runtime.State
 import androidx.compose.runtime.currentRecomposeScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,7 +106,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.EditProcessor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -117,7 +115,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastRoundToInt
@@ -231,9 +228,16 @@ internal fun CoreTextField(
     // Scroll state
     val singleLine = maxLines == 1 && !softWrap && imeOptions.singleLine
     val orientation = if (singleLine) Orientation.Horizontal else Orientation.Vertical
+    @OptIn(ExperimentalFoundationApi::class)
+    val saver =
+        if (ComposeFoundationFlags.isTextFieldScrollerOrientationRestoreFixEnabled) {
+            TextFieldScrollerPosition.saver(orientation)
+        } else {
+            TextFieldScrollerPosition.Saver
+        }
     val scrollerPosition =
         textScrollerPosition
-            ?: rememberSaveable(orientation, saver = TextFieldScrollerPosition.Saver) {
+            ?: rememberSaveable(orientation, saver = saver) {
                 TextFieldScrollerPosition(orientation)
             }
     if (scrollerPosition.orientation != orientation) {
@@ -298,6 +302,10 @@ internal fun CoreTextField(
     val coroutineScope = rememberCoroutineScope()
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
 
+    val isPassword = visualTransformation is PasswordVisualTransformation
+    val isPasswordInput = isPassword || imeOptions.keyboardType.isPassword()
+    val isPasswordInputState = rememberUpdatedState(isPasswordInput)
+
     val manager = remember { TextFieldSelectionManager(undoManager) }
     manager.offsetMapping = offsetMapping
     manager.visualTransformation = visualTransformation
@@ -312,13 +320,15 @@ internal fun CoreTextField(
     manager.editable = !readOnly
     manager.enabled = enabled
     @OptIn(ExperimentalFoundationApi::class)
-    if (ComposeFoundationFlags.isSmartSelectionEnabled) {
-        manager.platformSelectionBehaviors =
+    manager.platformSelectionBehaviors =
+        if (ComposeFoundationFlags.isSmartSelectionEnabled && !isPasswordInput) {
             rememberPlatformSelectionBehaviors(
                 SelectedTextType.EditableText,
                 textStyle.localeList ?: LocalLocaleList.current,
             )
-    }
+        } else {
+            null
+        }
 
     rememberClipboardEventsHandler(
         isEnabled = state.hasFocus,
@@ -442,7 +452,6 @@ internal fun CoreTextField(
         }
     }
 
-    val isPassword = visualTransformation is PasswordVisualTransformation
     val semanticsModifier =
         CoreTextFieldSemanticsModifier(
             transformedText,
@@ -491,9 +500,7 @@ internal fun CoreTextField(
             imeAction = imeOptions.imeAction,
         )
 
-    val handwritingEnabled =
-        imeOptions.keyboardType != KeyboardType.Password &&
-            imeOptions.keyboardType != KeyboardType.NumberPassword
+    val handwritingEnabled = !isPasswordInput
     val stylusHandwritingModifier =
         Modifier.stylusHandwriting(writeable, handwritingEnabled) {
             // If this is a password field, we can't trigger handwriting.
@@ -544,7 +551,7 @@ internal fun CoreTextField(
             .then(pointerModifier)
             .then(semanticsModifier)
             .onGloballyPositioned @DontMemoize { state.layoutResult?.decorationBoxCoordinates = it }
-            .addContextMenuComponents(manager, coroutineScope)
+            .addContextMenuComponents(manager, coroutineScope, isPasswordInputState)
             .textFieldOverlay(state, imeOptions, interactionSource)
 
     val showHandleAndMagnifier =
@@ -556,43 +563,21 @@ internal fun CoreTextField(
             Modifier
         }
 
-    @OptIn(ExperimentalFoundationApi::class)
     CoreTextFieldRootBox(decorationBoxModifier, manager) {
         decorationBox {
             // Modifiers applied directly to the internal input field implementation. In general,
             // these will most likely include draw, layout and IME related modifiers.
             val sizingModifier =
-                if (isBasicTextFieldSizeOptimizationEnabled) {
-                    Modifier.textFieldSize(
-                        textStyle = textStyle,
-                        singleLineHeightProvider = state,
-                        minLines = minLines,
-                        maxLines = maxLines,
-                        // in legacy code heightForSingleLineField was calculated for
-                        // `maxLines == 1` instead of a more narrow `isSingleLine` check.
-                        useSingleLineHeightProvider = maxLines == 1,
-                        unboundedWidth = singleLine,
-                    )
-                } else {
-                    Modifier
-                        // min height is set for maxLines == 1 in order to prevent text cuts for
-                        // single
-                        // line
-                        // TextFields
-                        .run {
-                            val height = state.heightForSingleLineField
-                            heightIn(
-                                min = height,
-                                max = if (height == 0.dp) Dp.Unspecified else height,
-                            )
-                        }
-                        .heightInLines(
-                            textStyle = textStyle,
-                            minLines = minLines,
-                            maxLines = maxLines,
-                            softWrap = softWrap,
-                        )
-                }
+                Modifier.textFieldSize(
+                    textStyle = textStyle,
+                    singleLineHeightProvider = state,
+                    minLines = minLines,
+                    maxLines = maxLines,
+                    // in legacy code heightForSingleLineField was calculated for
+                    // `maxLines == 1` instead of a more narrow `isSingleLine` check.
+                    useSingleLineHeightProvider = maxLines == 1,
+                    unboundedWidth = singleLine,
+                )
             val coreTextFieldModifier =
                 sizingModifier
                     .textFieldScroll(
@@ -604,11 +589,6 @@ internal fun CoreTextField(
                     )
                     .then(cursorModifier)
                     .then(drawModifier)
-                    .then(
-                        if (!isBasicTextFieldSizeOptimizationEnabled)
-                            Modifier.textFieldMinSize(textStyle)
-                        else Modifier
-                    )
                     .then(onPositionedModifier)
                     .then(magnifierModifier)
                     .bringIntoViewRequester(bringIntoViewRequester)
@@ -1258,9 +1238,14 @@ private fun notifyFocusedRect(
 private fun Modifier.addContextMenuComponents(
     textFieldSelectionManager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier =
     if (ComposeFoundationFlags.isNewContextMenuEnabled)
-        addBasicTextFieldTextContextMenuComponents(textFieldSelectionManager, coroutineScope)
+        addBasicTextFieldTextContextMenuComponents(
+            textFieldSelectionManager,
+            coroutineScope,
+            isPassword,
+        )
     else this
 
 /**

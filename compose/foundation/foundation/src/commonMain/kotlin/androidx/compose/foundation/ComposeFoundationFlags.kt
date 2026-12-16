@@ -128,35 +128,6 @@ public object ComposeFoundationFlags {
     public var isAnchoredDraggableTargetValueCalculationFixEnabled: Boolean = true
 
     /**
-     * This flag controls performance optimizations related to
-     * [androidx.compose.foundation.text.BasicTextField]'s internal min height calculations.
-     */
-    // TODO: Remove this flag once it has soaked (b/487251541)
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isBasicTextFieldMinSizeOptimizationEnabled: Boolean = true
-
-    /**
-     * This flag controls performance optimizations related to
-     * [androidx.compose.foundation.text.BasicTextField]'s internal calculations of the minimum and
-     * maximum height.
-     */
-    // TODO: Remove this flag once it has soaked (b/501503945)
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isBasicTextFieldHeightInLinesOptimizationEnabled: Boolean = true
-
-    /**
-     * This flag controls performance optimizations related to squashing multiple modifiers
-     * responsible for providing default measurement of the
-     * [androidx.compose.foundation.text.BasicTextField] into one.
-     */
-    // TODO: Remove this flag after 1.12 (b/507967106)
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isBasicTextFieldSizeOptimizationEnabled: Boolean = true
-
-    /**
      * This flag controls the fix where we correctly dispatch deltas in pager's default
      * pageNestedScrollConnection by considering the role of reverse layout.
      */
@@ -404,6 +375,19 @@ public object ComposeFoundationFlags {
     public var isBorderUsesGraphicsLayerForGenericShapesEnabled: Boolean = true
 
     /**
+     * Controls whether [BorderRenderer] and [border] use an updated rendering path for generic
+     * shapes / outlines ([androidx.compose.ui.graphics.Outline.Generic]) that improves outer-edge
+     * anti-aliasing and bounds alignment. When enabled, there may be minor visual differences in
+     * screenshot tests.
+     *
+     * This flag has no effect on rectangular or rounded borders.
+     */
+    // TODO: Remove this flag once it has soaked (b/588019717)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isGenericShapeBorderAntiAliasingFixEnabled: Boolean = false
+
+    /**
      * Controls whether [androidx.compose.foundation.text.BasicTextField] and
      * [androidx.compose.foundation.text.BasicSecureTextField] use only
      * [androidx.compose.foundation.text.input.OutputTransformation] internally for single-line line
@@ -429,14 +413,92 @@ public object ComposeFoundationFlags {
     /**
      * Controls whether performance optimizations for [androidx.compose.ui.text.LinkAnnotation] in
      * [androidx.compose.foundation.text.BasicText] are enabled.
-     *
-     * This flag is off by default: the optimizations are opt-in until the google3 screenshot test
-     * breakage they caused (b/583304699) is resolved.
      */
-    // TODO: Enable by default and then remove this flag once it has soaked (b/581556315)
+    // TODO: Remove this flag once it has soaked (b/581556315)
     @field:Suppress("MutableBareField")
     @JvmField
-    public var isLinkPerformanceOptimizationEnabled: Boolean = false
+    public var isLinkPerformanceOptimizationEnabled: Boolean = true
+
+    /**
+     * When `true`, text in [androidx.compose.ui.layout.LookaheadScope] lays out once during the
+     * lookahead pass. Approach passes reuse that text layout, constrain the node size, and draw at
+     * the aligned offset.
+     */
+    // TODO: Remove this flag once it has soaked (b/546240090)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isTextLookaheadOptimizationEnabled: Boolean = false
+
+    /**
+     * Controls whether [androidx.compose.foundation.text.BasicTextField] validates the saved scroll
+     * orientation when restoring its internal scroller state. When enabled, restoring a scroller
+     * position whose orientation does not match the current single-line configuration falls back to
+     * a fresh scroller instead of throwing [IllegalArgumentException].
+     */
+    // TODO: Remove this flag once it has soaked (b/587839174)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isTextFieldScrollerOrientationRestoreFixEnabled: Boolean = true
+
+    /**
+     * Controls whether bring-into-view requests in lazy layouts account for main-axis
+     * `contentPadding` when scrolling items into view. When disabled, bring-into-view only accounts
+     * for sticky header insets and ignores `contentPadding`.
+     */
+    // TODO: b/590395235
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isLazyLayoutBringIntoViewContentPaddingEnabled: Boolean = false
+
+    /**
+     * Controls whether the scroll direction of an indirect pointer swipe in
+     * [androidx.compose.foundation.gestures.scrollable] is independent of the layout direction.
+     */
+    // TODO: Remove this flag once it has soaked (b/590127866)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isIndirectPointerRtlScrollDirectionFixEnabled: Boolean = true
+
+    /**
+     * Controls whether the floating text context menu toolbar provided by
+     * [androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider]
+     * keeps its items and last anchor bounds while fading out on dismiss in
+     * [androidx.compose.foundation.text.selection.SelectionContainer] and
+     * [androidx.compose.foundation.text.BasicTextField].
+     *
+     * When true, dismissing the toolbar (such as tapping Copy or clearing selection) lets it fade
+     * out cleanly with its items and last position intact. When false, clearing selection may morph
+     * the toolbar items or hide the toolbar without a fade animation.
+     */
+    // TODO: Remove this flag once it has soaked (b/587115296)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isTextContextMenuToolbarDismissAnimationFixEnabled: Boolean = true
+
+    /**
+     * Controls whether performance optimizations for
+     * [androidx.compose.foundation.text.InlineTextContent] measurement and placement in
+     * [androidx.compose.foundation.text.BasicText] are enabled.
+     *
+     * When enabled, `BasicText` avoids Snapshot state writes and intermediate list/pair allocations
+     * when measuring and placing inline content, skips link measurable filtering when no links are
+     * present, and guards ellipsized inline children during lookahead measure.
+     */
+    // TODO: Remove this flag once it has soaked (b/574550484)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isBasicTextInlineContentOptimizationEnabled: Boolean = true
+
+    /**
+     * Controls whether [androidx.compose.foundation.text.BasicText] invalidates its cached
+     * paragraph when the layout direction changes during an intrinsics query before layout. When
+     * enabled, the next layout pass recalculates the paragraph for the new layout direction instead
+     * of reusing the stale paragraph.
+     */
+    // TODO: Remove this flag once it has soaked (b/594206272)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isParagraphLayoutCacheStaleDirectionFixEnabled: Boolean = false
 }
 
 /** The initial value of [ComposeFoundationFlags.isNewContextMenuEnabled] */

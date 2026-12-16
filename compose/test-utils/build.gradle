@@ -43,7 +43,7 @@ androidXMultiplatform {
                 implementation("androidx.compose.ui:ui:1.12.0")
                 implementation("androidx.compose.ui:ui-unit:1.12.0")
                 implementation("androidx.compose.ui:ui-graphics:1.12.0")
-                implementation("androidx.compose.ui:ui-test-junit4:1.12.0")
+                implementation("androidx.compose.ui:ui-test-junit4:1.13.0")
             }
         }
         androidMain.dependencies {
@@ -62,8 +62,8 @@ androidXMultiplatform {
         }
 
         androidDeviceTest.dependencies {
+            implementation(project(":compose:ui:ui"))
             implementation(libs.truth)
-            api(project(":compose:ui:ui-test-junit4"))
             implementation("androidx.compose.material:material:1.12.0")
         }
 

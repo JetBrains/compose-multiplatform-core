@@ -20,7 +20,7 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.content.TransferableContent
 import androidx.compose.foundation.content.internal.ReceiveContentConfiguration
-import androidx.compose.foundation.content.readPlainText
+import androidx.compose.foundation.content.readAllPlainText
 import androidx.compose.foundation.contextmenu.ContextMenuScope
 import androidx.compose.foundation.contextmenu.ContextMenuState
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -32,7 +32,6 @@ import androidx.compose.foundation.internal.checkPreconditionNotNull
 import androidx.compose.foundation.internal.isAutofillAvailable
 import androidx.compose.foundation.internal.isReadSupported
 import androidx.compose.foundation.internal.isWriteSupported
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.text.DefaultCursorThickness
 import androidx.compose.foundation.text.Handle
@@ -138,10 +137,10 @@ internal class TextFieldSelectionState(
     private var density: Density,
     enabled: Boolean,
     readOnly: Boolean,
-    private var isPassword: Boolean,
+    isPassword: Boolean,
     private val toolbarRequester: ToolbarRequester,
     private val coroutineScope: CoroutineScope,
-    internal val platformSelectionBehaviors: PlatformSelectionBehaviors?,
+    platformSelectionBehaviors: PlatformSelectionBehaviors?,
     private var clipboard: Clipboard,
 ) {
     // This field is updated from `TextFieldCoreModifier`.
@@ -151,6 +150,13 @@ internal class TextFieldSelectionState(
         private set
 
     var readOnly: Boolean = readOnly
+        private set
+
+    var isPassword: Boolean = isPassword
+        private set
+
+    internal var platformSelectionBehaviors: PlatformSelectionBehaviors? =
+        platformSelectionBehaviors
         private set
 
     /** [HapticFeedback] handle to perform haptic feedback. */
@@ -514,6 +520,7 @@ internal class TextFieldSelectionState(
         enabled: Boolean,
         readOnly: Boolean,
         isPassword: Boolean,
+        platformSelectionBehaviors: PlatformSelectionBehaviors? = this.platformSelectionBehaviors,
     ) {
         if (!enabled) {
             hideTextToolbar()
@@ -527,6 +534,7 @@ internal class TextFieldSelectionState(
         this.enabled = enabled
         this.readOnly = readOnly
         this.isPassword = isPassword
+        this.platformSelectionBehaviors = platformSelectionBehaviors
 
         if (previousClipboard !== clipboard) {
             clipboardPasteState = ClipboardPasteState(clipboard)
@@ -1157,6 +1165,8 @@ internal class TextFieldSelectionState(
                 // suggestion was made.
                 if (
                     !isPassword &&
+                        this@TextFieldSelectionState.platformSelectionBehaviors ===
+                            platformSelectionBehaviors &&
                         suggestedSelection != null &&
                         textFieldState.visualText.text == text &&
                         textFieldState.visualText.selection == selection &&
@@ -1614,7 +1624,7 @@ internal class TextFieldSelectionState(
 
         // TODO(halilibo): this is not 1-to-1 compatible with ClipboardManager.getText() which
         //  returns an AnnotatedString and supports copy-pasting AnnotatedStrings inside the app.
-        remaining?.clipEntry?.readPlainText()?.let { clipboardText ->
+        remaining?.clipEntry?.readAllPlainText()?.let { clipboardText ->
             textFieldState.replaceSelectedText(
                 clipboardText,
                 undoBehavior = TextFieldEditUndoBehavior.NeverMerge,
@@ -1632,7 +1642,7 @@ internal class TextFieldSelectionState(
      * end of the newly added text.
      */
     private suspend fun pasteAsPlainText(isFromHardwareSource: Boolean) {
-        val clipboardText = clipboard.getClipEntry()?.readText() ?: return
+        val clipboardText = clipboard.getClipEntry()?.readPlainText() ?: return
 
         textFieldState.replaceSelectedText(
             clipboardText,
@@ -1991,6 +2001,7 @@ internal fun TextFieldSelectionState.contextMenuBuilder(
 internal expect fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier
 
 /**

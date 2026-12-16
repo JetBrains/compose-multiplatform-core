@@ -351,11 +351,25 @@ internal class RootNodeOwner(
         val isInBounds = event.eventType != PointerEventType.Exit &&
             event.pointers.fastAll { isInBounds(it.position) }
         val result = pointerInputEventProcessor.process(
-            event,
-            IdentityPositionCalculator,
+            pointerEvent = event.adjust(isInBounds),
+            positionCalculator = IdentityPositionCalculator,
             isInBounds = isInBounds
         )
         return PointerEventResult(value = result.value)
+    }
+
+    private fun PointerInputEvent.adjust(isInBounds: Boolean): PointerInputEvent {
+        // The pointer input processor hit-tests hover events even when they're out of bounds, and
+        // a node hit this way receives the event with its type unchanged. For Enter and Exit that
+        // would be an Enter without a matching Exit, or an Exit without a preceding Enter; for
+        // example, when the pointer leaves the window over a node that extends beyond it.
+        // Send such events as Move instead: the nodes the pointer was in still receive Exit,
+        // because the processor converts Move to Exit for them when the event is out of bounds.
+        return if (!isInBounds && (eventType == PointerEventType.Enter || eventType == PointerEventType.Exit)) {
+            copy(eventType = PointerEventType.Move)
+        } else {
+            this
+        }
     }
 
     fun onKeyEvent(keyEvent: KeyEvent): Boolean {

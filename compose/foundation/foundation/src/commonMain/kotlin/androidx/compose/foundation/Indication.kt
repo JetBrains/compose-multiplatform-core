@@ -178,7 +178,7 @@ public fun Modifier.indication(
     indication: Indication?
 ): Modifier = indicationImpl(
     interactionSource,
-    platformIndication(indication)
+    indication
 )
 
 private fun Modifier.indicationImpl(
@@ -186,6 +186,10 @@ private fun Modifier.indicationImpl(
     indication: Indication?
 ): Modifier {
     if (indication == null) return this
+
+    val indication =
+        if (isPlatformIndicationRequired) platformIndication(indication) else indication
+
     // Fast path - ideally we should never break into the composed path below.
     if (indication is IndicationNodeFactory) {
         return this.then(IndicationModifierElement(interactionSource, indication))
@@ -368,7 +372,22 @@ private const val IndicationInstanceDeprecationMessage =
         "please visit developer.android.com"
 
 /**
- * Some platforms add additional logic to the indication.
- * For example, desktop/web in Compose Multiplatform hide focus indication depending on [InputMode]
+ * Whether indications should be wrapped in [platformIndication].
+ *
+ * This is a separate flag just to emphasize that it should not be done on Android.
  */
-internal expect fun platformIndication(indication: Indication?): Indication?
+internal expect val isPlatformIndicationRequired: Boolean
+
+/**
+ * Some platforms add additional logic to the indication.
+ * For example, desktop/web in Compose Multiplatform hide focus indication depending on [InputMode].
+ */
+internal expect fun platformIndication(indication: Indication): Indication
+
+/**
+ * Some platforms add additional logic to the indication. For example, desktop/web in Compose
+ * Multiplatform hide focus indication depending on [InputMode].
+ */
+internal expect fun platformIndication(
+    indicationNodeFactory: IndicationNodeFactory
+): IndicationNodeFactory

@@ -4,6 +4,7 @@ public abstract interface class androidx/compose/ui/test/junit4/ComposeContentTe
 
 public final class androidx/compose/ui/test/junit4/ComposeContentTestRule$DefaultImpls {
 	public static fun hasPendingWork (Landroidx/compose/ui/test/junit4/ComposeContentTestRule;)Z
+	public static fun runOnEachSnapshotApply (Landroidx/compose/ui/test/junit4/ComposeContentTestRule;Lkotlin/jvm/functions/Function0;)Landroidx/compose/runtime/snapshots/ObserverHandle;
 	public static fun runWithoutImplicitWait (Landroidx/compose/ui/test/junit4/ComposeContentTestRule;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public static fun waitUntil (Landroidx/compose/ui/test/junit4/ComposeContentTestRule;Ljava/lang/String;JLkotlin/jvm/functions/Function0;)V
 	public static fun waitUntilAtLeastOneExists (Landroidx/compose/ui/test/junit4/ComposeContentTestRule;Landroidx/compose/ui/test/SemanticsMatcher;JZ)V
@@ -18,6 +19,7 @@ public abstract interface class androidx/compose/ui/test/junit4/ComposeTestRule 
 	public abstract fun getMainClock ()Landroidx/compose/ui/test/MainTestClock;
 	public fun hasPendingWork ()Z
 	public abstract fun registerIdlingResource (Landroidx/compose/ui/test/IdlingResource;)V
+	public fun runOnEachSnapshotApply (Lkotlin/jvm/functions/Function0;)Landroidx/compose/runtime/snapshots/ObserverHandle;
 	public abstract fun runOnIdle (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public abstract fun runOnUiThread (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public fun runWithoutImplicitWait (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
@@ -39,6 +41,7 @@ public abstract interface class androidx/compose/ui/test/junit4/ComposeTestRule 
 
 public final class androidx/compose/ui/test/junit4/ComposeTestRule$DefaultImpls {
 	public static fun hasPendingWork (Landroidx/compose/ui/test/junit4/ComposeTestRule;)Z
+	public static fun runOnEachSnapshotApply (Landroidx/compose/ui/test/junit4/ComposeTestRule;Lkotlin/jvm/functions/Function0;)Landroidx/compose/runtime/snapshots/ObserverHandle;
 	public static fun runWithoutImplicitWait (Landroidx/compose/ui/test/junit4/ComposeTestRule;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public static fun waitUntil (Landroidx/compose/ui/test/junit4/ComposeTestRule;Ljava/lang/String;JLkotlin/jvm/functions/Function0;)V
 	public static synthetic fun waitUntil$default (Landroidx/compose/ui/test/junit4/ComposeTestRule;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)V

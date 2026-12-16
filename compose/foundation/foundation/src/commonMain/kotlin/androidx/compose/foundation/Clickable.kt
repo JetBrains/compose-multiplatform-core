@@ -18,6 +18,7 @@ package androidx.compose.foundation
 
 import androidx.annotation.CallSuper
 import androidx.annotation.EmptySuper
+import androidx.annotation.VisibleForTesting
 import androidx.collection.mutableLongObjectMapOf
 import androidx.compose.foundation.gestures.changedToDownIgnoreConsumed
 import androidx.compose.foundation.gestures.isChangedToDown
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isOutOfBounds
@@ -933,6 +935,9 @@ internal open class ClickableNode(
             requestFocusWhenInMouseInputMode()
             gestureState = GestureState.Waiting
             handlePressInteractionStart(down)
+            if (down.type == PointerType.Mouse) {
+                requestFocusOnMouseDownIfNeeded()
+            }
         }
     }
 
@@ -1891,7 +1896,7 @@ internal abstract class AbstractClickableNode(
         val indicationFactory =
             if (useLocalIndication) localIndicationNodeFactory else indicationNodeFactory
         indicationFactory?.let { factory ->
-            val platformFactory = platformIndication(factory) as IndicationNodeFactory
+            val platformFactory = platformIndication(factory)
             if (interactionSource == null) {
                 interactionSource = MutableInteractionSource()
             }
@@ -2171,6 +2176,12 @@ internal abstract class AbstractClickableNode(
             hoverInteraction = null
         }
     }
+
+    protected fun requestFocusOnMouseDownIfNeeded() {
+        if (isRequestFocusOnMouseDown()) {
+            focusableNode.requestFocus()
+        }
+    }
 }
 
 internal fun DelegatingNode.hasWaitingParent(): Boolean {
@@ -2204,3 +2215,11 @@ private fun FocusRequesterModifierNode.requestFocusWhenInMouseInputMode() {
     }
 }
 
+// https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
+internal expect val isRequestFocusOnMouseDown: Boolean
+
+// For testing only
+@VisibleForTesting internal var isRequestFocusOnMouseDownOverride: Boolean? = null
+
+internal fun isRequestFocusOnMouseDown() =
+    isRequestFocusOnMouseDownOverride ?: isRequestFocusOnMouseDown

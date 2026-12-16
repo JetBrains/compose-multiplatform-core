@@ -20,9 +20,11 @@ import android.graphics.Rect
 import android.os.Build.VERSION.SDK_INT
 import android.os.Build.VERSION_CODES.P
 import android.os.Build.VERSION_CODES.R
+import android.os.SystemClock
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+import android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED
 import android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED
 import android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
 import android.view.accessibility.AccessibilityNodeInfo
@@ -36,6 +38,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReusableContent
+import androidx.compose.runtime.ReusableContentHost
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -48,9 +52,15 @@ import androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompa
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.RoleFakeNodeIdOffset
 import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getScrollViewportLength
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.scrollBy
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.semanticsId
@@ -75,6 +85,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Correspondence
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import org.junit.After
 import org.junit.Rule
@@ -88,8 +100,7 @@ class ScrollingTest {
 
     private val tag = "tag"
     private lateinit var androidComposeView: AndroidComposeView
-    private val dispatchedAccessibilityEvents = mutableListOf<AccessibilityEvent>()
-    private val accessibilityEventLoopIntervalMs = 100L
+    private val dispatchedAccessibilityEvents = CopyOnWriteArrayList<AccessibilityEvent>()
 
     @After
     fun teardown() {
@@ -121,7 +132,6 @@ class ScrollingTest {
                 Text("bar", Modifier.size(10.toDp()).testTag(tag))
             }
         }
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
         val virtualViewId = rule.onNodeWithTag(tag).semanticsId()
         rule.runOnIdle { dispatchedAccessibilityEvents.clear() }
 
@@ -141,7 +151,8 @@ class ScrollingTest {
         } finally {
             androidComposeView.snapshotObserver.stopObserving()
         }
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
@@ -186,16 +197,9 @@ class ScrollingTest {
             )
         }
 
-        // TODO(b/272068594): We receive an extra TYPE_WINDOW_CONTENT_CHANGED event 100ms after
-        //  setup. So we wait an extra 100ms here so that this test is not affected by that extra
-        //  event.
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
-        dispatchedAccessibilityEvents.clear()
-
         // Act.
         try {
             androidComposeView.snapshotObserver.startObserving()
-            rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
             rule.runOnIdle {
                 Snapshot.notifyObjectsInitialized()
                 scrollValue = 2f
@@ -204,7 +208,8 @@ class ScrollingTest {
         } finally {
             androidComposeView.snapshotObserver.stopObserving()
         }
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
 
         // Assert.
         rule.runOnIdle {
@@ -225,6 +230,139 @@ class ScrollingTest {
                         }
                     },
                 )
+        }
+    }
+
+    @Test
+    fun sendScrollEvent_byStateObservation_2d_deduplicatesObservationScope() {
+        // Arrange.
+        var scrollXValue by mutableStateOf(0f, structuralEqualityPolicy())
+        var scrollYValue by mutableStateOf(0f, structuralEqualityPolicy())
+        val scrollMaxValue = 100f
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).testTag(tag).semantics(mergeDescendants = false) {
+                    horizontalScrollAxisRange =
+                        ScrollAxisRange({ scrollXValue }, { scrollMaxValue })
+                    verticalScrollAxisRange = ScrollAxisRange({ scrollYValue }, { scrollMaxValue })
+                }
+            )
+        }
+
+        val scrollerId = rule.onNodeWithTag(tag).semanticsId()
+
+        // Act: Trigger a semantics pass and simultaneous 2D scroll state change.
+        try {
+            androidComposeView.snapshotObserver.startObserving()
+            rule.runOnIdle {
+                Snapshot.notifyObjectsInitialized()
+                scrollXValue = 4f
+                scrollYValue = 7f
+                Snapshot.sendApplyNotifications()
+            }
+        } finally {
+            androidComposeView.snapshotObserver.stopObserving()
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert: Single coalesced 2D scroll event with both axes AND exactly one scope registered.
+        rule.runOnIdle {
+            val scopesField =
+                androidComposeView.composeAccessibilityDelegate.javaClass
+                    .getDeclaredField("scrollObservationScopes")
+                    .apply { isAccessible = true }
+            val scopes = scopesField.get(androidComposeView.composeAccessibilityDelegate) as List<*>
+            val registeredIds = scopes.map { scope ->
+                checkNotNull(scope)
+                    .javaClass
+                    .getDeclaredField("semanticsNodeId")
+                    .apply { isAccessible = true }
+                    .getInt(scope)
+            }
+            assertThat(registeredIds.count { it == scrollerId }).isEqualTo(1)
+
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .containsExactly(
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_WINDOW_CONTENT_CHANGED
+                        contentChangeTypes = CONTENT_CHANGE_TYPE_SUBTREE
+                    },
+                    AccessibilityEvent().apply {
+                        eventType = TYPE_VIEW_SCROLLED
+                        scrollX = 4
+                        maxScrollX = 100
+                        scrollY = 7
+                        maxScrollY = 100
+                        if (SDK_INT >= P) {
+                            scrollDeltaX = 0
+                            scrollDeltaY = 0
+                        }
+                    },
+                )
+        }
+    }
+
+    @Test
+    fun sendScrollEvent_respectsBatchIntervalDelay() {
+        // Arrange.
+        var scrollValue by mutableStateOf(0f, structuralEqualityPolicy())
+        val scrollMaxValue = 100f
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(10.dp).semantics(mergeDescendants = false) {
+                    verticalScrollAxisRange = ScrollAxisRange({ scrollValue }, { scrollMaxValue })
+                }
+            )
+        }
+
+        val batchIntervalMs = 200L
+        val lastScrollEventTime = AtomicLong(0L)
+        rule.runOnIdle {
+            with(androidComposeView.composeAccessibilityDelegate) {
+                SendRecurringAccessibilityEventsIntervalMillis = batchIntervalMs
+                onSendAccessibilityEvent = { event ->
+                    if (event.eventType == TYPE_VIEW_SCROLLED) {
+                        lastScrollEventTime.set(SystemClock.uptimeMillis())
+                    }
+                    dispatchedAccessibilityEvents += event
+                    false
+                }
+            }
+        }
+
+        // Act & Assert.
+        try {
+            androidComposeView.snapshotObserver.startObserving()
+            rule.runOnIdle {
+                Snapshot.notifyObjectsInitialized()
+                scrollValue = 1f
+                Snapshot.sendApplyNotifications()
+            }
+            rule.waitUntil(timeoutMillis = 2_000) { dispatchedScrollEvents().isNotEmpty() }
+            val firstEventTime = lastScrollEventTime.get()
+
+            rule.runOnIdle {
+                dispatchedAccessibilityEvents.clear()
+                scrollValue = 2f
+                Snapshot.sendApplyNotifications()
+            }
+            rule.waitForIdle()
+            assertThat(dispatchedScrollEvents()).isEmpty()
+
+            rule.waitUntil(timeoutMillis = 2_000) { dispatchedScrollEvents().isNotEmpty() }
+            val secondEventTime = lastScrollEventTime.get()
+
+            rule.runOnIdle {
+                val scrollEvents = dispatchedScrollEvents()
+                assertThat(scrollEvents).hasSize(1)
+                assertThat(scrollEvents.single().scrollY).isEqualTo(2)
+                assertThat(secondEventTime - firstEventTime).isAtLeast(100L)
+            }
+        } finally {
+            androidComposeView.snapshotObserver.stopObserving()
         }
     }
 
@@ -290,6 +428,198 @@ class ScrollingTest {
                 items(2) { Box(Modifier.size(50.toDp(), 300.toDp())) }
             }
         }
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedLazyRowItemDisposed() {
+        // Arrange.
+        val state = LazyListState()
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            LazyRow(Modifier.size(100.toDp(), 50.toDp()).testTag(tag), state) {
+                items(20) { Box(Modifier.size(50.toDp()).testTag("item$it")) }
+            }
+        }
+        val rowId = rule.onNodeWithTag(tag).semanticsId()
+        focusNodeAndClearEvents("item0")
+
+        // Act: scroll item 0 out of the viewport so the lazy layout deactivates it.
+        try {
+            androidComposeView.snapshotObserver.startObserving()
+            performScrollActionAndAdvanceClock(rowId, ACTION_SCROLL_FORWARD)
+        } finally {
+            androidComposeView.snapshotObserver.stopObserving()
+        }
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_retainedWhenFocusedLazyRowItemStaysVisible() {
+        // Arrange.
+        val state = LazyListState()
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            LazyRow(Modifier.size(100.toDp(), 50.toDp()).testTag(tag), state) {
+                items(2) { Box(Modifier.size(300.toDp(), 50.toDp()).testTag("item$it")) }
+            }
+        }
+        val rowId = rule.onNodeWithTag(tag).semanticsId()
+        focusNodeAndClearEvents("item0")
+
+        // Act: scroll inside the wide item 0 so it stays visible.
+        try {
+            androidComposeView.snapshotObserver.startObserving()
+            performScrollActionAndAdvanceClock(rowId, ACTION_SCROLL_FORWARD)
+        } finally {
+            androidComposeView.snapshotObserver.stopObserving()
+        }
+
+        // Assert.
+        rule.runOnIdle { assertThat(state.firstVisibleItemIndex).isEqualTo(0) }
+        assertAccessibilityFocusRetained()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedNodeDetached() {
+        // Arrange.
+        var showBox by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            if (showBox) {
+                Box(Modifier.size(50.toDp()).testTag(tag))
+            }
+        }
+        focusNodeAndClearEvents(tag)
+
+        // Act: remove the focused node from the composition.
+        rule.runOnIdle { showBox = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedNodeDeactivatedInPlace() {
+        // Arrange.
+        var active by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(Modifier.size(50.toDp())) {
+                ReusableContentHost(active = active) {
+                    Box(Modifier.size(50.toDp()).testTag(tag))
+                }
+            }
+        }
+        focusNodeAndClearEvents(tag)
+
+        // Act: deactivate the focused node in place without moving sibling bounds.
+        rule.runOnIdle { active = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedNodeReused() {
+        // Arrange.
+        var key by mutableStateOf(0)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            ReusableContent(key) {
+                Box(Modifier.size(50.toDp()).testTag("item$key"))
+            }
+        }
+        focusNodeAndClearEvents("item0")
+
+        // Act: reuse the LayoutNode under a new key and semanticsId.
+        rule.runOnIdle { key = 1 }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedFakeRoleNodeRemoved() {
+        // Arrange.
+        var hasRole by mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(50.toDp()).testTag(tag).semantics(mergeDescendants = true) {
+                    if (hasRole) role = Role.Button
+                }
+            ) {
+                Text("Click")
+            }
+        }
+        val fakeRoleNodeId = rule.onNodeWithTag(tag).semanticsId() + RoleFakeNodeIdOffset
+        focusVirtualViewAndClearEvents(fakeRoleNodeId)
+
+        // Act: drop the fake Role node while keeping its parent LayoutNode attached.
+        rule.runOnIdle { hasRole = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenAncestorClearsSemantics() {
+        // Arrange.
+        var clearDescendants by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                if (clearDescendants) {
+                    Modifier.size(50.toDp()).clearAndSetSemantics { contentDescription = "cleared" }
+                } else {
+                    Modifier.size(50.toDp())
+                }
+            ) {
+                Box(Modifier.size(50.toDp()).testTag(tag))
+            }
+        }
+        focusNodeAndClearEvents(tag)
+
+        // Act: prune the focused child via clearAndSetSemantics without detaching it.
+        rule.runOnIdle { clearDescendants = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
+    }
+
+    @Test
+    fun accessibilityFocus_clearedWhenFocusedNodeHiddenFromAccessibility() {
+        // Arrange.
+        var hidden by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContentWithAccessibilityEnabled {
+            Box(
+                Modifier.size(50.toDp()).testTag(tag).semantics {
+                    if (hidden) hideFromAccessibility()
+                }
+            )
+        }
+        focusNodeAndClearEvents(tag)
+
+        // Act: hide the focused node from accessibility while keeping it attached.
+        rule.runOnIdle { hidden = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+
+        // Assert.
+        assertAccessibilityFocusCleared()
     }
 
     @Test
@@ -698,6 +1028,53 @@ class ScrollingTest {
     private fun AccessibilityEvent.scrollDelta(vertical: Boolean): Int =
         if (vertical) scrollDeltaY else scrollDeltaX
 
+    private fun focusNodeAndClearEvents(nodeTag: String) {
+        focusVirtualViewAndClearEvents(rule.onNodeWithTag(nodeTag).semanticsId())
+    }
+
+    private fun focusVirtualViewAndClearEvents(virtualViewId: Int) {
+        rule.runOnIdle {
+            val focused =
+                androidComposeView.accessibilityNodeProvider.performAction(
+                    virtualViewId,
+                    ACTION_ACCESSIBILITY_FOCUS,
+                    null,
+                )
+            assertThat(focused).isTrue()
+            dispatchedAccessibilityEvents.clear()
+        }
+    }
+
+    private fun assertAccessibilityFocusCleared() {
+        rule.runOnIdle {
+            val focusedANI =
+                androidComposeView.accessibilityNodeProvider.findFocus(
+                    AccessibilityNodeInfo.FOCUS_ACCESSIBILITY
+                )
+            assertThat(focusedANI).isNull()
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .contains(
+                    AccessibilityEvent().apply { eventType = TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED }
+                )
+        }
+    }
+
+    private fun assertAccessibilityFocusRetained() {
+        rule.runOnIdle {
+            val focusedANI =
+                androidComposeView.accessibilityNodeProvider.findFocus(
+                    AccessibilityNodeInfo.FOCUS_ACCESSIBILITY
+                )
+            assertThat(focusedANI?.isAccessibilityFocused).isTrue()
+            assertThat(dispatchedAccessibilityEvents)
+                .comparingElementsUsing(AccessibilityEventComparator)
+                .doesNotContain(
+                    AccessibilityEvent().apply { eventType = TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED }
+                )
+        }
+    }
+
     /**
      * Runs an accessibility scroll action and advances the clock through its animation. Callers
      * keep [AndroidComposeView.snapshotObserver] observing across every call in one test.
@@ -723,6 +1100,7 @@ class ScrollingTest {
             androidComposeView = LocalView.current as AndroidComposeView
             with(androidComposeView.composeAccessibilityDelegate) {
                 accessibilityForceEnabledForTesting = true
+                SendRecurringAccessibilityEventsIntervalMillis = 0L
                 onSendAccessibilityEvent = {
                     dispatchedAccessibilityEvents += it
                     false
@@ -731,9 +1109,10 @@ class ScrollingTest {
             content()
         }
 
-        // Advance the clock past the first accessibility event loop, and clear the initial
-        // events as we are want the assertions to check the events that were generated later.
-        runOnIdle { mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs) }
+        // Drain the initial accessibility event loop and clear initial events so assertions only
+        // see events generated later.
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
         runOnIdle { dispatchedAccessibilityEvents.clear() }
     }
 

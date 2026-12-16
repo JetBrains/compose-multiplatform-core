@@ -141,10 +141,10 @@ internal abstract class NativeInputEventsProcessor(
             }
 
             "insertReplacementText" -> buildList {
-                if (data == null) return@buildList
+                val text = data ?: dataTransfer?.getData("text/plain") ?: return@buildList
                 resolveSelection()?.let { add(it) }
 
-                add(CommitTextCommand(data, 1))
+                add(CommitTextCommand(text, 1))
             }
 
             "insertText" -> buildList {

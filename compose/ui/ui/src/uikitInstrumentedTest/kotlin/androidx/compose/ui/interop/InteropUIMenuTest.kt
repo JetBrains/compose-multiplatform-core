@@ -17,6 +17,7 @@
 package androidx.compose.ui.interop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,9 +30,11 @@ import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.findNodeWithLabel
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.cinterop.CValue
@@ -97,6 +100,64 @@ internal class InteropUIMenuTest {
         waitForMenuToClose(isMenuOpen)
 
         assertFalse(isMenuOpen())
+    }
+
+    @Test
+    fun testTapDismissingUIMenuIsNotDeliveredToComposeView() = runUIKitInstrumentedTestWithInterop(
+        ignoreIf = !available(OS.Ios to OSVersion(16)),
+        ignoreNotes = "The test does not receive touches on iOS < 16 while the context menu is open"
+    ) { overlay ->
+        var isMenuOpen: () -> Boolean = { false }
+        var boxClicks = 0
+
+        setContent {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(400.dp)
+                        .background(Color.Green)
+                        .clickable { boxClicks++ }
+                        .testTag("Box")
+                )
+                UIKitView(
+                    factory = {
+                        val button = ContextMenuButton()
+                        isMenuOpen = { button.isMenuOpen }
+                        button
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .testTag("MenuButton"),
+                    properties = UIKitInteropProperties(
+                        UIKitInteropInteractionMode.NonCooperative,
+                        placedAsOverlay = overlay
+                    )
+                )
+            }
+        }
+
+        findNodeWithTag("Box").tap()
+        waitForIdle()
+        assertEquals(1, boxClicks)
+
+        findNodeWithTag("MenuButton")
+            .tap()
+
+        waitForMenuToOpen(isMenuOpen)
+
+        findNodeWithTag("Box")
+            .tap()
+
+        waitForMenuToClose(isMenuOpen)
+        waitForIdle()
+
+        assertEquals(
+            1,
+            boxClicks,
+            "The tap that dismissed the UIKit menu must not click the Compose content under it"
+        )
     }
 
     @Test

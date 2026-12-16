@@ -177,9 +177,14 @@ internal fun LazyList(
         }
 
     val bringIntoViewSpec =
-        rememberLazyLayoutBringIntoViewSpec(reverseLayout, isVertical) {
-            state.layoutInfoState.value.stickingItemsCombinedSize
-        }
+        rememberLazyLayoutBringIntoViewSpec(
+            reverseLayout = reverseLayout,
+            isVertical = isVertical,
+            layoutInfo = {
+                state.approachLayoutInfo
+                    ?: Snapshot.withoutReadObservation { state.layoutInfoState.value }
+            },
+        )
 
     LazyLayout(
         modifier =
@@ -347,6 +352,19 @@ private fun rememberLazyListMeasurePolicy(
                     )
                 }
 
+            val firstVisibleItemIndex: Int
+            val firstVisibleScrollOffset: Int
+            val isScrolledToEnd: Boolean
+            Snapshot.withoutReadObservation {
+                firstVisibleItemIndex =
+                    state.updateScrollPositionIfTheFirstItemWasMoved(
+                        itemProvider,
+                        state.firstVisibleItemIndex,
+                    )
+                firstVisibleScrollOffset = state.firstVisibleItemScrollOffset
+                isScrolledToEnd = state.canScrollBackward && !state.canScrollForward
+            }
+
             val measuredItemProvider =
                 object :
                     LazyListMeasuredItemProvider(
@@ -382,20 +400,14 @@ private fun rememberLazyListMeasurePolicy(
                             contentType = contentType,
                             animator = state.itemAnimator,
                             constraints = constraints,
+                            canExpandWhenAppearing =
+                                !state.skipItemPlacementAnimation &&
+                                    !isScrolledToEnd &&
+                                    (index != firstVisibleItemIndex ||
+                                        firstVisibleScrollOffset == 0),
                         )
                     }
                 }
-
-            val firstVisibleItemIndex: Int
-            val firstVisibleScrollOffset: Int
-            Snapshot.withoutReadObservation {
-                firstVisibleItemIndex =
-                    state.updateScrollPositionIfTheFirstItemWasMoved(
-                        itemProvider,
-                        state.firstVisibleItemIndex,
-                    )
-                firstVisibleScrollOffset = state.firstVisibleItemScrollOffset
-            }
 
             val pinnedItems =
                 itemProvider.calculateLazyLayoutPinnedIndices(
@@ -438,6 +450,7 @@ private fun rememberLazyListMeasurePolicy(
                     graphicsContext = graphicsContext,
                     stickyItemsPlacement = stickyItemsPlacement,
                     shouldRunItemAnimation = !state.skipItemPlacementAnimation,
+                    layoutDirection = layoutDirection,
                     layout = { width, height, placement ->
                         layout(
                             containerConstraints.constrainWidth(width + totalHorizontalPadding),

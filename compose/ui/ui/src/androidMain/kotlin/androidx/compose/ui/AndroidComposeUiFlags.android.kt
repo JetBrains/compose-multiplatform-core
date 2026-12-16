@@ -51,15 +51,6 @@ package androidx.compose.ui
 @ExperimentalComposeUiApi
 public object AndroidComposeUiFlags {
 
-    /**
-     * This flag enables using the View's handler for semantics processing instead of the Main
-     * Looper. This avoids crashes in environments where Compose is used on a non-main thread.
-     */
-    // TODO remove me b/486998514
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isViewBasedSemanticsHandlerEnabled: Boolean = true
-
     /** This flag enables the Android Framework implementation of VelocityTracker. */
     // TODO: b/483449576
     @field:Suppress("MutableBareField")
@@ -120,16 +111,6 @@ public object AndroidComposeUiFlags {
     public var isScrollAccessibilityFocusEventEnabled: Boolean = true
 
     /**
-     * If enabled, [android.R.id.accessibilityActionShowOnScreen] accounts for the scrollable
-     * container's content padding (such as `LazyColumn(contentPadding = ...)`) when calculating the
-     * scroll delta required to make a target node fully visible.
-     */
-    // TODO: b/568388723
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isShowOnScreenContentPaddingEnabled: Boolean = true
-
-    /**
      * Enables dispatching nested scroll events from [androidx.compose.ui.viewinterop.AndroidView]
      * to parent Compose nested scroll connections when the root hosted `View` has
      * `isNestedScrollingEnabled` set to `false` by default (such as `FrameLayout` or
@@ -159,4 +140,23 @@ public object AndroidComposeUiFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isNestedScrollInteropMeasureAndLayoutEnabled: Boolean = true
+
+    /**
+     * Enables batching ContentCapture semantics change checks into the recurring 100ms event loop
+     * instead of dispatching on every semantics invalidation.
+     */
+    // TODO(b/587879235): Cleanup once proven stable.
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isContentCaptureSemanticsBatchingEnabled: Boolean = true
+
+    /**
+     * Enables Content Capture API v2 reporting in Compose when the platform session reports version
+     * 2 (API 37.2+). This flag is off by default, so Compose keeps reporting through Content
+     * Capture v1 until it is turned on.
+     */
+    // TODO(b/587041558): Remove this flag once Content Capture v2 has soaked.
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isContentCaptureV2Enabled: Boolean = false
 }

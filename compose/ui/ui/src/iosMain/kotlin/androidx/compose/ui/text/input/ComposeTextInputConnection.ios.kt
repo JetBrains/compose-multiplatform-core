@@ -176,7 +176,7 @@ internal open class ComposeTextInputConnection(
         if (range.collapsed || isIncorrect(range)) {
             return emptySequence()
         }
-        val transformedRange = offsetMapping.mapToTransformed(range)
+        val transformedRange = mapToTransformedOrdered(range)
         if (transformedRange.collapsed) {
             return emptySequence()
         }

@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
@@ -23,8 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
+import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.skiaShader
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.platform.ParagraphLayouter
 import androidx.compose.ui.text.style.ResolvedTextDirection
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.util.fastForEachIndexed
+import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.paragraph.LineMetrics
 
 /**
@@ -49,23 +54,111 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
         get() = _outlines ?: arrayOfNulls<Outline>(layouter.bullets.size).also { _outlines = it }
 
     /**
-     * @param lineMetricsForOffset metrics of the line the given text offset falls into
-     * @param color color the text is drawn with, used for a bullet that defines neither a brush of
-     *   its own nor [brush]
-     * @param brush brush the text is drawn with, if any
-     * @param alpha opacity the text is drawn with, used for a bullet whose own alpha is [Float.NaN]
+     * Paints the bullets of text drawn with [textColor]. A bullet without a brush of its own is
+     * painted with [textColor] too.
+     *
+     * @param canvas canvas the paragraph's text is painted on
+     * @param textDirection direction of the paragraph's text; the bullets are painted left of the
+     *   lines of left-to-right text, and right of the lines of right-to-left text
+     * @param lineMetricsForOffset metrics of the line the given text offset falls into, or `null`
+     *   to skip the bullet starting at that offset
+     * @param textColor color the text is drawn with, alpha included; the color of the text style if
+     *   unspecified
      */
     fun paint(
         canvas: Canvas,
         textDirection: ResolvedTextDirection,
         lineMetricsForOffset: (Int) -> LineMetrics?,
-        color: Color,
-        brush: Brush?,
-        alpha: Float,
+        textColor: Color,
+    ) {
+        val textColor = textColor.takeOrElse { layouter.textStyle.color }
+        // The text is drawn with its color, alpha included
+        val textAlpha = if (textColor.isSpecified) textColor.alpha else 1f
+        paintBullets(
+            canvas = canvas,
+            textDirection = textDirection,
+            lineMetricsForOffset = lineMetricsForOffset,
+            preparePaint = { bullet, size, _ ->
+                val alpha = bulletAlpha(bullet, textAlpha)
+                val bulletBrush = bullet.brush
+                if (bulletBrush != null) {
+                    bulletBrush.applyTo(size, paint, alpha)
+                } else {
+                    if (paint.shader != null) paint.shader = null
+                    paint.color = textColor
+                    paint.alpha = alpha
+                }
+            }
+        )
+    }
+
+    /**
+     * Paints the bullets of text drawn with [textBrush]. A bullet without a brush of its own is
+     * painted with [textBrush] too, getting the colors at its position in the paragraph.
+     *
+     * @param canvas canvas the paragraph's text is painted on
+     * @param textDirection direction of the paragraph's text; the bullets are painted left of the
+     *   lines of left-to-right text, and right of the lines of right-to-left text
+     * @param lineMetricsForOffset metrics of the line the given text offset falls into, or `null`
+     *   to skip the bullet starting at that offset
+     * @param textBrush brush the text is drawn with
+     * @param textBrushSize size [textBrush] is applied with to draw the text
+     * @param textBrushAlpha opacity [textBrush] is applied with to draw the text. `NaN` when
+     *   [Paragraph.paint] is called without an alpha, as `BasicText` does for a [TextStyle] whose
+     *   alpha is unspecified
+     */
+    fun paint(
+        canvas: Canvas,
+        textDirection: ResolvedTextDirection,
+        lineMetricsForOffset: (Int) -> LineMetrics?,
+        textBrush: Brush,
+        textBrushSize: Size,
+        textBrushAlpha: Float,
+    ) {
+        paintBullets(
+            canvas = canvas,
+            textDirection = textDirection,
+            lineMetricsForOffset = lineMetricsForOffset,
+            preparePaint = { bullet, size, offset ->
+                val alpha = bulletAlpha(bullet, textBrushAlpha)
+                val bulletBrush = bullet.brush
+                if (bulletBrush != null) {
+                    bulletBrush.applyTo(size, paint, alpha)
+                } else {
+                    // Applied to the whole paragraph, as it is to draw the text
+                    textBrush.applyTo(textBrushSize, paint, alpha)
+                    // Keep sampling the text's shader, if any, in paragraph coordinates, despite
+                    // the canvas translation, so that the bullet gets the colors at its position in
+                    // the paragraph, like the text next to it.
+                    paint.shader = paint.shader?.skiaShader
+                        ?.makeWithLocalMatrix(Matrix33.makeTranslate(-offset.x, -offset.y))
+                        ?.asComposeShader()
+                }
+            }
+        )
+    }
+
+    /**
+     * Paints the bullets of the paragraph with [paint], set up with each bullet's draw style and
+     * then by [preparePaint]. A bullet whose size or padding can't be resolved is skipped.
+     *
+     * @param canvas canvas the paragraph's text is painted on, in paragraph coordinates
+     * @param textDirection direction of the paragraph's text; the bullets are painted left of the
+     *   lines of left-to-right text, and right of the lines of right-to-left text
+     * @param lineMetricsForOffset metrics of the line the given text offset falls into, or `null`
+     *   to skip the bullet starting at that offset
+     * @param preparePaint sets the rest of [paint] up to draw a bullet, clearing what the previous
+     *   bullet left behind. Takes the bullet, its size, and its offset: the position of its
+     *   top-left corner in the paragraph, which the canvas is translated to
+     */
+    private inline fun paintBullets(
+        canvas: Canvas,
+        textDirection: ResolvedTextDirection,
+        lineMetricsForOffset: (Int) -> LineMetrics?,
+        preparePaint: (bullet: Bullet, size: Size, offset: Offset) -> Unit,
     ) {
         val density = layouter.density
         val contextFontSize = layouter.defaultFont.size
-        val textColor = color.takeOrElse { layouter.textStyle.color }
         val layoutDirection = when (textDirection) {
             ResolvedTextDirection.Rtl -> LayoutDirection.Rtl
             else -> LayoutDirection.Ltr
@@ -89,32 +182,29 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             }
 
             val size = Size(widthPx, heightPx)
-            preparePaint(bullet, size, textColor, brush, alpha)
-
             val outlines = outlines
             val outline = outlines[index]
                 ?: bullet.shape.createOutline(size, layoutDirection, density).also {
                     outlines[index] = it
                 }
 
+            val offset = Offset(xStart, yCenter - heightPx / 2f)
+            setDrawStyle(bullet)
+            preparePaint(bullet, size, offset)
             canvas.save()
-            canvas.translate(xStart, yCenter - heightPx / 2f)
+            canvas.translate(offset.x, offset.y)
             canvas.drawOutline(outline, paint)
             canvas.restore()
         }
     }
 
     /**
-     * Sets [paint] up to draw [bullet] of the given [size], clearing what the previous bullet left
-     * behind.
+     * Sets [paint] up with the draw style of [bullet]: fill, or stroke with its properties. Clears
+     * the path effect the previous bullet's stroke may have left behind.
+     *
+     * @param bullet the bullet about to be drawn
      */
-    private fun preparePaint(
-        bullet: Bullet,
-        size: Size,
-        textColor: Color,
-        textBrush: Brush?,
-        textAlpha: Float,
-    ) {
+    private fun setDrawStyle(bullet: Bullet) {
         val drawStyle = bullet.drawStyle
         if (drawStyle is Stroke) {
             paint.style = PaintingStyle.Stroke
@@ -127,16 +217,21 @@ internal class SkikoBulletPainter(private val layouter: ParagraphLayouter) {
             paint.style = PaintingStyle.Fill
             if (paint.pathEffect != null) paint.pathEffect = null
         }
+    }
 
-        val alpha = if (bullet.alpha.isNaN()) textAlpha else bullet.alpha
-        val brush = bullet.brush ?: textBrush
-        if (brush != null) {
-            brush.applyTo(size, paint, alpha)
-        } else {
-            if (paint.shader != null) paint.shader = null
-            paint.color = textColor
-            paint.alpha = alpha
-        }
+    /**
+     * Returns the opacity to draw [bullet] with.
+     *
+     * @param bullet the bullet about to be drawn
+     * @param textAlpha opacity the text is drawn with, or `NaN`
+     * @return the alpha to draw [bullet] with.
+     */
+    private fun bulletAlpha(bullet: Bullet, textAlpha: Float): Float = when {
+        !bullet.alpha.isNaN() -> bullet.alpha
+        !textAlpha.isNaN() -> textAlpha
+        // Paragraph.paint takes a NaN alpha to keep the current one, and BasicText passes NaN
+        // when TextStyle.alpha is unspecified (see TextAnnotatedStringNode.draw).
+        else -> 1f
     }
 }
 

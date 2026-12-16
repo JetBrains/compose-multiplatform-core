@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.unit.Density
 
+// TODO(Merge) Normal, Implement after merging aa5fb0254acab1a8c09b2884534be4baac767459
+// Apply grain to Skia blur effects; without it, grainIntensity is ignored on Skia targets.
 // TODO https://youtrack.jetbrains.com/issue/CMP-10799
 private fun progressiveBlurNoOp(edgeTreatment: TileMode): RenderEffect =
     BlurEffect(null, 0f, 0f, edgeTreatment)
@@ -31,6 +33,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -38,6 +41,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -45,6 +49,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -52,6 +57,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -59,6 +65,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -66,6 +73,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -73,6 +81,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -80,6 +89,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -87,6 +97,7 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)
 
 internal actual fun ActualProgressiveBlurEffect(
@@ -94,4 +105,5 @@ internal actual fun ActualProgressiveBlurEffect(
     size: Size,
     density: Density,
     edgeTreatment: TileMode,
+    grainIntensity: Float,
 ): RenderEffect = progressiveBlurNoOp(edgeTreatment)

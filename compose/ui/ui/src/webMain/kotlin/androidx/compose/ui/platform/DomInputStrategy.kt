@@ -32,6 +32,7 @@ import kotlin.js.js
 import kotlin.js.unsafeCast
 import kotlinx.browser.document
 import kotlinx.browser.window
+import org.w3c.dom.DataTransfer
 import org.w3c.dom.HTMLElement
 import org.w3c.dom.EventInit
 import org.w3c.dom.Node
@@ -223,6 +224,7 @@ private external interface DocumentOrShadowRootLike : JsAny {
 @JsName("InputEvent")
 internal external class InputEventExt : UIEvent {
     val data: String?
+    val dataTransfer: DataTransfer?
     val inputType: String
 
     var firstRange: StaticRange?

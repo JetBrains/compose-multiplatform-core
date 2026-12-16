@@ -2919,6 +2919,7 @@ public final class androidx/compose/foundation/text/input/TextFieldLineLimits$Si
 
 public final class androidx/compose/foundation/text/input/TextFieldState {
 	public static final field $stable I
+	public static final field Companion Landroidx/compose/foundation/text/input/TextFieldState$Companion;
 	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -2935,10 +2936,13 @@ public final class androidx/compose/foundation/text/input/TextFieldState {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class androidx/compose/foundation/text/input/TextFieldState$Companion {
+	public final fun Saver (Lkotlin/jvm/functions/Function1;)Landroidx/compose/runtime/saveable/Saver;
+}
+
 public final class androidx/compose/foundation/text/input/TextFieldState$Saver : androidx/compose/runtime/saveable/Saver {
 	public static final field $stable I
 	public static final field INSTANCE Landroidx/compose/foundation/text/input/TextFieldState$Saver;
-	public final fun invoke (Lkotlin/jvm/functions/Function1;)Landroidx/compose/runtime/saveable/Saver;
 	public fun restore (Ljava/lang/Object;)Landroidx/compose/foundation/text/input/TextFieldState;
 	public synthetic fun restore (Ljava/lang/Object;)Ljava/lang/Object;
 	public fun save (Landroidx/compose/runtime/saveable/SaverScope;Landroidx/compose/foundation/text/input/TextFieldState;)Ljava/lang/Object;

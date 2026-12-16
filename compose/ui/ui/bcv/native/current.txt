@@ -408,6 +408,9 @@ abstract interface androidx.compose.ui.graphics/GraphicsLayerScope : androidx.co
     open var ambientShadowColor // androidx.compose.ui.graphics/GraphicsLayerScope.ambientShadowColor|{}ambientShadowColor[0]
         open fun <get-ambientShadowColor>(): androidx.compose.ui.graphics/Color // androidx.compose.ui.graphics/GraphicsLayerScope.ambientShadowColor.<get-ambientShadowColor>|<get-ambientShadowColor>(){}[0]
         open fun <set-ambientShadowColor>(androidx.compose.ui.graphics/Color) // androidx.compose.ui.graphics/GraphicsLayerScope.ambientShadowColor.<set-ambientShadowColor>|<set-ambientShadowColor>(androidx.compose.ui.graphics.Color){}[0]
+    open var backdropRenderEffect // androidx.compose.ui.graphics/GraphicsLayerScope.backdropRenderEffect|{}backdropRenderEffect[0]
+        open fun <get-backdropRenderEffect>(): androidx.compose.ui.graphics/RenderEffect? // androidx.compose.ui.graphics/GraphicsLayerScope.backdropRenderEffect.<get-backdropRenderEffect>|<get-backdropRenderEffect>(){}[0]
+        open fun <set-backdropRenderEffect>(androidx.compose.ui.graphics/RenderEffect?) // androidx.compose.ui.graphics/GraphicsLayerScope.backdropRenderEffect.<set-backdropRenderEffect>|<set-backdropRenderEffect>(androidx.compose.ui.graphics.RenderEffect?){}[0]
     open var blendMode // androidx.compose.ui.graphics/GraphicsLayerScope.blendMode|{}blendMode[0]
         open fun <get-blendMode>(): androidx.compose.ui.graphics/BlendMode // androidx.compose.ui.graphics/GraphicsLayerScope.blendMode.<get-blendMode>|<get-blendMode>(){}[0]
         open fun <set-blendMode>(androidx.compose.ui.graphics/BlendMode) // androidx.compose.ui.graphics/GraphicsLayerScope.blendMode.<set-blendMode>|<set-blendMode>(androidx.compose.ui.graphics.BlendMode){}[0]
@@ -1058,6 +1061,29 @@ abstract interface androidx.compose.ui.platform/TaskDispatchers { // androidx.co
         abstract fun <get-IO>(): kotlinx.coroutines/CoroutineDispatcher // androidx.compose.ui.platform/TaskDispatchers.IO.<get-IO>|<get-IO>(){}[0]
 }
 
+abstract interface androidx.compose.ui.platform/TestMode : kotlin.coroutines/CoroutineContext.Element { // androidx.compose.ui.platform/TestMode|null[0]
+    open val key // androidx.compose.ui.platform/TestMode.key|{}key[0]
+        open fun <get-key>(): kotlin.coroutines/CoroutineContext.Key<*> // androidx.compose.ui.platform/TestMode.key.<get-key>|<get-key>(){}[0]
+
+    abstract interface Element : kotlin.coroutines/CoroutineContext.Element // androidx.compose.ui.platform/TestMode.Element|null[0]
+
+    final object Companion { // androidx.compose.ui.platform/TestMode.Companion|null[0]
+        final val Default // androidx.compose.ui.platform/TestMode.Companion.Default|{}Default[0]
+            final fun <get-Default>(): androidx.compose.ui.platform/TestMode // androidx.compose.ui.platform/TestMode.Companion.Default.<get-Default>|<get-Default>(){}[0]
+        final val Disabled // androidx.compose.ui.platform/TestMode.Companion.Disabled|{}Disabled[0]
+            final fun <get-Disabled>(): androidx.compose.ui.platform/TestMode // androidx.compose.ui.platform/TestMode.Companion.Disabled.<get-Disabled>|<get-Disabled>(){}[0]
+
+        final fun <#A2: androidx.compose.ui.platform/TestMode.Element> current(androidx.compose.ui.node/DelegatableNode, kotlin.coroutines/CoroutineContext.Key<#A2>): #A2? // androidx.compose.ui.platform/TestMode.Companion.current|current(androidx.compose.ui.node.DelegatableNode;kotlin.coroutines.CoroutineContext.Key<0:0>){0§<androidx.compose.ui.platform.TestMode.Element>}[0]
+        final fun <#A2: androidx.compose.ui.platform/TestMode.Element> current(kotlin.coroutines/CoroutineContext.Key<#A2>, androidx.compose.runtime/Composer?, kotlin/Int): #A2? // androidx.compose.ui.platform/TestMode.Companion.current|current(kotlin.coroutines.CoroutineContext.Key<0:0>;androidx.compose.runtime.Composer?;kotlin.Int){0§<androidx.compose.ui.platform.TestMode.Element>}[0]
+        final fun current(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui.platform/TestMode? // androidx.compose.ui.platform/TestMode.Companion.current|current(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+        final fun current(androidx.compose.ui.node/DelegatableNode): androidx.compose.ui.platform/TestMode? // androidx.compose.ui.platform/TestMode.Companion.current|current(androidx.compose.ui.node.DelegatableNode){}[0]
+        final fun isInTestMode(androidx.compose.runtime/Composer?, kotlin/Int): kotlin/Boolean // androidx.compose.ui.platform/TestMode.Companion.isInTestMode|isInTestMode(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+        final fun isInTestMode(androidx.compose.ui.node/DelegatableNode): kotlin/Boolean // androidx.compose.ui.platform/TestMode.Companion.isInTestMode|isInTestMode(androidx.compose.ui.node.DelegatableNode){}[0]
+    }
+
+    final object Key : kotlin.coroutines/CoroutineContext.Key<androidx.compose.ui.platform/TestMode> // androidx.compose.ui.platform/TestMode.Key|null[0]
+}
+
 abstract interface androidx.compose.ui.platform/TextToolbar { // androidx.compose.ui.platform/TextToolbar|null[0]
     abstract val status // androidx.compose.ui.platform/TextToolbar.status|{}status[0]
         abstract fun <get-status>(): androidx.compose.ui.platform/TextToolbarStatus // androidx.compose.ui.platform/TextToolbar.status.<get-status>|<get-status>(){}[0]
@@ -1291,6 +1317,21 @@ sealed interface androidx.compose.ui.draganddrop/DragAndDropSourceModifierNode :
 
 sealed interface androidx.compose.ui.draganddrop/DragAndDropTargetModifierNode : androidx.compose.ui.node/LayoutAwareModifierNode // androidx.compose.ui.draganddrop/DragAndDropTargetModifierNode|null[0]
 
+sealed interface androidx.compose.ui.draw/BackdropBlurScope : androidx.compose.ui.unit/Density { // androidx.compose.ui.draw/BackdropBlurScope|null[0]
+    abstract val size // androidx.compose.ui.draw/BackdropBlurScope.size|{}size[0]
+        abstract fun <get-size>(): androidx.compose.ui.unit/DpSize // androidx.compose.ui.draw/BackdropBlurScope.size.<get-size>|<get-size>(){}[0]
+
+    abstract var blurRadiusSpec // androidx.compose.ui.draw/BackdropBlurScope.blurRadiusSpec|{}blurRadiusSpec[0]
+        abstract fun <get-blurRadiusSpec>(): androidx.compose.ui.graphics.blur/BlurRadiusSpec // androidx.compose.ui.draw/BackdropBlurScope.blurRadiusSpec.<get-blurRadiusSpec>|<get-blurRadiusSpec>(){}[0]
+        abstract fun <set-blurRadiusSpec>(androidx.compose.ui.graphics.blur/BlurRadiusSpec) // androidx.compose.ui.draw/BackdropBlurScope.blurRadiusSpec.<set-blurRadiusSpec>|<set-blurRadiusSpec>(androidx.compose.ui.graphics.blur.BlurRadiusSpec){}[0]
+    abstract var edgeTreatment // androidx.compose.ui.draw/BackdropBlurScope.edgeTreatment|{}edgeTreatment[0]
+        abstract fun <get-edgeTreatment>(): androidx.compose.ui.draw/BlurredEdgeTreatment // androidx.compose.ui.draw/BackdropBlurScope.edgeTreatment.<get-edgeTreatment>|<get-edgeTreatment>(){}[0]
+        abstract fun <set-edgeTreatment>(androidx.compose.ui.draw/BlurredEdgeTreatment) // androidx.compose.ui.draw/BackdropBlurScope.edgeTreatment.<set-edgeTreatment>|<set-edgeTreatment>(androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
+    abstract var grainIntensity // androidx.compose.ui.draw/BackdropBlurScope.grainIntensity|{}grainIntensity[0]
+        abstract fun <get-grainIntensity>(): kotlin/Float // androidx.compose.ui.draw/BackdropBlurScope.grainIntensity.<get-grainIntensity>|<get-grainIntensity>(){}[0]
+        abstract fun <set-grainIntensity>(kotlin/Float) // androidx.compose.ui.draw/BackdropBlurScope.grainIntensity.<set-grainIntensity>|<set-grainIntensity>(kotlin.Float){}[0]
+}
+
 sealed interface androidx.compose.ui.draw/BlurScope : androidx.compose.ui.unit/Density { // androidx.compose.ui.draw/BlurScope|null[0]
     abstract val size // androidx.compose.ui.draw/BlurScope.size|{}size[0]
         abstract fun <get-size>(): androidx.compose.ui.unit/DpSize // androidx.compose.ui.draw/BlurScope.size.<get-size>|<get-size>(){}[0]
@@ -1304,6 +1345,9 @@ sealed interface androidx.compose.ui.draw/BlurScope : androidx.compose.ui.unit/D
     abstract var edgeTreatment // androidx.compose.ui.draw/BlurScope.edgeTreatment|{}edgeTreatment[0]
         abstract fun <get-edgeTreatment>(): androidx.compose.ui.draw/BlurredEdgeTreatment // androidx.compose.ui.draw/BlurScope.edgeTreatment.<get-edgeTreatment>|<get-edgeTreatment>(){}[0]
         abstract fun <set-edgeTreatment>(androidx.compose.ui.draw/BlurredEdgeTreatment) // androidx.compose.ui.draw/BlurScope.edgeTreatment.<set-edgeTreatment>|<set-edgeTreatment>(androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
+    abstract var grainIntensity // androidx.compose.ui.draw/BlurScope.grainIntensity|{}grainIntensity[0]
+        abstract fun <get-grainIntensity>(): kotlin/Float // androidx.compose.ui.draw/BlurScope.grainIntensity.<get-grainIntensity>|<get-grainIntensity>(){}[0]
+        abstract fun <set-grainIntensity>(kotlin/Float) // androidx.compose.ui.draw/BlurScope.grainIntensity.<set-grainIntensity>|<set-grainIntensity>(kotlin.Float){}[0]
 }
 
 sealed interface androidx.compose.ui.draw/CacheDrawModifierNode : androidx.compose.ui.node/DrawModifierNode { // androidx.compose.ui.draw/CacheDrawModifierNode|null[0]
@@ -2184,7 +2228,7 @@ final class androidx.compose.ui.lighting/PointLight : androidx.compose.ui.lighti
 }
 
 final class androidx.compose.ui.lighting/SpotLight : androidx.compose.ui.lighting/Light { // androidx.compose.ui.lighting/SpotLight|null[0]
-    constructor <init>(androidx.compose.ui.graphics/Color, androidx.compose.ui.lighting/LightPosition, androidx.compose.ui.unit/DpOffset, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Float, kotlin/Float) // androidx.compose.ui.lighting/SpotLight.<init>|<init>(androidx.compose.ui.graphics.Color;androidx.compose.ui.lighting.LightPosition;androidx.compose.ui.unit.DpOffset;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Float;kotlin.Float){}[0]
+    constructor <init>(androidx.compose.ui.graphics/Color, androidx.compose.ui.lighting/LightPosition, androidx.compose.ui.unit/DpOffset, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Float, kotlin/Float, kotlin/Float = ...) // androidx.compose.ui.lighting/SpotLight.<init>|<init>(androidx.compose.ui.graphics.Color;androidx.compose.ui.lighting.LightPosition;androidx.compose.ui.unit.DpOffset;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Float;kotlin.Float;kotlin.Float){}[0]
 
     final val color // androidx.compose.ui.lighting/SpotLight.color|{}color[0]
         final fun <get-color>(): androidx.compose.ui.graphics/Color // androidx.compose.ui.lighting/SpotLight.color.<get-color>|<get-color>(){}[0]
@@ -2196,6 +2240,8 @@ final class androidx.compose.ui.lighting/SpotLight : androidx.compose.ui.lightin
         final fun <get-falloffRadius>(): androidx.compose.ui.unit/Dp // androidx.compose.ui.lighting/SpotLight.falloffRadius.<get-falloffRadius>|<get-falloffRadius>(){}[0]
     final val intensity // androidx.compose.ui.lighting/SpotLight.intensity|{}intensity[0]
         final fun <get-intensity>(): kotlin/Float // androidx.compose.ui.lighting/SpotLight.intensity.<get-intensity>|<get-intensity>(){}[0]
+    final val penumbra // androidx.compose.ui.lighting/SpotLight.penumbra|{}penumbra[0]
+        final fun <get-penumbra>(): kotlin/Float // androidx.compose.ui.lighting/SpotLight.penumbra.<get-penumbra>|<get-penumbra>(){}[0]
     final val position // androidx.compose.ui.lighting/SpotLight.position|{}position[0]
         final fun <get-position>(): androidx.compose.ui.lighting/LightPosition // androidx.compose.ui.lighting/SpotLight.position.<get-position>|<get-position>(){}[0]
     final val targetOffset // androidx.compose.ui.lighting/SpotLight.targetOffset|{}targetOffset[0]
@@ -2206,7 +2252,7 @@ final class androidx.compose.ui.lighting/SpotLight : androidx.compose.ui.lightin
     final fun toString(): kotlin/String // androidx.compose.ui.lighting/SpotLight.toString|toString(){}[0]
 
     final object Companion { // androidx.compose.ui.lighting/SpotLight.Companion|null[0]
-        final fun fromAngles(androidx.compose.ui.graphics/Color, androidx.compose.ui.lighting/LightPosition, kotlin/Float, kotlin/Float, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Float, kotlin/Float): androidx.compose.ui.lighting/SpotLight // androidx.compose.ui.lighting/SpotLight.Companion.fromAngles|fromAngles(androidx.compose.ui.graphics.Color;androidx.compose.ui.lighting.LightPosition;kotlin.Float;kotlin.Float;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Float;kotlin.Float){}[0]
+        final fun fromAngles(androidx.compose.ui.graphics/Color, androidx.compose.ui.lighting/LightPosition, kotlin/Float, kotlin/Float, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Float, kotlin/Float, kotlin/Float = ...): androidx.compose.ui.lighting/SpotLight // androidx.compose.ui.lighting/SpotLight.Companion.fromAngles|fromAngles(androidx.compose.ui.graphics.Color;androidx.compose.ui.lighting.LightPosition;kotlin.Float;kotlin.Float;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Float;kotlin.Float;kotlin.Float){}[0]
     }
 }
 
@@ -2263,10 +2309,25 @@ final class androidx.compose.ui.platform/ClipEntry { // androidx.compose.ui.plat
 
     final val clipMetadata // androidx.compose.ui.platform/ClipEntry.clipMetadata|{}clipMetadata[0]
         final fun <get-clipMetadata>(): androidx.compose.ui.platform/ClipMetadata // androidx.compose.ui.platform/ClipEntry.clipMetadata.<get-clipMetadata>|<get-clipMetadata>(){}[0]
+
+    final suspend fun readHtml(): kotlin/String? // androidx.compose.ui.platform/ClipEntry.readHtml|readHtml(){}[0]
+    final suspend fun readPlainText(): kotlin/String? // androidx.compose.ui.platform/ClipEntry.readPlainText|readPlainText(){}[0]
+    final suspend fun readText(): kotlin/String? // androidx.compose.ui.platform/ClipEntry.readText|readText(){}[0]
+    final suspend fun readUrl(): kotlin/String? // androidx.compose.ui.platform/ClipEntry.readUrl|readUrl(){}[0]
+
+    final object Companion { // androidx.compose.ui.platform/ClipEntry.Companion|null[0]
+        final fun withText(kotlin/String, kotlin/String? = ...): androidx.compose.ui.platform/ClipEntry // androidx.compose.ui.platform/ClipEntry.Companion.withText|withText(kotlin.String;kotlin.String?){}[0]
+        final fun withUrl(kotlin/String, kotlin/String = ..., kotlin/String? = ...): androidx.compose.ui.platform/ClipEntry // androidx.compose.ui.platform/ClipEntry.Companion.withUrl|withUrl(kotlin.String;kotlin.String;kotlin.String?){}[0]
+    }
 }
 
 final class androidx.compose.ui.platform/ClipMetadata { // androidx.compose.ui.platform/ClipMetadata|null[0]
     constructor <init>() // androidx.compose.ui.platform/ClipMetadata.<init>|<init>(){}[0]
+
+    final fun hasHtml(): kotlin/Boolean // androidx.compose.ui.platform/ClipMetadata.hasHtml|hasHtml(){}[0]
+    final fun hasPlainText(): kotlin/Boolean // androidx.compose.ui.platform/ClipMetadata.hasPlainText|hasPlainText(){}[0]
+    final fun hasText(): kotlin/Boolean // androidx.compose.ui.platform/ClipMetadata.hasText|hasText(){}[0]
+    final fun hasUrl(): kotlin/Boolean // androidx.compose.ui.platform/ClipMetadata.hasUrl|hasUrl(){}[0]
 }
 
 final class androidx.compose.ui.platform/InspectableModifier : androidx.compose.ui.platform/InspectorValueInfo, androidx.compose.ui/Modifier.Element { // androidx.compose.ui.platform/InspectableModifier|null[0]
@@ -4168,6 +4229,7 @@ final val androidx.compose.ui.platform/androidx_compose_ui_platform_InspectableM
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorInfo$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorInfo$stableprop|#static{}androidx_compose_ui_platform_InspectorInfo$stableprop[0]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorValueInfo$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorValueInfo$stableprop|#static{}androidx_compose_ui_platform_InspectorValueInfo$stableprop[0]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop|#static{}androidx_compose_ui_platform_NativeClipboard$stableprop[0]
+final val androidx.compose.ui.platform/androidx_compose_ui_platform_TestMode_Key$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_TestMode_Key$stableprop|#static{}androidx_compose_ui_platform_TestMode_Key$stableprop[0]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElement$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElement$stableprop|#static{}androidx_compose_ui_platform_ValueElement$stableprop[0]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElementSequence$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElementSequence$stableprop|#static{}androidx_compose_ui_platform_ValueElementSequence$stableprop[0]
 final val androidx.compose.ui.semantics/androidx_compose_ui_semantics_AccessibilityAction$stableprop // androidx.compose.ui.semantics/androidx_compose_ui_semantics_AccessibilityAction$stableprop|#static{}androidx_compose_ui_semantics_AccessibilityAction$stableprop[0]
@@ -4331,6 +4393,7 @@ final fun (androidx.compose.ui.focus/FocusRequesterModifierNode).androidx.compos
 final fun (androidx.compose.ui.focus/FocusTargetModifierNode).androidx.compose.ui.focus/getFocusedRect(): androidx.compose.ui.geometry/Rect? // androidx.compose.ui.focus/getFocusedRect|getFocusedRect@androidx.compose.ui.focus.FocusTargetModifierNode(){}[0]
 final fun (androidx.compose.ui.geometry/Size).androidx.compose.ui.layout/div(androidx.compose.ui.layout/ScaleFactor): androidx.compose.ui.geometry/Size // androidx.compose.ui.layout/div|div@androidx.compose.ui.geometry.Size(androidx.compose.ui.layout.ScaleFactor){}[0]
 final fun (androidx.compose.ui.geometry/Size).androidx.compose.ui.layout/times(androidx.compose.ui.layout/ScaleFactor): androidx.compose.ui.geometry/Size // androidx.compose.ui.layout/times|times@androidx.compose.ui.geometry.Size(androidx.compose.ui.layout.ScaleFactor){}[0]
+final fun (androidx.compose.ui.input.pointer.util/VelocityTracker).androidx.compose.ui.input.pointer.util/addIndirectPointerInputChange(androidx.compose.ui.input.indirect/IndirectPointerInputChange) // androidx.compose.ui.input.pointer.util/addIndirectPointerInputChange|addIndirectPointerInputChange@androidx.compose.ui.input.pointer.util.VelocityTracker(androidx.compose.ui.input.indirect.IndirectPointerInputChange){}[0]
 final fun (androidx.compose.ui.input.pointer.util/VelocityTracker).androidx.compose.ui.input.pointer.util/addPointerInputChange(androidx.compose.ui.input.pointer/PointerInputChange) // androidx.compose.ui.input.pointer.util/addPointerInputChange|addPointerInputChange@androidx.compose.ui.input.pointer.util.VelocityTracker(androidx.compose.ui.input.pointer.PointerInputChange){}[0]
 final fun (androidx.compose.ui.input.pointer.util/VelocityTracker).androidx.compose.ui.input.pointer.util/addPointerInputChange(androidx.compose.ui.input.pointer/PointerInputChange, androidx.compose.ui.geometry/Offset) // androidx.compose.ui.input.pointer.util/addPointerInputChange|addPointerInputChange@androidx.compose.ui.input.pointer.util.VelocityTracker(androidx.compose.ui.input.pointer.PointerInputChange;androidx.compose.ui.geometry.Offset){}[0]
 final fun (androidx.compose.ui.input.pointer/PointerButtons).androidx.compose.ui.input.pointer/indexOfFirstPressed(): kotlin/Int // androidx.compose.ui.input.pointer/indexOfFirstPressed|indexOfFirstPressed@androidx.compose.ui.input.pointer.PointerButtons(){}[0]
@@ -4442,7 +4505,12 @@ final fun (androidx.compose.ui.semantics/SemanticsPropertyReceiver).androidx.com
 final fun (androidx.compose.ui.semantics/SemanticsPropertyReceiver).androidx.compose.ui.semantics/textEntryKey() // androidx.compose.ui.semantics/textEntryKey|textEntryKey@androidx.compose.ui.semantics.SemanticsPropertyReceiver(){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.autofill/contentType(androidx.compose.ui.autofill/ContentType): androidx.compose.ui/Modifier // androidx.compose.ui.autofill/contentType|contentType@androidx.compose.ui.Modifier(androidx.compose.ui.autofill.ContentType){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/alpha(kotlin/Float): androidx.compose.ui/Modifier // androidx.compose.ui.draw/alpha|alpha@androidx.compose.ui.Modifier(kotlin.Float){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/backdropBlur(androidx.compose.ui.graphics.blur/BlurRadiusSpec, androidx.compose.ui.draw/BlurredEdgeTreatment = ..., kotlin/Float = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/backdropBlur|backdropBlur@androidx.compose.ui.Modifier(androidx.compose.ui.graphics.blur.BlurRadiusSpec;androidx.compose.ui.draw.BlurredEdgeTreatment;kotlin.Float){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/backdropBlur(androidx.compose.ui.unit/Dp, androidx.compose.ui.draw/BlurredEdgeTreatment = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/backdropBlur|backdropBlur@androidx.compose.ui.Modifier(androidx.compose.ui.unit.Dp;androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/backdropBlur(androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, androidx.compose.ui.draw/BlurredEdgeTreatment = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/backdropBlur|backdropBlur@androidx.compose.ui.Modifier(androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/backdropBlur(kotlin/Function1<androidx.compose.ui.draw/BackdropBlurScope, kotlin/Unit>): androidx.compose.ui/Modifier // androidx.compose.ui.draw/backdropBlur|backdropBlur@androidx.compose.ui.Modifier(kotlin.Function1<androidx.compose.ui.draw.BackdropBlurScope,kotlin.Unit>){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/blur(androidx.compose.ui.graphics.blur/BlurRadiusSpec, androidx.compose.ui.draw/BlurredEdgeTreatment = ..., kotlin/Float = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/blur|blur@androidx.compose.ui.Modifier(androidx.compose.ui.graphics.blur.BlurRadiusSpec;androidx.compose.ui.draw.BlurredEdgeTreatment;kotlin.Float){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/blur(androidx.compose.ui.graphics.blur/BlurRadiusSpec, androidx.compose.ui.draw/BlurredEdgeTreatment = ..., kotlin/Float = ..., kotlin/Float = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/blur|blur@androidx.compose.ui.Modifier(androidx.compose.ui.graphics.blur.BlurRadiusSpec;androidx.compose.ui.draw.BlurredEdgeTreatment;kotlin.Float;kotlin.Float){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/blur(androidx.compose.ui.unit/Dp, androidx.compose.ui.draw/BlurredEdgeTreatment = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/blur|blur@androidx.compose.ui.Modifier(androidx.compose.ui.unit.Dp;androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/blur(androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, androidx.compose.ui.draw/BlurredEdgeTreatment = ...): androidx.compose.ui/Modifier // androidx.compose.ui.draw/blur|blur@androidx.compose.ui.Modifier(androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;androidx.compose.ui.draw.BlurredEdgeTreatment){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.draw/blur(kotlin/Function1<androidx.compose.ui.draw/BlurScope, kotlin/Unit>): androidx.compose.ui/Modifier // androidx.compose.ui.draw/blur|blur@androidx.compose.ui.Modifier(kotlin.Function1<androidx.compose.ui.draw.BlurScope,kotlin.Unit>){}[0]
@@ -4477,6 +4545,7 @@ final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLa
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLayer(kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., androidx.compose.ui.graphics/TransformOrigin = ..., androidx.compose.ui.graphics/Shape = ..., kotlin/Boolean = ..., androidx.compose.ui.graphics/RenderEffect? = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/CompositingStrategy = ...): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/graphicsLayer|graphicsLayer@androidx.compose.ui.Modifier(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;androidx.compose.ui.graphics.TransformOrigin;androidx.compose.ui.graphics.Shape;kotlin.Boolean;androidx.compose.ui.graphics.RenderEffect?;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.CompositingStrategy){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLayer(kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., androidx.compose.ui.graphics/TransformOrigin = ..., androidx.compose.ui.graphics/Shape = ..., kotlin/Boolean = ..., androidx.compose.ui.graphics/RenderEffect? = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/CompositingStrategy = ..., androidx.compose.ui.graphics/BlendMode = ..., androidx.compose.ui.graphics/ColorFilter? = ...): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/graphicsLayer|graphicsLayer@androidx.compose.ui.Modifier(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;androidx.compose.ui.graphics.TransformOrigin;androidx.compose.ui.graphics.Shape;kotlin.Boolean;androidx.compose.ui.graphics.RenderEffect?;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.CompositingStrategy;androidx.compose.ui.graphics.BlendMode;androidx.compose.ui.graphics.ColorFilter?){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLayer(kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., androidx.compose.ui.graphics/TransformOrigin = ..., androidx.compose.ui.graphics/Shape = ..., kotlin/Boolean = ..., androidx.compose.ui.graphics/RenderEffect? = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/CompositingStrategy = ..., androidx.compose.ui.graphics/BlendMode = ..., androidx.compose.ui.graphics/ColorFilter? = ..., androidx.compose.ui.graphics/LayerOutsets = ...): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/graphicsLayer|graphicsLayer@androidx.compose.ui.Modifier(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;androidx.compose.ui.graphics.TransformOrigin;androidx.compose.ui.graphics.Shape;kotlin.Boolean;androidx.compose.ui.graphics.RenderEffect?;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.CompositingStrategy;androidx.compose.ui.graphics.BlendMode;androidx.compose.ui.graphics.ColorFilter?;androidx.compose.ui.graphics.LayerOutsets){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLayer(kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., kotlin/Float = ..., androidx.compose.ui.graphics/TransformOrigin = ..., androidx.compose.ui.graphics/Shape = ..., kotlin/Boolean = ..., androidx.compose.ui.graphics/RenderEffect? = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/Color = ..., androidx.compose.ui.graphics/CompositingStrategy = ..., androidx.compose.ui.graphics/BlendMode = ..., androidx.compose.ui.graphics/ColorFilter? = ..., androidx.compose.ui.graphics/LayerOutsets = ..., androidx.compose.ui.graphics/RenderEffect? = ...): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/graphicsLayer|graphicsLayer@androidx.compose.ui.Modifier(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;androidx.compose.ui.graphics.TransformOrigin;androidx.compose.ui.graphics.Shape;kotlin.Boolean;androidx.compose.ui.graphics.RenderEffect?;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.Color;androidx.compose.ui.graphics.CompositingStrategy;androidx.compose.ui.graphics.BlendMode;androidx.compose.ui.graphics.ColorFilter?;androidx.compose.ui.graphics.LayerOutsets;androidx.compose.ui.graphics.RenderEffect?){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/graphicsLayer(kotlin/Function1<androidx.compose.ui.graphics/GraphicsLayerScope, kotlin/Unit>): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/graphicsLayer|graphicsLayer@androidx.compose.ui.Modifier(kotlin.Function1<androidx.compose.ui.graphics.GraphicsLayerScope,kotlin.Unit>){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.graphics/toolingGraphicsLayer(): androidx.compose.ui/Modifier // androidx.compose.ui.graphics/toolingGraphicsLayer|toolingGraphicsLayer@androidx.compose.ui.Modifier(){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui.input.key/onInterceptKeyBeforeSoftKeyboard(kotlin/Function1<androidx.compose.ui.input.key/KeyEvent, kotlin/Boolean>): androidx.compose.ui/Modifier // androidx.compose.ui.input.key/onInterceptKeyBeforeSoftKeyboard|onInterceptKeyBeforeSoftKeyboard@androidx.compose.ui.Modifier(kotlin.Function1<androidx.compose.ui.input.key.KeyEvent,kotlin.Boolean>){}[0]
@@ -4590,6 +4659,9 @@ final fun androidx.compose.ui.graphics.vector/rememberVectorPainter(androidx.com
 final fun androidx.compose.ui.graphics/GraphicsLayerScope(): androidx.compose.ui.graphics/GraphicsLayerScope // androidx.compose.ui.graphics/GraphicsLayerScope|GraphicsLayerScope(){}[0]
 final fun androidx.compose.ui.graphics/TransformOrigin(kotlin/Float, kotlin/Float): androidx.compose.ui.graphics/TransformOrigin // androidx.compose.ui.graphics/TransformOrigin|TransformOrigin(kotlin.Float;kotlin.Float){}[0]
 final fun androidx.compose.ui.graphics/rememberGraphicsLayer(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui.graphics.layer/GraphicsLayer // androidx.compose.ui.graphics/rememberGraphicsLayer|rememberGraphicsLayer(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+final fun androidx.compose.ui.graphics/rememberTextureAtlas(kotlin/Any?, kotlin/Function1<androidx.compose.ui.graphics/TextureAtlasScope, kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui.graphics/TextureAtlas // androidx.compose.ui.graphics/rememberTextureAtlas|rememberTextureAtlas(kotlin.Any?;kotlin.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+final fun androidx.compose.ui.graphics/rememberTextureAtlas(kotlin/Array<out kotlin/Any?>..., kotlin/Function1<androidx.compose.ui.graphics/TextureAtlasScope, kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui.graphics/TextureAtlas // androidx.compose.ui.graphics/rememberTextureAtlas|rememberTextureAtlas(kotlin.Array<out|kotlin.Any?>...;kotlin.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
+final fun androidx.compose.ui.graphics/rememberTextureAtlas(kotlin/Function1<androidx.compose.ui.graphics/TextureAtlasScope, kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui.graphics/TextureAtlas // androidx.compose.ui.graphics/rememberTextureAtlas|rememberTextureAtlas(kotlin.Function1<androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun androidx.compose.ui.input.indirect/androidx_compose_ui_input_indirect_IndirectPointerInputChange$stableprop_getter(): kotlin/Int // androidx.compose.ui.input.indirect/androidx_compose_ui_input_indirect_IndirectPointerInputChange$stableprop_getter|androidx_compose_ui_input_indirect_IndirectPointerInputChange$stableprop_getter(){}[0]
 final fun androidx.compose.ui.input.key/androidx_compose_ui_input_key_NativeKeyEvent$stableprop_getter(): kotlin/Int // androidx.compose.ui.input.key/androidx_compose_ui_input_key_NativeKeyEvent$stableprop_getter|androidx_compose_ui_input_key_NativeKeyEvent$stableprop_getter(){}[0]
 final fun androidx.compose.ui.input.nestedscroll/androidx_compose_ui_input_nestedscroll_NestedScrollDispatcher$stableprop_getter(): kotlin/Int // androidx.compose.ui.input.nestedscroll/androidx_compose_ui_input_nestedscroll_NestedScrollDispatcher$stableprop_getter|androidx_compose_ui_input_nestedscroll_NestedScrollDispatcher$stableprop_getter(){}[0]
@@ -4666,6 +4738,7 @@ final fun androidx.compose.ui.platform/androidx_compose_ui_platform_InspectableM
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorInfo$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorInfo$stableprop_getter|androidx_compose_ui_platform_InspectorInfo$stableprop_getter(){}[0]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorValueInfo$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_InspectorValueInfo$stableprop_getter|androidx_compose_ui_platform_InspectorValueInfo$stableprop_getter(){}[0]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop_getter|androidx_compose_ui_platform_NativeClipboard$stableprop_getter(){}[0]
+final fun androidx.compose.ui.platform/androidx_compose_ui_platform_TestMode_Key$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_TestMode_Key$stableprop_getter|androidx_compose_ui_platform_TestMode_Key$stableprop_getter(){}[0]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElement$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElement$stableprop_getter|androidx_compose_ui_platform_ValueElement$stableprop_getter(){}[0]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElementSequence$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_ValueElementSequence$stableprop_getter|androidx_compose_ui_platform_ValueElementSequence$stableprop_getter(){}[0]
 final fun androidx.compose.ui.semantics/androidx_compose_ui_semantics_AccessibilityAction$stableprop_getter(): kotlin/Int // androidx.compose.ui.semantics/androidx_compose_ui_semantics_AccessibilityAction$stableprop_getter|androidx_compose_ui_semantics_AccessibilityAction$stableprop_getter(){}[0]

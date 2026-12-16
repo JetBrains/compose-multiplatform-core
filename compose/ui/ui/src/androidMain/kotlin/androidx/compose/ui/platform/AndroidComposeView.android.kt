@@ -99,10 +99,10 @@ import androidx.compose.ui.AndroidComposeUiFlags
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ExperimentalMediaQueryApi
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.R
-import androidx.compose.ui.SessionMutex
 import androidx.compose.ui.adaptive.UiMediaScopeImpl
 import androidx.compose.ui.adaptive.hasPhysicalKeyboard
 import androidx.compose.ui.adaptive.isDocked
@@ -118,8 +118,6 @@ import androidx.compose.ui.autofill.populateViewStructure
 import androidx.compose.ui.contentcapture.AndroidContentCaptureManager
 import androidx.compose.ui.contentcapture.ContentCaptureSessionWrapper
 import androidx.compose.ui.draganddrop.AndroidDragAndDropManager
-import androidx.compose.ui.draganddrop.ComposeDragShadowBuilder
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusDirection.Companion.Down
 import androidx.compose.ui.focus.FocusDirection.Companion.Enter
@@ -140,16 +138,16 @@ import androidx.compose.ui.focus.toAndroidFocusDirection
 import androidx.compose.ui.focus.toFocusDirection
 import androidx.compose.ui.focus.toLayoutDirection
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.CanvasHolder
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.setFrom
 import androidx.compose.ui.graphics.toAndroidRect
 import androidx.compose.ui.graphics.toComposeRect
+import androidx.compose.ui.graphics.withDrawPass
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.input.InputMode.Companion.Keyboard
 import androidx.compose.ui.input.InputMode.Companion.Touch
@@ -174,8 +172,10 @@ import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.ProcessResult
 import androidx.compose.ui.input.rotary.RotaryInputModifierNode
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
+import androidx.compose.ui.internal.checkPrecondition
 import androidx.compose.ui.internal.checkPreconditionNotNull
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -199,6 +199,7 @@ import androidx.compose.ui.node.LayoutNodeDrawScope
 import androidx.compose.ui.node.MeasureAndLayoutDelegate
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.Nodes
+import androidx.compose.ui.node.ObservationTarget
 import androidx.compose.ui.node.OutOfFrameExecutor
 import androidx.compose.ui.node.OwnedLayer
 import androidx.compose.ui.node.Owner
@@ -215,15 +216,14 @@ import androidx.compose.ui.relocation.BringIntoViewModifierNode
 import androidx.compose.ui.scrollcapture.ScrollCapture
 import androidx.compose.ui.semantics.EmptySemanticsModifier
 import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.semantics.SemanticsPropertyProvider
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.findClosestParentNode
 import androidx.compose.ui.spatial.ExecuteDelayed
 import androidx.compose.ui.spatial.RectManager
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.text.input.TextInputService
-import androidx.compose.ui.text.input.TextInputServiceAndroid
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Constraints
@@ -270,13 +270,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-
-/** Allows tests to inject a custom [PlatformTextInputService]. */
-internal var platformTextInputServiceInterceptor:
-    (PlatformTextInputService) -> PlatformTextInputService =
-    {
-        it
-    }
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val ONE_FRAME_120_HERTZ_IN_MILLISECONDS = 8L
 
@@ -294,7 +288,94 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     ViewTreeObserver.OnScrollChangedListener,
     ViewTreeObserver.OnTouchModeChangeListener,
     FocusListener,
-    ExecuteDelayed {
+    ExecuteDelayed,
+    ComposeUiHost {
+
+    override fun <T : ObservationTarget> observeReads(
+        target: T,
+        onChanged: (T) -> Unit,
+        block: () -> Unit,
+    ) {
+        snapshotObserver.observeReads(target, onChanged, block)
+    }
+
+    override fun invalidateDraw() {
+        invalidate()
+    }
+
+    override fun invalidateMeasurement() {
+        requestLayout()
+    }
+
+    override fun transformToScreen(matrix: Matrix) {
+        localToScreen(matrix)
+    }
+
+    override fun voteFrameRateCategory(category: FrameRateCategory) {
+        if (SDK_INT >= VANILLA_ICE_CREAM) {
+            voteFrameRate(category.value)
+        }
+    }
+
+    override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
+        // The request is cleared in the cancellation handler, which runs synchronously when the
+        // session is cancelled, in the same pass that disposes the session's connections.
+        suspendCancellableCoroutine<Nothing> { continuation ->
+            inputMethodRequest = request
+            continuation.invokeOnCancellation {
+                if (inputMethodRequest === request) {
+                    inputMethodRequest = null
+                }
+            }
+        }
+    }
+
+    override fun requestHostFocus(
+        focusDirection: FocusDirection,
+        previouslyFocusedRect: androidx.compose.ui.geometry.Rect?,
+    ): Boolean = requestOwnerFocus(focusDirection, previouslyFocusedRect)
+
+    override fun clearHostFocus() {
+        clearOwnerFocus()
+    }
+
+    override fun addAndroidView(view: View, semanticsId: Int, invalidateMeasurement: () -> Unit) {
+        if (view is AndroidViewHolder) {
+            addAndroidView(view, view.layoutNode)
+        }
+    }
+
+    override fun removeAndroidView(view: View, semanticsId: Int) {
+        if (view is AndroidViewHolder) {
+            removeAndroidView(view)
+        }
+    }
+
+    override fun drawAndroidView(view: View, canvas: Canvas) {
+        if (view is AndroidViewHolder) {
+            drawAndroidView(view, canvas.nativeCanvas)
+        }
+    }
+
+    // AndroidComposeView observes its own LayoutNodes directly, so the ComposeUiHost
+    // notifications below are not used for it.
+    override fun onLayoutChanged(node: LayoutInfo) {}
+
+    override fun onSemanticsChanged(node: LayoutInfo, previousConfig: SemanticsPropertyProvider?) {}
+
+    override fun onFocusChanged(previous: LayoutInfo?, current: LayoutInfo?) {}
+
+    override fun onNodeAttached(node: LayoutInfo) {}
+
+    override fun onNodeDetached(node: LayoutInfo) {}
+
+    override fun onNodeDeactivated(node: LayoutInfo) {}
+
+    override fun onNodeReused(node: LayoutInfo, previousSemanticsId: Int) {}
+
+    override fun onAutofillRequested(node: LayoutInfo) {}
+
+    override fun onChangesApplied() {}
 
     var composeViewContext: ComposeViewContext = composeViewContext
         set(newContext) {
@@ -496,7 +577,7 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     override var coroutineContext: CoroutineContext =
         composeViewContext.compositionContext.effectCoroutineContext
 
-    override val dragAndDropManager = AndroidDragAndDropManager(::startDrag)
+    override val dragAndDropManager = AndroidDragAndDropManager(view = this, density = { density })
 
     @OptIn(ExperimentalComposeUiApi::class)
     override val windowInfo: WindowInfo
@@ -505,7 +586,7 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     override val taskDispatchers: TaskDispatchers = AndroidTaskDispatchers
 
     /** The [Window] hosting this view, if available. */
-    internal val window: Window?
+    override val window: Window?
         get() = findDialogWindow(this) ?: findActivityWindow(this)
 
     private var isAttached by mutableStateOf(false)
@@ -721,7 +802,7 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     internal val isTouchExplorationEnabled: Boolean
         get() = composeAccessibilityDelegate.isTouchExplorationEnabled
 
-    internal var contentCaptureManager =
+    internal val contentCaptureManager =
         AndroidContentCaptureManager(
             view = this,
             onContentCaptureSession = ::getContentCaptureSessionCompat,
@@ -906,62 +987,35 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
 
     private var onReadyForComposition: ((ComposeViewContext) -> Unit)? = null
 
-    private var _legacyTextInputServiceAndroid: TextInputServiceAndroid? = null
-    private var interceptedTextInputServiceAndroid: TextInputServiceAndroid? = null
-    private val legacyTextInputServiceAndroid: TextInputServiceAndroid
-        get() =
-            _legacyTextInputServiceAndroid
-                ?: TextInputServiceAndroid(
-                        this,
-                        this,
-                        afterFrameCommandExecutor =
-                            Executor { outOfFrameExecutor?.schedule(it::run) },
-                        nextFrameCommandExecutor = Executor(::postOnAnimation),
-                    )
-                    .also { _legacyTextInputServiceAndroid = it }
+    private val textInputManager =
+        AndroidPlatformTextInputManager(
+            host = this,
+            matrixPositionCalculator = this,
+            afterFrameCommandExecutor = Executor { outOfFrameExecutor?.schedule(it::run) },
+            nextFrameCommandExecutor = Executor(::postOnAnimation),
+            coroutineContext = { this.coroutineContext },
+        )
 
-    private var _textInputService: TextInputService? = null
+    /** Active [PlatformTextInputMethodRequest], if any. */
+    private var inputMethodRequest: PlatformTextInputMethodRequest? = null
+
     /**
-     * The legacy text input service. This is only used for new text input sessions if
-     * [textInputSessionMutex] is null.
+     * The legacy text input service. This is only used for new text input sessions if no text input
+     * session is active.
      */
     @Deprecated("Use PlatformTextInputModifierNode instead.")
     override val textInputService: TextInputService
-        get() =
-            _textInputService
-                ?: TextInputService(
-                        platformTextInputServiceInterceptor(legacyTextInputServiceAndroid).also {
-                            interceptedTextInputServiceAndroid = it as? TextInputServiceAndroid
-                        }
-                    )
-                    .also { _textInputService = it }
+        get() = textInputManager.textInputService
 
-    private val textInputSessionMutex = SessionMutex<AndroidPlatformTextInputSession>()
-
-    private var _softwareKeyboardController: SoftwareKeyboardController? = null
     override val softwareKeyboardController: SoftwareKeyboardController
-        get() =
-            _softwareKeyboardController
-                ?: DelegatingSoftwareKeyboardController(textInputService).also {
-                    _softwareKeyboardController = it
-                }
+        get() = textInputManager.softwareKeyboardController
 
     override val placementScope: Placeable.PlacementScope
         get() = PlacementScope(this)
 
     override suspend fun textInputSession(
         session: suspend PlatformTextInputSessionScope.() -> Nothing
-    ): Nothing =
-        textInputSessionMutex.withSessionCancellingPrevious(
-            sessionInitializer = {
-                AndroidPlatformTextInputSession(
-                    view = this,
-                    textInputService = textInputService,
-                    coroutineScope = it,
-                )
-            },
-            session = session,
-        )
+    ): Nothing = textInputManager.textInputSession(session)
 
     @Deprecated(
         "fontLoader is deprecated, use fontFamilyResolver",
@@ -1360,10 +1414,17 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
             if (SDK_INT >= 31 && scrollCapture?.scrollCaptureInProgress == true) {
                 return true
             }
+            // Hosts that run their own scroll capture publish it on their View with
+            // isComposeScrollCaptureInProgress. Skip those lookups until a host first does so;
+            // this read invalidates the caller when that happens.
+            val checkHostViews = isAnyComposeScrollCaptureInProgressStateCreated
             var p = parent
             while (p != null) {
                 if (p is AndroidComposeView) {
                     return p.scrollCaptureInProgress
+                }
+                if (checkHostViews && p is View && p.isComposeScrollCaptureInProgressSet) {
+                    return true
                 }
                 p = p.parent
             }
@@ -1814,29 +1875,6 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         if (listener !in endApplyChangesListeners) {
             endApplyChangesListeners += listener
         }
-    }
-
-    private fun startDrag(
-        transferData: DragAndDropTransferData,
-        decorationSize: Size,
-        drawDragDecoration: DrawScope.() -> Unit,
-    ): Boolean {
-        val density =
-            with(context.resources) {
-                Density(density = displayMetrics.density, fontScale = configuration.fontScale)
-            }
-        val shadowBuilder =
-            ComposeDragShadowBuilder(
-                density = density,
-                decorationSize = decorationSize,
-                drawDragDecoration = drawDragDecoration,
-            )
-        return startDragAndDrop(
-            transferData.clipData,
-            shadowBuilder,
-            transferData.localState,
-            transferData.flags,
-        )
     }
 
     private fun clearChildInvalidObservations(viewGroup: ViewGroup) {
@@ -2431,40 +2469,56 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         if (!isAttachedToWindow) {
             invalidateLayers(root)
         }
-        measureAndLayout()
-        Snapshot.notifyObjectsInitialized()
-
-        isDrawingContent = true
-        // we don't have to observe here because the root has a layer modifier
-        // that will observe all children. The AndroidComposeView has only the
-        // root, so it doesn't have to invalidate itself based on model changes.
+        // Open the draw pass before layout so layer moves during layout are flushed in this pass.
+        var contentDrawn = false
+        var handledInDraw = false
         try {
-            trace("AndroidOwner:draw") {
-                canvasHolder.drawInto(canvas) {
-                    root.draw(
-                        canvas = this,
-                        graphicsLayer = null, // the root node will provide the root graphics layer
-                    )
-                }
+            graphicsContext.withDrawPass(canvas) {
+                measureAndLayout()
+                Snapshot.notifyObjectsInitialized()
 
-                if (dirtyLayers.isNotEmpty()) {
-                    for (i in 0 until dirtyLayers.size) {
-                        val layer = dirtyLayers[i]
-                        layer.updateDisplayList()
+                isDrawingContent = true
+                // we don't have to observe here because the root has a layer modifier
+                // that will observe all children. The AndroidComposeView has only the
+                // root, so it doesn't have to invalidate itself based on model changes.
+                try {
+                    trace("AndroidOwner:draw") {
+                        canvasHolder.drawInto(canvas) {
+                            root.draw(
+                                canvas = this,
+                                graphicsLayer =
+                                    null, // the root node will provide the root graphics layer
+                            )
+                        }
+
+                        if (dirtyLayers.isNotEmpty()) {
+                            for (i in 0 until dirtyLayers.size) {
+                                val layer = dirtyLayers[i]
+                                layer.updateDisplayList()
+                            }
+                        }
+                        if (ViewLayer.shouldUseDispatchDraw) {
+                            // We must update the display list of all children using
+                            // dispatchDraw() instead of updateDisplayList(). But since we don't
+                            // want to actually draw the contents, we will clip out everything
+                            // from the canvas.
+                            canvas.withClip(0f, 0f, 0f, 0f) { super.dispatchDraw(canvas) }
+                        }
+
+                        dirtyLayers.clear()
                     }
+                    contentDrawn = true
+                } catch (t: Throwable) {
+                    handledInDraw = true
+                    throw t
+                } finally {
+                    isDrawingContent = false
                 }
-
-                if (ViewLayer.shouldUseDispatchDraw) {
-                    // We must update the display list of all children using dispatchDraw()
-                    // instead of updateDisplayList(). But since we don't want to actually draw
-                    // the contents, we will clip out everything from the canvas.
-                    canvas.withClip(0f, 0f, 0f, 0f) { super.dispatchDraw(canvas) }
-                }
-
-                dirtyLayers.clear()
-                isDrawingContent = false
             }
         } catch (t: Throwable) {
+            // Rethrow measureAndLayout exceptions unchanged; draw-phase and post-draw backdrop
+            // flush exceptions are forwarded to uncaughtExceptionHandler.
+            if (!handledInDraw && !contentDrawn) throw t
             uncaughtExceptionHandler?.onUncaughtException(t) ?: throw t
         }
 
@@ -2532,14 +2586,6 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         } else {
             onReadyForComposition = callback
         }
-    }
-
-    suspend fun boundsUpdatesAccessibilityEventLoop() {
-        composeAccessibilityDelegate.boundsUpdatesEventLoop()
-    }
-
-    suspend fun boundsUpdatesContentCaptureEventLoop() {
-        contentCaptureManager.boundsUpdatesEventLoop()
     }
 
     /** Walks the entire LayoutNode sub-hierarchy and marks all nodes as needing measurement. */
@@ -3359,6 +3405,8 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         return (x in 0f..width.toFloat() && y in 0f..height.toFloat())
     }
 
+    // PositionCalculator and ComposeUiHost name this parameter differently.
+    @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
     override fun localToScreen(localPosition: Offset): Offset {
         recalculateWindowPosition()
         val local = viewToWindowMatrix.map(localPosition)
@@ -3371,6 +3419,8 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         localTransform.preTranslate(windowPosition.x, windowPosition.y, tmpMatrix)
     }
 
+    // PositionCalculator and ComposeUiHost name this parameter differently.
+    @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
     override fun screenToLocal(positionOnScreen: Offset): Offset {
         recalculateWindowPosition()
         val x = positionOnScreen.x - windowPosition.x
@@ -3428,27 +3478,10 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
         }
     }
 
-    override fun onCheckIsTextEditor(): Boolean {
-        val parentSession =
-            textInputSessionMutex.currentSession
-                ?: return legacyTextInputServiceAndroid.isEditorFocused()
-        // Don't bring this up before the ?: – establishTextInputSession has been called, but
-        // startInputMethod has not, we're not a text editor until the session is cancelled or
-        // startInputMethod is called.
-        return parentSession.isReadyForConnection
-    }
+    override fun onCheckIsTextEditor(): Boolean = inputMethodRequest != null
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        val parentSession =
-            textInputSessionMutex.currentSession
-                ?: return legacyTextInputServiceAndroid.createInputConnection(outAttrs)
-        // Don't bring this up before the ?: - if this returns null, we SHOULD NOT fall back to
-        // the legacy input system.
-        return parentSession.createInputConnection(outAttrs)?.also {
-            (interceptedTextInputServiceAndroid ?: legacyTextInputServiceAndroid)
-                .onInputConnectionCreated()
-        }
-    }
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
+        inputMethodRequest?.createInputConnection(outAttrs)
 
     override fun calculateLocalPosition(positionInWindow: Offset): Offset {
         recalculateWindowPosition()
@@ -3723,6 +3756,20 @@ internal class AndroidComposeView(context: Context, composeViewContext: ComposeV
     override fun decrementKeepScreenOnCount() {
         keepScreenOnCount--
         view.keepScreenOn = keepScreenOnCount > 0
+    }
+
+    override var disabledUserInteractionCount: Int = 0
+        private set
+
+    override fun incrementDisabledUserInteractionCount() {
+        disabledUserInteractionCount++
+    }
+
+    override fun decrementDisabledUserInteractionCount() {
+        checkPrecondition(disabledUserInteractionCount > 0) {
+            "disabledUserInteractionCount cannot be decremented below 0"
+        }
+        disabledUserInteractionCount--
     }
 
     override val outOfFrameExecutor

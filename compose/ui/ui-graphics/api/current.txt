@@ -74,6 +74,7 @@ package androidx.compose.ui.graphics {
 
   public final class AndroidGraphicsContext_androidKt {
     method public static androidx.compose.ui.graphics.GraphicsContext GraphicsContext(android.view.ViewGroup layerContainer);
+    method public static void withDrawPass(androidx.compose.ui.graphics.GraphicsContext, android.graphics.Canvas canvas, kotlin.jvm.functions.Function0<kotlin.Unit> block);
   }
 
   public final class AndroidImageBitmap_androidKt {
@@ -1332,6 +1333,39 @@ package androidx.compose.ui.graphics {
     method public Object? lerp(Object? other, float t);
   }
 
+  @androidx.compose.runtime.Immutable public final class TextureAtlas {
+    ctor @androidx.compose.runtime.annotation.RememberInComposition public TextureAtlas(androidx.compose.ui.graphics.ImageBitmap image, java.util.List<androidx.compose.ui.unit.IntRect> spriteBounds);
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.ImageBitmap getImage();
+    method public int getSpriteBottom(@IntRange(from=0L) int spriteIndex);
+    method @InaccessibleFromKotlin public int getSpriteCount();
+    method public int getSpriteLeft(@IntRange(from=0L) int spriteIndex);
+    method @KotlinOnly public androidx.compose.ui.unit.IntOffset getSpriteOffset(@IntRange(from=0L) int spriteIndex);
+    method @BytecodeOnly public long getSpriteOffset-Bjo55l4(@IntRange(from=0L) int);
+    method public int getSpriteRight(@IntRange(from=0L) int spriteIndex);
+    method @KotlinOnly public androidx.compose.ui.unit.IntSize getSpriteSize(@IntRange(from=0L) int spriteIndex);
+    method @BytecodeOnly public long getSpriteSize-YEO4UFw(@IntRange(from=0L) int);
+    method public int getSpriteTop(@IntRange(from=0L) int spriteIndex);
+    property public androidx.compose.ui.graphics.ImageBitmap image;
+    property public int spriteCount;
+  }
+
+  public final class TextureAtlasKt {
+    method @androidx.compose.runtime.annotation.RememberInComposition public static androidx.compose.ui.graphics.TextureAtlas buildTextureAtlas(androidx.compose.ui.unit.Density density, androidx.compose.ui.unit.LayoutDirection layoutDirection, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.TextureAtlasScope,kotlin.Unit> block);
+  }
+
+  @androidx.compose.ui.graphics.drawscope.DrawScopeMarker public final class TextureAtlasScope {
+    method @KotlinOnly public void addImage(androidx.compose.ui.graphics.ImageBitmap image, optional androidx.compose.ui.unit.DpSize size);
+    method @BytecodeOnly public void addImage-6HolHcs(androidx.compose.ui.graphics.ImageBitmap, long);
+    method @BytecodeOnly public static void addImage-6HolHcs$default(androidx.compose.ui.graphics.TextureAtlasScope!, androidx.compose.ui.graphics.ImageBitmap!, long, int, Object!);
+    method @KotlinOnly public void addSprite(optional androidx.compose.ui.unit.DpSize size, kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.drawscope.DrawScope,kotlin.Unit> onDraw);
+    method @BytecodeOnly public void addSprite-itqla9I(long, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.drawscope.DrawScope!,kotlin.Unit!>);
+    method @BytecodeOnly public static void addSprite-itqla9I$default(androidx.compose.ui.graphics.TextureAtlasScope!, long, kotlin.jvm.functions.Function1!, int, Object!);
+    method @InaccessibleFromKotlin public androidx.compose.ui.unit.Density getDensity();
+    method @InaccessibleFromKotlin public androidx.compose.ui.unit.LayoutDirection getLayoutDirection();
+    property public androidx.compose.ui.unit.Density density;
+    property public androidx.compose.ui.unit.LayoutDirection layoutDirection;
+  }
+
   @androidx.compose.runtime.Immutable @kotlin.jvm.JvmInline public final value class TileMode {
     method @BytecodeOnly public static androidx.compose.ui.graphics.TileMode! box-impl(int);
     method @BytecodeOnly public int unbox-impl();
@@ -1392,9 +1426,11 @@ package androidx.compose.ui.graphics {
 package androidx.compose.ui.graphics.blur {
 
   @androidx.compose.runtime.Immutable public sealed nonexhaustive interface BlurRadiusSpec {
-    method @KotlinOnly public androidx.compose.ui.graphics.RenderEffect createRenderEffect(androidx.compose.ui.geometry.Size size, androidx.compose.ui.unit.Density density, optional androidx.compose.ui.graphics.TileMode edgeTreatment);
-    method @BytecodeOnly public androidx.compose.ui.graphics.RenderEffect createRenderEffect-aIZFzLM(long, androidx.compose.ui.unit.Density, int);
-    method @BytecodeOnly public static androidx.compose.ui.graphics.RenderEffect! createRenderEffect-aIZFzLM$default(androidx.compose.ui.graphics.blur.BlurRadiusSpec!, long, androidx.compose.ui.unit.Density!, int, int, Object!);
+    method @KotlinOnly public androidx.compose.ui.graphics.RenderEffect createRenderEffect(androidx.compose.ui.geometry.Size size, androidx.compose.ui.unit.Density density, optional androidx.compose.ui.graphics.TileMode edgeTreatment, optional @FloatRange(from=0.0, to=1.0) float grainIntensity);
+    method @BytecodeOnly public androidx.compose.ui.graphics.RenderEffect createRenderEffect-4f-R0lM(long, androidx.compose.ui.unit.Density, int, @FloatRange(from=0.0, to=1.0) float);
+    method @BytecodeOnly public static androidx.compose.ui.graphics.RenderEffect! createRenderEffect-4f-R0lM$default(androidx.compose.ui.graphics.blur.BlurRadiusSpec!, long, androidx.compose.ui.unit.Density!, int, float, int, Object!);
+    method @BytecodeOnly @Deprecated public default androidx.compose.ui.graphics.RenderEffect! createRenderEffect-aIZFzLM(long, androidx.compose.ui.unit.Density!, int);
+    method @BytecodeOnly @Deprecated public static androidx.compose.ui.graphics.RenderEffect! createRenderEffect-aIZFzLM$default(androidx.compose.ui.graphics.blur.BlurRadiusSpec!, long, androidx.compose.ui.unit.Density!, int, int, Object!);
     field public static final androidx.compose.ui.graphics.blur.BlurRadiusSpec.Companion Companion;
   }
 
@@ -1978,6 +2014,7 @@ package androidx.compose.ui.graphics.layer {
   public final class GraphicsLayer {
     method @InaccessibleFromKotlin public float getAlpha();
     method @BytecodeOnly public long getAmbientShadowColor-0d7_KjU();
+    method @InaccessibleFromKotlin public androidx.compose.ui.graphics.RenderEffect? getBackdropRenderEffect();
     method @BytecodeOnly public int getBlendMode-0nO6VwU();
     method @InaccessibleFromKotlin public float getCameraDistance();
     method @InaccessibleFromKotlin public boolean getClip();
@@ -2004,6 +2041,7 @@ package androidx.compose.ui.graphics.layer {
     method @BytecodeOnly public void record-mL-hObY(androidx.compose.ui.unit.Density, androidx.compose.ui.unit.LayoutDirection, long, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.drawscope.DrawScope!,kotlin.Unit!>);
     method @InaccessibleFromKotlin public void setAlpha(float);
     method @BytecodeOnly public void setAmbientShadowColor-8_81llA(long);
+    method @InaccessibleFromKotlin public void setBackdropRenderEffect(androidx.compose.ui.graphics.RenderEffect?);
     method @BytecodeOnly public void setBlendMode-s9anfk8(int);
     method @InaccessibleFromKotlin public void setCameraDistance(float);
     method @InaccessibleFromKotlin public void setClip(boolean);
@@ -2032,6 +2070,7 @@ package androidx.compose.ui.graphics.layer {
     method public suspend Object? toImageBitmap(kotlin.coroutines.Continuation<? super androidx.compose.ui.graphics.ImageBitmap>);
     property public float alpha;
     property public androidx.compose.ui.graphics.Color ambientShadowColor;
+    property public androidx.compose.ui.graphics.RenderEffect? backdropRenderEffect;
     property public androidx.compose.ui.graphics.BlendMode blendMode;
     property public float cameraDistance;
     property public boolean clip;

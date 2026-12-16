@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.internal.checkPrecondition
 import androidx.compose.ui.internal.checkPreconditionNotNull
 import androidx.compose.ui.internal.requirePrecondition
+import androidx.compose.ui.isUserInteractionDisabled
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -110,6 +111,10 @@ internal class LayoutNode(
     // the list.
     internal var rectListIndex: Int = NotFound
     // Params managed by RectManager end.
+
+    // Has one bit turned on for each DepthSortedSet this node is in. Only DepthSortedSet changes
+    // it. This lets DepthSortedSet.contains() check a bit instead of searching.
+    internal var depthSortedSetMembership: Int = 0
 
     override var compositeKeyHash: Int = 0
 
@@ -426,11 +431,10 @@ internal class LayoutNode(
     internal var isSemanticsInvalidated = false
 
     internal fun requestAutofill() {
-        // Ignore calls while semantics are being applied (b/378114177).
-        if (isCurrentlyCalculatingSemanticsConfiguration) return
+        // Ignore calls while semantics are being applied (b/378114177) or when deactivated.
+        if (isCurrentlyCalculatingSemanticsConfiguration || isDeactivated) return
 
-        val owner = requireOwner()
-        owner.requestAutofill(this)
+        requireOwner().requestAutofill(this)
     }
 
     internal fun invalidateSemantics() {
@@ -1073,6 +1077,7 @@ internal class LayoutNode(
         pointerType: PointerType = PointerType.Unknown,
         isInLayer: Boolean = true,
     ) {
+        if (isUserInteractionDisabled()) return
         val positionInWrapped = outerCoordinator.fromParentPosition(pointerPosition)
         outerCoordinator.hitTest(
             NodeCoordinator.PointerInputSource,
@@ -1090,6 +1095,7 @@ internal class LayoutNode(
         pointerType: PointerType = PointerType.Touch,
         isInLayer: Boolean = true,
     ) {
+        if (isUserInteractionDisabled()) return
         val positionInWrapped = outerCoordinator.fromParentPosition(pointerPosition)
         outerCoordinator.hitTest(
             NodeCoordinator.SemanticsSource,
@@ -1490,6 +1496,9 @@ internal class LayoutNode(
         if (isAttached) {
             _semanticsConfiguration = null
             isSemanticsInvalidated = false
+            if (nodes.has(Nodes.Semantics)) {
+                owner?.onSemanticsChange()
+            }
         }
         owner?.onLayoutNodeDeactivated(this)
     }

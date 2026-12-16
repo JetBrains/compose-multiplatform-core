@@ -35,12 +35,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TextFieldScrollerPosition
 import androidx.compose.foundation.text.TextLayoutResultProxy
-import androidx.compose.foundation.text.heightInLines
+import androidx.compose.foundation.text.input.internal.HeightForSingleLineFieldProvider
 import androidx.compose.foundation.text.textFieldScroll
 import androidx.compose.foundation.text.textFieldScrollable
+import androidx.compose.foundation.text.textFieldSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -622,7 +624,17 @@ class TextFieldScrollTest : FocusedWindowTest {
             modifier =
                 modifier
                     .testTag(TextfieldTag)
-                    .heightInLines(textStyle = TextStyle.Default, maxLines = resolvedMaxLines, softWrap = maxLines > 1)
+                    .textFieldSize(
+                        textStyle = TextStyle.Default,
+                        singleLineHeightProvider =
+                            object : HeightForSingleLineFieldProvider {
+                                override val heightForSingleLineField = 0.dp
+                            },
+                        minLines = DefaultMinLines,
+                        maxLines = resolvedMaxLines,
+                        useSingleLineHeightProvider = !isVertical,
+                        unboundedWidth = false,
+                    )
                     .textFieldScrollable(
                         scrollerPosition = scrollerPosition,
                         overscrollEffect = overscrollEffect,

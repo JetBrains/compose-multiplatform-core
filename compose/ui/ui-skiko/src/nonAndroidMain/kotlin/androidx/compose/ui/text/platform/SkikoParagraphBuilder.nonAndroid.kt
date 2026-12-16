@@ -397,6 +397,9 @@ internal class ParagraphBuilder(
     /** [Bullet]s to be painted next to the paragraphs they are attached to. */
     val bullets: List<AnnotatedString.Range<Bullet>> = annotations.filterBullets()
 
+    /** Maps offsets between [text] and the text of the built Skia paragraph. */
+    val offsetMapping = PlaceholderOffsetMapping(placeholders)
+
     private fun prepareDefaultStyle() {
         initialStyle = textStyle.toSpanStyle().copyWithDefaultFontSize(
             drawStyle = drawStyle
@@ -416,7 +419,7 @@ internal class ParagraphBuilder(
         if (paragraph == null) return
         prepareDefaultStyle()
         val foregroundPaint = defaultStyle.getForegroundPaint()
-        paragraph.updateForegroundPaint(0, text.length, foregroundPaint)
+        paragraph.updateForegroundPaint(0, offsetMapping.toSkia(text.length), foregroundPaint)
     }
 
     /**
@@ -722,12 +725,15 @@ internal class ParagraphBuilder(
             }
         }
         val height = descent - ascent
+        // The text is either empty, or made only of placeholders (in which case the line ends after
+        // them); the offsets are in the paragraph's text
+        val end = offsetMapping.toSkia(text.length)
         return arrayOf(
             LineMetrics(
                 startIndex = 0,
-                endIndex = 0,
-                endExcludingWhitespaces = 0,
-                endIncludingNewline = 0,
+                endIndex = end,
+                endExcludingWhitespaces = end,
+                endIncludingNewline = end,
                 isHardBreak = true,
                 ascent = -ascent,
                 descent = descent,

@@ -265,6 +265,16 @@ internal class NativeTextInputView(
      */
     override fun insertText(text: String) {
         input.insertText(text)
+        dismissVisibleEditMenuIfNeeded()
+    }
+
+    private fun dismissVisibleEditMenuIfNeeded() {
+        if (!isEditMenuRequested) return
+
+        for (interaction in interactions) {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
+        isEditMenuRequested = false
     }
 
     /**
@@ -583,7 +593,7 @@ internal class NativeTextInputView(
     override fun characterRangeAtPoint(point: CValue<CGPoint>): UITextRange? {
         val characterRange =
             input.characterRangeAtPoint(point.useContents { DpOffset(x.dp, y.dp) }) ?: return null
-        return TextInputRange(characterRange.start, characterRange.end)
+        return characterRange.toUITextRange()
     }
 
     override fun textStylingAtPosition(
@@ -809,6 +819,10 @@ internal class NativeTextInputScrollView: UIScrollView(frame = CGRectZero.readVa
         setClipsToBounds(true)
     }
 
+    // Set at the beginning of every touch and serve as switch between the native text selection
+    // gestures and the own text field decorative box nodes.
+    var nativeGesturesEnabled = true
+
     var textView: NativeTextInputView? = null
         set(value) {
             if (field != value) {
@@ -890,15 +904,11 @@ internal class NativeTextInputScrollView: UIScrollView(frame = CGRectZero.readVa
         val scrollContentSize = textBounds.useContents { size.readValue() }
         val scrollContentOffset = textBounds.useContents { origin.readValue() }
 
-        textView?.selectionWillChange()
-
         textView?.setFrame(textViewFrame)
         setFrame(newFrame)
         setContentInset(insets)
         setContentSize(scrollContentSize)
         setContentOffset(scrollContentOffset)
-
-        textView?.selectionDidChange()
     }
 
     fun interactionModeAt(point: CValue<CGPoint>): UIKitInteropInteractionMode? {

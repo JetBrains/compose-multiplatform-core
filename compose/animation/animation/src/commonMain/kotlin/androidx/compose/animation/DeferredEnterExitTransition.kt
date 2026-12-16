@@ -23,10 +23,12 @@ import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.DeferredTransition
 import androidx.compose.animation.core.DeferredTransitionState
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
@@ -38,11 +40,15 @@ import androidx.compose.ui.modifier.modifierLocalOf
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
+import kotlin.math.abs
 import kotlin.time.TimeSource
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @VisibleForTesting internal var testTimeSource: (() -> Long)? = null
+
+private const val VelocityStoppedThresholdMillis: Long = 40L
+private const val ProgressRestingThreshold: Float = 0.002f
 
 /**
  * An object that allows manual manipulation of the visual transformations (alpha, scale, offset,
@@ -135,15 +141,18 @@ public interface TransformScope {
 
 internal class TransformScopeImpl : TransformScope {
     var isAlphaMutated by mutableStateOf(false)
-    private val _alpha = mutableFloatStateOf(1f)
+    // Not snapshot state: only read by the container's layerBlock, which placement refreshes
+    // explicitly after evaluating the transform block.
+    private var _alpha = 1f
     override var alpha: Float
-        get() = _alpha.floatValue
+        get() = _alpha
         set(value) {
-            _alpha.floatValue = value
+            _alpha = value
             isAlphaMutated = true
         }
 
     var isScaleMutated by mutableStateOf(false)
+    // Snapshot state: shared elements following the container observe it (see activeScale).
     private val _scale = mutableFloatStateOf(1f)
     override var scale: Float
         get() = _scale.floatValue
@@ -162,6 +171,8 @@ internal class TransformScopeImpl : TransformScope {
         }
 
     var isTransformOriginMutated by mutableStateOf(false)
+    // Snapshot state: shared elements following the container observe it (see
+    // activeTransformOrigin).
     private val _transformOrigin = mutableStateOf(TransformOrigin.Center)
     override var transformOrigin: TransformOrigin
         get() = _transformOrigin.value
@@ -180,7 +191,7 @@ internal class TransformScopeImpl : TransformScope {
         }
 
     fun reset() {
-        _alpha.floatValue = 1f
+        _alpha = 1f
         isAlphaMutated = false
         _scale.floatValue = 1f
         isScaleMutated = false
@@ -259,15 +270,7 @@ internal class SharedMutableTransformState {
                     } else {
                         MutationPhase.MutatingPendingCatchUp
                     }
-                scaleVelocityTracker?.resetTracking()
-                offsetVelocityTracker?.resetTracking()
-                sharedElementProgressVelocityTracker?.resetTracking()
-                lastScaleTrackMillis = Long.MIN_VALUE
-                lastSlideTrackMillis = Long.MIN_VALUE
-                lastProgressTrackMillis = Long.MIN_VALUE
-                scaleHandoffVelocity = null
-                slideHandoffVelocity = null
-                sharedElementProgressHandoffVelocity = 0f
+                resetVelocityTracking()
             }
         } else {
             if (
@@ -308,6 +311,7 @@ internal class SharedMutableTransformState {
         val provider = mutableData?.sharedElementProgressProvider ?: return 0f
         val progress = provider().coerceIn(0f, 1f)
         if (isMutating) {
+            lastSharedElementProgress = progress
             trackSharedElementProgressVelocity(progress)
         }
         return progress
@@ -438,6 +442,7 @@ internal class SharedMutableTransformState {
     private var lastScaleTrackMillis: Long = Long.MIN_VALUE
     private var lastSlideTrackMillis: Long = Long.MIN_VALUE
     private var lastProgressTrackMillis: Long = Long.MIN_VALUE
+    private var lastSharedElementProgress: Float = 0f
 
     var scaleHandoffVelocity: AnimationVector1D? = null
         private set
@@ -448,25 +453,70 @@ internal class SharedMutableTransformState {
     var sharedElementProgressHandoffVelocity: Float = 0f
         private set
 
+    private fun resetVelocityTracking() {
+        scaleVelocityTracker?.resetTracking()
+        offsetVelocityTracker?.resetTracking()
+        sharedElementProgressVelocityTracker?.resetTracking()
+        lastScaleTrackMillis = Long.MIN_VALUE
+        lastSlideTrackMillis = Long.MIN_VALUE
+        lastProgressTrackMillis = Long.MIN_VALUE
+        lastSharedElementProgress = 0f
+        scaleHandoffVelocity = null
+        slideHandoffVelocity = null
+        sharedElementProgressHandoffVelocity = 0f
+    }
+
+    private fun isRecentSample(now: Long, lastTrackMillis: Long): Boolean =
+        lastTrackMillis != Long.MIN_VALUE && now - lastTrackMillis <= VelocityStoppedThresholdMillis
+
     private fun calculateHandoffVelocities() {
-        val scaleVel = scaleVelocityTracker?.calculateVelocity()?.x?.takeUnless { it.isNaN() } ?: 0f
+        val now = currentMillis
+        // Drop auto-tracked velocity when motion has paused longer than VelocityTracker's stopped
+        // threshold or when the property has already settled within its resting visibility
+        // threshold.
+        val scaleThreshold = DefaultScaleSpring.visibilityThreshold ?: 0f
+        val scaleVel =
+            if (
+                abs(lastScale - activeTransitionScale) > scaleThreshold &&
+                    isRecentSample(now, lastScaleTrackMillis)
+            ) {
+                scaleVelocityTracker?.calculateVelocity()?.x?.takeUnless { it.isNaN() } ?: 0f
+            } else {
+                0f
+            }
         scaleHandoffVelocity = AnimationVector1D(scaleVel)
 
         val v = lastMutableData?.offsetVelocityProvider?.invoke()
-        slideHandoffVelocity =
-            if (v != null && v.isSpecified) {
-                AnimationVector2D(v.x, v.y)
-            } else {
-                val vel = offsetVelocityTracker?.calculateVelocity() ?: Velocity.Zero
+        if (v != null && v.isSpecified) {
+            slideHandoffVelocity = AnimationVector2D(v.x, v.y)
+        } else {
+            val threshold = IntOffset.VisibilityThreshold
+            val needX = abs(lastSlide.x - activeTransitionSlide.x) > threshold.x
+            val needY = abs(lastSlide.y - activeTransitionSlide.y) > threshold.y
+            val vel =
+                if ((needX || needY) && isRecentSample(now, lastSlideTrackMillis)) {
+                    offsetVelocityTracker?.calculateVelocity() ?: Velocity.Zero
+                } else {
+                    Velocity.Zero
+                }
+            slideHandoffVelocity =
                 AnimationVector2D(
-                    vel.x.takeUnless { it.isNaN() } ?: 0f,
-                    vel.y.takeUnless { it.isNaN() } ?: 0f,
+                    if (needX) vel.x.takeUnless { it.isNaN() } ?: 0f else 0f,
+                    if (needY) vel.y.takeUnless { it.isNaN() } ?: 0f else 0f,
                 )
-            }
+        }
 
+        val progressAtRest =
+            lastSharedElementProgress <= ProgressRestingThreshold ||
+                lastSharedElementProgress >= 1f - ProgressRestingThreshold
         sharedElementProgressHandoffVelocity =
-            sharedElementProgressVelocityTracker?.calculateVelocity()?.x?.takeUnless { it.isNaN() }
-                ?: 0f
+            if (!progressAtRest && isRecentSample(now, lastProgressTrackMillis)) {
+                sharedElementProgressVelocityTracker?.calculateVelocity()?.x?.takeUnless {
+                    it.isNaN()
+                } ?: 0f
+            } else {
+                0f
+            }
     }
 
     val slideHandoffOffset: (IntSize) -> IntOffset = { lastSlide }
@@ -532,19 +582,30 @@ internal class SharedMutableTransformState {
     fun combinedScale(transitionValue: Float): Float {
         activeTransitionScale = transitionValue
 
-        val isMutated = isMutating && transformScope.isScaleMutated
+        var isMutated = false
+        var manualScale = 1f
+        if (isMutating) {
+            // Not observed: placement refreshes the layer after evaluating the transform block, so
+            // observing these here would only schedule a redundant layer update.
+            Snapshot.withoutReadObservation {
+                if (transformScope.isScaleMutated) {
+                    isMutated = true
+                    manualScale = transformScope.scale
+                }
+            }
+        }
         val combined =
             when {
                 mutationPhase == MutationPhase.MutatingCatchingUp && catchUpScale.isRunning ->
-                    catchUpScale.value + (transformScope.scale - initialManualScale)
+                    catchUpScale.value + (manualScale - initialManualScale)
                 mutationPhase == MutationPhase.MutatingCatchingUp ||
-                    mutationPhase == MutationPhase.Mutating -> transformScope.scale
+                    mutationPhase == MutationPhase.Mutating -> manualScale
                 else -> transitionValue
             }
 
         if (isMutating) {
             lastScale = combined
-            lastManualScale = if (isMutated) transformScope.scale else 1f
+            lastManualScale = manualScale
             if (isMutated) trackScaleVelocity(combined)
         }
         return combined
@@ -553,12 +614,21 @@ internal class SharedMutableTransformState {
     fun combinedTransformOrigin(transitionValue: TransformOrigin): TransformOrigin {
         activeTransitionTransformOrigin = transitionValue
 
+        var manualTransformOrigin = TransformOrigin.Center
+        if (isMutating) {
+            // Not observed, see combinedScale.
+            Snapshot.withoutReadObservation {
+                if (transformScope.isTransformOriginMutated) {
+                    manualTransformOrigin = transformScope.transformOrigin
+                }
+            }
+        }
         val combined =
             when {
                 mutationPhase == MutationPhase.MutatingCatchingUp &&
                     catchUpTransformOrigin.isRunning -> catchUpTransformOrigin.value
                 mutationPhase == MutationPhase.MutatingCatchingUp ||
-                    mutationPhase == MutationPhase.Mutating -> transformScope.transformOrigin
+                    mutationPhase == MutationPhase.Mutating -> manualTransformOrigin
                 else -> transitionValue
             }
 
@@ -568,8 +638,7 @@ internal class SharedMutableTransformState {
         return combined
     }
 
-    fun combinedSlide(transitionValue: IntOffset, fullSize: IntSize): IntOffset {
-        evaluateTransformBlock(fullSize)
+    fun combinedSlide(transitionValue: IntOffset): IntOffset {
         activeTransitionSlide = transitionValue
         val isMutated = isMutating && transformScope.isOffsetMutated
         val combined =
@@ -616,19 +685,11 @@ internal class SharedMutableTransformState {
         lastVeil = Color.Transparent
         lastAlpha = 1f
         lastScale = 1f
-        scaleVelocityTracker?.resetTracking()
-        lastScaleTrackMillis = Long.MIN_VALUE
         lastTransformOrigin = TransformOrigin.Center
         lastSlide = IntOffset.Zero
         lastManualScale = 1f
         lastManualSlide = IntOffset.Zero
-        offsetVelocityTracker?.resetTracking()
-        lastSlideTrackMillis = Long.MIN_VALUE
-        sharedElementProgressVelocityTracker?.resetTracking()
-        lastProgressTrackMillis = Long.MIN_VALUE
-        scaleHandoffVelocity = null
-        slideHandoffVelocity = null
-        sharedElementProgressHandoffVelocity = 0f
+        resetVelocityTracking()
         lastMutableData = null
         mutableData = null
     }

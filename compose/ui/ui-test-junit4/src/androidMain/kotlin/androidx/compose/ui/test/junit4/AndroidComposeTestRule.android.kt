@@ -19,6 +19,7 @@ package androidx.compose.ui.test.junit4
 import androidx.activity.ComponentActivity
 import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.AndroidComposeUiTestEnvironment
 import androidx.compose.ui.test.ComposeAccessibilityValidator
@@ -280,12 +281,16 @@ public fun createEmptyComposeRule(
 
 public class AndroidComposeTestRule<R : TestRule, A : ComponentActivity>
 private constructor(
+    /** Test rule to use to launch the Activity. */
     public val activityRule: R,
     private val environmentFactory: () -> AndroidComposeUiTestEnvironment<A>,
 ) : ComposeContentTestRule {
     private var environment: AndroidComposeUiTestEnvironment<A> = environmentFactory()
     private val composeTest: AndroidComposeUiTest<A>
         get() = environment.test
+
+    // Handles of the runOnEachSnapshotApply blocks that the test hasn't disposed
+    private val snapshotApplyHandles = mutableListOf<ObserverHandle>()
 
     /**
      * Android specific implementation of [ComposeContentTestRule], where compose content is hosted
@@ -426,9 +431,16 @@ private constructor(
                 override fun evaluate() {
                     var blockException: Throwable? = null
                     try {
-                        // Run the test
-                        base.evaluate()
-                        // Surface any coroutine / recomposer errors before ActivityScenario closes
+                        try {
+                            // Run the test
+                            base.evaluate()
+                        } finally {
+                            // Stop runOnEachSnapshotApply blocks before ActivityScenario closes,
+                            // also if the test failed, as closing it changes state
+                            stopSnapshotApplyBlocks()
+                        }
+                        // Surface any coroutine, recomposer or runOnEachSnapshotApply errors
+                        // before ActivityScenario closes
                         environment.checkPendingExceptions()
                     } catch (t: Throwable) {
                         blockException = t
@@ -626,6 +638,49 @@ private constructor(
 
     public override fun hasPendingWork(): Boolean {
         return composeTest.hasPendingWork()
+    }
+
+    /**
+     * Runs [block] every time a [Snapshot][androidx.compose.runtime.snapshots.Snapshot] is applied
+     * to global state, from now until the test finishes or the returned [ObserverHandle] is
+     * disposed.
+     *
+     * Use this to check invariants that must hold after every state change, not only where the test
+     * asserts. [block] runs in a read-only snapshot, on the thread that applied the snapshot, and
+     * can't write to snapshot state, look up nodes or synchronize. Errors that it throws are
+     * rethrown on the test thread at the next synchronization, such as [waitForIdle], or when the
+     * test finishes. See [ComposeTestRule.runOnEachSnapshotApply] for details.
+     *
+     * After the test, whether it passed or failed, this rule checks pending writes to global state,
+     * then stops the blocks that the test hasn't disposed. It does so before [activityRule] closes
+     * the Activity, so state changes made while the Activity closes, e.g. in `onDispose` callbacks,
+     * aren't checked.
+     *
+     * @param block the assertions to run every time a snapshot is applied to global state
+     * @return a handle that stops observing when disposed
+     * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplySample
+     * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplyScopedSample
+     */
+    public override fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
+        val handle = composeTest.runOnEachSnapshotApply(block)
+        synchronized(snapshotApplyHandles) { snapshotApplyHandles += handle }
+        return ObserverHandle {
+            synchronized(snapshotApplyHandles) { snapshotApplyHandles -= handle }
+            handle.dispose()
+        }
+    }
+
+    /**
+     * Runs the [runOnEachSnapshotApply] blocks for pending writes to global state, then stops them.
+     * The errors that they threw are thrown by
+     * [AndroidComposeUiTestEnvironment.checkPendingExceptions], or when the test finishes.
+     */
+    private fun stopSnapshotApplyBlocks() {
+        val handles =
+            synchronized(snapshotApplyHandles) {
+                snapshotApplyHandles.toTypedArray().also { snapshotApplyHandles.clear() }
+            }
+        handles.forEach { it.dispose() }
     }
 }
 

@@ -18,6 +18,8 @@ package androidx.compose.ui.input.pointer.util
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.indirect.IndirectPointerEventType
+import androidx.compose.ui.input.indirect.IndirectPointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.internal.checkPrecondition
 import androidx.compose.ui.internal.throwIllegalArgumentException
@@ -40,8 +42,8 @@ private const val HorizonMilliseconds: Int = 100
  * Calculates the velocity of a pointer based on tracked pointer events or positions and timestamps.
  * VelocityTracker is platform-specific, so the output result may vary depending on the platform.
  *
- * The input data is provided by calling [addPosition] or [addPointerInputChange]. Adding data is
- * cheap.
+ * The input data is provided by calling [addPosition], [addPointerInputChange], or
+ * [addIndirectPointerInputChange]. Adding data is cheap.
  *
  * To obtain a velocity, call [calculateVelocity]. This will compute the velocity based on the data
  * added so far. Only call this when you need to use the velocity, as it is comparatively expensive.
@@ -90,7 +92,10 @@ public class VelocityTracker {
     public fun calculateVelocity(maximumVelocity: Velocity): Velocity =
         platformVelocityTracker.calculateVelocity(maximumVelocity)
 
-    /** Clears the tracked positions added by [addPosition]. */
+    /**
+     * Clears the tracked positions added by [addPosition], [addPointerInputChange], and
+     * [addIndirectPointerInputChange].
+     */
     public fun resetTracking(): Unit = platformVelocityTracker.resetTracking()
 }
 
@@ -133,6 +138,18 @@ public fun VelocityTracker.addPointerInputChange(event: PointerInputChange, offs
     platformVelocityTracker.addPointerInputChange(event, offset)
 
 /**
+ * Track the positions and timestamps inside this indirect pointer change.
+ *
+ * This should be called for every [IndirectPointerInputChange] of the pointer, from its
+ * [IndirectPointerEventType.Press] to its [IndirectPointerEventType.Release], including every
+ * [IndirectPointerEventType.Move] in between.
+ *
+ * @param event Indirect pointer change to track.
+ */
+public fun VelocityTracker.addIndirectPointerInputChange(event: IndirectPointerInputChange): Unit =
+    platformVelocityTracker.addIndirectPointerInputChange(event)
+
+/**
  * A velocity tracker calculating velocity in 1 dimension.
  *
  * Add displacement data points using [addDataPoint], and obtain velocity using [calculateVelocity].
@@ -142,10 +159,13 @@ public fun VelocityTracker.addPointerInputChange(event: PointerInputChange, offs
  */
 public class VelocityTracker1D
 internal constructor(
-    // whether the data points added to the tracker represent differential values
-    // (i.e. change in the  tracked object's displacement since the previous data point).
-    // If false, it means that the data points added to the tracker will be considered as absolute
-    // values (e.g. positional values).
+    /**
+     * Whether the data points added to the tracker represent differential values (i.e. change in
+     * the tracked object's displacement since the previous data point).
+     *
+     * If false, it means that the data points added to the tracker will be considered as absolute
+     * values (e.g. positional values).
+     */
     public val isDataDifferential: Boolean = false,
     // The velocity tracking strategy that this instance uses for all velocity calculations.
     private val strategy: Strategy = Strategy.Lsq2,

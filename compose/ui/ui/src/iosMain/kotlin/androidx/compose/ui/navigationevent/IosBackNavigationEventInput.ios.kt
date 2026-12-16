@@ -216,7 +216,7 @@ internal class IosBackNavigationEventInput(
                     }
                     val touch = recognizer.locationOfTouch(0u, view).toDpOffset()
                     val eventOffset = touch.toOffset(density) - getTopLeftOffsetInWindow().toOffset()
-                    initialGestureOffset = eventOffset
+                    initialGestureOffset = touch.toOffset(density)
                     dispatchOnEventStarted(
                         recognizer,
                         NavigationEvent(

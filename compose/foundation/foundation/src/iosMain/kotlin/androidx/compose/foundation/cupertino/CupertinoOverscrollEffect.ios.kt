@@ -17,8 +17,6 @@
 package androidx.compose.foundation.cupertino
 
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateTo
@@ -204,7 +202,9 @@ internal class CupertinoOverscrollEffect(
                 CupertinoOverscrollAvailableDelta(0f, newOverscroll)
             }
         } else {
-            CupertinoOverscrollAvailableDelta(0f, newOverscroll)
+            // Delta goes deeper into the overscroll: let the scroll (and the nested scroll chain)
+            // have it first. Whatever it leaves unconsumed is added to the overscroll afterward.
+            CupertinoOverscrollAvailableDelta(delta, overscroll)
         }
     }
 

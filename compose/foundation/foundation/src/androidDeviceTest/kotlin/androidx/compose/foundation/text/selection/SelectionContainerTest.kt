@@ -23,7 +23,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1190,6 +1189,8 @@ private fun ComposeTestRule.rootWidth(): Dp = onRoot().getUnclippedBoundsInRoot(
  */
 fun SemanticsNodeInteraction.fetchTextLayoutResult(): TextLayoutResult {
     val textLayoutResults = mutableListOf<TextLayoutResult>()
-    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayoutResults) }
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+        val _ = it(textLayoutResults)
+    }
     return textLayoutResults.first()
 }
