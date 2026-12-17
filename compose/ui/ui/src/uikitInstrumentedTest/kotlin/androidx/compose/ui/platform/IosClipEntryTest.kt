@@ -18,13 +18,39 @@ package androidx.compose.ui.platform
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import platform.Foundation.NSData
 import platform.UIKit.UIPasteboard
 
 class IosClipEntryTest {
+
+    @Test
+    fun ignoresTextRepresentationsInLaterItems() = runBlocking {
+        val pasteboard = UIPasteboard.pasteboardWithUniqueName()
+        try {
+            val clipboard = IosClipboard(pasteboard)
+            clipboard.setClipEntry(ClipEntry.withUrl("https://example.com", "Example", "<b>Example</b>"))
+            pasteboard.items = listOf(mapOf("public.data" to NSData())) + pasteboard.items
+
+            assertEquals(2L, pasteboard.numberOfItems())
+            val entry = assertNotNull(clipboard.getClipEntry())
+            assertFalse(entry.clipMetadata.hasText())
+            assertFalse(entry.clipMetadata.hasPlainText())
+            assertFalse(entry.clipMetadata.hasHtml())
+            assertFalse(entry.clipMetadata.hasUrl())
+            assertNull(entry.readPlainText())
+            assertNull(entry.readHtml())
+            assertNull(entry.readUrl())
+            assertNull(entry.readText())
+        } finally {
+            UIPasteboard.removePasteboardWithName(pasteboard.name)
+        }
+    }
+
     @Test
     fun pasteboardKeepsRepresentationsTogetherAndInvalidatesStaleEntries() = runBlocking {
         val pasteboard = UIPasteboard.pasteboardWithUniqueName()

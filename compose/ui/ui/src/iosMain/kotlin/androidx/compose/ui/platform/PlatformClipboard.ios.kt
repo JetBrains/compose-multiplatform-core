@@ -26,6 +26,8 @@ import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
 import platform.UIKit.UIPasteboard
+import platform.UIKit.UIPasteboardTypeListString
+import platform.UIKit.UIPasteboardTypeListURL
 
 actual typealias NativeClipboard = UIPasteboard
 
@@ -92,9 +94,9 @@ actual class ClipEntry private constructor(
 ) {
     internal constructor(pasteboard: UIPasteboard, changeCount: Long = pasteboard.changeCount) : this(
         clipMetadata = ClipMetadata(
-            hasPlainText = pasteboard.hasStrings,
-            hasHtml = pasteboard.containsPasteboardTypes(listOf(HtmlType), inItemSet = null),
-            hasUrl = pasteboard.hasURLs
+            hasPlainText = pasteboard.containsPasteboardTypes(UIPasteboardTypeListString),
+            hasHtml = pasteboard.containsPasteboardTypes(listOf(HtmlType)),
+            hasUrl = pasteboard.containsPasteboardTypes(UIPasteboardTypeListURL)
         ),
         plainText = { if (pasteboard.changeCount == changeCount) pasteboard.string else null },
         html = { if (pasteboard.changeCount == changeCount) pasteboard.readHtml() else null },
@@ -132,10 +134,8 @@ actual class ClipEntry private constructor(
 
 @OptIn(BetaInteropApi::class)
 private fun UIPasteboard.readHtml(): String? =
-    valuesForPasteboardType(HtmlType, inItemSet = null)?.firstNotNullOfOrNull { value ->
-        when (value) {
-            is String -> value
-            is NSData -> NSString.create(data = value, encoding = NSUTF8StringEncoding)?.toString()
-            else -> null
-        }
+    when (val value = valueForPasteboardType(HtmlType)) {
+        is String -> value
+        is NSData -> NSString.create(data = value, encoding = NSUTF8StringEncoding)?.toString()
+        else -> null
     }

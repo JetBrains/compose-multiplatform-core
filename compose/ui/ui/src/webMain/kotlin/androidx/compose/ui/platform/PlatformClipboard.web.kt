@@ -26,9 +26,9 @@ import kotlin.js.JsArray
 import kotlin.js.JsName
 import kotlin.js.JsString
 import kotlin.js.Promise
+import kotlin.js.get
 import kotlin.js.js
 import kotlin.js.toJsString
-import kotlin.js.toList
 import org.w3c.files.Blob
 
 actual typealias NativeClipboard = W3CTemporaryClipboard
@@ -109,7 +109,7 @@ constructor(
     @property:ExperimentalComposeUiApi
     val clipboardItems: JsArray<ClipboardItem>
 ) {
-    private val items = clipboardItems.toList()
+    private val firstItem = if (clipboardItems.length > 0) clipboardItems[0] else null
 
     @InternalComposeUiApi
     var fallbackPlainText: String? = null
@@ -133,22 +133,20 @@ constructor(
         fallbackUrl ?: readType(UriList) ?: readType(WebUriList)
 
     private fun hasType(type: String): Boolean =
-        items.any { it.hasType(type) }
+        firstItem?.hasType(type) == true
 
     private suspend fun readType(type: String): String? {
-        for (item in items) {
-            if (!item.hasType(type)) continue
-            try {
-                val text = readBlobText(item.getType(type.toJsString())).awaitText()
-                if (type != UriList && type != WebUriList) return text
-                text.firstUri()?.let { return it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // A representation may have become unavailable. Try the next item.
-            }
+        val item = firstItem ?: return null
+        if (!item.hasType(type)) return null
+
+        return try {
+            val text = readBlobText(item.getType(type.toJsString())).awaitText()
+            if (type == UriList || type == WebUriList) text.firstUri() else text
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
-        return null
     }
 
     actual companion object {

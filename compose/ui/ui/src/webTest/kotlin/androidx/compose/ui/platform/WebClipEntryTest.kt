@@ -33,7 +33,6 @@ class WebClipEntryTest {
     @Test
     fun unavailablePlainTextFallsBackToHtml() = runTest {
         val entry = ClipEntry(itemsWithUnavailableText())
-
         assertTrue(entry.clipMetadata.hasPlainText())
         assertTrue(entry.clipMetadata.hasHtml())
         assertFalse(entry.clipMetadata.hasUrl())
@@ -42,9 +41,20 @@ class WebClipEntryTest {
     }
 
     @Test
-    fun urlOnlyItemsSkipEmptyUriLists() = runTest {
-        val entry = ClipEntry(urlItems())
+    fun ignoresLaterItemsWhenFirstUriListHasNoUrl() = runTest {
+        val entry = ClipEntry(itemsWithEmptyFirstUriList())
+        assertTrue(entry.clipMetadata.hasUrl())
+        assertFalse(entry.clipMetadata.hasPlainText())
+        assertFalse(entry.clipMetadata.hasHtml())
+        assertNull(entry.readPlainText())
+        assertNull(entry.readHtml())
+        assertNull(entry.readUrl())
+        assertNull(entry.readText())
+    }
 
+    @Test
+    fun readsFirstUrlWithinOneItem() = runTest {
+        val entry = ClipEntry(itemWithMultipleUrls())
         assertTrue(entry.clipMetadata.hasText())
         assertTrue(entry.clipMetadata.hasUrl())
         assertFalse(entry.clipMetadata.hasPlainText())
@@ -55,18 +65,27 @@ class WebClipEntryTest {
 }
 
 private fun itemsWithUnavailableText(): JsArray<ClipboardItem> = js("""
-    [
-        { types: ['text/plain'], getType: () => Promise.reject(new Error('Unavailable')) },
-        { types: ['text/html'], getType: () => Promise.resolve(new Blob(['<br>'])) }
-    ]
+    [{
+        types: ['text/plain', 'text/html'],
+        getType: type => type === 'text/plain'
+            ? Promise.reject(new Error('Unavailable'))
+            : Promise.resolve(new Blob(['<br>']))
+    }]
 """)
 
-private fun urlItems(): JsArray<ClipboardItem> = js("""
+private fun itemsWithEmptyFirstUriList(): JsArray<ClipboardItem> = js("""
     [{
         types: ['text/uri-list'],
         getType: () => Promise.resolve(new Blob(['# no URLs']))
     }, {
+        types: ['text/plain', 'text/html', 'text/uri-list'],
+        getType: () => Promise.resolve(new Blob(['https://example.com']))
+    }]
+""")
+
+private fun itemWithMultipleUrls(): JsArray<ClipboardItem> = js("""
+    [{
         types: ['text/uri-list'],
-        getType: () => Promise.resolve(new Blob(['# comment\r\nhttps://example.com\r\n']))
+        getType: () => Promise.resolve(new Blob(['# comment\r\nhttps://example.com\r\nhttps://example.org']))
     }]
 """)
