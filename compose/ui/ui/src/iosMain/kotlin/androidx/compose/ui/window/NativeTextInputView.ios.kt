@@ -696,7 +696,7 @@ internal class NativeTextInputView(
             "cut:" -> onCut != null
             "selectAll:" -> showSelectAndSelectAllMenus
             "select:" -> showSelectAndSelectAllMenus
-            "replace:" -> input.isEditable && input.isInteractive
+            "replace:" -> input.isEditable && input.isInteractive && !isSecureTextEntry()
             else -> super.canPerformAction(action, withSender)
         }
 
@@ -780,7 +780,10 @@ internal class NativeTextInputView(
         }
     }
 
-    private val _tokenizer = TextInputStringTokenizer(textInput = this) {
+    private val _tokenizer = TextInputStringTokenizer(
+        textInput = this,
+        isSecureTextEntry = { isSecureTextEntry() },
+    ) {
         input.textInRange(TextRange(0, input.endOfDocument()))
     }
     override fun tokenizer(): UITextInputTokenizerProtocol = _tokenizer

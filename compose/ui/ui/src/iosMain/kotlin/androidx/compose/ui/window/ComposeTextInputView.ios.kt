@@ -512,7 +512,10 @@ internal class ComposeTextInputView(
 
     fun isTextMenuTransitioning() = isEditMenuTransitioning
 
-    private val _tokenizer = TextInputStringTokenizer(textInput = this) {
+    private val _tokenizer = TextInputStringTokenizer(
+        textInput = this,
+        isSecureTextEntry = { isSecureTextEntry() },
+    ) {
         input.textInRange(TextRange(0, input.endOfDocument()))
     }
     override fun tokenizer(): UITextInputTokenizerProtocol = _tokenizer
