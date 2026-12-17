@@ -46,11 +46,11 @@ fun Modifier.pointerMoveFilter(
     onEnter: () -> Boolean = { false },
 ): Modifier = this
     .onPointerEvent(PointerEventType.Move) {
-        onMove(it.changes.first().position)
+        val _ = onMove(it.changes.first().position)
     }
     .onPointerEvent(PointerEventType.Enter) {
-        onEnter()
+        val _ = onEnter()
     }
     .onPointerEvent(PointerEventType.Exit) {
-        onExit()
+        val _ = onExit()
     }
