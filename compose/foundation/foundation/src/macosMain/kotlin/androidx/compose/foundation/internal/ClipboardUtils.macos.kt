@@ -16,8 +16,22 @@
 
 package androidx.compose.foundation.internal
 
+import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.NativeClipboard
+import androidx.compose.ui.text.AnnotatedString
+
+internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
+    val text = readPlainText() ?: return null
+    return AnnotatedString(text)
+}
+
+internal actual fun AnnotatedString?.toClipEntry(): ClipEntry? {
+    if (this == null) return null
+    return ClipEntry.withText(text)
+}
+
+internal actual fun ClipEntry?.hasText(): Boolean = this?.clipMetadata?.hasPlainText() == true
 
 internal actual fun Clipboard.isReadSupported(): Boolean = true
 internal actual fun Clipboard.isWriteSupported(): Boolean = true

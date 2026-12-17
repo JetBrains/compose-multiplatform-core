@@ -68,6 +68,8 @@ internal fun ClipEntry?.hasAnnotatedString(): Boolean {
     return transferable.isDataFlavorSupported(annotatedStringFlavor)
 }
 
+internal actual fun ClipEntry?.hasText(): Boolean = this?.clipMetadata?.hasPlainText() == true
+
 internal actual fun Clipboard.isReadSupported(): Boolean = true
 internal actual fun Clipboard.isWriteSupported(): Boolean = true
 
