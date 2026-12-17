@@ -82,7 +82,7 @@ internal object WebWakeLockManager {
         }
 
         requestingLock = true
-        requestScreenWakeLock()
+        val _ = requestScreenWakeLock()
             .then { sentinel ->
                 //Prevents race condition where a release requestLock could come in before the lock is granted
                 if (requestingLock) {
@@ -109,7 +109,7 @@ internal object WebWakeLockManager {
         if (requestingLock) {
             requestingLock = false
         }
-        wakeLockSentinel?.let { sentinel ->
+        val _ = wakeLockSentinel?.let { sentinel ->
             sentinel
                 .release()
                 .then {

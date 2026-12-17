@@ -21,6 +21,7 @@ package androidx.compose.material3.adaptive
 import androidx.compose.runtime.Composable
 import kotlin.jvm.JvmName
 
+@Suppress("DEPRECATION")
 @Deprecated(
     level = DeprecationLevel.HIDDEN,
     message = "Moved to common source set, maintained for binary compatibility.",

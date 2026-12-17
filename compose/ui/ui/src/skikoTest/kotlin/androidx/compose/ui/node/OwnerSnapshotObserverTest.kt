@@ -114,7 +114,7 @@ class OwnerSnapshotObserverTest {
     ) : Modifier.Node(), ObserverModifierNode {
         override fun onAttach() {
             observeReads {
-                readValues()
+                val _ = readValues()
             }
         }
 
@@ -123,7 +123,7 @@ class OwnerSnapshotObserverTest {
             this.observedReadsChanged = observedReadsChanged
 
             observeReads {
-                readValues()
+                val _ = readValues()
             }
         }
 
