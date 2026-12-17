@@ -119,6 +119,8 @@ class CompositionContextTest {
                 )
             }
         }
+        // waitForIdle covers only the root; level 2 composes after level 1 presents a frame.
+        waitUntil("Level 2 ComposeUIView is composed") { valueAtLevel2 != null }
 
         assertEquals(rootValue, valueAtLevel1)
         assertEquals(overriddenValue, valueAtLevel2)
