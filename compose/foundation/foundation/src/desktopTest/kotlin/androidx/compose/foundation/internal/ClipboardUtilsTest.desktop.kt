@@ -53,6 +53,33 @@ class ClipboardUtilsTest {
     }
 
     @Test
+    fun `plain text does not require the AWT string flavor`() = runBlocking {
+        val entry = entryWithTextFlavor(DataFlavor("text/plain;class=java.lang.String"))
+
+        assertThat(entry.hasText()).isTrue()
+        assertThat(entry.readAnnotatedString()).isEqualTo(AnnotatedString("Hello"))
+    }
+
+    @Test
+    fun `HTML alone is not plain text`() = runBlocking {
+        val entry = entryWithTextFlavor(DataFlavor.fragmentHtmlFlavor)
+
+        assertThat(entry.clipMetadata.hasText()).isTrue()
+        assertThat(entry.hasText()).isFalse()
+        assertThat(entry.readAnnotatedString()).isNull()
+    }
+
+    private fun entryWithTextFlavor(flavor: DataFlavor): ClipEntry =
+        ClipEntry(object : Transferable {
+            override fun getTransferDataFlavors() = arrayOf(flavor)
+            override fun isDataFlavorSupported(candidate: DataFlavor) = candidate == flavor
+            override fun getTransferData(candidate: DataFlavor): String {
+                if (!isDataFlavorSupported(candidate)) throw UnsupportedFlavorException(candidate)
+                return "Hello"
+            }
+        })
+
+    @Test
     fun `should say a ClipEntry contains plain text when it is an AnnotatedStringTransferable`() {
         val clipEntry = ClipEntry(AnnotatedStringTransferable(AnnotatedString("Hello")))
         assertThat(clipEntry.hasText()).isTrue()

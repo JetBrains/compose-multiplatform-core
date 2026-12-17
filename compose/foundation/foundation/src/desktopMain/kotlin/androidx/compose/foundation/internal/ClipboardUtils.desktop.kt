@@ -41,8 +41,8 @@ private val annotatedStringFlavor: DataFlavor =
 
 internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
     if (!hasAnnotatedString()) {
-        if (!hasText()) return null
-        return readPlainText()?.let { AnnotatedString(it) }
+        val text = readPlainText() ?: return null
+        return AnnotatedString(text)
     }
 
     val transferable = asAwtTransferable
@@ -68,12 +68,6 @@ internal fun ClipEntry?.hasAnnotatedString(): Boolean {
     return transferable.isDataFlavorSupported(annotatedStringFlavor)
 }
 
-internal actual fun ClipEntry?.hasText(): Boolean {
-    if (this == null) return false
-    val transferable = asAwtTransferable ?: return false
-    return transferable.isDataFlavorSupported(DataFlavor.stringFlavor)
-}
-
 internal actual fun Clipboard.isReadSupported(): Boolean = true
 internal actual fun Clipboard.isWriteSupported(): Boolean = true
 
@@ -82,7 +76,9 @@ internal actual fun Clipboard.isWriteSupported(): Boolean = true
 // expecting a synchronous execution.
 internal fun Clipboard.nativeClipboardHasText(): Boolean {
     val awtClipboard = awtClipboard ?: return false
-    return awtClipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)
+    return awtClipboard.availableDataFlavors.any {
+        it == DataFlavor.stringFlavor || it.isMimeTypeEqual("text/plain")
+    }
 }
 
 // Derived from StringSelection
