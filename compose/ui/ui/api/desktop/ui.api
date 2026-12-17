@@ -4902,7 +4902,6 @@ public final class androidx/compose/ui/window/DialogState_desktopKt {
 
 public abstract interface class androidx/compose/ui/window/DialogWindowScope : androidx/compose/ui/window/WindowScope {
 	public abstract fun getWindow ()Landroidx/compose/ui/awt/ComposeDialog;
-	public synthetic fun getWindow ()Ljava/awt/Window;
 }
 
 public final class androidx/compose/ui/window/Dialog_desktopKt {
@@ -4919,7 +4918,6 @@ public final class androidx/compose/ui/window/Dialog_skikoKt {
 
 public abstract interface class androidx/compose/ui/window/FrameWindowScope : androidx/compose/ui/window/WindowScope {
 	public abstract fun getWindow ()Landroidx/compose/ui/awt/ComposeWindow;
-	public synthetic fun getWindow ()Ljava/awt/Window;
 }
 
 public final class androidx/compose/ui/window/MenuBarScope {
