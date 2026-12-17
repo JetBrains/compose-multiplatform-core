@@ -305,7 +305,7 @@ internal class AccessibilityTestNode(
         }
         children?.let {
             assertEquals(it.count(), actualNode?.children?.count())
-            it.zip(actualNode?.children ?: emptyList()) { validator, child ->
+            it.zip(actualNode?.children ?: emptyList()).forEach { (validator, child) ->
                 validator.validate(child)
             }
         }

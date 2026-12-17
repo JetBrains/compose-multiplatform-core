@@ -275,7 +275,7 @@ class DialogWindowV2StateTest {
         }
 
         awaitIdle()
-        assertThat(dialog.center() maxDistance dialog.screenCenter() < 250)
+        assertThat(dialog.center() maxDistance dialog.screenCenter()).isLessThan(250)
     }
 
     @Test
@@ -317,7 +317,7 @@ class DialogWindowV2StateTest {
         showDialog = true
         awaitIdle()
 
-        assertThat(dialog.center() maxDistance window.center() <= 5)
+        assertThat(dialog.center() maxDistance window.center()).isAtMost(5)
     }
 
     @Test
