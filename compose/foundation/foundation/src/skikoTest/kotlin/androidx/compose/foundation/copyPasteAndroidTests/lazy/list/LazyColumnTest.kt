@@ -238,6 +238,89 @@ class LazyColumnTest {
 
     @Suppress("DEPRECATION")
     @Test
+    fun zeroSizeLastItemDoesNotKeepListScrollableAtEnd() = runSkikoComposeUiTest {
+        lateinit var state: LazyListState
+        lateinit var scope: CoroutineScope
+        setContent {
+            scope = rememberCoroutineScope()
+            state = rememberLazyListState()
+            LazyColumn(Modifier.size(500.dp), state) {
+                items((0..10).toList(), key = { it }) { index ->
+                    if (index == 10) {
+                        Box(Modifier.animateItem().fillMaxWidth())
+                    } else {
+                        Box(Modifier.animateItem().fillMaxWidth().height(100.dp))
+                    }
+                }
+            }
+        }
+
+        runOnIdle {
+            scope.launch {
+                state.scrollToItem(5)
+            }
+        }
+
+        runOnIdle {
+            assertWithMessage("The list should not report forward scroll room at the end")
+                .that(state.canScrollForward).isFalse()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun nonZeroItemAfterViewportKeepsListScrollableAtEnd() = runSkikoComposeUiTest {
+        lateinit var state: LazyListState
+        lateinit var scope: CoroutineScope
+        setContent {
+            scope = rememberCoroutineScope()
+            state = rememberLazyListState()
+            LazyColumn(Modifier.size(500.dp), state) {
+                items((0..10).toList(), key = { it }) {
+                    Box(Modifier.animateItem().fillMaxWidth().height(100.dp))
+                }
+            }
+        }
+
+        runOnIdle {
+            scope.launch {
+                state.scrollToItem(5)
+            }
+        }
+
+        runOnIdle {
+            assertWithMessage("The list should report forward scroll room for the next item")
+                .that(state.canScrollForward).isTrue()
+            assertWithMessage("The item starting at the viewport end should not be visible")
+                .that(state.layoutInfo.visibleItemsInfo.last().index).isEqualTo(9)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun zeroSizeFirstItemDoesNotKeepListScrollableAtStart() = runSkikoComposeUiTest {
+        lateinit var state: LazyListState
+        setContent {
+            state = rememberLazyListState()
+            LazyColumn(Modifier.size(500.dp), state) {
+                items((0..10).toList(), key = { it }) { index ->
+                    if (index == 0) {
+                        Box(Modifier.animateItem().fillMaxWidth())
+                    } else {
+                        Box(Modifier.animateItem().fillMaxWidth().height(100.dp))
+                    }
+                }
+            }
+        }
+
+        runOnIdle {
+            assertWithMessage("The list should not report backward scroll room at the start")
+                .that(state.canScrollBackward).isFalse()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
     fun changingDataTest() = runSkikoComposeUiTest {
         val dataLists = listOf(
             (1..3).toList(),
