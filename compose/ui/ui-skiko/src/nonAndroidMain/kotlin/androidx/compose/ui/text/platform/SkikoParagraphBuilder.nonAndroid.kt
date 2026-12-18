@@ -724,7 +724,14 @@ internal class ParagraphBuilder(
                 descent *= multiplier
             }
         }
-        val height = descent - ascent
+        val height = if (paragraph.lineNumber <= 1) {
+            // The line must fill the paragraph, which descent - ascent doesn't: skia rounds
+            // the paragraph's height and applies the line height trim to it.
+            paragraph.height.toDouble()
+        } else {
+            // Placeholders on several lines: the paragraph's height covers all of them
+            descent - ascent
+        }
         // The text is either empty, or made only of placeholders (in which case the line ends after
         // them); the offsets are in the paragraph's text
         val end = offsetMapping.toSkia(text.length)
