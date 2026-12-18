@@ -556,7 +556,7 @@ class NavHostTest {
 
             // even though we didn't replace graph1, graph1's entry destinations should be
             // replaced with graph2's new destination instances
-            graph1.onEachIndexed { index, node ->
+            graph1.forEachIndexed { index, node ->
                 val otherNode = graph2Nodes[index]
                 assertThat(node).isEqualTo(otherNode)
                 assertThat(node).isSameInstanceAs(otherNode)
@@ -605,7 +605,7 @@ class NavHostTest {
 
             // even though we didn't replace graph1, graph1's entry destinations should be
             // replaced with graph2's new destination instances
-            graph1.onEachIndexed { index, node ->
+            graph1.forEachIndexed { index, node ->
                 val otherNode = graph2Nodes[index]
                 assertThat(node).isEqualTo(otherNode)
                 assertThat(node).isSameInstanceAs(otherNode)
@@ -656,7 +656,7 @@ class NavHostTest {
 
             // even though we didn't replace graph1, graph1's entry destinations should be
             // replaced with graph2's new destination instances
-            graph1.onEachIndexed { index, node ->
+            graph1.forEachIndexed { index, node ->
                 val otherNode = graph2Nodes[index]
                 assertThat(node).isEqualTo(otherNode)
                 assertThat(node).isSameInstanceAs(otherNode)
@@ -667,7 +667,7 @@ class NavHostTest {
                 (graph1.toList().first { it.route == "Second" } as NavGraph).toList()
             val graph2NestedNodes =
                 (graph2Nodes.first { it.route == "Second" } as NavGraph).toList()
-            graph1NestedNodes.onEach { node ->
+            graph1NestedNodes.forEach { node ->
                 val otherNode = graph2NestedNodes.first { it.route == node.route }
                 assertThat(node).isEqualTo(otherNode)
                 assertThat(node).isSameInstanceAs(otherNode)
