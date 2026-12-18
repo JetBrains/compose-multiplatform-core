@@ -69,6 +69,7 @@ internal class SurfaceMetalRedrawer(
     // Created for the first frame, and again after releaseRenderingResources closed it.
     @OptIn(ExperimentalSkikoApi::class)
     private var context: GpuContext? = null
+    private val gpuWorkRejectionMonitor = GpuWorkRejectionMonitor(device)
     private val pictureRecorder = PictureRecorder()
     private val transactionQueue = InteropTransactionQueue()
 
@@ -103,6 +104,12 @@ internal class SurfaceMetalRedrawer(
 
     override val hasInvalidations: Boolean
         get() = highestResolvedFrameId < latestRequestedFrameId
+
+    override var onGpuWorkRejected: () -> Unit
+        get() = gpuWorkRejectionMonitor.onRejected
+        set(value) {
+            gpuWorkRejectionMonitor.onRejected = value
+        }
 
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal
@@ -170,6 +177,7 @@ internal class SurfaceMetalRedrawer(
         retrieveInteropTransaction = { InteropSyncTransaction.Empty }
 
         draw = { _ -> }
+        onGpuWorkRejected = {}
 
         releaseCachedCommandQueue(queue)
 
@@ -393,6 +401,13 @@ internal class SurfaceMetalRedrawer(
 
     @OptIn(ExperimentalSkikoApi::class)
     private fun renderAndPresentFrame(frame: Frame) {
+        if (gpuWorkRejectionMonitor.consumeRejection()) {
+            // The atlases of the current context may reference uploads the GPU never ran.
+            // Surfaces belong to the context, so they go first; both are recreated on demand.
+            disposeDrawableAssociatedResources(generation = null)
+            context?.close()
+            context = null
+        }
         disposeDrawableAssociatedResources(generation = metalLayer.drawablesGeneration.toInt())
 
         val drawable = trace("MetalRedrawer:draw:nextDrawable") {
@@ -423,6 +438,7 @@ internal class SurfaceMetalRedrawer(
         }
 
         commandBuffer.label = "Present"
+        gpuWorkRejectionMonitor.observe(commandBuffer)
 
         metalLayer.prepareDrawableForPresent(drawable, commandBuffer)
 
