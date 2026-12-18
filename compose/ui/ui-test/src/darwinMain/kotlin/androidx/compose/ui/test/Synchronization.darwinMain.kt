@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSRunLoop
+import platform.Foundation.NSThread
 import platform.Foundation.performBlock
 import platform.Foundation.runMode
 import platform.posix.nanosleep
@@ -50,7 +51,7 @@ internal actual fun <T> runOnUiThread(action: () -> T): T {
 /**
  * Returns if the call is made on the main thread.
  */
-internal actual fun isOnUiThread(): Boolean = NSRunLoop.currentRunLoop === NSRunLoop.mainRunLoop
+internal actual fun isOnUiThread(): Boolean = NSThread.isMainThread
 
 /**
  * Blocks the calling thread for [timeMillis] milliseconds.

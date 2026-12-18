@@ -490,18 +490,10 @@ open class SkikoComposeUiTest @InternalTestApi constructor(
     protected open fun areAllResourcesIdle() = true
 
     override fun setContent(composable: @Composable () -> Unit) {
-        if (isOnUiThread()) {
+        runOnUiThread {
             scene.setContent(content = composable)
-        } else {
-            runOnUiThread {
-                scene.setContent(content = composable)
-            }
-
-            // Only wait for idleness if not on the UI thread. If we are on the UI thread, the
-            // caller clearly wants to keep tight control over execution order, so don't go
-            // executing future tasks on the main thread.
-            waitForIdle()
         }
+        waitForIdle()
     }
 
     override fun hasPendingWork(): Boolean {
