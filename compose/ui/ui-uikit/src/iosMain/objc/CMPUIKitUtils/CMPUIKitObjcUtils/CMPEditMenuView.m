@@ -104,6 +104,7 @@ typedef enum : NSUInteger {
 @implementation CMPEditMenuView {
     UITextField *_textField;
     BOOL _isDeallocating;
+    BOOL _didEnterWindow;
     /// Identifies the latest presentation or dismissal animation, which is running while it is not 0.
     NSUInteger _editMenuAnimationId;
     NSUInteger _lastEditMenuAnimationId;
@@ -238,6 +239,11 @@ id _editInteraction;
 }
 
 - (UITextField *)cmp_proxyTextField {
+    // -isKindOfClass: can arrive during construction, before the Kotlin subclass has assigned
+    // its state, and asking -isSecureTextEntry then crashed with EXC_BAD_ACCESS.
+    if (_isDeallocating || !_didEnterWindow) {
+        return nil;
+    }
     if (![self isSecureTextEntry]) {
         return nil;
     }
@@ -257,9 +263,6 @@ id _editInteraction;
 - (BOOL)isKindOfClass:(Class)aClass {
     if ([super isKindOfClass:aClass]) {
         return YES;
-    }
-    if (_isDeallocating) {
-        return NO;
     }
     UITextField *proxyTextField = [self cmp_proxyTextField];
     return proxyTextField != nil && [proxyTextField isKindOfClass:aClass];
@@ -313,6 +316,7 @@ id _editInteraction;
     [super didMoveToWindow];
     
     if (self.window != nil) {
+        _didEnterWindow = YES;
         [[CMPEditMenuViewRegister shared] addEditMenu:self];
     } else {
         [self hideEditMenu];

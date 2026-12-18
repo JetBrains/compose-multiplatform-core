@@ -33,6 +33,7 @@
 @implementation CMPTextInputView {
     UITextField *_textField;
     BOOL _isDeallocating;
+    BOOL _didEnterWindow;
 }
 
 @synthesize beginningOfDocument;
@@ -167,7 +168,20 @@
     return UIWritingToolsResultPlainText;
 }
 
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+
+    if (self.window != nil) {
+        _didEnterWindow = YES;
+    }
+}
+
 - (UITextField *)cmp_proxyTextField {
+    // -isKindOfClass: can arrive during construction, before the Kotlin subclass has assigned
+    // its state, and asking -isSecureTextEntry then crashed with EXC_BAD_ACCESS.
+    if (_isDeallocating || !_didEnterWindow) {
+        return nil;
+    }
     if (![self isSecureTextEntry]) {
         return nil;
     }
@@ -187,9 +201,6 @@
 - (BOOL)isKindOfClass:(Class)aClass {
     if ([super isKindOfClass:aClass]) {
         return YES;
-    }
-    if (_isDeallocating) {
-        return NO;
     }
     UITextField *proxyTextField = [self cmp_proxyTextField];
     return proxyTextField != nil && [proxyTextField isKindOfClass:aClass];

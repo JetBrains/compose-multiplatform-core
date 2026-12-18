@@ -163,7 +163,7 @@ internal class PasswordAutofillTest {
             }
         }
 
-    @OptIn(ExperimentalForeignApi::class)
+    @OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
     @Test
     fun testDetachedCredentialViewsStillHoldTheirValues() =
         runUIKitInstrumentedTest(params = configurations) { config ->
@@ -199,6 +199,14 @@ internal class PasswordAutofillTest {
                 PASSWORD,
                 passwordView.performSelector(NSSelectorFromString("text")),
                 "$config: -text on the detached password view no longer returns the credential."
+            )
+            assertTrue(
+                passwordView.isKindOfClass(UITextField),
+                "$config: the detached password view stopped reporting itself as a UITextField."
+            )
+            assertFalse(
+                usernameView.isKindOfClass(UITextField),
+                "$config: the detached username view must not masquerade as a UITextField."
             )
         }
 
