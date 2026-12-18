@@ -14,27 +14,24 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalComposeUiApi::class)
-
 package androidx.compose.foundation.internal
 
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.platform.Clipboard
 
 internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
-    val text = getPlainText() ?: return null
+    val text = readPlainText() ?: return null
     return AnnotatedString(text)
 }
 
 internal actual fun AnnotatedString?.toClipEntry(): ClipEntry? {
     if (this == null) return null
-    return ClipEntry.withPlainText(this.text)
+    return ClipEntry.withText(text)
 }
 
-internal actual fun ClipEntry?.hasText(): Boolean = this?.getPlainText() != null
+internal actual fun ClipEntry?.hasText(): Boolean = this?.clipMetadata?.hasPlainText() == true
 
 internal actual fun Clipboard.isReadSupported(): Boolean = true
 internal actual fun Clipboard.isWriteSupported(): Boolean = true

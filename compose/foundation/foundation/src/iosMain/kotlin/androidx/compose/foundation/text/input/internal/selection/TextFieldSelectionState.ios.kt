@@ -19,6 +19,7 @@ package androidx.compose.foundation.text.input.internal.selection
 import androidx.compose.foundation.gestures.detectTapAndPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.internal.hasText
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TextDragObserver
 import androidx.compose.foundation.text.addTextContextMenuComponents
@@ -63,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import platform.UIKit.UIPasteboardTypeListString
 
 /** Runs platform-specific text tap gestures logic. */
 @OptIn(InternalComposeUiApi::class)
@@ -388,15 +390,17 @@ private class IosTextFieldTextDragObserver(
 
 internal actual class ClipboardPasteState actual constructor(private val clipboard: Clipboard) {
     private var _hasClip by mutableStateOf(clipboard.nativeClipboard.numberOfItems > 0)
-    private var _hasText by mutableStateOf(clipboard.nativeClipboard.hasStrings)
+    private var _hasText by mutableStateOf(
+        clipboard.nativeClipboard.containsPasteboardTypes(UIPasteboardTypeListString)
+    )
 
     actual val hasText: Boolean get() = _hasText
     actual val hasClip: Boolean get() = _hasClip
 
     actual suspend fun update() {
-        val nativeClipboard = clipboard.nativeClipboard
-        _hasClip = nativeClipboard.numberOfItems > 0
-        _hasText = nativeClipboard.hasStrings
+        val entry = clipboard.getClipEntry()
+        _hasClip = entry != null
+        _hasText = entry.hasText()
     }
 }
 

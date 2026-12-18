@@ -14,18 +14,11 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalComposeUiApi::class)
-
 package androidx.compose.foundation.internal
 
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.text.AnnotatedString
-
-private const val MIME_TYPE_PLAIN_TEXT = "text/plain"
-private val MIME_TYPE_PLAIN_TEXT_JS = MIME_TYPE_PLAIN_TEXT.toJsString()
 
 internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
     val text = readPlainText() ?: return null
@@ -34,16 +27,10 @@ internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
 
 internal actual fun AnnotatedString?.toClipEntry(): ClipEntry? {
     if (this == null) return null
-    return ClipEntry.withPlainText(this.text)
+    return ClipEntry.withText(text)
 }
 
-@OptIn(InternalComposeUiApi::class)
-internal actual fun ClipEntry?.hasText(): Boolean {
-    if (this == null) return false
-    if (this.fallbackPlainText != null) return true
-    if (this.clipboardItems.length == 0) return false
-    return doesJsArrayContainValue(this.clipboardItems.get(0)!!.types, MIME_TYPE_PLAIN_TEXT_JS)
-}
+internal actual fun ClipEntry?.hasText(): Boolean = this?.clipMetadata?.hasPlainText() == true
 
 internal actual fun Clipboard.isReadSupported(): Boolean =
     isClipboardReadSupported()
@@ -56,7 +43,3 @@ internal actual fun Clipboard.isWriteSupported(): Boolean =
 
 private fun isClipboardWriteSupported(): Boolean =
     js("Boolean(window.navigator.clipboard && (window.navigator.clipboard.write || window.navigator.clipboard.writeText))")
-
-@Suppress("UNUSED_PARAMETER")
-private fun doesJsArrayContainValue(jsArray: JsArray<*>, value: JsAny): Boolean =
-    js("jsArray.includes(value)")
