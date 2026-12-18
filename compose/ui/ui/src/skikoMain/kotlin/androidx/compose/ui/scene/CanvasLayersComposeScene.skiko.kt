@@ -23,13 +23,15 @@ import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.isSingleDialogScrimEnabled
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -183,6 +185,7 @@ private class CanvasLayersComposeSceneImpl(
     override val rootDragAndDropNode = ComposeSceneDragAndDropNode { focusedOwner.dragAndDropOwner }
 
     private val layers = mutableListOf<AttachedComposeSceneLayer>()
+    private val scrimPaint by lazy { Paint() }
     private val _layersCopyCache = CopiedList(layers)
     private val _ownersCopyCache = CopiedList {
         it.add(mainOwner)
@@ -330,7 +333,25 @@ private class CanvasLayersComposeSceneImpl(
     }
 
     override fun doDraw(canvas: Canvas) {
-        forEachOwner { it.draw(canvas) }
+        _layersCopyCache.withCopy { layers ->
+            mainOwner.draw(canvas)
+            val drawAllScrims = !ComposeUiFlags.isSingleDialogScrimEnabled
+            val scrimLayer = if (drawAllScrims) null else {
+                layers.fastLastOrNull { !it.owner.isDisposed && it.hasVisibleScrim }
+            }
+            layers.fastForEach { layer ->
+                if (layer.owner.isDisposed) return@fastForEach
+                if (drawAllScrims || layer === scrimLayer) {
+                    layer.scrimColor?.let { color ->
+                        val root = layer.owner.owner.root
+                        scrimPaint.color = color
+                        scrimPaint.blendMode = getDialogScrimBlendMode(platformContext.isWindowTransparent)
+                        canvas.drawRect(0f, 0f, root.width.toFloat(), root.height.toFloat(), scrimPaint)
+                    }
+                }
+                layer.owner.draw(canvas)
+            }
+        }
     }
 
     override var showLayoutBounds: Boolean = false
@@ -650,7 +671,27 @@ private class CanvasLayersComposeSceneImpl(
         )
         override var compositionLocalContext: CompositionLocalContext? = null
 
-        override var scrimColor: Color? by mutableStateOf(null)
+        override var scrimColor: Color? = null
+            set(value) {
+                if (field == value) return
+                field = value
+                invokeInvalidationCallbacks(forceDraw = true)
+            }
+
+        val hasVisibleScrim: Boolean
+            get() = scrimColor?.let { it.isSpecified && it.alpha > 0f } == true
+
+        private var isDismissing = false
+
+        override fun onDialogDismissing() {
+            isDismissing = true
+        }
+
+        override val shouldAnimateScrim: Boolean
+            get() = !ComposeUiFlags.isSingleDialogScrimEnabled || !layers.fastAny {
+                it !== this && it.hasVisibleScrim && (!isDismissing || !it.isDismissing)
+            }
+
         override var focusable: Boolean = focusable
             set(value) {
                 field = value
@@ -662,18 +703,6 @@ private class CanvasLayersComposeSceneImpl(
                 inputHandler.onPointerUpdate()
                 invokeInvalidationCallbacks()
             }
-
-        private val background: Modifier
-            get() = scrimColor?.let {
-                Modifier.drawBehind {
-                    drawRect(
-                        color = it,
-                        blendMode = getDialogScrimBlendMode(
-                            composeSceneContext.platformContext.isWindowTransparent
-                        )
-                    )
-                }
-            } ?: Modifier
 
         private var onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null
         private var onKeyEvent: ((KeyEvent) -> Boolean)? = null
@@ -730,7 +759,6 @@ private class CanvasLayersComposeSceneImpl(
                     null
                 }
             ) {
-                owner.setRootModifier(background)
                 content()
             }
         }

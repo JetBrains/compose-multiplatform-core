@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.isDialogAnimationEnabled
+import androidx.compose.ui.isSingleDialogScrimEnabled
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.platform.LocalGraphicsContext
@@ -93,7 +94,9 @@ private const val AnimatedLayerDisappearanceDuration = 0.1
  * platform insets.
  * @property useSoftwareKeyboardInset Whether the size of the dialog's content should be limited by
  * software keyboard inset.
- * @property scrimColor Color of background fill.
+ * @property scrimColor Color of the scrim behind the dialog. With
+ * [ComposeUiFlags.isSingleDialogScrimEnabled], the topmost dialog with a visible scrim supplies
+ * the scrim for the stack.
  * @property animateTransition Whether to animate the appearance and disappearance of the dialog.
  */
 @Immutable
@@ -276,11 +279,12 @@ private class DialogAppearanceController(
     properties: DialogProperties,
 ) {
     private var appearanceProgress by mutableFloatStateOf(0f)
+    private var scrimProgress = 0f
     private val graphicsLayer = graphicsContext.createGraphicsLayer()
     var properties: DialogProperties = properties
         set(value) {
             field = value
-            updateScrimLayerColor(Snapshot.withoutReadObservation { appearanceProgress })
+            Snapshot.withoutReadObservation { updateScrimLayerColor(scrimProgress) }
         }
 
     val modifier = Modifier.drawWithGraphicsLayer { appearanceProgress }
@@ -293,15 +297,16 @@ private class DialogAppearanceController(
                 timingFunction = ::easeOutTimingFunction
             ) { progress ->
                 appearanceProgress = progress
-                updateScrimLayerColor(progress)
+                updateScrimLayerColor(maxOf(scrimProgress, progress))
             }
         }
         appearanceProgress = 1f
-        layer.scrimColor = properties.scrimColor
+        updateScrimLayerColor(1f)
     }
 
     fun hideDialog() {
         if (properties.animateTransition) {
+            layer.onDialogDismissing()
             hideDialogWithAnimation()
         } else {
             layer.close()
@@ -327,6 +332,7 @@ private class DialogAppearanceController(
             LaunchedEffect(Unit) {
                 val durationScale = currentCoroutineContext().durationScale()
                 val initialProgress = appearanceProgress
+                val initialScrimProgress = scrimProgress
                 val duration = durationScale * initialProgress * AnimatedLayerDisappearanceDuration
                 withAnimationProgress(
                     duration = duration.seconds,
@@ -334,7 +340,7 @@ private class DialogAppearanceController(
                 ) { progress ->
                     val reversedProgress = (1f - progress) * initialProgress
                     appearanceProgress = reversedProgress
-                    updateScrimLayerColor(reversedProgress)
+                    updateScrimLayerColor((1f - progress) * initialScrimProgress)
                 }
                 graphicsContext.releaseGraphicsLayer(graphicsLayer)
                 layer.close()
@@ -343,8 +349,13 @@ private class DialogAppearanceController(
     }
 
     private fun updateScrimLayerColor(progress: Float) {
-        layer.scrimColor =
-            properties.scrimColor.copy(properties.scrimColor.alpha * contentAlpha(progress))
+        scrimProgress = if (layer.shouldAnimateScrim) progress else 1f
+        val color = properties.scrimColor
+        layer.scrimColor = if (scrimProgress == 1f) {
+            color
+        } else {
+            color.copy(alpha = color.alpha * contentAlpha(scrimProgress))
+        }
     }
 
     private fun contentAlpha(progress: Float): Float =

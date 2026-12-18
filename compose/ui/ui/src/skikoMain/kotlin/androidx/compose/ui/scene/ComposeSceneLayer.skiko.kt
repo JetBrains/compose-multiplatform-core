@@ -84,13 +84,24 @@ interface ComposeSceneLayer {
 
     /**
      * The color of the background fill. It can be set to null if no background drawing is necessary.
-     * The anticipated behavior from the implementation is to draw a full-window-sized rectangle
-     * using this color. This rectangle should be layered above the main scene content/canvas
-     * but below the content of this layer.
+     * The host draws the scrim as a full-window rectangle immediately below the layer's content.
+     * A host can select a single scrim for its stack.
      *
      * @see DialogProperties.scrimColor
      */
     var scrimColor: Color?
+
+    /**
+     * Whether an appearing or disappearing dialog should animate this layer's scrim.
+     * A host can suppress the fade while another dialog already supplies a scrim.
+     */
+    val shouldAnimateScrim: Boolean
+        get() = true
+
+    /**
+     * Signals that the dialog is leaving while its layer remains attached for the exit animation.
+     */
+    fun onDialogDismissing() {}
 
     /**
      * Indicates if the layer is able to receive focus. When set to true, it can process IME events and key presses,

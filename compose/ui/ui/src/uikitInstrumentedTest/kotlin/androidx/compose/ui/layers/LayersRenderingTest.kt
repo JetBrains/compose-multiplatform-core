@@ -24,10 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.background
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.isSingleDialogScrimEnabled
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.captureScreenshot
@@ -62,6 +65,49 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 class LayersRenderingTest {
+    @Test
+    fun stackedDialogsUseTopmostVisibleScrim() = runUIKitInstrumentedTest {
+        val previousValue = ComposeUiFlags.isSingleDialogScrimEnabled
+        try {
+            ComposeUiFlags.isSingleDialogScrimEnabled = true
+            val scrim = Color.Black.copy(alpha = 0.6f)
+            val dimmed = scrim.compositeOver(Color.White)
+            var upperScrim by mutableStateOf<Color?>(null)
+            setContent {
+                Box(Modifier.fillMaxSize().background(Color.White))
+                Dialog(
+                    onDismissRequest = {},
+                    properties = DialogProperties(scrimColor = scrim, animateTransition = false),
+                ) {}
+                upperScrim?.let {
+                    Dialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(scrimColor = it, animateTransition = true),
+                    ) {}
+                }
+            }
+
+            fun assertBackground(expected: Color) {
+                waitForIdle()
+                assertNotNull(captureScreenshot()).forEachSampledPixel(
+                    maxSamples = FullScreenSamples,
+                ) { x, y, actual ->
+                    assertEquals(expected, actual, "Background at ($x, $y)")
+                }
+            }
+
+            assertBackground(dimmed)
+            upperScrim = scrim
+            assertBackground(dimmed)
+            upperScrim = Color.Red
+            assertBackground(Color.Red)
+            upperScrim = Color.Transparent
+            assertBackground(dimmed)
+        } finally {
+            ComposeUiFlags.isSingleDialogScrimEnabled = previousValue
+        }
+    }
+
     @Test
     fun testPopupDoesNotDrawAtOriginBeforeParentAnchor() = runUIKitInstrumentedTest {
         val popupSize = 20.dp
