@@ -39,6 +39,14 @@ internal sealed interface MetalRedrawer {
     fun awaitRenderingCompletion()
     fun dispose()
     val hasInvalidations: Boolean
+
+    /**
+     * Called on the main thread when the GPU refused the work of a rendered frame, for example
+     * because iOS revoked GPU access from the backgrounded app. The redrawer replaces its Skia
+     * context before the next frame; the owner must request that frame once rendering is
+     * allowed again. See [GpuWorkRejectionMonitor].
+     */
+    var onGpuWorkRejected: () -> Unit
 }
 
 internal inline fun MetalRedrawer.onDraw(
@@ -74,8 +82,10 @@ internal class LegacyMetalRedrawer(
     private val device = metalLayer.device as MTLDeviceProtocol?
         ?: throw IllegalStateException("CAMetalLayer.device can not be null")
     private val queue = getCachedCommandQueue(device)
+    // Replaced after a frame's GPU work was refused, see [GpuWorkRejectionMonitor].
     @OptIn(ExperimentalSkikoApi::class)
-    private val context = makeMetalContext(device.objcPtr(), queue.objcPtr())
+    private var context = makeMetalContext(device.objcPtr(), queue.objcPtr())
+    private val gpuWorkRejectionMonitor = GpuWorkRejectionMonitor(device)
     private val pictureRecorder = PictureRecorder()
     private val inflightCommandBuffersGroup = dispatch_group_create()
     // A guard flag to have proper assertion when draw() method is called recursively.
@@ -83,6 +93,12 @@ internal class LegacyMetalRedrawer(
 
     override var isForcedToPresentWithTransactionEveryFrame = false
     override val hasInvalidations: Boolean = false
+
+    override var onGpuWorkRejected: () -> Unit
+        get() = gpuWorkRejectionMonitor.onRejected
+        set(value) {
+            gpuWorkRejectionMonitor.onRejected = value
+        }
 
     /**
      * True if Metal layer can be opaque. In this case if no interop views are present, Metal
@@ -140,6 +156,7 @@ internal class LegacyMetalRedrawer(
         retrieveInteropTransaction = { InteropSyncTransaction.Empty }
 
         draw = { _ -> }
+        onGpuWorkRejected = {}
 
         releaseCachedCommandQueue(queue)
 
@@ -189,6 +206,12 @@ internal class LegacyMetalRedrawer(
                     metalDrawablesHandler.nextDrawable()
                 }
 
+                if (gpuWorkRejectionMonitor.consumeRejection()) {
+                    // The atlases of the current context may reference uploads the GPU never ran.
+                    context.close()
+                    context = makeMetalContext(device.objcPtr(), queue.objcPtr())
+                }
+
                 if (metalDrawable == null) {
                     // TODO: anomaly, log
                     // Logger.warn { "'metalLayer.nextDrawable()' returned null. 'metalLayer.allowsNextDrawableTimeout' should be set to false. Skipping the frame." }
@@ -235,6 +258,7 @@ internal class LegacyMetalRedrawer(
 
                     val commandBuffer = queue.commandBuffer()!!
                     commandBuffer.label = "Present"
+                    gpuWorkRejectionMonitor.observe(commandBuffer)
 
                     if (!presentsWithTransaction) {
                         // scheduleDrawablePresentation consumes metalDrawable
