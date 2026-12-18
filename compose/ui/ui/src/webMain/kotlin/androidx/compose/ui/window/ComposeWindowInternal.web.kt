@@ -74,6 +74,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.dom.clear
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.gpu.ganesh.recordingContext
+import org.jetbrains.skiko.ExperimentalSkikoApi
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
 import org.w3c.dom.Element
@@ -192,6 +193,13 @@ internal class ComposeWindow(
      */
     internal var skiaDirectContext: DirectContext? = null
         private set
+
+    @OptIn(ExperimentalSkikoApi::class)
+    internal var highRefreshRateEnabled: Boolean
+        get() = skiaLayer.highRefreshRateEnabled
+        set(value) {
+            skiaLayer.highRefreshRateEnabled = value
+        }
 
     private val skiaLayer: SkiaLayer = SkiaLayer().apply {
         renderDelegate = SkikoRenderDelegate { canvas, _, _, nanoTime ->

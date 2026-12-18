@@ -66,6 +66,11 @@ def addMavenRepositories(RepositoryHandler handler) {
     }
     */
     if (true /* In JetBrains Fork */) {
+        handler.mavenLocal {
+            content {
+                includeVersionByRegex("org.jetbrains.skiko", ".*", "1\\.0\\.0-SNAPSHOT")
+            }
+        }
         handler.maven {
             url = "https://cache-redirector.jetbrains.com/dl.google.com/dl/android/maven2/"
             content {

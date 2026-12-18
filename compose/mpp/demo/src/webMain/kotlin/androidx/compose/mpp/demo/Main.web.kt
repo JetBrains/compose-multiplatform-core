@@ -49,6 +49,7 @@ fun main() {
     val demo = queryParams()["demo"] ?: "default"
     when (demo) {
         "default" -> defaultComposeDemo()
+        "fps" -> ComposeViewport { androidx.compose.material3.MaterialTheme { FpsDemo() } }
         "embedded" -> embeddedScrollDemo(composeScroll = false)
         "embeddedWithScroll" -> embeddedScrollDemo(composeScroll = true)
     }
@@ -64,6 +65,7 @@ fun defaultComposeDemo() {
         val fontsLoaded = remember { mutableStateOf(false) }
         val app = remember { App(
             extraScreens = listOf(
+                Screen.Example("FPS / flying circle") { FpsDemo() },
                 WebGLDemoScreen,
                 BugsScreen,
                 Screen.Example("Web Clipboard API example") {
