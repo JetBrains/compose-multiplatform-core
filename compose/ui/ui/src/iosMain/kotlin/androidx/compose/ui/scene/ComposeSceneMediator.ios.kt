@@ -1021,6 +1021,8 @@ internal class ComposeSceneMediator(
         override val fontFamilyResolver: FontFamily.Resolver
             get() = sharedIosFontFamilyResolver
 
+        override val sharedOwnerContext: SharedOwnerContext = SharedOwnerContext()
+
         override fun convertLocalToWindowPosition(localPosition: Offset): Offset =
             windowContext.convertLocalToWindowPosition(_overlayView, localPosition)
 
