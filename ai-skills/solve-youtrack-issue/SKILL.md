@@ -24,6 +24,18 @@ This is a coordination skill. Do not duplicate or weaken the specialized instruc
 
 Check the required CLIs before starting any work. Do not install tools, start browser login flows, or handle credentials on the user's behalf.
 
+### Authentication status checks
+
+`youtrack auth status` and `gh auth status` can contact their services to validate the stored session. DNS, TLS, proxy, timeout, and other network failures may therefore produce misleading messages such as `invalid token` even when the user has a valid local session. Do not conclude that the user is logged out from a failed status check alone.
+
+1. Run the status check in the current environment and capture the complete standard output, standard error, and exit code without displaying or storing a token.
+2. If the check fails, reports no login, or reports an expired, revoked, or invalid token, rerun the exact same status command with direct network access before drawing a conclusion. In Codex, request the required network access rather than claiming the user is logged out. This retry is mandatory when the first run happened in a restricted or offline environment or when the error is ambiguous.
+3. If the direct-access retry succeeds, use the existing session and continue.
+4. If direct network access is unavailable or denied, report that authentication could not be verified because of the network restriction and stop; do not tell the user that they are logged out.
+5. Ask the user to sign in only after a direct-access status check confirms that the stored session is missing, expired, or revoked.
+
+For YouTrack, use `youtrack auth status --json`. This command is an informational probe and may exit with code `0` even when it reports `invalid token`; only a `status` value of `authenticated` confirms the session. If the default profile is not authenticated, run `youtrack instance list --json`, find the configured profile whose URL matches the issue's YouTrack host, and check that profile with `youtrack auth status --server <alias> --json` before asking the user to sign in. If that profile is authenticated, use `--server <alias>` for the subsequent YouTrack commands.
+
 ### Repository checkout
 
 Start from a clean checkout of the latest `origin/jb-main`. If the user wants to work on several issues at the same time, create a separate Git worktree for each issue instead of switching a dirty checkout between issues.
@@ -34,7 +46,7 @@ Always required: this skill uses it to read the issue, assign it, change its sta
 
 ```bash
 command -v youtrack
-youtrack auth status
+youtrack auth status --json
 ```
 
 - **Not installed:** Ask the user to install it from the installation section at <https://github.com/JetBrains/youtrack-cli#install> (on macOS, for example `brew install jetbrains/utils/youtrack`), and then sign in with:
@@ -43,7 +55,7 @@ youtrack auth status
   youtrack auth login
   ```
 
-- **Installed but not authenticated, expired, or revoked:** Ask the user to run `youtrack auth login`, complete the sign-in, and confirm when done.
+- **Installed but authentication is unverified:** Follow **Authentication status checks**. If a direct-access check confirms that the session is not authenticated, expired, or revoked, ask the user to run `youtrack auth login`, complete the sign-in, and confirm when done.
 
 ### GitHub CLI
 
@@ -55,15 +67,15 @@ gh auth status --hostname github.com
 ```
 
 - **Not installed:** Ask the user to install it (on macOS, for example `brew install gh`) and then sign in with `gh auth login`.
-- **Installed but not logged in:** Ask the user to run `gh auth login`, complete the browser sign-in, and confirm when done.
+- **Installed but authentication is unverified:** Follow **Authentication status checks**. If a direct-access check confirms that the session is not logged in, ask the user to run `gh auth login`, complete the browser sign-in, and confirm when done.
 
 Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub pre-flight, including scopes, repository access, and every later check; do not duplicate or weaken those checks here.
 
-### When a prerequisite is missing
+### When a prerequisite is confirmed missing
 
-1. Tell the user exactly which check failed and give the exact fix from the sections above.
-2. Stop the workflow and ask them to come back once the missing tool is installed and authenticated. Do not proceed with issue changes, reproducer downloads, or PR work.
-3. Only if the user explicitly declines to install or configure the missing tool, continue with the work that does not require it:
+1. Tell the user exactly which confirmed check failed and give the exact fix from the sections above. If the blocker is network access, say that authentication could not be verified and what access is needed instead of claiming that the user is logged out.
+2. Stop the workflow and ask them to come back once the missing tool is installed, authentication is confirmed, or the required network access is available. Do not proceed with issue changes, reproducer downloads, or PR work.
+3. Only if the user explicitly declines to install or configure the missing tool, or declines the required direct-network verification, continue with the work that does not require it:
    - without the YouTrack CLI, ask the user to paste the issue content and provide the reproducer manually; do not assign the issue, change its state, or post comments;
    - without the GitHub CLI, do not create the PR;
    - at the end, list the manual steps the user must do themselves: select an issue, assign it to themselves, move it to `In progress` before the work, and after the fix submit the PR themselves — commit the verified work, push the `CMP-1234` branch, and open the PR against `jb-main` following `$submit-github-pr` — then move the issue to `Code review` and post a comment with the fix summary and PR URL. Also tell them they can come back and ask for the PR submission once GitHub CLI is installed.
@@ -74,10 +86,10 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
 2. Use the configured YouTrack CLI to:
    - read the issue's tags and determine whether it carries the `ios-bugathon` tag;
    - if it is, apply `$ai-bugathon` automatically before continuing;
-   - determine the current user, for example:
+   - determine the current user from an authenticated `youtrack auth status --json` result, for example:
 
      ```bash
-     youtrack auth status
+     youtrack auth status --json
      ```
 
    - record the issue's current assignee and State before changing them, so an unresolved stop can restore both;
@@ -101,7 +113,7 @@ Treat this as an early gate only. `$submit-github-pr` still owns the full GitHub
    - download any reproducer attachment to a temporary directory outside the repository, such as `/tmp/CMP-1234-reproducer`;
    - unzip or open the reproducer and inspect it for useful reproduction details before invoking the debugging skill.
 
-   If the YouTrack CLI is unavailable or not authenticated, follow the Prerequisites section: give the exact fix and stop, or continue without external actions only when the user explicitly declines the prerequisite. Do not use plugins or browser automation as a substitute.
+   If the YouTrack CLI is unavailable, its authentication is not confirmed, or its status check cannot be verified because of a network restriction, follow the Prerequisites section: give the exact fix and stop, or continue without external actions only when the user explicitly declines the prerequisite. Do not use plugins or browser automation as a substitute.
 3. Invoke `$evidence-first-bug-debugger` with the issue URL, optional reproducer path, and any user-specified reproduction environment. Let that skill own:
    - opening and interpreting the issue;
    - creating the `CMP-1234` branch from current `origin/jb-main`;
