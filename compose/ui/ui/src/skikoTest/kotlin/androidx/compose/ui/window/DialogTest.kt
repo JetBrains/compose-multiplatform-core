@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionContext
+import androidx.compose.runtime.CompositionLocalContext
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.testutils.assertPixels
 import androidx.compose.ui.DialogState
 import androidx.compose.ui.FillBox
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.assertReceived
 import androidx.compose.ui.assertReceivedLast
@@ -39,8 +43,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.scene.ComposeSceneContext
+import androidx.compose.ui.scene.ComposeSceneLayer
 import androidx.compose.ui.scene.Content
+import androidx.compose.ui.scene.LocalComposeSceneContext
 import androidx.compose.ui.scene.rememberComposeSceneLayer
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.InternalTestApi
@@ -50,13 +59,18 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runInternalSkikoComposeUiTest
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.touch
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -402,4 +416,93 @@ class DialogTest {
 
         // If not crash then test passed
     }
+
+    // https://youtrack.jetbrains.com/issue/CMP-11276: a Dialog's layer composes its content
+    // only at the first layout in a window. A Dialog removed before that must still close its
+    // layer, otherwise the leaked layer keeps later dialogs from being shown.
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun dialogRemovedBeforeLayerContentIsComposedClosesItsLayer() = runSkikoComposeUiTest {
+        val createdLayers = mutableListOf<DeferredContentComposeSceneLayer>()
+        val sceneContext = object : ComposeSceneContext {
+            override val platformContext = PlatformContext.Empty()
+            override fun createLayer(
+                density: Density,
+                layoutDirection: LayoutDirection,
+                focusable: Boolean,
+                consumePointerInputOutside: Boolean,
+            ): ComposeSceneLayer = DeferredContentComposeSceneLayer().also {
+                createdLayers.add(it)
+            }
+        }
+
+        var showDialog by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalComposeSceneContext provides sceneContext) {
+                if (showDialog) {
+                    Dialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Box(Modifier.size(100.dp))
+                    }
+                }
+            }
+        }
+
+        // Like a dialog under a full-screen cover: in the composition, but never laid out.
+        waitForIdle()
+        val layer = createdLayers.single()
+        assertFalse(layer.isContentComposed)
+
+        showDialog = false
+        waitForIdle()
+
+        assertEquals(1, layer.closeCount, "The layer of a removed Dialog must be closed")
+    }
+}
+
+/**
+ * A [ComposeSceneLayer] that defers composing its content until the first layout in a window,
+ * like on iOS; the layout never happens in this test.
+ */
+private class DeferredContentComposeSceneLayer : ComposeSceneLayer {
+    var closeCount = 0
+
+    /** The content of [setContent] is never composed: the layer is never laid out. */
+    var isContentComposed = false
+        private set
+
+    override var density: Density = Density(1f)
+    override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
+    override var boundsInWindow: IntRect = IntRect.Zero
+    override var compositionLocalContext: CompositionLocalContext? = null
+    override var scrimColor: Color? = null
+    override var focusable: Boolean = false
+    override var consumePointerInputOutside: Boolean = false
+
+    override fun close() {
+        closeCount++
+    }
+
+    override fun setContent(
+        parentCompositionContext: CompositionContext,
+        content: @Composable () -> Unit
+    ) {
+        // The content composes on the first layout in a window, which never happens here.
+    }
+
+    override fun setKeyEventListener(
+        onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
+        onKeyEvent: ((KeyEvent) -> Boolean)?,
+    ) {}
+
+    override fun setOutsidePointerEventListener(
+        onOutsidePointerEvent: ((
+            eventType: PointerEventType,
+            button: PointerButton?
+        ) -> Unit)?,
+    ) {}
+
+    override fun calculateLocalPosition(positionInWindow: IntOffset) = positionInWindow
 }
