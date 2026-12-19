@@ -27,6 +27,7 @@ val IosSpecificFeatures = Screen.Selection(
     IosPredictiveBackExample,
     LazyColumnWithInteropViewsExample,
     AccessibilityLiveRegionExample,
+    AccessibilityCollectionInfoExample,
     InteropViewAndSemanticsConfigMerge,
     InteropExample,
     OverlayInteropAnimationExample,

@@ -885,7 +885,7 @@ class ComposeSceneTest {
         // Furthermore, because of that it can't even be interrupted.
         // But the thread calling `sendApplyNotifications` can be interrupted because it's stuck in
         // `Object.wait` which is interruptible.
-        thread(isDaemon = true) {
+        val _ = thread(isDaemon = true) {
             Thread.sleep(5000)
             timedOut.set(true)
             sendApplyNotificationsThread.interrupt()

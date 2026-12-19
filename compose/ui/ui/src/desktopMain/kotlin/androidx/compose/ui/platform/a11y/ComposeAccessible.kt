@@ -429,7 +429,7 @@ internal class ComposeAccessible(
 
         override fun requestFocus() {
             if (focused == false) {
-                semanticsNode.unmergedConfig.getOrNull(SemanticsActions.RequestFocus)
+                val _ = semanticsNode.unmergedConfig.getOrNull(SemanticsActions.RequestFocus)
                     ?.action?.invoke()
             }
         }
@@ -766,12 +766,12 @@ internal class ComposeAccessible(
         inner class ComposeAccessibleEditableText :
             ComposeAccessibleText(), AccessibleEditableText {
             override fun setTextContents(s: String) {
-                setText!!.action!!.invoke(AnnotatedString(s))
+                val _ = setText!!.action!!.invoke(AnnotatedString(s))
             }
 
             override fun insertTextAtIndex(index: Int, s: String) {
                 val text = text!!
-                setText!!.action!!.invoke(
+                val _ = setText!!.action!!.invoke(
                     buildAnnotatedString {
                         append(text.subSequence(0, index))
                         append(s)
@@ -786,7 +786,7 @@ internal class ComposeAccessible(
 
             override fun delete(startIndex: Int, endIndex: Int) {
                 val text = text!!
-                setText!!.action!!.invoke(
+                val _ = setText!!.action!!.invoke(
                     buildAnnotatedString {
                         append(text.subSequence(0, startIndex))
                         append(text.subSequence(endIndex, text.length))
@@ -804,7 +804,7 @@ internal class ComposeAccessible(
 
             override fun replaceText(startIndex: Int, endIndex: Int, s: String) {
                 val text = text!!
-                setText!!.action!!.invoke(
+                val _ = setText!!.action!!.invoke(
                     buildAnnotatedString {
                         append(text.subSequence(0, startIndex))
                         append(s)
@@ -815,7 +815,7 @@ internal class ComposeAccessible(
 
             override fun selectText(startIndex: Int, endIndex: Int) {
                 // I'm not sure about traversalMode = true here
-                setSelection!!.action!!.invoke(startIndex, endIndex, false)
+                val _ = setSelection!!.action!!.invoke(startIndex, endIndex, false)
             }
 
             override fun setAttributes(startIndex: Int, endIndex: Int, `as`: AttributeSet?) {

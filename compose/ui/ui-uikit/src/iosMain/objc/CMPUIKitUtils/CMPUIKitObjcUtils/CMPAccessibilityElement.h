@@ -19,7 +19,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface CMPAccessibilityElement : UIAccessibilityElement <UIFocusItem>
+@interface CMPAccessibilityElement : UIAccessibilityElement <UIFocusItem, UIAccessibilityContainerDataTable, UIAccessibilityContainerDataTableCell>
 
 @property (nonatomic, assign) BOOL isInitialized;
 
@@ -44,6 +44,17 @@ NS_ASSUME_NONNULL_BEGIN
 - (CGRect)accessibilityFrame;
 
 - (BOOL)isAccessibilityElement;
+
+- (NSUInteger)accessibilityRowCount;
+
+- (NSUInteger)accessibilityColumnCount;
+
+- (nullable id<UIAccessibilityContainerDataTableCell>)accessibilityDataTableCellElementForRow:(NSUInteger)row
+                                                                                       column:(NSUInteger)column;
+
+- (NSRange)accessibilityRowRange;
+
+- (NSRange)accessibilityColumnRange;
 
 - (BOOL)accessibilityActivate;
 

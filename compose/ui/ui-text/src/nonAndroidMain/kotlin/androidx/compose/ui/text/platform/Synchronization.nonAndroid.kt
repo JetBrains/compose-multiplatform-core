@@ -22,6 +22,7 @@ import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
 import kotlin.jvm.JvmName
 
+@PublishedApi
 internal actual class SynchronizedObject : kotlinx.atomicfu.locks.SynchronizedObject()
 
 @Suppress("NOTHING_TO_INLINE")
@@ -31,6 +32,7 @@ internal actual inline fun makeSynchronizedObject(ref: Any?) = SynchronizedObjec
 @Suppress("BanInlineOptIn")
 @OptIn(ExperimentalContracts::class)
 internal actual inline fun <R> synchronized(lock: SynchronizedObject, block: () -> R): R {
+    @Suppress("WRONG_INVOCATION_KIND")
     contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
     return kotlinx.atomicfu.locks.synchronized(lock, block)
 }
