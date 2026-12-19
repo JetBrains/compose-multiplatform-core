@@ -19,6 +19,8 @@ package androidx.compose.ui.layers
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.runUIKitInstrumentedTest
 import androidx.compose.ui.test.utils.forEachPixel
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.center
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.window.ComposeUIViewController
 import androidx.compose.ui.window.Dialog
@@ -41,6 +44,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.fail
 import platform.UIKit.UIColor
@@ -167,6 +171,68 @@ class ComposeLayersViewControllerTest {
         assertEquals(1, trackingVC.viewDidAppearCount)
         assertEquals(1, trackingVC.viewWillDisappearCount)
         assertEquals(1, trackingVC.viewDidDisappearCount)
+    }
+
+    @Test
+    fun testDialogRemovedBeforeFirstLayoutDoesNotBlockNextDialog() {
+        // ComposeHostingView disposes its scene when it leaves the window, so only the
+        // view controller keeps the Dialog in the composition while a full-screen cover is shown.
+        for (animateTransition in listOf(true, false)) {
+            runUIKitInstrumentedTest(useHostingView = false) {
+                var showDialog by mutableStateOf(false)
+                var isDialogInComposition = false
+                var isDialogContentComposed = false
+
+                setContent {
+                    Box(Modifier.fillMaxSize())
+                    if (showDialog) {
+                        Dialog(
+                            onDismissRequest = {},
+                            properties = DialogProperties(animateTransition = animateTransition)
+                        ) {
+                            DisposableEffect(Unit) {
+                                isDialogContentComposed = true
+                                onDispose { isDialogContentComposed = false }
+                            }
+                            Box(Modifier.size(100.dp))
+                        }
+                        DisposableEffect(Unit) {
+                            isDialogInComposition = true
+                            onDispose { isDialogInComposition = false }
+                        }
+                    }
+                }
+
+                // A full-screen cover takes the Compose views out of the window: a Dialog shown
+                // now cannot be laid out, so its content is not composed yet.
+                val cover = UIViewController().apply {
+                    modalPresentationStyle = UIModalPresentationFullScreen
+                }
+                var isCoverPresented = false
+                viewController.presentViewController(cover, animated = false) {
+                    isCoverPresented = true
+                }
+                waitUntil { isCoverPresented }
+
+                showDialog = true
+                waitUntil { isDialogInComposition }
+                assertFalse(isDialogContentComposed, "The Dialog was laid out under the cover")
+                showDialog = false
+                waitUntil { !isDialogInComposition }
+
+                var isCoverDismissed = false
+                viewController.dismissViewControllerAnimated(false) { isCoverDismissed = true }
+                waitUntil { isCoverDismissed }
+
+                showDialog = true
+                waitUntil(
+                    conditionDescription = "The Dialog is open, but its content was never composed"
+                ) { isDialogContentComposed }
+
+                showDialog = false
+                waitForIdle()
+            }
+        }
     }
 
     @Test

@@ -233,10 +233,9 @@ private fun DialogLayout(
     }
 
     animator.properties = properties
-    var layerScope: CoroutineScope? = null
 
     layer.Content(parentCompositionContext) {
-        layerScope = rememberCoroutineScope()
+        animator.layerScope = rememberCoroutineScope()
         LaunchedEffect(Unit) {
             animator.onDialogShown()
         }
@@ -262,7 +261,12 @@ private fun DialogLayout(
 
     DisposableEffect(Unit) {
         onDispose {
-            if (layerScope?.isActive == true) {
+            val layerScope = animator.layerScope
+            if (layerScope == null) {
+                // The content was never composed (iOS composes it only once the layer is laid
+                // out in a window): there is nothing to animate, so close the layer right away.
+                layer.close()
+            } else if (layerScope.isActive) {
                 animator.hideDialog()
             }
         }
@@ -276,6 +280,13 @@ private class DialogAppearanceController(
     properties: DialogProperties,
 ) {
     private var appearanceProgress by mutableFloatStateOf(0f)
+
+    /**
+     * The scope of the layer content, `null` until the content is composed.
+     * Kept here, not in a local variable of [DialogLayout], so that it survives recompositions.
+     */
+    var layerScope: CoroutineScope? = null
+
     private val graphicsLayer = graphicsContext.createGraphicsLayer()
     var properties: DialogProperties = properties
         set(value) {
