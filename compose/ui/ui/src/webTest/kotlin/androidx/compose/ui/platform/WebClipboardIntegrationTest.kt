@@ -56,6 +56,6 @@ class WebClipboardIntegrationTest : OnCanvasTests {
 
         requestFocus() // focus is required to access the browser Clipboard
         clipboard!!.setClipEntry(null)
-        clipboard!!.setClipEntry(ClipEntry.withPlainText("test"))
+        clipboard!!.setClipEntry(ClipEntry.withText("test"))
     }
 }

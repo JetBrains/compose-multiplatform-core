@@ -34,7 +34,7 @@ internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
 
 internal actual fun AnnotatedString?.toClipEntry(): ClipEntry? {
     if (this == null) return null
-    return ClipEntry.withPlainText(this.text)
+    return ClipEntry.withText(this.text)
 }
 
 @OptIn(InternalComposeUiApi::class)
