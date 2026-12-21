@@ -30,10 +30,10 @@ internal actual suspend fun ClipEntry.readAnnotatedString(): AnnotatedString? {
 
 internal actual fun AnnotatedString?.toClipEntry(): ClipEntry? {
     if (this == null) return null
-    return ClipEntry.withPlainText(this.text)
+    return ClipEntry.withText(this.text)
 }
 
-internal actual fun ClipEntry?.hasText(): Boolean = this?.hasPlainText() ?: false
+internal actual fun ClipEntry?.hasText(): Boolean = this?.clipMetadata?.hasText() ?: false
 
 internal actual fun Clipboard.isReadSupported(): Boolean = true
 internal actual fun Clipboard.isWriteSupported(): Boolean = true

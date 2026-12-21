@@ -64,7 +64,7 @@ class UiKitPlatformClipboardTest {
 
         // Can't do much more asserts in a unit test. For more checks use an instrumented test
         clipboard.setClipEntry(null)
-        clipboard.setClipEntry(ClipEntry.withPlainText("test"))
+        clipboard.setClipEntry(ClipEntry.withText("test"))
         clipboard.getClipEntry()
     }
 }
