@@ -26,6 +26,7 @@ import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.IOException
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -137,43 +138,79 @@ constructor(
     @property:ExperimentalComposeUiApi
     val nativeClipEntry: Any
 ) {
-    // TODO: https://youtrack.jetbrains.com/issue/CMP-1260
-    actual val clipMetadata: ClipMetadata
-        get() = ClipMetadata()
+    private val flavors = asAwtTransferable?.transferDataFlavors.orEmpty()
 
-    // TODO(Merge) Major, Implement after merging 437520c6f81b48618204661cefa664e599147763
-    // Implement clipboard metadata inspection and HTML/URL support for desktop.
-    // Until then metadata is false, HTML/URL reads return null, and factories create empty entries.
-    actual suspend fun readText(): String? = readPlainText()
+    actual val clipMetadata: ClipMetadata = ClipMetadata(
+        hasPlainText = flavors.any { it.isPlainText() },
+        hasHtml = flavors.any { it.isMimeTypeEqual("text/html") },
+        hasUrl = flavors.any { it.isUrl() }
+    )
 
-    actual suspend fun readPlainText(): String? {
+    actual suspend fun readText(): String? = readPlainText() ?: readHtml() ?: readUrl()
+
+    actual suspend fun readPlainText(): String? = readFirst { it.isPlainText() }
+
+    actual suspend fun readHtml(): String? = readFirst { it.isMimeTypeEqual("text/html") }
+
+    actual suspend fun readUrl(): String? = readFirst { it.isUrl() }
+
+    private suspend fun readFirst(matches: (DataFlavor) -> Boolean): String? {
         val transferable = asAwtTransferable ?: return null
-        if (!transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) return null
+        val matchingFlavors = flavors.filter(matches)
+        if (matchingFlavors.isEmpty()) return null
 
         return withContext(Dispatchers.IO) {
-            try {
-                transferable.getTransferData(DataFlavor.stringFlavor) as? String
-            } catch (_: IOException) {
-                null
-            } catch (_: UnsupportedFlavorException) {
-                null
-            }
+            matchingFlavors.firstNotNullOfOrNull { transferable.readTextOrNull(it) }
         }
     }
 
-    actual suspend fun readHtml(): String? = null
-
-    actual suspend fun readUrl(): String? = null
-
     actual companion object {
-        @Suppress("UNUSED_PARAMETER")
         actual fun withText(plainText: String, html: String?): ClipEntry =
-            ClipEntry(EmptyTransferable)
+            ClipEntry(TextTransferable(plainText, html, null))
 
-        @Suppress("UNUSED_PARAMETER")
         actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry =
-            ClipEntry(EmptyTransferable)
+            ClipEntry(TextTransferable(plainText, html, url))
     }
+}
+
+private fun Transferable.readTextOrNull(flavor: DataFlavor): String? =
+    try {
+        if (flavor.representationClass == URL::class.java) {
+            (getTransferData(flavor) as? URL)?.toExternalForm()
+        } else {
+            flavor.getReaderForText(this).use { it.readText() }
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: UnsupportedFlavorException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+private fun DataFlavor.isPlainText(): Boolean =
+    this == DataFlavor.stringFlavor || isMimeTypeEqual("text/plain")
+
+private fun DataFlavor.isUrl(): Boolean =
+    representationClass == URL::class.java || isMimeTypeEqual("text/uri-list")
+
+private val uriListFlavor = DataFlavor("text/uri-list;class=java.lang.String")
+
+private class TextTransferable(plainText: String, html: String?, url: String?) : Transferable {
+    private val data = buildMap {
+        put(DataFlavor.stringFlavor, plainText)
+        if (html != null) put(DataFlavor.fragmentHtmlFlavor, html)
+        if (url != null) put(uriListFlavor, url)
+    }
+
+    override fun getTransferDataFlavors(): Array<DataFlavor> = data.keys.toTypedArray()
+
+    override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor in data
+
+    override fun getTransferData(flavor: DataFlavor): String =
+        data[flavor] ?: throw UnsupportedFlavorException(flavor)
 }
 
 /**

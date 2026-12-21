@@ -16,17 +16,18 @@
 
 package androidx.compose.ui.platform
 
-// TODO: https://youtrack.jetbrains.com/issue/CMP-1260
-// TODO(Merge) Major, Implement after merging 437520c6f81b48618204661cefa664e599147763
-// Implement clipboard metadata inspection for non-Android targets; until then all metadata queries return false.
-actual class ClipMetadata internal constructor() {
-    actual fun hasText(): Boolean = false
+actual class ClipMetadata internal constructor(
+    private val hasPlainText: Boolean,
+    private val hasHtml: Boolean,
+    private val hasUrl: Boolean
+) {
+    actual fun hasText(): Boolean = hasPlainText || hasHtml || hasUrl
 
-    actual fun hasPlainText(): Boolean = false
+    actual fun hasPlainText(): Boolean = hasPlainText
 
-    actual fun hasHtml(): Boolean = false
+    actual fun hasHtml(): Boolean = hasHtml
 
-    actual fun hasUrl(): Boolean = false
+    actual fun hasUrl(): Boolean = hasUrl
 }
 
 @Suppress("DEPRECATION")
