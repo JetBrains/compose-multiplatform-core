@@ -90,7 +90,12 @@ internal object SkikoGraphics : PlatformGraphics {
             colorSpace.toSkiaColorSpace(),
         )
         val bitmap = Bitmap()
-        bitmap.allocPixels(ImageInfo(colorInfo, width, height))
+        // CMP-10876: a failed allocation leaves an empty 0x0 bitmap, which would only fail on its
+        // first draw, in Image.makeFromBitmap, far from the cause
+        if (!bitmap.allocPixels(ImageInfo(colorInfo, width, height))) {
+            bitmap.close()
+            error("Failed to allocate pixels for a ${width}x$height $config ImageBitmap")
+        }
         return bitmap.asComposeImageBitmap()
     }
 
