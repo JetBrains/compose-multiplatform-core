@@ -84,7 +84,11 @@ actual class ClipEntry internal constructor() {
 
     // TODO: https://youtrack.jetbrains.com/issue/CMP-1260
     actual val clipMetadata: ClipMetadata
-        get() = ClipMetadata()
+        get() = ClipMetadata(
+            hasPlainText = false,
+            hasHtml = false,
+            hasUrl = false,
+        )
 
     // TODO(Merge) Major, Implement after merging 437520c6f81b48618204661cefa664e599147763
     // Implement clipboard metadata inspection and HTML/URL support for macOS.
