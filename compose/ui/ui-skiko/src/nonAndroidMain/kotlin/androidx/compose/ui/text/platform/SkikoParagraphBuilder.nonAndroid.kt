@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalTextApi::class, InternalTextApi::class, InternalComposeUiApi::class)
+@file:OptIn(ExperimentalTextApi::class, InternalComposeUiApi::class)
 
 package androidx.compose.ui.text.platform
 
@@ -33,7 +33,6 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.FontHinting
 import androidx.compose.ui.text.FontRasterizationSettings
 import androidx.compose.ui.text.FontSmoothing
-import androidx.compose.ui.text.InternalTextApi
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.PlatformParagraphStyle
@@ -84,6 +83,7 @@ import org.jetbrains.skia.paragraph.TextBox
 import org.jetbrains.skia.paragraph.TextIndent as SkTextIndent
 import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
 import kotlin.math.round
+import org.jetbrains.skia.impl.use
 
 private fun FontSmoothing.toSkFontEdging(): SkFontEdging = when (this) {
     FontSmoothing.None -> SkFontEdging.ALIAS
@@ -150,17 +150,20 @@ private sealed interface ComputedStyle {
         override val lineHeight: Float? = null,
         override val topRatio: Float = -1f,
     ) : ComputedStyle {
-        private val _foregroundPaint = ParagraphTextPaint()
-        fun getForegroundPaint(): SkPaint {
-            // `skiaPaint` doesn't create a copy,
-            // so all the changes will be applied to skia paint.
-            val paint = _foregroundPaint.skiaPaint
-            paint.reset()
-            _foregroundPaint.color = textForegroundStyle.color
-            _foregroundPaint.setBrush(textForegroundStyle.brush, brushSize, textForegroundStyle.alpha)
-            _foregroundPaint.setDrawStyle(drawStyle)
-            _foregroundPaint.blendMode = blendMode
-            return paint
+        /**
+         * Calls [block] with the foreground paint, which is closed when [block] returns.
+         */
+        inline fun <R> useForegroundPaint(block: (SkPaint) -> R): R {
+            val foregroundPaint = ParagraphTextPaint()
+            // `skiaPaint` doesn't create a copy, so all the changes will be applied to skia paint.
+            return foregroundPaint.skiaPaint.use { paint ->
+                paint.reset()
+                foregroundPaint.color = textForegroundStyle.color
+                foregroundPaint.setBrush(textForegroundStyle.brush, brushSize, textForegroundStyle.alpha)
+                foregroundPaint.setDrawStyle(drawStyle)
+                foregroundPaint.blendMode = blendMode
+                block(paint)
+            }
         }
 
         fun toSkTextStyle(resolvedFont: FontLoadResult?): SkTextStyle {
@@ -168,11 +171,12 @@ private sealed interface ComputedStyle {
             if (textForegroundStyle.color.isSpecified) {
                 res.color = textForegroundStyle.color.toArgb()
             }
-            val foreground = getForegroundPaint()
-            if (foreground.shader != null ||
-                foreground.mode != PaintMode.FILL ||
-                !foreground.isSrcOver) {
-                res.foreground = foreground
+            useForegroundPaint { foreground ->
+                if (foreground.shader != null ||
+                    foreground.mode != PaintMode.FILL ||
+                    !foreground.isSrcOver) {
+                    res.foreground = foreground
+                }
             }
             fontStyle?.let {
                 res.fontStyle = it.toSkFontStyle()
@@ -182,8 +186,9 @@ private sealed interface ComputedStyle {
                     it.toSkDecorationStyle(textForegroundStyle.color, textDecorationLineStyle)
             }
             if (background != Color.Unspecified) {
-                res.background = SkPaint().also {
+                SkPaint().use {
                     it.color = background.toArgb()
+                    res.background = it
                 }
             }
             // Intercepted like the typeface below: Skia matches fallback faces on this style,
@@ -418,8 +423,9 @@ internal class ParagraphBuilder(
     fun updateForegroundPaint(paragraph: SkParagraph?) {
         if (paragraph == null) return
         prepareDefaultStyle()
-        val foregroundPaint = defaultStyle.getForegroundPaint()
-        paragraph.updateForegroundPaint(0, offsetMapping.toSkia(text.length), foregroundPaint)
+        defaultStyle.useForegroundPaint { foregroundPaint ->
+            paragraph.updateForegroundPaint(0, offsetMapping.toSkia(text.length), foregroundPaint)
+        }
     }
 
     /**
@@ -440,59 +446,62 @@ internal class ParagraphBuilder(
         )
 
         var pos = 0
-        val ps = textStyleToParagraphStyle(textStyle, defaultStyle)
-        if (maxLines != Int.MAX_VALUE) {
-            ps.maxLinesCount = maxLines
-            ps.ellipsis = ellipsis
-        }
-
         val fontCollection = resolveParagraphFontCollection(fontFamilyResolver)
 
-        val pb = SkParagraphBuilder(ps, fontCollection)
-
-        var addText = true
-
-        ops.fastForEach { op ->
-            if (addText && pos < op.position) {
-                pb.addText(text.subSequence(pos, op.position).toString())
+        val paragraphBuilder = textStyleToParagraphStyle(textStyle, defaultStyle).use { ps ->
+            if (maxLines != Int.MAX_VALUE) {
+                ps.maxLinesCount = maxLines
+                ps.ellipsis = ellipsis
             }
-
-            when (op) {
-                is Op.StyleAdd -> {
-                    // It's always mutable at this point, so we can safely cast
-                    val style = (op.style as ComputedStyle.Mutable).toImmutable()
-                    // Store immutable reference because it's used as a weak reference key
-                    op.style = style
-
-                    pb.pushStyle(makeSkTextStyle(style))
-                }
-                is Op.PutPlaceholder -> {
-                    val placeholderStyle =
-                        PlaceholderStyle(
-                            op.width,
-                            op.height,
-                            op.cut.placeholder.placeholderVerticalAlign
-                                .toSkPlaceholderAlignment(),
-                            // TODO: figure out how exactly we have to work with BaselineMode & offset
-                            BaselineMode.ALPHABETIC,
-                            0f
-                        )
-                    pb.addPlaceholder(placeholderStyle)
-                    addText = false
-                }
-                is Op.EndPlaceholder -> {
-                    addText = true
-                }
-            }
-
-            pos = op.position
+            // The builder copies the paragraph style, so it can be closed right away
+            SkParagraphBuilder(ps, fontCollection)
         }
 
-        if (addText && pos < text.length) {
-            pb.addText(text.subSequence(pos, text.length).toString())
-        }
+        return paragraphBuilder.use { pb ->
+            var addText = true
 
-        return pb.build()
+            ops.fastForEach { op ->
+                if (addText && pos < op.position) {
+                    pb.addText(text.subSequence(pos, op.position).toString())
+                }
+
+                when (op) {
+                    is Op.StyleAdd -> {
+                        // It's always mutable at this point, so we can safely cast
+                        val style = (op.style as ComputedStyle.Mutable).toImmutable()
+                        // Store immutable reference because it's used as a weak reference key
+                        op.style = style
+
+                        pb.pushStyle(makeSkTextStyle(style))
+                    }
+                    is Op.PutPlaceholder -> {
+                        val placeholderStyle =
+                            PlaceholderStyle(
+                                op.width,
+                                op.height,
+                                op.cut.placeholder.placeholderVerticalAlign
+                                    .toSkPlaceholderAlignment(),
+                                // TODO: figure out how exactly we have to work with BaselineMode & offset
+                                BaselineMode.ALPHABETIC,
+                                0f
+                            )
+                        pb.addPlaceholder(placeholderStyle)
+                        addText = false
+                    }
+                    is Op.EndPlaceholder -> {
+                        addText = true
+                    }
+                }
+
+                pos = op.position
+            }
+
+            if (addText && pos < text.length) {
+                pb.addText(text.subSequence(pos, text.length).toString())
+            }
+
+            pb.build()
+        }
     }
 
     private sealed class Op {
