@@ -76,6 +76,27 @@ class ClipboardTest {
         assertTrue(awtClipboard!!.availableDataFlavors.isEmpty())
     }
 
+    @Test
+    fun roundTripWithAllTextTypes() = clipboardTest {
+        val clipboard = assertNotNull(clipboard)
+        val url = "https://example.com"
+        val plainText = "Hello World!"
+        val html = """<a href="$url">$plainText</a>"""
+        clipboard.setClipEntry(ClipEntry.withUrl(url, plainText, html))
+        try {
+            val entry = assertNotNull(clipboard.getClipEntry())
+            assertTrue(entry.clipMetadata.hasText())
+            assertTrue(entry.clipMetadata.hasPlainText())
+            assertTrue(entry.clipMetadata.hasHtml())
+            assertTrue(entry.clipMetadata.hasUrl())
+            assertEquals(plainText, entry.readPlainText())
+            assertEquals(html, entry.readHtml())
+            assertEquals(url, entry.readUrl())
+        } finally {
+            clipboard.setClipEntry(null)
+        }
+    }
+
     private fun clipboardTest(block: suspend WindowTestScope.() -> Unit) = runApplicationTest {
         assertNull(clipboard)
 
