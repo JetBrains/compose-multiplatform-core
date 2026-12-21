@@ -2419,9 +2419,6 @@ final class androidx.compose.ui.platform/ClipEntry { // androidx.compose.ui.plat
     final object Companion { // androidx.compose.ui.platform/ClipEntry.Companion|null[0]
         final fun withText(kotlin/String, kotlin/String? = ...): androidx.compose.ui.platform/ClipEntry // androidx.compose.ui.platform/ClipEntry.Companion.withText|withText(kotlin.String;kotlin.String?){}[0]
         final fun withUrl(kotlin/String, kotlin/String = ..., kotlin/String? = ...): androidx.compose.ui.platform/ClipEntry // androidx.compose.ui.platform/ClipEntry.Companion.withUrl|withUrl(kotlin.String;kotlin.String;kotlin.String?){}[0]
-
-        // Targets: [js, wasmJs]
-        final fun withPlainText(kotlin/String): androidx.compose.ui.platform/ClipEntry // androidx.compose.ui.platform/ClipEntry.Companion.withPlainText|withPlainText(kotlin.String){}[0]
     }
 }
 
