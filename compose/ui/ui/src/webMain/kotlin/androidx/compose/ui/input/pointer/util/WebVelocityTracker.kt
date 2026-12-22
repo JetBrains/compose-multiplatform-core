@@ -82,7 +82,7 @@ internal class WebVelocityTracker : PlatformVelocityTracker {
         lastMoveEventTimeStamp = event.uptimeMillis
     }
 
-    // TODO(Merge) Major, Implement after merging 97a452b8f5a978942af2667e921f45c4c51b92d5
+    // TODO(Merge) Major, Implement after merging c69f99c5e318ab7c52b1b34356aa4fed9e70574c
     // Track indirect pointer samples; without this, their velocity is not tracked.
     override fun addIndirectPointerInputChange(event: IndirectPointerInputChange): Unit = Unit
 

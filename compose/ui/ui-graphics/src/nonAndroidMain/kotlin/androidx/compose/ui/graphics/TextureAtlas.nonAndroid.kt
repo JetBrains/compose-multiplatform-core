@@ -17,7 +17,7 @@
 package androidx.compose.ui.graphics
 
 internal actual fun ImageBitmap.useAsSoftwareImageBitmap(block: (ImageBitmap) -> Unit) {
-    // TODO(Merge) Major, Implement after merging 6ea544f889fb8dbf4459c3ce35bbf7e5998a79e5.
+    // TODO(Merge) Major, Implement after merging ad81a1153e3f746f11f2c39f8c2100475d274897.
     // Copy GPU-backed images before drawing; their atlas sprites are blank until then.
     if (config != ImageBitmapConfig.Gpu) {
         block(this)
