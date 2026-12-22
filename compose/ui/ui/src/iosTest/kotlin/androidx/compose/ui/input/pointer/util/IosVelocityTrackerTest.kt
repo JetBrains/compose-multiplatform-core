@@ -74,7 +74,7 @@ class IosVelocityTrackerTest {
 
         checkVelocity(
             actual = tracker.calculateVelocity(MaximumVelocity),
-            expectedDx = 25000f,
+            expectedDx = 10000f,
             expectedDy = 0f,
         )
     }
@@ -89,7 +89,23 @@ class IosVelocityTrackerTest {
 
         checkVelocity(
             actual = tracker.calculateVelocity(MaximumVelocity),
-            expectedDx = 2500f,
+            expectedDx = 1000f,
+            expectedDy = 0f,
+        )
+    }
+
+    @Test
+    fun calculateVelocity_threeSamplesDecelerating_returnsLinearVelocityWithoutOvershoot() {
+        val tracker = PlatformVelocityTracker()
+
+        // 40 pixels over 32 milliseconds = 1250 pixels per second
+        tracker.addPosition(0L, Offset(0f, 0f))
+        tracker.addPosition(16L, Offset(35f, 0f))
+        tracker.addPosition(32L, Offset(40f, 0f))
+
+        checkVelocity(
+            actual = tracker.calculateVelocity(MaximumVelocity),
+            expectedDx = 1250f,
             expectedDy = 0f,
         )
     }
