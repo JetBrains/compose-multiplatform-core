@@ -3,11 +3,17 @@
 package androidx.compose.foundation {
 
   @SuppressCompatibility @androidx.compose.foundation.ExperimentalFoundationApi public final class AndroidComposeFoundationFlags {
+    property public boolean isActionModeTextSelectionForwardingEnabled;
     property public boolean isPrefetchSchedulerFutureDrawTimeClampingEnabled;
     property public boolean isPrefetchSchedulerLateFrameDetectionEnabled;
     field public static final androidx.compose.foundation.AndroidComposeFoundationFlags INSTANCE;
+    field public static boolean isActionModeTextSelectionForwardingEnabled;
     field public static boolean isPrefetchSchedulerFutureDrawTimeClampingEnabled;
     field public static boolean isPrefetchSchedulerLateFrameDetectionEnabled;
+  }
+
+  public sealed nonexhaustive interface AndroidExternalSurfaceHostScope extends androidx.compose.foundation.AndroidExternalSurfaceScope {
+    method @RequiresApi(android.os.Build.VERSION_CODES.R) public void onChildSurfaceHost(kotlin.jvm.functions.Function2<? super androidx.compose.foundation.ChildSurfaceHostScope,? super kotlin.coroutines.Continuation<? super kotlin.Unit>,? extends java.lang.Object?> onHost);
   }
 
   public interface AndroidExternalSurfaceScope {
@@ -34,8 +40,8 @@ package androidx.compose.foundation {
   public final class AndroidExternalSurface_androidKt {
     method @KotlinOnly @androidx.compose.runtime.Composable public static void AndroidEmbeddedExternalSurface(optional androidx.compose.ui.Modifier modifier, optional boolean isOpaque, optional androidx.compose.ui.unit.IntSize surfaceSize, optional androidx.compose.ui.graphics.Matrix? transform, kotlin.jvm.functions.Function1<androidx.compose.foundation.AndroidExternalSurfaceScope,kotlin.Unit> onInit);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void AndroidEmbeddedExternalSurface-sv6N_fY(androidx.compose.ui.Modifier?, boolean, long, float[]?, kotlin.jvm.functions.Function1<? super androidx.compose.foundation.AndroidExternalSurfaceScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int, int);
-    method @KotlinOnly @androidx.compose.runtime.Composable public static void AndroidExternalSurface(optional androidx.compose.ui.Modifier modifier, optional boolean isOpaque, optional androidx.compose.ui.unit.IntSize surfaceSize, optional androidx.compose.foundation.AndroidExternalSurfaceZOrder zOrder, optional boolean isSecure, kotlin.jvm.functions.Function1<androidx.compose.foundation.AndroidExternalSurfaceScope,kotlin.Unit> onInit);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static void AndroidExternalSurface-58FFMhA(androidx.compose.ui.Modifier?, boolean, long, int, boolean, kotlin.jvm.functions.Function1<? super androidx.compose.foundation.AndroidExternalSurfaceScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static void AndroidExternalSurface(optional androidx.compose.ui.Modifier modifier, optional boolean isOpaque, optional androidx.compose.ui.unit.IntSize surfaceSize, optional androidx.compose.foundation.AndroidExternalSurfaceZOrder zOrder, optional boolean isSecure, kotlin.jvm.functions.Function1<androidx.compose.foundation.AndroidExternalSurfaceHostScope,kotlin.Unit> onInit);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void AndroidExternalSurface-58FFMhA(androidx.compose.ui.Modifier?, boolean, long, int, boolean, kotlin.jvm.functions.Function1<? super androidx.compose.foundation.AndroidExternalSurfaceHostScope!,kotlin.Unit!>, androidx.compose.runtime.Composer?, int, int);
   }
 
   public final class AndroidOverscroll_androidKt {
@@ -137,6 +143,19 @@ package androidx.compose.foundation {
     method @BytecodeOnly public static void checkScrollableContainerConstraints-K40F9xA(long, androidx.compose.foundation.gestures.Orientation);
   }
 
+  @RequiresApi(android.os.Build.VERSION_CODES.R) public sealed nonexhaustive interface ChildSurfaceHostScope extends kotlinx.coroutines.CoroutineScope {
+    method @InaccessibleFromKotlin public android.view.Display getDisplay();
+    method @InaccessibleFromKotlin public android.os.IBinder? getHostToken();
+    method @InaccessibleFromKotlin @RequiresApi(android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) public android.window.InputTransferToken? getInputTransferToken();
+    method @BytecodeOnly public long getSize-YbymL2g();
+    method @MainThread public void onSizeChanged(kotlin.jvm.functions.Function1<? super androidx.compose.ui.unit.IntSize,kotlin.Unit> onSizeChanged);
+    method @MainThread public void setChildSurfacePackage(android.view.SurfaceControlViewHost.SurfacePackage? surfacePackage);
+    property public abstract android.view.Display display;
+    property public abstract android.os.IBinder? hostToken;
+    property @RequiresApi(android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) public abstract android.window.InputTransferToken? inputTransferToken;
+    property public abstract androidx.compose.ui.unit.IntSize size;
+  }
+
   public final class ClickableKt {
     method @KotlinOnly public static androidx.compose.ui.Modifier clickable(androidx.compose.ui.Modifier, androidx.compose.foundation.interaction.MutableInteractionSource? interactionSource, androidx.compose.foundation.Indication? indication, optional boolean enabled, optional String? onClickLabel, optional androidx.compose.ui.semantics.Role? role, kotlin.jvm.functions.Function0<kotlin.Unit> onClick);
     method @KotlinOnly public static androidx.compose.ui.Modifier clickable(androidx.compose.ui.Modifier, optional boolean enabled, optional String? onClickLabel, optional androidx.compose.ui.semantics.Role? role, optional androidx.compose.foundation.interaction.MutableInteractionSource? interactionSource, kotlin.jvm.functions.Function0<kotlin.Unit> onClick);
@@ -166,11 +185,9 @@ package androidx.compose.foundation {
 
   @SuppressCompatibility @androidx.compose.foundation.ExperimentalFoundationApi public final class ComposeFoundationFlags {
     property public boolean isAnchoredDraggableTargetValueCalculationFixEnabled;
-    property public boolean isBasicTextFieldHeightInLinesOptimizationEnabled;
-    property public boolean isBasicTextFieldMinSizeOptimizationEnabled;
     property public boolean isBasicTextFieldOutputTransformationOnlyEnabled;
-    property public boolean isBasicTextFieldSizeOptimizationEnabled;
     property public boolean isBasicTextFieldStyledTextEnabled;
+    property public boolean isBasicTextInlineContentOptimizationEnabled;
     property public boolean isBorderMatchesOutlineBoundsFixEnabled;
     property public boolean isBorderUsesGraphicsLayerForGenericShapesEnabled;
     property public boolean isCacheWindowForPagerEnabled;
@@ -179,6 +196,8 @@ package androidx.compose.foundation {
     property public boolean isDraggableInitialPassConsumptionFixEnabled;
     property public boolean isDraggableVelocityTrackerFixEnabled;
     property public boolean isDraggableZeroDeltaConsumptionEnabled;
+    property public boolean isGenericShapeBorderAntiAliasingFixEnabled;
+    property public boolean isIndirectPointerRtlScrollDirectionFixEnabled;
     property public boolean isInheritedTextStyleEnabled;
     property public boolean isKeepAroundDuringLookaheadDisabled;
     property public boolean isLazyLayoutBringIntoViewContentPaddingEnabled;
@@ -190,12 +209,14 @@ package androidx.compose.foundation {
     property public boolean isNewBorderImplementationEnabled;
     property public boolean isNewContextMenuEnabled;
     property public boolean isNewTextFieldModifierImplementationEnabled;
+    property public boolean isParagraphLayoutCacheStaleDirectionFixEnabled;
     property public boolean isPreferDefaultCacheWindowOverPrefetchStrategyLazyGrid;
     property public boolean isPreferDefaultCacheWindowOverPrefetchStrategyLazyList;
     property public boolean isReverseLayoutNestedScrollConnectionInPagerFixEnabled;
     property public boolean isRoundedRectangleBorderRenderingFixEnabled;
     property public boolean isSelectionAutoScrollEnabled;
     property public boolean isSmartSelectionEnabled;
+    property public boolean isTextContextMenuToolbarDismissAnimationFixEnabled;
     property public boolean isTextFieldScrollerOrientationRestoreFixEnabled;
     property public boolean isTextFieldWaitWindowFocusForInputSessionEnabled;
     property public boolean isTextLookaheadOptimizationEnabled;
@@ -205,11 +226,9 @@ package androidx.compose.foundation {
     property public boolean isUsingDynamicDefaultCacheWindowInStaggeredGrids;
     field public static final androidx.compose.foundation.ComposeFoundationFlags INSTANCE;
     field public static boolean isAnchoredDraggableTargetValueCalculationFixEnabled;
-    field public static boolean isBasicTextFieldHeightInLinesOptimizationEnabled;
-    field public static boolean isBasicTextFieldMinSizeOptimizationEnabled;
     field public static boolean isBasicTextFieldOutputTransformationOnlyEnabled;
-    field public static boolean isBasicTextFieldSizeOptimizationEnabled;
     field public static boolean isBasicTextFieldStyledTextEnabled;
+    field public static boolean isBasicTextInlineContentOptimizationEnabled;
     field public static boolean isBorderMatchesOutlineBoundsFixEnabled;
     field public static boolean isBorderUsesGraphicsLayerForGenericShapesEnabled;
     field public static boolean isCacheWindowForPagerEnabled;
@@ -218,6 +237,8 @@ package androidx.compose.foundation {
     field public static boolean isDraggableInitialPassConsumptionFixEnabled;
     field public static boolean isDraggableVelocityTrackerFixEnabled;
     field public static boolean isDraggableZeroDeltaConsumptionEnabled;
+    field public static boolean isGenericShapeBorderAntiAliasingFixEnabled;
+    field public static boolean isIndirectPointerRtlScrollDirectionFixEnabled;
     field public static boolean isInheritedTextStyleEnabled;
     field public static boolean isKeepAroundDuringLookaheadDisabled;
     field public static boolean isLazyLayoutBringIntoViewContentPaddingEnabled;
@@ -229,12 +250,14 @@ package androidx.compose.foundation {
     field public static boolean isNewBorderImplementationEnabled;
     field public static boolean isNewContextMenuEnabled;
     field public static boolean isNewTextFieldModifierImplementationEnabled;
+    field public static boolean isParagraphLayoutCacheStaleDirectionFixEnabled;
     field public static boolean isPreferDefaultCacheWindowOverPrefetchStrategyLazyGrid;
     field public static boolean isPreferDefaultCacheWindowOverPrefetchStrategyLazyList;
     field public static boolean isReverseLayoutNestedScrollConnectionInPagerFixEnabled;
     field public static boolean isRoundedRectangleBorderRenderingFixEnabled;
     field public static boolean isSelectionAutoScrollEnabled;
     field public static boolean isSmartSelectionEnabled;
+    field public static boolean isTextContextMenuToolbarDismissAnimationFixEnabled;
     field public static boolean isTextFieldScrollerOrientationRestoreFixEnabled;
     field public static boolean isTextFieldWaitWindowFocusForInputSessionEnabled;
     field public static boolean isTextLookaheadOptimizationEnabled;
@@ -2090,6 +2113,104 @@ package androidx.compose.foundation.pager {
 
 }
 
+package androidx.compose.foundation.particles {
+
+  public final class Particle {
+    method @InaccessibleFromKotlin @FloatRange(from=0.0, to=1.0) public float getAlpha();
+    method @InaccessibleFromKotlin public float getCenterX();
+    method @InaccessibleFromKotlin public float getCenterY();
+    method @BytecodeOnly public long getColor-0d7_KjU();
+    method @InaccessibleFromKotlin public float getHeight();
+    method @InaccessibleFromKotlin public float getRotationDegrees();
+    method @InaccessibleFromKotlin public int getSpriteIndex();
+    method @InaccessibleFromKotlin public float getWidth();
+    method @InaccessibleFromKotlin public void setAlpha(@FloatRange(from=0.0, to=1.0) float);
+    method @InaccessibleFromKotlin public void setCenterX(float);
+    method @InaccessibleFromKotlin public void setCenterY(float);
+    method @BytecodeOnly public void setColor-8_81llA(long);
+    method @InaccessibleFromKotlin public void setHeight(float);
+    method @InaccessibleFromKotlin public void setRotationDegrees(float);
+    method @InaccessibleFromKotlin public void setSpriteIndex(int);
+    method @InaccessibleFromKotlin public void setWidth(float);
+    property @FloatRange(from=0.0, to=1.0) public float alpha;
+    property public float centerX;
+    property public float centerY;
+    property public androidx.compose.ui.graphics.Color color;
+    property public float height;
+    property public float rotationDegrees;
+    property public int spriteIndex;
+    property public float width;
+  }
+
+  @androidx.compose.runtime.Immutable public final class ParticleEmitter<T> {
+    ctor public ParticleEmitter(@FloatRange(from=0.0) float particlesPerSecond, kotlin.jvm.functions.Function3<? super androidx.compose.foundation.particles.ParticleSpawnScope,? super androidx.compose.foundation.particles.Particle,? super T,kotlin.Unit> onSpawn);
+    method @InaccessibleFromKotlin public kotlin.jvm.functions.Function3<androidx.compose.foundation.particles.ParticleSpawnScope,androidx.compose.foundation.particles.Particle,T,kotlin.Unit> getOnSpawn();
+    method @InaccessibleFromKotlin public float getParticlesPerSecond();
+    property public kotlin.jvm.functions.Function3<androidx.compose.foundation.particles.ParticleSpawnScope,androidx.compose.foundation.particles.Particle,T,kotlin.Unit> onSpawn;
+    property public float particlesPerSecond;
+  }
+
+  @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @kotlin.DslMarker public @interface ParticleScopeMarker {
+  }
+
+  @androidx.compose.foundation.particles.ParticleScopeMarker public final class ParticleSpawnScope implements androidx.compose.ui.unit.Density {
+    method @BytecodeOnly public long getContainerSize-NH-jbRc();
+    method @InaccessibleFromKotlin public float getDensity();
+    method @InaccessibleFromKotlin public float getFontScale();
+    method @InaccessibleFromKotlin public int getSpawnCount();
+    method @InaccessibleFromKotlin public int getSpawnIndex();
+    property public androidx.compose.ui.geometry.Size containerSize;
+    property public float density;
+    property public float fontScale;
+    property public int spawnCount;
+    property public int spawnIndex;
+  }
+
+  @androidx.compose.foundation.particles.ParticleScopeMarker public final class ParticleUpdateScope implements androidx.compose.ui.unit.Density {
+    method public void deactivate();
+    method @BytecodeOnly public long getContainerSize-NH-jbRc();
+    method @InaccessibleFromKotlin @IntRange(from=0L) public long getDeltaTimeNanos();
+    method @InaccessibleFromKotlin public float getDensity();
+    method @InaccessibleFromKotlin public float getFontScale();
+    property public androidx.compose.ui.geometry.Size containerSize;
+    property @IntRange(from=0L) public long deltaTimeNanos;
+    property public float density;
+    property public float fontScale;
+  }
+
+  public final class ParticlesKt {
+    method @KotlinOnly public static <T> androidx.compose.ui.Modifier particles(androidx.compose.ui.Modifier, androidx.compose.foundation.particles.ParticlesState<T> state, androidx.compose.ui.graphics.TextureAtlas textureAtlas, optional androidx.compose.ui.graphics.BlendMode blendMode, optional androidx.compose.foundation.particles.ParticleEmitter<T>? emitter, kotlin.jvm.functions.Function3<androidx.compose.foundation.particles.ParticleUpdateScope,androidx.compose.foundation.particles.Particle,T,kotlin.Unit> onUpdate);
+    method @BytecodeOnly public static <T> androidx.compose.ui.Modifier particles-F0LTf3o(androidx.compose.ui.Modifier, androidx.compose.foundation.particles.ParticlesState<T>, androidx.compose.ui.graphics.TextureAtlas, int, androidx.compose.foundation.particles.ParticleEmitter<T>?, kotlin.jvm.functions.Function3<? super androidx.compose.foundation.particles.ParticleUpdateScope!,? super androidx.compose.foundation.particles.Particle!,? super T,kotlin.Unit!>);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! particles-F0LTf3o$default(androidx.compose.ui.Modifier!, androidx.compose.foundation.particles.ParticlesState!, androidx.compose.ui.graphics.TextureAtlas!, int, androidx.compose.foundation.particles.ParticleEmitter!, kotlin.jvm.functions.Function3!, int, Object!);
+    method public static <T> androidx.compose.ui.Modifier simulateParticles(androidx.compose.ui.Modifier, androidx.compose.foundation.particles.ParticlesState<T> state, optional androidx.compose.foundation.particles.ParticleEmitter<T>? emitter, kotlin.jvm.functions.Function3<? super androidx.compose.foundation.particles.ParticleUpdateScope,? super androidx.compose.foundation.particles.Particle,? super T,kotlin.Unit> onUpdate);
+    method @BytecodeOnly public static androidx.compose.ui.Modifier! simulateParticles$default(androidx.compose.ui.Modifier!, androidx.compose.foundation.particles.ParticlesState!, androidx.compose.foundation.particles.ParticleEmitter!, kotlin.jvm.functions.Function3!, int, Object!);
+  }
+
+  public final class ParticlesRendererKt {
+    method @KotlinOnly public static void drawParticles(androidx.compose.ui.graphics.drawscope.DrawScope, androidx.compose.foundation.particles.ParticlesState<? extends java.lang.Object?> state, androidx.compose.ui.graphics.TextureAtlas textureAtlas, optional androidx.compose.ui.graphics.BlendMode blendMode);
+    method @BytecodeOnly public static void drawParticles-5GE6KzY(androidx.compose.ui.graphics.drawscope.DrawScope, androidx.compose.foundation.particles.ParticlesState<? extends java.lang.Object!>, androidx.compose.ui.graphics.TextureAtlas, int);
+    method @BytecodeOnly public static void drawParticles-5GE6KzY$default(androidx.compose.ui.graphics.drawscope.DrawScope!, androidx.compose.foundation.particles.ParticlesState!, androidx.compose.ui.graphics.TextureAtlas!, int, int, Object!);
+  }
+
+  @androidx.compose.runtime.Stable public final class ParticlesState<T> {
+    ctor @androidx.compose.runtime.annotation.RememberInComposition public ParticlesState(@IntRange(from=1L) int maxParticles, kotlin.jvm.functions.Function0<? extends T> customDataFactory);
+    method public void clear();
+    method @InaccessibleFromKotlin @androidx.compose.runtime.annotation.FrequentlyChangingValue public int getActiveCount();
+    method @BytecodeOnly public long getContainerSize-NH-jbRc();
+    method @InaccessibleFromKotlin public int getMaxParticles();
+    method public int spawn(@IntRange(from=0L) int particleCount, kotlin.jvm.functions.Function3<? super androidx.compose.foundation.particles.ParticleSpawnScope,? super androidx.compose.foundation.particles.Particle,? super T,kotlin.Unit> block);
+    method public void update(@IntRange(from=0L) long deltaTimeNanos, kotlin.jvm.functions.Function3<? super androidx.compose.foundation.particles.ParticleUpdateScope,? super androidx.compose.foundation.particles.Particle,? super T,kotlin.Unit> block);
+    property @androidx.compose.runtime.annotation.FrequentlyChangingValue public int activeCount;
+    property public androidx.compose.ui.geometry.Size containerSize;
+    property public int maxParticles;
+  }
+
+  public final class ParticlesStateKt {
+    method @androidx.compose.runtime.annotation.RememberInComposition public static androidx.compose.foundation.particles.ParticlesState<kotlin.Unit> ParticlesState(@IntRange(from=1L) int maxParticles);
+  }
+
+}
+
 package androidx.compose.foundation.relocation {
 
   public sealed nonexhaustive interface BringIntoViewRequester {
@@ -3123,19 +3244,15 @@ package androidx.compose.foundation.text {
 
   public final class BasicTextKt {
     method @KotlinOnly @androidx.compose.runtime.Composable public static void BasicText(androidx.compose.ui.text.AnnotatedString text, optional androidx.compose.ui.Modifier modifier, optional androidx.compose.ui.text.TextStyle style, optional kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextLayoutResult,kotlin.Unit>? onTextLayout, optional androidx.compose.ui.text.style.TextOverflow overflow, optional boolean softWrap, optional int maxLines, optional int minLines, optional java.util.Map<java.lang.String,androidx.compose.foundation.text.InlineTextContent> inlineContent, optional androidx.compose.ui.graphics.ColorProducer? color, optional androidx.compose.foundation.text.TextAutoSize? autoSize);
-    method @KotlinOnly @androidx.compose.runtime.Composable public static void BasicText(androidx.compose.ui.text.AnnotatedString text, kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextStyleScope,kotlin.Unit> styleProvider, optional androidx.compose.ui.Modifier modifier, optional kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextLayoutResult,kotlin.Unit>? onTextLayout, optional androidx.compose.ui.text.style.TextOverflow overflow, optional boolean softWrap, optional int maxLines, optional int minLines, optional java.util.Map<java.lang.String,androidx.compose.foundation.text.InlineTextContent> inlineContent, optional androidx.compose.foundation.text.TextAutoSize? autoSize);
     method @KotlinOnly @androidx.compose.runtime.Composable public static void BasicText(String text, optional androidx.compose.ui.Modifier modifier, optional androidx.compose.ui.text.TextStyle style, optional kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextLayoutResult,kotlin.Unit>? onTextLayout, optional androidx.compose.ui.text.style.TextOverflow overflow, optional boolean softWrap, optional int maxLines, optional int minLines, optional androidx.compose.ui.graphics.ColorProducer? color, optional androidx.compose.foundation.text.TextAutoSize? autoSize);
-    method @KotlinOnly @androidx.compose.runtime.Composable public static void BasicText(String text, kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextStyleScope,kotlin.Unit> styleProvider, optional androidx.compose.ui.Modifier modifier, optional kotlin.jvm.functions.Function1<androidx.compose.ui.text.TextLayoutResult,kotlin.Unit>? onTextLayout, optional androidx.compose.ui.text.style.TextOverflow overflow, optional boolean softWrap, optional int maxLines, optional int minLines, optional androidx.compose.foundation.text.TextAutoSize? autoSize);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-4YKlhWE(androidx.compose.ui.text.AnnotatedString!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, java.util.Map!, androidx.compose.runtime.Composer!, int, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-4YKlhWE(String!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, int, androidx.compose.runtime.Composer!, int, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-BpD7jsM(String!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, androidx.compose.runtime.Composer!, int, int);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void BasicText-CL7eQgs(androidx.compose.ui.text.AnnotatedString, androidx.compose.ui.Modifier?, androidx.compose.ui.text.TextStyle?, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextLayoutResult!,kotlin.Unit!>?, int, boolean, int, int, java.util.Map<java.lang.String!,androidx.compose.foundation.text.InlineTextContent!>?, androidx.compose.ui.graphics.ColorProducer?, androidx.compose.foundation.text.TextAutoSize?, androidx.compose.runtime.Composer?, int, int, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-RWo7tUw(androidx.compose.ui.text.AnnotatedString!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, int, java.util.Map!, androidx.compose.ui.graphics.ColorProducer!, androidx.compose.runtime.Composer!, int, int);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static void BasicText-RWo7tUw(androidx.compose.ui.text.AnnotatedString, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextStyleScope!,kotlin.Unit!>, androidx.compose.ui.Modifier?, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextLayoutResult!,kotlin.Unit!>?, int, boolean, int, int, java.util.Map<java.lang.String!,androidx.compose.foundation.text.InlineTextContent!>?, androidx.compose.foundation.text.TextAutoSize?, androidx.compose.runtime.Composer?, int, int);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void BasicText-RWo7tUw(String, androidx.compose.ui.Modifier?, androidx.compose.ui.text.TextStyle?, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextLayoutResult!,kotlin.Unit!>?, int, boolean, int, int, androidx.compose.ui.graphics.ColorProducer?, androidx.compose.foundation.text.TextAutoSize?, androidx.compose.runtime.Composer?, int, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-VhcvRP8(androidx.compose.ui.text.AnnotatedString!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, int, java.util.Map!, androidx.compose.runtime.Composer!, int, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void BasicText-VhcvRP8(String!, androidx.compose.ui.Modifier!, androidx.compose.ui.text.TextStyle!, kotlin.jvm.functions.Function1!, int, boolean, int, int, androidx.compose.ui.graphics.ColorProducer!, androidx.compose.runtime.Composer!, int, int);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static void BasicText-VhcvRP8(String, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextStyleScope!,kotlin.Unit!>, androidx.compose.ui.Modifier?, kotlin.jvm.functions.Function1<? super androidx.compose.ui.text.TextLayoutResult!,kotlin.Unit!>?, int, boolean, int, int, androidx.compose.foundation.text.TextAutoSize?, androidx.compose.runtime.Composer?, int, int);
   }
 
   public final class BasicText_androidKt {

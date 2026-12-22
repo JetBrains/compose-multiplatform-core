@@ -20,6 +20,8 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.internal.checkPreconditionNotNull
 import androidx.compose.foundation.test.R
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
@@ -106,16 +108,23 @@ internal class SpyTextActionModeCallback : TextActionModeCallback {
     var actionMode: ActionMode? = null
     var menu: Menu? = null
     var contentRect: Rect? = null
+    var onPrepareActionModeCount: Int = 0
+    var onPrepareActionModeReturnValues: MutableList<Boolean> = mutableListOf()
+    var onGetContentRectCount: Int = 0
 
     override fun onGetContentRect(mode: ActionMode, view: View?): Rect {
         this.actionMode = mode
+        onGetContentRectCount++
         return delegate.onGetContentRect(mode, view).also { contentRect = it }
     }
 
     override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
         this.actionMode = mode
         this.menu = menu
-        return delegate.onPrepareActionMode(mode, menu)
+        onPrepareActionModeCount++
+        return delegate.onPrepareActionMode(mode, menu).also {
+            onPrepareActionModeReturnValues.add(it)
+        }
     }
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
@@ -226,5 +235,20 @@ internal class FakeTextContextMenuProvider(
 ) : TextContextMenuProvider {
     override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
         onShow(dataProvider)
+    }
+}
+
+/**
+ * Runs [block] with [ComposeFoundationFlags.isNewContextMenuEnabled] set to `false` and restores
+ * its previous value afterwards.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+internal fun withNewContextMenuDisabled(block: () -> Unit) {
+    val previous = ComposeFoundationFlags.isNewContextMenuEnabled
+    ComposeFoundationFlags.isNewContextMenuEnabled = false
+    try {
+        block()
+    } finally {
+        ComposeFoundationFlags.isNewContextMenuEnabled = previous
     }
 }

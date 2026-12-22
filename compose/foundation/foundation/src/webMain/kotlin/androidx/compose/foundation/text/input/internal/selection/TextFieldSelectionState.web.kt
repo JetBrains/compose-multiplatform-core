@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.getLocalizedString
 import androidx.compose.foundation.text.selection.MouseSelectionObserver
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerInputScope
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +52,8 @@ internal actual suspend fun TextFieldSelectionState.textFieldSelectionGestures(
 
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
-    coroutineScope: CoroutineScope
+    coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = appendTextContextMenuComponents {
     fun TextContextMenuBuilderScope.textFieldItem(
         item: TextContextMenuItems,

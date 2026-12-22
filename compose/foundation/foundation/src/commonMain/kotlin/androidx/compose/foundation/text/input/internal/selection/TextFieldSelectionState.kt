@@ -137,10 +137,10 @@ internal class TextFieldSelectionState(
     private var density: Density,
     enabled: Boolean,
     readOnly: Boolean,
-    private var isPassword: Boolean,
+    isPassword: Boolean,
     private val toolbarRequester: ToolbarRequester,
     private val coroutineScope: CoroutineScope,
-    internal val platformSelectionBehaviors: PlatformSelectionBehaviors?,
+    platformSelectionBehaviors: PlatformSelectionBehaviors?,
     private var clipboard: Clipboard,
 ) {
     // This field is updated from `TextFieldCoreModifier`.
@@ -150,6 +150,13 @@ internal class TextFieldSelectionState(
         private set
 
     var readOnly: Boolean = readOnly
+        private set
+
+    var isPassword: Boolean = isPassword
+        private set
+
+    internal var platformSelectionBehaviors: PlatformSelectionBehaviors? =
+        platformSelectionBehaviors
         private set
 
     /** [HapticFeedback] handle to perform haptic feedback. */
@@ -513,6 +520,7 @@ internal class TextFieldSelectionState(
         enabled: Boolean,
         readOnly: Boolean,
         isPassword: Boolean,
+        platformSelectionBehaviors: PlatformSelectionBehaviors? = this.platformSelectionBehaviors,
     ) {
         if (!enabled) {
             hideTextToolbar()
@@ -526,6 +534,7 @@ internal class TextFieldSelectionState(
         this.enabled = enabled
         this.readOnly = readOnly
         this.isPassword = isPassword
+        this.platformSelectionBehaviors = platformSelectionBehaviors
 
         if (previousClipboard !== clipboard) {
             clipboardPasteState = ClipboardPasteState(clipboard)
@@ -1156,6 +1165,8 @@ internal class TextFieldSelectionState(
                 // suggestion was made.
                 if (
                     !isPassword &&
+                        this@TextFieldSelectionState.platformSelectionBehaviors ===
+                            platformSelectionBehaviors &&
                         suggestedSelection != null &&
                         textFieldState.visualText.text == text &&
                         textFieldState.visualText.selection == selection &&
@@ -1990,6 +2001,7 @@ internal fun TextFieldSelectionState.contextMenuBuilder(
 internal expect fun Modifier.addBasicTextFieldTextContextMenuComponents(
     state: TextFieldSelectionState,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier
 
 /**

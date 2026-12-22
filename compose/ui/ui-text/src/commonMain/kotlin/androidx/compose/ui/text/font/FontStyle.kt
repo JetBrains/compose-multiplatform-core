@@ -20,6 +20,10 @@ import androidx.compose.ui.text.internal.requirePrecondition
 /**
  * Defines whether the font is [Italic] or [Normal].
  *
+ * @param value the integer representation of the font style. Must be `0` ([Normal]) or `1`
+ *   ([Italic]).
+ * @constructor Constructs a [FontStyle] with the given integer [value]. Throws
+ *   [IllegalArgumentException] if [value] is outside `0..1`.
  * @see Font
  * @see FontFamily
  */

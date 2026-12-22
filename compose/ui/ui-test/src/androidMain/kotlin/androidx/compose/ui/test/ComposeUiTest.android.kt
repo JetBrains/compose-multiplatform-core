@@ -37,6 +37,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.node.RootForTest.UncaughtExceptionHandler
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
+import androidx.compose.ui.platform.TestMode
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.WindowRecomposerPolicy
 import androidx.compose.ui.semantics.SemanticsNode
@@ -44,6 +45,7 @@ import androidx.compose.ui.test.ComposeRootRegistry.OnRegistrationChangedListene
 import androidx.compose.ui.test.failure.FailurePipelineRunner
 import androidx.compose.ui.test.snapshots.StateIntegrityRegistry
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.util.fastAny
 import androidx.core.os.HandlerCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -678,7 +680,9 @@ internal constructor(
     private fun createRecomposer() {
         recomposerCoroutineScope =
             CoroutineScope(
-                config.effectContext +
+                // A TestMode in config.effectContext replaces this one.
+                TestMode.Default +
+                    config.effectContext +
                     recomposerContinuationInterceptor +
                     frameClock +
                     infiniteAnimationPolicy +
@@ -794,7 +798,7 @@ internal constructor(
                                     withComposeIdlingResource {
                                         withConfiguredInputMode {
                                             stateIntegrityRegistry.withRegistry {
-                                                testReceiverScope.block()
+                                                val _ = testReceiverScope.block()
                                             }
                                         }
                                     }
@@ -1126,7 +1130,7 @@ internal constructor(
                         (it.view.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
                     (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
                 }
-            roots.isEmpty() || roots.any { it.view.hasWindowFocus() }
+            roots.isEmpty() || roots.fastAny { it.view.hasWindowFocus() }
         }
 
         override fun hasPendingWork(): Boolean {

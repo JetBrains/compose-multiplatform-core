@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.TextContextMenuItems.SelectAll
 import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.modifier.addTextContextMenuComponentsWithContext
 import androidx.compose.foundation.text.textItem
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +104,7 @@ internal actual fun Modifier.textFieldMagnifier(manager: TextFieldSelectionManag
 internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
     manager: TextFieldSelectionManager,
     coroutineScope: CoroutineScope,
+    isPassword: State<Boolean>,
 ): Modifier = addTextContextMenuComponentsWithContext { context ->
     fun TextContextMenuBuilderScope.textFieldItem(
         item: TextContextMenuItems,
@@ -126,18 +128,21 @@ internal actual fun Modifier.addBasicTextFieldTextContextMenuComponents(
         }
     }
 
+    val isPasswordInput = isPassword.value || manager.isPassword
     addPlatformTextContextMenuItems(
         context = context,
         editable = manager.editable,
-        text = manager.transformedText?.text,
+        text = manager.transformedText?.text?.takeIf { !isPasswordInput },
         selection =
-            manager.latestSelection?.let {
-                val offsetMapping = manager.offsetMapping
-                TextRange(
-                    offsetMapping.originalToTransformed(it.start),
-                    offsetMapping.originalToTransformed(it.end),
-                )
-            },
+            manager.latestSelection
+                ?.takeIf { !isPasswordInput }
+                ?.let {
+                    val offsetMapping = manager.offsetMapping
+                    TextRange(
+                        offsetMapping.originalToTransformed(it.start),
+                        offsetMapping.originalToTransformed(it.end),
+                    )
+                },
         platformSelectionBehaviors = manager.platformSelectionBehaviors,
     ) {
         with(manager) {

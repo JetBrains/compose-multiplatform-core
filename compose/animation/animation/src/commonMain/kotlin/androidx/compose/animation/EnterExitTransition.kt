@@ -21,6 +21,7 @@ package androidx.compose.animation
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.AnimationVector4D
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.InterruptionAwareAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.TwoWayConverter
@@ -1195,6 +1196,32 @@ internal operator fun <T : TransitionEffect> EnterTransition.get(key: Transition
 internal operator fun <T : TransitionEffect> ExitTransition.get(key: TransitionEffectKey<T>): T? =
     config.effectsMap[key] as? T
 
+/**
+ * The fade of an enter/exit transition, applied by a layer other than the enter/exit layer.
+ *
+ * [createEnterExitModifier] owns the fade animation. Given an [EnterExitFade], it keeps its own
+ * layer at alpha 1f and sets [alphaProvider]. The layer that applies the fade reads [alpha] in its
+ * graphics layer block.
+ *
+ * Exception: a veil that doesn't match the parent size draws inside the enter/exit layer. Then the
+ * enter/exit layer keeps the fade, so it also fades the veil, and [alpha] stays 1f.
+ *
+ * [SharedTransitionScope.sharedBounds] uses this to fade on the scaleToBounds layer. That layer
+ * keeps its lookahead size for the whole transition, so the renderer rasterizes it once instead of
+ * every frame.
+ */
+internal class EnterExitFade {
+    /** Set by [createEnterExitModifier]. */
+    var alphaProvider: () -> Float = NoFade
+        internal set
+
+    /** Fade alpha for the current frame. 1f until [alphaProvider] is set. */
+    val alpha: Float
+        get() = alphaProvider()
+}
+
+private val NoFade: () -> Float = { 1f }
+
 @OptIn(ExperimentalAnimationApi::class)
 @Suppress("ModifierFactoryExtensionFunction", "ComposableModifierFactory")
 @Composable
@@ -1203,6 +1230,7 @@ internal fun Transition<EnterExitState>.createEnterExitModifier(
     isEnabled: () -> Boolean = { true },
     provideTransformState: Boolean = false,
     label: String,
+    fade: EnterExitFade? = null,
 ): Modifier {
     val activeEnter = state.enter
     val activeExit = state.exit
@@ -1265,8 +1293,18 @@ internal fun Transition<EnterExitState>.createEnterExitModifier(
             ?: activeMutableState.mutableData?.veilMatchParentSize
             ?: false
 
+    // A veil that doesn't match the parent size draws inside the enter/exit layer, outside
+    // the layer that would apply `fade`. Keep the fade here so it also fades the veil.
+    val shouldDelegateFade = !(shouldAnimateVeil && !shouldVeilMatchParentSize)
     val graphicsLayerBlock =
-        createGraphicsLayerBlock(activeEnter, activeExit, activeMutableState, label)
+        createGraphicsLayerBlock(
+            activeEnter,
+            activeExit,
+            activeMutableState,
+            label,
+            fade,
+            shouldDelegateFade,
+        )
 
     return (if (shouldVeilMatchParentSize) veilModifierElement else Modifier)
         .then(Modifier.graphicsLayer { clip = !disableClip && isEnabled() })
@@ -1479,6 +1517,8 @@ private fun Transition<EnterExitState>.createGraphicsLayerBlock(
     exit: ExitTransition,
     mutableTransformState: SharedMutableTransformState,
     label: String,
+    fade: EnterExitFade?,
+    shouldDelegateFade: Boolean,
 ): GraphicsLayerBlockForEnterExit {
 
     val shouldAnimateAlpha =
@@ -1523,6 +1563,11 @@ private fun Transition<EnterExitState>.createGraphicsLayerBlock(
                     when {
                         EnterExitState.PreEnter isTransitioningTo EnterExitState.Visible ->
                             enter.config.fade?.animationSpec ?: DefaultAlphaSpring
+                        EnterExitState.PostExit isTransitioningTo EnterExitState.Visible ->
+                            resolveInterruptionSpec(
+                                enter.config.fade?.animationSpec,
+                                DefaultAlphaSpring,
+                            )
                         EnterExitState.Visible isTransitioningTo EnterExitState.PostExit ->
                             exit.config.fade?.animationSpec ?: DefaultAlphaSpring
                         else -> DefaultAlphaSpring
@@ -1543,6 +1588,11 @@ private fun Transition<EnterExitState>.createGraphicsLayerBlock(
                     when {
                         EnterExitState.PreEnter isTransitioningTo EnterExitState.Visible ->
                             enter.config.scale?.animationSpec ?: DefaultScaleSpring
+                        EnterExitState.PostExit isTransitioningTo EnterExitState.Visible ->
+                            resolveInterruptionSpec(
+                                enter.config.scale?.animationSpec,
+                                DefaultScaleSpring,
+                            )
                         EnterExitState.Visible isTransitioningTo EnterExitState.PostExit ->
                             exit.config.scale?.animationSpec ?: DefaultScaleSpring
                         else -> DefaultScaleSpring
@@ -1579,8 +1629,26 @@ private fun Transition<EnterExitState>.createGraphicsLayerBlock(
                 } ?: TransformOrigin.Center
             }
 
+        val fadesElsewhere = fade != null && shouldDelegateFade
+        if (fade != null) {
+            // Reset when not delegating, so a provider from an earlier frame doesn't double-fade.
+            fade.alphaProvider =
+                if (fadesElsewhere) {
+                    { mutableTransformState.combinedAlpha(transitionValue = alpha?.value ?: 1f) }
+                } else {
+                    NoFade
+                }
+        }
+
         val block: GraphicsLayerScope.() -> Unit = {
-            this.alpha = mutableTransformState.combinedAlpha(transitionValue = alpha?.value ?: 1f)
+            // When another layer applies the fade, this layer stays at alpha 1f, so it never
+            // renders offscreen.
+            this.alpha =
+                if (fadesElsewhere) {
+                    1f
+                } else {
+                    mutableTransformState.combinedAlpha(transitionValue = alpha?.value ?: 1f)
+                }
             val combinedScale =
                 mutableTransformState.combinedScale(transitionValue = scale?.value ?: 1f)
             this.scaleX = combinedScale
@@ -1600,9 +1668,42 @@ internal val TransformOriginVectorConverter =
         convertFromVector = { TransformOrigin(it.v1, it.v2) },
     )
 
+/**
+ * Resolves the spec to use for an animation that may either be seeking or interrupt an animation
+ * that is already in flight, e.g. content returning to view after it started exiting
+ * ([EnterExitState.PostExit] -> [EnterExitState.Visible]).
+ *
+ * - Seeking transitions use the returned spec as is, i.e. they follow [customSpec]. For example, a
+ *   predictive back gesture started while a navigation transition is still running seeks the
+ *   exiting destination back into view using its enter transition, such as the predictive pop
+ *   transition (b/553963040).
+ * - When a running, non-seeking animation is interrupted, [Transition] instead uses
+ *   [InterruptionAwareAnimationSpec.interruptionSpec], i.e. [defaultSpec]. This preserves the
+ *   in-flight momentum and the existing interruption behavior.
+ *
+ * If [customSpec] is null, [defaultSpec] is used for both. If [customSpec] is already an
+ * [InterruptionAwareAnimationSpec], it is used as is, so that its explicitly provided interruption
+ * spec is respected.
+ */
+private fun <T> resolveInterruptionSpec(
+    customSpec: FiniteAnimationSpec<T>?,
+    defaultSpec: FiniteAnimationSpec<T>,
+): FiniteAnimationSpec<T> =
+    when (customSpec) {
+        null -> defaultSpec
+        // Respect an interruption spec that was explicitly provided, consistent with
+        // PreEnter -> Visible.
+        is InterruptionAwareAnimationSpec<*> -> customSpec
+        else ->
+            InterruptionAwareAnimationSpec(
+                animationSpec = customSpec,
+                interruptionSpec = defaultSpec,
+            )
+    }
+
 private val DefaultAlphaSpring = spring<Float>(stiffness = Spring.StiffnessMediumLow)
 
-private val DefaultScaleSpring =
+internal val DefaultScaleSpring =
     spring<Float>(
         stiffness = Spring.StiffnessMediumLow,
         // 0.002f threshold (0.2%) prevents visual discontinuities/popping near the target scale
@@ -1678,6 +1779,11 @@ private class EnterExitTransitionModifierNode(
             when {
                 EnterExitState.PreEnter isTransitioningTo EnterExitState.Visible ->
                     enter.config.changeSize?.animationSpec
+                EnterExitState.PostExit isTransitioningTo EnterExitState.Visible ->
+                    resolveInterruptionSpec(
+                        enter.config.changeSize?.animationSpec,
+                        DefaultSizeAnimationSpec,
+                    )
                 EnterExitState.Visible isTransitioningTo EnterExitState.PostExit ->
                     exit.config.changeSize?.animationSpec
                 else -> DefaultSizeAnimationSpec
@@ -1798,6 +1904,12 @@ private class EnterExitTransitionModifierNode(
         when {
             EnterExitState.PreEnter isTransitioningTo EnterExitState.Visible -> {
                 enter.config.slide?.animationSpec ?: DefaultOffsetAnimationSpec
+            }
+            EnterExitState.PostExit isTransitioningTo EnterExitState.Visible -> {
+                resolveInterruptionSpec(
+                    enter.config.slide?.animationSpec,
+                    DefaultOffsetAnimationSpec,
+                )
             }
             EnterExitState.Visible isTransitioningTo EnterExitState.PostExit -> {
                 exit.config.slide?.animationSpec ?: DefaultOffsetAnimationSpec
@@ -1936,6 +2048,11 @@ private class VeilModifierNode(
                     when {
                         EnterExitState.PreEnter isTransitioningTo EnterExitState.Visible ->
                             enter.config.veil?.animationSpec ?: DefaultColorAnimationSpec
+                        EnterExitState.PostExit isTransitioningTo EnterExitState.Visible ->
+                            resolveInterruptionSpec(
+                                enter.config.veil?.animationSpec,
+                                DefaultColorAnimationSpec,
+                            )
                         EnterExitState.Visible isTransitioningTo EnterExitState.PostExit ->
                             exit.config.veil?.animationSpec ?: DefaultColorAnimationSpec
                         else -> DefaultColorAnimationSpec
