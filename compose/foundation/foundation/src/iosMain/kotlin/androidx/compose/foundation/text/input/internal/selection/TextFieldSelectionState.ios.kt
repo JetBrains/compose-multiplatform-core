@@ -81,7 +81,6 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
                 if (textFieldState.visualText.isNotEmpty()) {
                     showCursorHandle = true
                 }
-<<<<<<< HEAD
             }
 
             updateTextToolbarState(None)
@@ -94,63 +93,6 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
 
             if (!cursorMoved && wasFocused) {
                 updateTextToolbarState(Cursor)
-            }
-        }
-    }
-
-    pointerInputScope.detectTapAndPress(
-        onTap = { offset ->
-            val wasFocused = isWindowAndTextFieldFocused
-            requestFocus()
-            if (!wasFocused || !textFieldState.holder.isNativeTextInput) {
-                handleTap(offset, wasFocused)
-            }
-        },
-        onPress = { offset ->
-            if (!textFieldState.holder.isNativeTextInput) {
-                interactionSource?.let { interactionSource ->
-                    coroutineScope {
-                        launch {
-                            // Remove any old interactions if we didn't fire stop / cancel properly
-                            pressInteraction?.let { oldValue ->
-                                val interaction = PressInteraction.Cancel(oldValue)
-                                interactionSource.emit(interaction)
-                                pressInteraction = null
-                            }
-
-                            val press = PressInteraction.Press(offset)
-                            interactionSource.emit(press)
-                            pressInteraction = press
-                        }
-                        val success = tryAwaitRelease()
-                        pressInteraction?.let { pressInteraction ->
-                            val endInteraction =
-                                if (success) {
-                                    PressInteraction.Release(pressInteraction)
-                                } else {
-                                    PressInteraction.Cancel(pressInteraction)
-                                }
-                            interactionSource.emit(endInteraction)
-                        }
-                        pressInteraction = null
-                    }
-                }
-            } else {
-                tryAwaitRelease()
-=======
-            }
-
-            updateTextToolbarState(None)
-
-            val coercedOffset =
-                textLayoutState.coercedInVisibleBoundsOfInputText(offset)
-            val cursorMoved = placeCursorAtDesiredOffset(
-                textLayoutState.fromDecorationToTextLayout(coercedOffset)
-            )
-
-            if (!cursorMoved && wasFocused) {
-                updateTextToolbarState(Cursor)
->>>>>>> jb-main
             }
         }
     }

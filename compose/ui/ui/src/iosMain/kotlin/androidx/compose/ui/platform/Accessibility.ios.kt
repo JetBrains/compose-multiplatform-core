@@ -47,11 +47,8 @@ import androidx.compose.ui.platform.accessibility.scrollToCenterRectIfNeeded
 import androidx.compose.ui.platform.accessibility.sortFlattenChildren
 import androidx.compose.ui.platform.accessibility.uncoveredBounds
 import androidx.compose.ui.platform.accessibility.unclippedBoundsInWindow
-<<<<<<< HEAD
-=======
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
->>>>>>> jb-main
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions

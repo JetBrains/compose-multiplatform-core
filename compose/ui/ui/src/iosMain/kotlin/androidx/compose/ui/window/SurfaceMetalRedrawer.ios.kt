@@ -189,13 +189,10 @@ internal class SurfaceMetalRedrawer(
         metalLayer.disableDrawableAcquisitionRetries = true
         dispatch_sync(renderingQueue) {}
         metalLayer.disableDrawableAcquisitionRetries = false
-<<<<<<< HEAD
-=======
 
         // The render queue can intentionally drop an active frame while retries are disabled.
         // Such a frame is canceled by this barrier and must not keep the redrawer invalid.
         highestResolvedFrameId = maxOf(highestResolvedFrameId, latestRequestedFrameId)
->>>>>>> jb-main
     }
 
     override fun awaitRenderingCompletion() {

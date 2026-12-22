@@ -72,8 +72,6 @@ class UIKitInteropSizingBasicTest {
     }
 
     @Test
-<<<<<<< HEAD
-=======
     fun testExpandedOverlayWrappingViewOnlyReceivesNativeChildTouches() = runUIKitInstrumentedTest {
         val switch = UISwitch()
 
@@ -110,7 +108,6 @@ class UIKitInteropSizingBasicTest {
     }
 
     @Test
->>>>>>> jb-main
     fun testFixedSizeUIKitConstraintsAndNoComposeSize() = runUIKitInstrumentedTestWithInterop { overlay ->
         var rect = DpRectZero()
 
