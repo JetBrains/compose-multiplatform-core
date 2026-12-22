@@ -1667,6 +1667,85 @@ public final class androidx/compose/foundation/pager/PagerStateKt {
 	public static final fun rememberPagerState (IFLkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;II)Landroidx/compose/foundation/pager/PagerState;
 }
 
+public final class androidx/compose/foundation/particles/Particle {
+	public static final field $stable I
+	public final fun getAlpha ()F
+	public final fun getCenterX ()F
+	public final fun getCenterY ()F
+	public final fun getColor-0d7_KjU ()J
+	public final fun getHeight ()F
+	public final fun getRotationDegrees ()F
+	public final fun getSpriteIndex ()I
+	public final fun getWidth ()F
+	public final fun setAlpha (F)V
+	public final fun setCenterX (F)V
+	public final fun setCenterY (F)V
+	public final fun setColor-8_81llA (J)V
+	public final fun setHeight (F)V
+	public final fun setRotationDegrees (F)V
+	public final fun setSpriteIndex (I)V
+	public final fun setWidth (F)V
+}
+
+public final class androidx/compose/foundation/particles/ParticleEmitter {
+	public static final field $stable I
+	public fun <init> (FLkotlin/jvm/functions/Function3;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOnSpawn ()Lkotlin/jvm/functions/Function3;
+	public final fun getParticlesPerSecond ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class androidx/compose/foundation/particles/ParticleScopeMarker : java/lang/annotation/Annotation {
+}
+
+public final class androidx/compose/foundation/particles/ParticleSpawnScope : androidx/compose/ui/unit/Density {
+	public static final field $stable I
+	public final fun getContainerSize-NH-jbRc ()J
+	public fun getDensity ()F
+	public fun getFontScale ()F
+	public final fun getSpawnCount ()I
+	public final fun getSpawnIndex ()I
+}
+
+public final class androidx/compose/foundation/particles/ParticleUpdateScope : androidx/compose/ui/unit/Density {
+	public static final field $stable I
+	public final fun deactivate ()V
+	public final fun getContainerSize-NH-jbRc ()J
+	public final fun getDeltaTimeNanos ()J
+	public fun getDensity ()F
+	public fun getFontScale ()F
+}
+
+public final class androidx/compose/foundation/particles/ParticlesKt {
+	public static final fun particles-F0LTf3o (Landroidx/compose/ui/Modifier;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/ui/graphics/TextureAtlas;ILandroidx/compose/foundation/particles/ParticleEmitter;Lkotlin/jvm/functions/Function3;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun particles-F0LTf3o$default (Landroidx/compose/ui/Modifier;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/ui/graphics/TextureAtlas;ILandroidx/compose/foundation/particles/ParticleEmitter;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+	public static final fun simulateParticles (Landroidx/compose/ui/Modifier;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/foundation/particles/ParticleEmitter;Lkotlin/jvm/functions/Function3;)Landroidx/compose/ui/Modifier;
+	public static synthetic fun simulateParticles$default (Landroidx/compose/ui/Modifier;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/foundation/particles/ParticleEmitter;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Landroidx/compose/ui/Modifier;
+}
+
+public final class androidx/compose/foundation/particles/ParticlesRendererKt {
+	public static final fun drawParticles-5GE6KzY (Landroidx/compose/ui/graphics/drawscope/DrawScope;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/ui/graphics/TextureAtlas;I)V
+	public static synthetic fun drawParticles-5GE6KzY$default (Landroidx/compose/ui/graphics/drawscope/DrawScope;Landroidx/compose/foundation/particles/ParticlesState;Landroidx/compose/ui/graphics/TextureAtlas;IILjava/lang/Object;)V
+}
+
+public final class androidx/compose/foundation/particles/ParticlesState {
+	public static final field $stable I
+	public fun <init> (ILkotlin/jvm/functions/Function0;)V
+	public final fun clear ()V
+	public final fun getActiveCount ()I
+	public final fun getContainerSize-NH-jbRc ()J
+	public final fun getMaxParticles ()I
+	public final fun spawn (ILkotlin/jvm/functions/Function3;)I
+	public fun toString ()Ljava/lang/String;
+	public final fun update (JLkotlin/jvm/functions/Function3;)V
+}
+
+public final class androidx/compose/foundation/particles/ParticlesStateKt {
+	public static final fun ParticlesState (I)Landroidx/compose/foundation/particles/ParticlesState;
+}
+
 public abstract interface class androidx/compose/foundation/relocation/BringIntoViewRequester {
 	public abstract fun bringIntoView (Landroidx/compose/ui/geometry/Rect;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun bringIntoView$default (Landroidx/compose/foundation/relocation/BringIntoViewRequester;Landroidx/compose/ui/geometry/Rect;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -2580,11 +2659,9 @@ public final class androidx/compose/foundation/text/BasicTextKt {
 	public static final synthetic fun BasicText-BpD7jsM (Ljava/lang/String;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZILandroidx/compose/runtime/Composer;II)V
 	public static final fun BasicText-CL7eQgs (Landroidx/compose/ui/text/AnnotatedString;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZIILjava/util/Map;Landroidx/compose/ui/graphics/ColorProducer;Landroidx/compose/foundation/text/TextAutoSize;Landroidx/compose/runtime/Composer;III)V
 	public static final synthetic fun BasicText-RWo7tUw (Landroidx/compose/ui/text/AnnotatedString;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZIILjava/util/Map;Landroidx/compose/ui/graphics/ColorProducer;Landroidx/compose/runtime/Composer;II)V
-	public static final fun BasicText-RWo7tUw (Landroidx/compose/ui/text/AnnotatedString;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;IZIILjava/util/Map;Landroidx/compose/foundation/text/TextAutoSize;Landroidx/compose/runtime/Composer;II)V
 	public static final fun BasicText-RWo7tUw (Ljava/lang/String;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZIILandroidx/compose/ui/graphics/ColorProducer;Landroidx/compose/foundation/text/TextAutoSize;Landroidx/compose/runtime/Composer;II)V
 	public static final synthetic fun BasicText-VhcvRP8 (Landroidx/compose/ui/text/AnnotatedString;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZIILjava/util/Map;Landroidx/compose/runtime/Composer;II)V
 	public static final synthetic fun BasicText-VhcvRP8 (Ljava/lang/String;Landroidx/compose/ui/Modifier;Landroidx/compose/ui/text/TextStyle;Lkotlin/jvm/functions/Function1;IZIILandroidx/compose/ui/graphics/ColorProducer;Landroidx/compose/runtime/Composer;II)V
-	public static final fun BasicText-VhcvRP8 (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function1;IZIILandroidx/compose/foundation/text/TextAutoSize;Landroidx/compose/runtime/Composer;II)V
 }
 
 public final class androidx/compose/foundation/text/ClickableTextKt {

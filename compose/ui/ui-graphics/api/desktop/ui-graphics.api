@@ -1091,6 +1091,36 @@ public final class androidx/compose/ui/graphics/SweepGradient : androidx/compose
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class androidx/compose/ui/graphics/TextureAtlas {
+	public static final field $stable I
+	public fun <init> (Landroidx/compose/ui/graphics/ImageBitmap;Ljava/util/List;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getImage ()Landroidx/compose/ui/graphics/ImageBitmap;
+	public final fun getSpriteBottom (I)I
+	public final fun getSpriteCount ()I
+	public final fun getSpriteLeft (I)I
+	public final fun getSpriteOffset-Bjo55l4 (I)J
+	public final fun getSpriteRight (I)I
+	public final fun getSpriteSize-YEO4UFw (I)J
+	public final fun getSpriteTop (I)I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class androidx/compose/ui/graphics/TextureAtlasKt {
+	public static final fun buildTextureAtlas (Landroidx/compose/ui/unit/Density;Landroidx/compose/ui/unit/LayoutDirection;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/graphics/TextureAtlas;
+}
+
+public final class androidx/compose/ui/graphics/TextureAtlasScope {
+	public static final field $stable I
+	public final fun addImage-6HolHcs (Landroidx/compose/ui/graphics/ImageBitmap;J)V
+	public static synthetic fun addImage-6HolHcs$default (Landroidx/compose/ui/graphics/TextureAtlasScope;Landroidx/compose/ui/graphics/ImageBitmap;JILjava/lang/Object;)V
+	public final fun addSprite-itqla9I (JLkotlin/jvm/functions/Function1;)V
+	public static synthetic fun addSprite-itqla9I$default (Landroidx/compose/ui/graphics/TextureAtlasScope;JLkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun getDensity ()Landroidx/compose/ui/unit/Density;
+	public final fun getLayoutDirection ()Landroidx/compose/ui/unit/LayoutDirection;
+}
+
 public final class androidx/compose/ui/graphics/TileMode {
 	public static final field Companion Landroidx/compose/ui/graphics/TileMode$Companion;
 	public static final synthetic fun box-impl (I)Landroidx/compose/ui/graphics/TileMode;
@@ -1147,7 +1177,9 @@ public final class androidx/compose/ui/graphics/Vertices {
 
 public abstract interface class androidx/compose/ui/graphics/blur/BlurRadiusSpec {
 	public static final field Companion Landroidx/compose/ui/graphics/blur/BlurRadiusSpec$Companion;
-	public abstract fun createRenderEffect-aIZFzLM (JLandroidx/compose/ui/unit/Density;I)Landroidx/compose/ui/graphics/RenderEffect;
+	public abstract fun createRenderEffect-4f-R0lM (JLandroidx/compose/ui/unit/Density;IF)Landroidx/compose/ui/graphics/RenderEffect;
+	public static synthetic fun createRenderEffect-4f-R0lM$default (Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;JLandroidx/compose/ui/unit/Density;IFILjava/lang/Object;)Landroidx/compose/ui/graphics/RenderEffect;
+	public synthetic fun createRenderEffect-aIZFzLM (JLandroidx/compose/ui/unit/Density;I)Landroidx/compose/ui/graphics/RenderEffect;
 	public static synthetic fun createRenderEffect-aIZFzLM$default (Landroidx/compose/ui/graphics/blur/BlurRadiusSpec;JLandroidx/compose/ui/unit/Density;IILjava/lang/Object;)Landroidx/compose/ui/graphics/RenderEffect;
 }
 
@@ -1682,6 +1714,7 @@ public final class androidx/compose/ui/graphics/layer/GraphicsLayer {
 	public static final field $stable I
 	public final fun getAlpha ()F
 	public final fun getAmbientShadowColor-0d7_KjU ()J
+	public final fun getBackdropRenderEffect ()Landroidx/compose/ui/graphics/RenderEffect;
 	public final fun getBlendMode-0nO6VwU ()I
 	public final fun getCameraDistance ()F
 	public final fun getClip ()Z
@@ -1705,6 +1738,7 @@ public final class androidx/compose/ui/graphics/layer/GraphicsLayer {
 	public final fun record-mL-hObY (Landroidx/compose/ui/unit/Density;Landroidx/compose/ui/unit/LayoutDirection;JLkotlin/jvm/functions/Function1;)V
 	public final fun setAlpha (F)V
 	public final fun setAmbientShadowColor-8_81llA (J)V
+	public final fun setBackdropRenderEffect (Landroidx/compose/ui/graphics/RenderEffect;)V
 	public final fun setBlendMode-s9anfk8 (I)V
 	public final fun setCameraDistance (F)V
 	public final fun setClip (Z)V
