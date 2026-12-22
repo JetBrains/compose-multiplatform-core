@@ -1460,7 +1460,12 @@ internal class AccessibilityMediator(
                             // Estimated delay between the iOS Accessibility Engine sync intervals.
                             // There is no reason to post change notifications more frequently because the
                             // iOS Accessibility Engine will ignore them.
-                            delay((100.0 * coroutineContext.durationScale()).milliseconds)
+                            // Keep the 100 ms throttle for non-positive/non-finite scales (e.g. Reduce Motion)
+                            // and clamp scales > 1f so Slow Animations do not delay VoiceOver updates.
+                            val durationScale = coroutineContext.durationScale()
+                                .takeIf { it.isFinite() && it > 0f }
+                                ?.coerceAtMost(1f) ?: 1f
+                            delay((100.0 * durationScale).milliseconds)
                         }
                     }
                 } else if (root.element != null) {
