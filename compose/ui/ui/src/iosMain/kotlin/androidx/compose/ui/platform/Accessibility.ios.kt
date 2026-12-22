@@ -1564,6 +1564,9 @@ internal class AccessibilityMediator(
     }
 
     private fun invalidateSemanticsTree() {
+        val shouldSync = isEnabled && isAccessibilityActive
+        val shouldClearRoot = !isEnabled && root.element != null
+        if (!shouldSync && !shouldClearRoot) return
         hasPendingInvalidations = true
         invalidationChannel.trySend(Unit)
     }
