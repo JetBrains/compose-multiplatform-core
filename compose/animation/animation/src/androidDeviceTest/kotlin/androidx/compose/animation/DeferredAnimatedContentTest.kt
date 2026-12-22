@@ -2006,6 +2006,7 @@ class DeferredAnimatedContentTest {
         // Scaled around the top left corner, the content covers the top left quarter.
         assertEquals(Color.Red, topLeftPixel())
     }
+<<<<<<< HEAD
 
     @Test
     fun animatedContent_cancelAtRestingProgress_doesNotOvershoot() {
@@ -2183,4 +2184,6 @@ class DeferredAnimatedContentTest {
             rule.mainClock.autoAdvance = true
         }
     }
+=======
+>>>>>>> jb-main
 }

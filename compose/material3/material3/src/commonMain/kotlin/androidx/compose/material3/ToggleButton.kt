@@ -54,7 +54,6 @@ import androidx.compose.material3.tokens.FilledButtonTokens
 import androidx.compose.material3.tokens.FilledTonalButtonTokens
 import androidx.compose.material3.tokens.MotionSchemeKeyTokens
 import androidx.compose.material3.tokens.OutlinedButtonTokens
-import androidx.compose.material3.tokens.TonalButtonTokens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -152,6 +151,8 @@ import kotlin.jvm.JvmInline
  * @param content The content displayed on the toggle button, expected to be text, icon or image.
  * @see [Button] for a static button that doesn't need to be toggled.
  * @see [IconToggleButton] for a toggleable button where the content is specifically an [Icon].
+ *
+ * @material3expressive
  */
 @Composable
 public fun ToggleButton(
@@ -270,6 +271,8 @@ public fun ToggleButton(
  *   interactions will still happen internally.
  * @param content The content displayed on the toggle button, expected to be text, icon or image.
  * @see [ElevatedButton] for a static button that doesn't need to be toggled.
+ *
+ * @material3expressive
  */
 @Composable
 public fun ElevatedToggleButton(
@@ -357,6 +360,8 @@ public fun ElevatedToggleButton(
  * @see [FilledTonalButton] for a static button that doesn't need to be toggled.
  * @see [FilledTonalIconToggleButton] for a toggleable button where the content is specifically an
  *   [Icon].
+ *
+ * @material3expressive
  */
 @Composable
 public fun FilledTonalToggleButton(
@@ -442,6 +447,8 @@ public fun FilledTonalToggleButton(
  * @see [OutlinedButton] for a static button that doesn't need to be toggled.
  * @see [OutlinedIconToggleButton] for a toggleable button where the content is specifically an
  *   [Icon].
+ *
+ * @material3expressive
  */
 @Composable
 public fun OutlinedToggleButton(
@@ -696,7 +703,7 @@ public object ToggleButtonDefaults {
             return defaultToggleButtonShapesCached
                 ?: ToggleButtonShapes(
                         shape = fromToken(ButtonSmallTokens.ContainerShapeRound),
-                        pressedShape = RoundedCornerShape(6.dp),
+                        pressedShape = fromToken(ButtonSmallTokens.PressedContainerShape),
                         checkedShape = fromToken(ButtonSmallTokens.SelectedContainerShapeSquare),
                     )
                     .also { defaultToggleButtonShapesCached = it }
@@ -708,7 +715,7 @@ public object ToggleButtonDefaults {
 
     /** The default pressed shape for [ToggleButton] */
     public val pressedShape: Shape
-        @Composable get() = RoundedCornerShape(6.dp)
+        @Composable get() = ButtonSmallTokens.PressedContainerShape.value
 
     /** The default checked shape for [ToggleButton] */
     public val checkedShape: Shape
@@ -1188,8 +1195,8 @@ public object FilledTonalToggleButtonDefaults {
     public fun elevation(
         defaultElevation: Dp = FilledTonalButtonTokens.ContainerElevation,
         pressedElevation: Dp = FilledTonalButtonTokens.PressedContainerElevation,
-        focusedElevation: Dp = FilledTonalButtonTokens.FocusContainerElevation,
-        hoveredElevation: Dp = FilledTonalButtonTokens.HoverContainerElevation,
+        focusedElevation: Dp = FilledTonalButtonTokens.FocusedContainerElevation,
+        hoveredElevation: Dp = FilledTonalButtonTokens.HoveredContainerElevation,
         disabledElevation: Dp = 0.dp,
     ): ToggleButtonElevation =
         ToggleButtonElevation(
@@ -1204,16 +1211,19 @@ public object FilledTonalToggleButtonDefaults {
         get() {
             return defaultFilledTonalToggleButtonColorsCached
                 ?: ToggleButtonColors(
-                        containerColor = fromToken(TonalButtonTokens.UnselectedContainerColor),
-                        contentColor = fromToken(TonalButtonTokens.UnselectedLabelTextColor),
+                        containerColor =
+                            fromToken(FilledTonalButtonTokens.UnselectedContainerColor),
+                        contentColor = fromToken(FilledTonalButtonTokens.UnselectedLabelTextColor),
                         disabledContainerColor =
-                            fromToken(TonalButtonTokens.DisabledContainerColor)
-                                .copy(alpha = TonalButtonTokens.DisabledContainerOpacity),
+                            fromToken(FilledTonalButtonTokens.DisabledContainerColor)
+                                .copy(alpha = FilledTonalButtonTokens.DisabledContainerOpacity),
                         disabledContentColor =
-                            fromToken(TonalButtonTokens.DisabledLabelTextColor)
-                                .copy(alpha = TonalButtonTokens.DisabledLabelTextOpacity),
-                        checkedContainerColor = fromToken(TonalButtonTokens.SelectedContainerColor),
-                        checkedContentColor = fromToken(TonalButtonTokens.SelectedLabelTextColor),
+                            fromToken(FilledTonalButtonTokens.DisabledLabelTextColor)
+                                .copy(alpha = FilledTonalButtonTokens.DisabledLabelTextOpacity),
+                        checkedContainerColor =
+                            fromToken(FilledTonalButtonTokens.SelectedContainerColor),
+                        checkedContentColor =
+                            fromToken(FilledTonalButtonTokens.SelectedLabelTextColor),
                     )
                     .also { defaultFilledTonalToggleButtonColorsCached = it }
         }

@@ -640,6 +640,7 @@ private constructor(
         return composeTest.hasPendingWork()
     }
 
+<<<<<<< HEAD
     /**
      * Runs [block] every time a [Snapshot][androidx.compose.runtime.snapshots.Snapshot] is applied
      * to global state, from now until the test finishes or the returned [ObserverHandle] is
@@ -661,6 +662,8 @@ private constructor(
      * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplySample
      * @sample androidx.compose.ui.test.junit4.samples.runOnEachSnapshotApplyScopedSample
      */
+=======
+>>>>>>> jb-main
     public override fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
         val handle = composeTest.runOnEachSnapshotApply(block)
         synchronized(snapshotApplyHandles) { snapshotApplyHandles += handle }

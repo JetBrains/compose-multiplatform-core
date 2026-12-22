@@ -32,10 +32,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.internal.Icons
 import androidx.compose.material3.internal.Strings
 import androidx.compose.material3.internal.getString
-import androidx.compose.material3.tokens.ButtonGroupSmallTokens
 import androidx.compose.material3.tokens.ConnectedButtonGroupSmallTokens
 import androidx.compose.material3.tokens.MotionSchemeKeyTokens
 import androidx.compose.material3.tokens.ShapeTokens
+import androidx.compose.material3.tokens.StandardButtonGroupSmallTokens
 import androidx.compose.runtime.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -124,6 +124,8 @@ import kotlinx.coroutines.launch
  * @param verticalAlignment The vertical alignment of the button group's children.
  * @param content the content displayed in the button group, expected to use a composable that i s
  *   tagged with [ButtonGroupScope.animateWidth].
+ *
+ * @material3expressive
  */
 @Composable
 public fun ButtonGroup(
@@ -138,7 +140,7 @@ public fun ButtonGroup(
     val defaultAnimationSpec = MotionSchemeKeyTokens.FastSpatial.value<Float>()
     val scope: ButtonGroupScopeImpl by
         rememberButtonGroupScopeState(content = content, animationSpec = defaultAnimationSpec)
-    val menuState = remember { ButtonGroupMenuState() }
+    val menuState = rememberSaveable(saver = ButtonGroupMenuState.Saver) { ButtonGroupMenuState() }
     val overflowState = rememberOverflowState()
 
     val measurePolicy =
@@ -187,7 +189,7 @@ public object ButtonGroupDefaults {
 
     /** The default Arrangement used between children for standard button group. */
     public val HorizontalArrangement: Arrangement.Horizontal =
-        Arrangement.spacedBy(ButtonGroupSmallTokens.BetweenSpace)
+        Arrangement.spacedBy(StandardButtonGroupSmallTokens.BetweenSpace)
 
     /** The default spacing used between children for connected button group */
     public val ConnectedSpaceBetween: Dp = ConnectedButtonGroupSmallTokens.BetweenSpace
@@ -347,6 +349,15 @@ public class ButtonGroupMenuState(initialIsShowing: Boolean = false) {
     /** Show the overflow menu. */
     public fun show(): Unit {
         isShowing = true
+    }
+
+    public companion object {
+        /** The default [Saver] implementation for [ButtonGroupMenuState]. */
+        public val Saver: Saver<ButtonGroupMenuState, *> =
+            Saver(
+                save = { it.isShowing },
+                restore = { ButtonGroupMenuState(initialIsShowing = it) },
+            )
     }
 }
 
@@ -708,8 +719,16 @@ private class ButtonGroupMeasurePolicy(
                 mainSpace += arrangementSpacingInt * lastItem
                 shownItemSpace += arrangementSpacingInt * lastItem
 
+                // Reset minWidth: the incoming constraints may have a fixed width (e.g. from
+                // Modifier.fillMaxWidth()) that is larger than the space available for the
+                // overflow indicator.
                 overflowMeasurables.fastMap {
-                    it.measure(constraints.copy(maxWidth = remainingSpace + overflowWidth))
+                    it.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            maxWidth = (remainingSpace + overflowWidth).coerceAtLeast(0),
+                        )
+                    )
                 }
             }
 

@@ -22,8 +22,11 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutAnimationSpecsNode
 import androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimation.Companion.NotInitialized
 import androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimator
 import androidx.compose.foundation.lazy.layout.LazyLayoutMeasuredItem
+<<<<<<< HEAD
 import androidx.compose.foundation.lazy.layout.StateBasedLazyLayoutItemAnimation
 import androidx.compose.foundation.lazy.layout.UnspecifiedSize
+=======
+>>>>>>> jb-main
 import androidx.compose.foundation.lazy.layout.mirroredForRtl
 import androidx.compose.foundation.lazy.layout.placeablesCount
 import androidx.compose.ui.Alignment

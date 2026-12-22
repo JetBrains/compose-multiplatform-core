@@ -98,7 +98,12 @@ class TextLinkAfterInlineContentTest {
 
                 val textNode = onNodeWithTag("text").fetchSemanticsNode()
                 val layoutResults = mutableListOf<TextLayoutResult>()
+<<<<<<< HEAD
                 textNode.config[SemanticsActions.GetTextLayoutResult].action!!(layoutResults)
+=======
+                val _ =
+                    textNode.config[SemanticsActions.GetTextLayoutResult].action!!(layoutResults)
+>>>>>>> jb-main
                 val expectedLinkBounds = layoutResults.single()
                     .getPathForRange(linkStart, linkEnd)
                     .getBounds()

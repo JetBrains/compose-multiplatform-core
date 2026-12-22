@@ -25,8 +25,11 @@ import androidx.compose.ui.semantics.AccessibilityKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.uikit.utils.CMPInteropWrappingView
+import kotlinx.cinterop.CValue
 import kotlinx.cinterop.readValue
+import platform.CoreGraphics.CGPoint
 import platform.CoreGraphics.CGRectZero
+import platform.UIKit.UIEvent
 import platform.UIKit.UIResponder
 import platform.UIKit.UIView
 import platform.UIKit.UIViewController
@@ -70,6 +73,7 @@ internal class InteropWrappingView(
 
     init {
         userInteractionEnabled = interactionMode != null
+        clipsToBounds = true
         attachedCompositionContext = compositionContext
     }
 
@@ -82,6 +86,9 @@ internal class InteropWrappingView(
         super.safeAreaInsetsDidChange()
         onSafeAreaInsetsChanged()
     }
+
+    override fun hitTest(point: CValue<CGPoint>, withEvent: UIEvent?): UIView? =
+        super.hitTest(point, withEvent).takeUnless { it == this }
 
     private fun updateAccessibilityElements() {
         if (interactionMode != null && isAccessibilityFocusable()) {

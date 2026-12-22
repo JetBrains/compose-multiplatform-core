@@ -18,20 +18,35 @@ package androidx.compose.ui.interop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.test.captureScreenshot
 import androidx.compose.ui.test.runUIKitInstrumentedTest
+import androidx.compose.ui.test.utils.forEachPixelInRect
 import androidx.compose.ui.test.utils.forEachSampledPixel
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import platform.UIKit.UIColor
 import platform.UIKit.UIView
@@ -130,6 +145,59 @@ class InteropRenderingTest {
                 message = "Updated UIKitView was not visible across the rendered hierarchy"
             )
         }
+
+    @Test
+    fun testOverlayInteropViewIsCroppedByComposeClip() = runUIKitInstrumentedTest {
+        val view = UIView().apply { backgroundColor = UIColor.redColor }
+        val origin = DpOffset(x = 40.dp, y = 120.dp)
+        val clipSize = 20.dp
+
+        setContent {
+            Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = origin.x, y = origin.y)
+                        .size(clipSize)
+                        .clip(RectangleShape)
+                ) {
+                    UIKitView(
+                        factory = { view },
+                        modifier = Modifier.requiredSize(clipSize * 2),
+                        properties = UIKitInteropProperties(placedAsOverlay = true)
+                    )
+                }
+            }
+        }
+
+        waitUntil("Cropped interop view was not attached") { view.window != null }
+        waitForIdle()
+
+        val clipBounds = with(density) {
+            DpRect(
+                origin = origin,
+                size = DpSize(clipSize, clipSize),
+            ).toRect().roundToIntRect()
+        }
+        val verificationMargin = 4
+        val verificationBounds = IntRect(
+            left = clipBounds.left - verificationMargin,
+            top = clipBounds.top - verificationMargin,
+            right = clipBounds.right + verificationMargin,
+            bottom = clipBounds.bottom + verificationMargin,
+        )
+        val screenshot = assertNotNull(captureScreenshot())
+
+        screenshot.forEachPixelInRect(verificationBounds, step = 1) { x, y, color ->
+            val isInClip = x >= clipBounds.left && x < clipBounds.right &&
+                y >= clipBounds.top && y < clipBounds.bottom
+            val expectedColor = if (isInClip) Color.Red else Color.White
+            assertEquals(
+                expectedColor,
+                color,
+                "Unexpected color at ($x, $y); expected the interop view to be cropped to $clipBounds",
+            )
+        }
+    }
 
     @Test
     fun testUIKitViewUpdateDoesNotTriggerRecomposition() = runUIKitInstrumentedTestWithInterop { overlay ->

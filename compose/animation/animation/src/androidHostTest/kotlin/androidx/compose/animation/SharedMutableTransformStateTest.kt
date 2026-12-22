@@ -17,7 +17,10 @@
 package androidx.compose.animation
 
 import androidx.compose.runtime.snapshots.Snapshot
+<<<<<<< HEAD
 import androidx.compose.ui.geometry.Offset
+=======
+>>>>>>> jb-main
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntOffset
@@ -191,7 +194,14 @@ class SharedMutableTransformStateTest {
 
         assertEquals(1f, state.combinedAlpha(transitionValue = 0f), 0f)
         assertEquals(1f, state.combinedScale(transitionValue = 0.5f), 0f)
+<<<<<<< HEAD
         assertEquals(IntOffset.Zero, state.combinedSlide(transitionValue = IntOffset(200, 100)))
+=======
+        assertEquals(
+            IntOffset.Zero,
+            state.combinedSlide(transitionValue = IntOffset(200, 100)),
+        )
+>>>>>>> jb-main
         assertEquals(
             TransformOrigin.Center,
             state.combinedTransformOrigin(transitionValue = TransformOrigin(0f, 0f)),
@@ -265,6 +275,7 @@ class SharedMutableTransformStateTest {
         assertTrue(modifiedObjects.isNotEmpty())
         assertEquals(emptySet<Any>(), readObjects intersect modifiedObjects)
     }
+<<<<<<< HEAD
 
     @Test
     fun handoffVelocity_withinRestingVisibilityThreshold_returnsZero() {
@@ -414,4 +425,6 @@ class SharedMutableTransformStateTest {
         assertEquals(0f, state.slideHandoffVelocity?.v2 ?: Float.NaN, 0f)
         assertEquals(0f, state.sharedElementProgressHandoffVelocity, 0f)
     }
+=======
+>>>>>>> jb-main
 }

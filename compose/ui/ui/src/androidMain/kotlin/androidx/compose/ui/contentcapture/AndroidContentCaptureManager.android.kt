@@ -141,12 +141,49 @@ internal class AndroidContentCaptureManager(
         SemanticsNodeCopy(view.semanticsOwner.unmergedRootSemanticsNode, intObjectMapOf())
     private var checkingForSemanticsChanges = false
 
+<<<<<<< HEAD
+=======
+    private val contentCaptureChangeChecker = Runnable {
+        if (!isEnabled || !view.isAttachedToWindow) {
+            checkingForSemanticsChanges = false
+            return@Runnable
+        }
+
+        trace("ContentCapture:changeChecker") {
+            // TODO(mnuzen): there might be a case where `view.measureAndLayout()` is called twice
+            // --
+            // once by the CC checker and once by the a11y checker.
+            view.measureAndLayout()
+
+            // Semantics structural change
+            // Always send disappear event first.
+            sendContentCaptureDisappearEvents()
+            trace("ContentCapture:sendAppearEvents") {
+                sendContentCaptureAppearEvents(
+                    view.semanticsOwner.unmergedRootSemanticsNode,
+                    previousSemanticsRoot,
+                )
+            }
+
+            // Property change
+            checkForContentCapturePropertyChanges(currentSemanticsNodes)
+            updateSemanticsCopy()
+
+            checkingForSemanticsChanges = false
+        }
+    }
+
+>>>>>>> jb-main
     override fun onViewAttachedToWindow(v: View) {}
 
     override fun onViewDetachedFromWindow(v: View) {
         // TODO: b/498432814 - Handler shouldn't be null on detach; investigate re-entrant
         //  detachment to see if handler? can be removed.
+<<<<<<< HEAD
         handler?.removeCallbacks(this)
+=======
+        handler?.removeCallbacks(contentCaptureChangeChecker)
+>>>>>>> jb-main
         checkingForSemanticsChanges = false
         contentCaptureSession = null
     }
@@ -169,10 +206,28 @@ internal class AndroidContentCaptureManager(
         checkingForSemanticsChanges = false
     }
 
+<<<<<<< HEAD
     /** This is debounced so that it is executed at least 100ms after the previous call. */
     override fun run() {
         lastUpdateTime = SystemClock.uptimeMillis()
         checkingForSemanticsChanges = false
+=======
+    /**
+     * This suspend function loops for the entire lifetime of the Compose instance: it consumes
+     * recent layout changes and sends events to the accessibility and content capture framework in
+     * batches separated by a 100ms delay.
+     */
+    internal suspend fun boundsUpdatesEventLoop() {
+        for (notification in boundsUpdateChannel) {
+            if (isEnabled) {
+                notifyContentCaptureChanges()
+                val localHandler = handler
+                if (!checkingForSemanticsChanges && localHandler != null) {
+                    checkingForSemanticsChanges = true
+                    localHandler.post(contentCaptureChangeChecker)
+                }
+            }
+>>>>>>> jb-main
 
         if (isEnabled && view.isAttachedToWindow) {
             notifyContentCaptureChanges()
@@ -212,7 +267,11 @@ internal class AndroidContentCaptureManager(
             val localHandler = handler
             if (!checkingForSemanticsChanges && localHandler != null) {
                 checkingForSemanticsChanges = true
+<<<<<<< HEAD
                 localHandler.post(this)
+=======
+                localHandler.post(contentCaptureChangeChecker)
+>>>>>>> jb-main
             }
         }
     }
@@ -614,11 +673,18 @@ internal class AndroidContentCaptureManager(
                     contentCaptureManager.currentSemanticsNodes[key.toInt()]?.semanticsNode?.let {
                         semanticsNode ->
                         if (!semanticsNode.isInUserInteractionDisabledSubtree()) {
+<<<<<<< HEAD
                             val _ =
                                 semanticsNode.unmergedConfig
                                     .getOrNull(SemanticsActions.SetTextSubstitution)
                                     ?.action
                                     ?.invoke(AnnotatedString(it.toString()))
+=======
+                            semanticsNode.unmergedConfig
+                                .getOrNull(SemanticsActions.SetTextSubstitution)
+                                ?.action
+                                ?.invoke(AnnotatedString(it.toString()))
+>>>>>>> jb-main
                         }
                     }
                 }

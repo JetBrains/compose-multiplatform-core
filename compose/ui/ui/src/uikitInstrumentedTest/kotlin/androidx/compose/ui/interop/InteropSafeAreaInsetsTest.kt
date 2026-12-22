@@ -133,8 +133,8 @@ class InteropSafeAreaInsetsTest {
             placedAsOverlay = true,
         )
 
-        waitUntil("Safe area policy and overlay placement were not updated") {
-            view?.hasNoTopSafeAreaInsetFromSuperview() == true && view?.isWrappedInClippingView() == false
+        waitUntil("Safe area policy and overlay clipping were not updated") {
+            view?.hasNoTopSafeAreaInsetFromSuperview() == true && view?.isWrappedInClippingView() == true
         }
     }
 

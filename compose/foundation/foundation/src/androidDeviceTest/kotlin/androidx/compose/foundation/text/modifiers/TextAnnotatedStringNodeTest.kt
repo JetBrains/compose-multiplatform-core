@@ -48,17 +48,25 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Bullet
 import androidx.compose.ui.text.DrawAnnotation
+<<<<<<< HEAD
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+=======
+>>>>>>> jb-main
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.createFontFamilyResolver
+<<<<<<< HEAD
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+=======
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+>>>>>>> jb-main
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
@@ -409,6 +417,7 @@ class TextAnnotatedStringNodeTest {
     }
 
     @Test
+<<<<<<< HEAD
     fun measure_inLookaheadScope_avoidsTextRelayoutOnApproachFrames() {
         var onTextLayoutCount = 0
         var capturedLayoutResult: TextLayoutResult? = null
@@ -857,6 +866,8 @@ class TextAnnotatedStringNodeTest {
     }
 
     @Test
+=======
+>>>>>>> jb-main
     fun draw_whenWillClip_usesPrimitiveClipRectWithoutAllocatingRect() {
         var capturedLayoutResult: TextLayoutResult? = null
         var spyCanvas: PrimitiveClipTrackingCanvas? = null

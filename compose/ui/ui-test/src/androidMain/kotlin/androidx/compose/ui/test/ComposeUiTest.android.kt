@@ -798,7 +798,11 @@ internal constructor(
                                     withComposeIdlingResource {
                                         withConfiguredInputMode {
                                             stateIntegrityRegistry.withRegistry {
+<<<<<<< HEAD
                                                 val _ = testReceiverScope.block()
+=======
+                                                testReceiverScope.block()
+>>>>>>> jb-main
                                             }
                                         }
                                     }

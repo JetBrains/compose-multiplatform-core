@@ -28,6 +28,7 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.platform.LocalInputModeManager
 import kotlinx.coroutines.flow.flow
 
+<<<<<<< HEAD
 internal actual val isPlatformIndicationRequired: Boolean = true
 
 internal actual fun platformIndication(indication: Indication): Indication =
@@ -36,6 +37,16 @@ internal actual fun platformIndication(indication: Indication): Indication =
 internal actual fun platformIndication(
     indicationNodeFactory: IndicationNodeFactory
 ): IndicationNodeFactory = InputModeFilterIndicationNodeFactory(indicationNodeFactory)
+=======
+internal actual val isPlatformIndicationRequired: Boolean
+    get() = true
+
+internal actual fun platformIndication(indication: Indication) =
+    inputModeFilterIndication(indication)
+
+internal actual fun platformIndication(indicationNodeFactory: IndicationNodeFactory) =
+    inputModeFilterIndication(indicationNodeFactory) as IndicationNodeFactory
+>>>>>>> jb-main
 
 // TODO https://youtrack.jetbrains.com/issue/CMP-5814/Review-Request-focus-on-click-feature
 /**
@@ -43,7 +54,13 @@ internal actual fun platformIndication(
  */
 internal fun inputModeFilterIndication(indication: Indication): Indication {
     return when (indication) {
+<<<<<<< HEAD
         is IndicationNodeFactory -> InputModeFilterIndicationNodeFactory(indication)
+=======
+        // Must return IndicationNodeFactory if input is IndicationNodeFactory; see
+        // platformIndication(IndicationNodeFactory)
+        is IndicationNodeFactory -> InputModeFilterIndicationNodeFactory(indication) as Indication
+>>>>>>> jb-main
         else -> InputModeFilterIndication(indication)
     }
 }

@@ -86,7 +86,7 @@ androidXMultiplatform {
         }
 
         macosMain.dependencies {
-            api(libs.skikoGanesh)
+            api(libs.skikoGaneshGpuProvider)
             api(libs.skikoPlatform)
         }
 

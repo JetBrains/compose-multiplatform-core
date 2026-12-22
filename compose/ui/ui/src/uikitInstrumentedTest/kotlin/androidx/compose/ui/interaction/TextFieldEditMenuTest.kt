@@ -21,8 +21,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.contextmenu.builder.item
@@ -33,6 +36,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Text
 import androidx.compose.material.TextField
 import androidx.compose.runtime.Composable
@@ -65,6 +69,7 @@ import androidx.compose.ui.test.waitForContextMenu
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import kotlin.test.Ignore
 import kotlin.test.Test
@@ -236,6 +241,33 @@ class TextFieldEditMenuTest {
         longPressNodeWithTagAndAwaitContextMenu("TextField")
         findNodeWithLabel("Paste").assertVisibleInContainer()
     }
+
+    @Test
+    fun testBasicTextFieldMenuDismissedBySystemStaysHiddenOnScroll() =
+        runUIKitInstrumentedTest {
+            openCaretMenuThenDismissBySystemTap()
+
+            touchDown(belowTextField()).dragBy(dy = (-100).dp).up()
+            waitForIdle()
+            delay(500)
+
+            assertFalse(
+                isContextMenuVisible,
+                "Menu dismissed by the system should not reappear on scroll"
+            )
+        }
+
+    @Test
+    fun testBasicTextFieldTapShowsMenuAgainAfterSystemDismiss() =
+        runUIKitInstrumentedTest {
+            openCaretMenuThenDismissBySystemTap()
+
+            tap(rightOfText())
+
+            waitUntil("Tap that keeps the caret in place should show the menu again") {
+                isContextMenuVisible
+            }
+        }
 
     @Test
     fun testEditableCollapsedClipboardText() = runTextFieldTest(
@@ -677,6 +709,55 @@ class TextFieldEditMenuTest {
         verifyContextMenuItemsHidden(labels = listOf("Cut", "Paste"))
 
         assertEquals(0.dp, keyboardHeight, "Software keyboard should stay hidden")
+    }
+
+    private fun UIKitInstrumentedTest.openCaretMenuThenDismissBySystemTap() {
+        UIPasteboard.generalPasteboard().string = "Paste text"
+        val textFieldState = TextFieldState("Text", TextRange(4))
+        setContent {
+            val focusRequester = remember { FocusRequester() }
+            Column(
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                BasicTextField(
+                    textFieldState,
+                    modifier = textFieldModifier(focusRequester),
+                    keyboardOptions = testKeyboardOptions(usingNativeTextInput = false)
+                )
+                Spacer(Modifier.height(2000.dp))
+            }
+            LaunchedEffect(focusRequester) {
+                focusRequester.requestFocus()
+            }
+        }
+        waitForIdle()
+        delay(500)
+
+        tap(rightOfText())
+        waitForContextMenu()
+
+        tap(belowTextField())
+        waitUntil("Context menu should be dismissed by the system") {
+            !isContextMenuVisible
+        }
+        assertEquals(TextRange(4), textFieldState.selection)
+    }
+
+    private fun UIKitInstrumentedTest.rightOfText(): DpOffset {
+        val frame = findNodeWithTag("TextField").frame
+            ?: error("Text field frame is missing")
+        return DpOffset(frame.right - 8.dp, (frame.top + frame.bottom) / 2)
+    }
+
+    private fun UIKitInstrumentedTest.belowTextField(): DpOffset {
+        val frame = findNodeWithTag("TextField").frame
+            ?: error("Text field frame is missing")
+        return DpOffset(
+            (frame.left + frame.right) / 2,
+            frame.bottom + 100.dp
+        )
     }
 
     private fun UIKitInstrumentedTest.openToolbar(textFieldTag: String) {

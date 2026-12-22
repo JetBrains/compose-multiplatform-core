@@ -41,6 +41,16 @@ internal fun CValue<CGRect>.dpSize() = useContents {
     DpSize(size.width.dp, size.height.dp)
 }
 
+internal fun IntRect.toCGRect(density: Density): CValue<CGRect> {
+    val scale = density.density.toDouble()
+    return CGRectMake(
+        left.toDouble() / scale,
+        top.toDouble() / scale,
+        (right - left).toDouble() / scale,
+        (bottom - top).toDouble() / scale,
+    )
+}
+
 internal fun DpRect.toCGRect() = CGRectMake(
     left.value.toDouble(),
     top.value.toDouble(),

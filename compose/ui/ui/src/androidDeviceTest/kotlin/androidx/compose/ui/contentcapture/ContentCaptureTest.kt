@@ -865,8 +865,20 @@ class ContentCaptureTest {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
+<<<<<<< HEAD
     private fun AndroidContentCaptureManager.hasPendingChangeChecker(): Boolean =
         checkNotNull(handler).hasCallbacks(this)
+=======
+    private fun AndroidContentCaptureManager.hasPendingChangeChecker(): Boolean {
+        val checker =
+            AndroidContentCaptureManager::class
+                .java
+                .getDeclaredField("contentCaptureChangeChecker")
+                .apply { isAccessible = true }
+                .get(this) as Runnable
+        return checkNotNull(handler).hasCallbacks(checker)
+    }
+>>>>>>> jb-main
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
@@ -876,14 +888,28 @@ class ContentCaptureTest {
         rule.setContentWithContentCaptureEnabled {
             Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
         }
+<<<<<<< HEAD
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         val manager = androidComposeView.contentCaptureManager
         rule.runOnUiThread {
             manager.onSemanticsChange()
+<<<<<<< HEAD
             assertThat(manager.hasPendingChangeChecker()).isTrue()
             manager.onStop(mock())
         }
         rule.mainClock.advanceTimeByFrame()
+=======
+            rule.mainClock.advanceTimeByFrame()
+            assertThat(manager.hasPendingChangeChecker()).isTrue()
+            manager.onStop(mock())
+        }
+>>>>>>> jb-main
         rule.waitForIdle()
 
         rule.runOnIdle {
@@ -891,8 +917,15 @@ class ContentCaptureTest {
             clearInvocations(contentCaptureSessionWrapper)
             textValue = "updated"
         }
+<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         rule.runOnIdle {
             verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("updated"))
@@ -907,14 +940,28 @@ class ContentCaptureTest {
         rule.setContentWithContentCaptureEnabled {
             Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
         }
+<<<<<<< HEAD
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         val manager = androidComposeView.contentCaptureManager
         rule.runOnUiThread {
             manager.onSemanticsChange()
+<<<<<<< HEAD
             assertThat(manager.hasPendingChangeChecker()).isTrue()
             manager.onViewDetachedFromWindow(androidComposeView)
         }
         rule.mainClock.advanceTimeByFrame()
+=======
+            rule.mainClock.advanceTimeByFrame()
+            assertThat(manager.hasPendingChangeChecker()).isTrue()
+            manager.onViewDetachedFromWindow(androidComposeView)
+        }
+>>>>>>> jb-main
         rule.waitForIdle()
 
         rule.runOnIdle {
@@ -923,8 +970,15 @@ class ContentCaptureTest {
             clearInvocations(contentCaptureSessionWrapper)
             textValue = "updated"
         }
+<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         rule.runOnIdle {
             verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("updated"))
@@ -939,6 +993,7 @@ class ContentCaptureTest {
         rule.setContentWithContentCaptureEnabled {
             Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
         }
+<<<<<<< HEAD
 
         val dispatchedTexts = CopyOnWriteArrayList<String>()
         whenever(contentCaptureSessionWrapper.notifyViewTextChanged(any(), any())).thenAnswer {
@@ -956,11 +1011,25 @@ class ContentCaptureTest {
         }
 
         for (i in 2..4) {
+=======
+        rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+        rule.waitForIdle()
+        rule.runOnIdle { clearInvocations(contentCaptureSessionWrapper, viewStructure) }
+
+        for (i in 1..4) {
+>>>>>>> jb-main
             rule.runOnUiThread { textValue = "t$i" }
             rule.mainClock.advanceTimeByFrame()
             rule.waitForIdle()
         }
+<<<<<<< HEAD
         rule.waitUntil(timeoutMillis = 2_000) { "t4" in dispatchedTexts }
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         rule.runOnIdle {
             verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("t1"))
@@ -982,11 +1051,17 @@ class ContentCaptureTest {
             rule.setContentWithContentCaptureEnabled {
                 Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
             }
+<<<<<<< HEAD
             rule.runOnIdle {
                 androidComposeView.contentCaptureManager
                     .SendRecurringContentCaptureEventsIntervalMillis = 500L
                 clearInvocations(contentCaptureSessionWrapper, viewStructure)
             }
+=======
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+            rule.runOnIdle { clearInvocations(contentCaptureSessionWrapper, viewStructure) }
+>>>>>>> jb-main
 
             for (i in 1..4) {
                 rule.runOnUiThread { textValue = "t$i" }
@@ -1019,6 +1094,7 @@ class ContentCaptureTest {
         whenever(viewStructure.extras).thenAnswer { Bundle() }
 
         rule.runOnIdle { scope?.launch { listState?.scrollToItem(index = 1) } }
+<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
 
@@ -1038,6 +1114,13 @@ class ContentCaptureTest {
             disappearedCount.incrementAndGet()
             Unit
         }
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+        rule.runOnIdle { clearInvocations(contentCaptureSessionWrapper, viewStructure) }
+>>>>>>> jb-main
 
         rule.runOnIdle { scope?.launch { listState?.scrollToItem(index = 2) } }
         rule.mainClock.advanceTimeBy(32)
@@ -1047,8 +1130,14 @@ class ContentCaptureTest {
             verify(contentCaptureSessionWrapper, never()).newVirtualViewStructure(any(), any())
         }
 
+<<<<<<< HEAD
         rule.waitUntil(timeoutMillis = 3_000) {
             appearedCount.get() >= 1 && disappearedCount.get() >= 1
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+>>>>>>> jb-main
         }
 
         rule.runOnIdle {
@@ -1065,6 +1154,12 @@ class ContentCaptureTest {
         rule.setContentWithContentCaptureEnabled {
             Box(Modifier.size(20.dp).semantics { text = AnnotatedString(textValue) })
         }
+<<<<<<< HEAD
+=======
+        // Advance past the initial startup cooldown and start a fresh 100ms batch window.
+        rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+        rule.waitForIdle()
+>>>>>>> jb-main
 
         val manager = androidComposeView.contentCaptureManager
         rule.runOnIdle { manager.onLayoutChange() }
@@ -1072,7 +1167,11 @@ class ContentCaptureTest {
         rule.runOnUiThread {
             manager.onLayoutChange()
             manager.onStop(mock())
+<<<<<<< HEAD
             manager.onLayoutChange()
+=======
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+>>>>>>> jb-main
             assertThat(manager.hasPendingChangeChecker()).isFalse()
         }
         rule.waitForIdle()
@@ -1082,13 +1181,21 @@ class ContentCaptureTest {
             clearInvocations(contentCaptureSessionWrapper)
             textValue = "afterRestart"
         }
+<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
+=======
+        repeat(2) {
+            rule.mainClock.advanceTimeBy(contentCaptureEventLoopIntervalMs)
+            rule.waitForIdle()
+        }
+>>>>>>> jb-main
 
         rule.runOnIdle {
             verify(contentCaptureSessionWrapper).notifyViewTextChanged(any(), eq("afterRestart"))
         }
     }
+<<<<<<< HEAD
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
@@ -1144,4 +1251,6 @@ class ContentCaptureTest {
         assertThat(disappearedCount.get()).isEqualTo(1)
         assertThat(disappearedTime.get() - appearedTime.get()).isAtLeast(100L)
     }
+=======
+>>>>>>> jb-main
 }

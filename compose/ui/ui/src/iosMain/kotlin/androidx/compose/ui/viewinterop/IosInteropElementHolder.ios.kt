@@ -29,10 +29,9 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.scene.attachedCompositionContext
 import androidx.compose.ui.uikit.density
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.toCGRect
-import androidx.compose.ui.unit.toDpRect
-import androidx.compose.ui.unit.toRect
 import platform.UIKit.UIView
 import platform.UIKit.accessibilityFrame
 
@@ -70,9 +69,9 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
      * The UIView to be embedded in the wrapping view.
      */
     protected abstract val userComponentView: UIView
-    private var currentUnclippedRect: IntRect? = null
-    private var currentClippedRect: IntRect? = null
+    private var currentWrappingRect: IntRect? = null
     private var currentUserComponentRect: IntRect? = null
+    private val screenDensity get() = container.root.density
     private val layout = InteropElementLayout(
         group = interopWrappingView,
         userComponent = userComponentView,
@@ -98,7 +97,6 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
 
     override fun layoutAccordingTo(layoutCoordinates: LayoutCoordinates) {
         val rootCoordinates = layoutCoordinates.findRootCoordinates()
-        val screenDensity = container.root.density
 
         val unclippedRect = rootCoordinates
             .localBoundingBoxOf(
@@ -112,35 +110,38 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
                 clipBounds = true
             ).roundToIntRect()
 
-        if (currentUnclippedRect == unclippedRect && currentClippedRect == clippedRect) {
+        val rootSize = rootCoordinates.size
+        val wrappingRect = if (placedAsOverlay) {
+            calculateOverlayWrappingRect(
+                rootSize = rootSize,
+                unclippedRect = unclippedRect,
+                clippedRect = clippedRect,
+            )
+        } else {
+            clippedRect
+        }
+
+        // Offset the component inside the wrapping view to preserve its root-space frame while the
+        // wrapping view supplies the only required rectangular clip.
+        val userComponentRect = IntRect(
+            offset = unclippedRect.topLeft - wrappingRect.topLeft,
+            size = unclippedRect.size,
+        )
+
+        if (currentWrappingRect == wrappingRect && currentUserComponentRect == userComponentRect) {
             return
         }
 
-        val groupFrame = if (clippedRect != currentClippedRect) {
-            clippedRect
-                .toRect()
-                .toDpRect(screenDensity)
-                .toCGRect()
+        val groupFrame = if (wrappingRect != currentWrappingRect) {
+            wrappingRect
         } else {
             null
         }
 
-        // Offset the component inside the wrapping view to preserve its root-space frame when the
-        // wrapping view is clipped.
-        val userComponentRect = IntRect(
-            offset = unclippedRect.topLeft - clippedRect.topLeft,
-            size = unclippedRect.size,
-        )
-
         // The user component's local frame changes only when its offset inside the clipping group
         // changes.
         val userComponentFrame = if (userComponentRect != currentUserComponentRect) {
-            currentUserComponentRect = userComponentRect
-
             userComponentRect
-                .toRect()
-                .toDpRect(screenDensity)
-                .toCGRect()
         } else {
             null
         }
@@ -149,22 +150,38 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
             container.scheduleUpdate {
                 UIView.performWithoutAnimation {
                     layout.updateFrames(
-                        groupFrame = groupFrame,
-                        userComponentFrame = userComponentFrame,
+                        groupFrame = groupFrame?.toCGRect(screenDensity),
+                        userComponentFrame = userComponentFrame?.toCGRect(screenDensity),
                     )
                     if (groupFrame != null) {
-                        group.accessibilityFrame = unclippedRect
-                            .toRect()
-                            .toDpRect(screenDensity)
-                            .toCGRect()
+                        group.accessibilityFrame = unclippedRect.toCGRect(screenDensity)
                     }
                 }
             }
         }
 
-        currentUnclippedRect = unclippedRect
-        currentClippedRect = clippedRect
+        currentWrappingRect = wrappingRect
+        currentUserComponentRect = userComponentRect
+    }
 
+    /**
+     * Creates the largest overlay wrapping-view rectangle that clips only sides crossed by a Compose
+     * clip. Sides without a clip extend to the root so native effects are not clipped unnecessarily.
+     */
+    private fun calculateOverlayWrappingRect(
+        rootSize: IntSize,
+        unclippedRect: IntRect,
+        clippedRect: IntRect,
+    ): IntRect {
+        val rootBounds = IntRect(0, 0, rootSize.width, rootSize.height)
+        val left = if (unclippedRect.left < clippedRect.left) clippedRect.left else 0
+        val top = if (unclippedRect.top < clippedRect.top) clippedRect.top else 0
+        val right =
+            if (unclippedRect.right > clippedRect.right) clippedRect.right else rootSize.width
+        val bottom =
+            if (unclippedRect.bottom > clippedRect.bottom) clippedRect.bottom else rootSize.height
+
+        return IntRect(left, top, right, bottom).intersect(rootBounds)
     }
 
     override fun dispatchToView(pointerEvent: PointerEvent) {
@@ -194,9 +211,6 @@ internal abstract class IosInteropElementHolder<T : InteropView>(
     private fun onPropertiesChanged() {
         interopWrappingView.interactionMode = properties.interactionMode
         layout.updateSafeAreaInsetsPolicy(properties.safeAreaInsetsPolicy)
-        // required to properly clip the content of the wrapping view in case interop unclipped
-        // bounds are larger than clipped bounds
-        interopWrappingView.clipsToBounds = !properties.placedAsOverlay
 
         platformModifier = Modifier
             .pointerInteropFilter(

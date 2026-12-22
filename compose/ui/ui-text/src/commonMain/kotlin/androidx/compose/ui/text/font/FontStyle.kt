@@ -29,6 +29,13 @@ import androidx.compose.ui.text.internal.requirePrecondition
  */
 @kotlin.jvm.JvmInline
 public value class FontStyle
+/**
+ * Constructs a [FontStyle] with the given integer [value].
+ *
+ * @param value the integer representation of the font style. Must be `0` ([Normal]) or `1`
+ *   ([Italic]).
+ * @throws IllegalArgumentException if [value] is outside `0..1`.
+ */
 @Deprecated(
     "Please use FontStyle.Normal or FontStyle.Italic",
     replaceWith = ReplaceWith("FontStyle."),

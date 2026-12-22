@@ -153,12 +153,16 @@ internal object AwtFontUtils {
     private fun Font.obtainFont2DOrNull(): Any? {
         // Don't store the Font2D instance directly, in case the handle may be changed
         // later on. Logic adopted from java.awt.Font#getFont2D()
-        val handle = font2DHandlesCache.getOrPut(this) {
-            val fontManager = getSunFontManagerInstance()
-            val font2D =
-                FontManager_findFont2DMethod?.invoke(fontManager, name, style, LOGICAL_FALLBACK)
-            Font2D_handleField?.get(font2D)
-        }
+        val handle = font2DHandlesCache[this]
+            ?: run {
+                val fontManager = getSunFontManagerInstance()
+                val font2D =
+                    FontManager_findFont2DMethod?.invoke(fontManager, name, style, LOGICAL_FALLBACK)
+                Font2D_handleField?.get(font2D)?.also {
+                    font2DHandlesCache.putIfAbsent(this, it)
+                }
+            }
+            ?: return null
 
         return Font2DHandle_font2DField?.get(handle)
     }

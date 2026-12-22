@@ -31,16 +31,23 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimation.Companion
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+<<<<<<< HEAD
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+=======
+import androidx.compose.ui.geometry.Offset
+>>>>>>> jb-main
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+<<<<<<< HEAD
 import kotlin.math.abs
+=======
+>>>>>>> jb-main
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -121,7 +128,11 @@ internal sealed interface LazyLayoutItemAnimation {
      */
     var placementOffset: IntOffset
 
+<<<<<<< HEAD
     val isPlacementMainAxisReversed: Boolean
+=======
+    private val isPlacementMainAxisReversed: Boolean
+>>>>>>> jb-main
         get() = reverseLayout xor (!isVertical && layoutDirection == LayoutDirection.Rtl)
 
     /**
@@ -234,6 +245,7 @@ internal class StateBasedLazyLayoutItemAnimation(
 
     private val scaleAnimation = EnterExitScaleAnimation(::updateLayerProperties)
 
+<<<<<<< HEAD
     private val sizeAnimation = EnterExitSizeAnimation(::updateLayerProperties)
 
     private var placedSize = UnspecifiedSize
@@ -256,6 +268,8 @@ internal class StateBasedLazyLayoutItemAnimation(
         return alignment.align(itemSize, size, LayoutDirection.Ltr)
     }
 
+=======
+>>>>>>> jb-main
     override var isRunningMovingAwayAnimation = false
         private set
 
@@ -351,6 +365,7 @@ internal class StateBasedLazyLayoutItemAnimation(
             launchUndispatched { fadeAnimation.animateFadeIn(config?.fade) }
             launchUndispatched { slideAnimation.animateSlideIn(config?.slide, size) }
             launchUndispatched { scaleAnimation.animateScaleIn(config?.scale) }
+<<<<<<< HEAD
             launchUndispatched {
                 sizeAnimation.animateExpandIn(
                     config?.changeSize?.takeIf { expands },
@@ -358,6 +373,8 @@ internal class StateBasedLazyLayoutItemAnimation(
                     isReentering,
                 )
             }
+=======
+>>>>>>> jb-main
         }
     }
 
@@ -373,7 +390,10 @@ internal class StateBasedLazyLayoutItemAnimation(
                 slideAnimation.animateSlideOut(config?.slide, size, { IntOffset.Zero })
             }
             launchUndispatched { scaleAnimation.animateScaleOut(config?.scale) }
+<<<<<<< HEAD
             launchUndispatched { sizeAnimation.animateShrinkOut(config?.changeSize, itemSize) }
+=======
+>>>>>>> jb-main
         }
     }
 
@@ -410,7 +430,10 @@ internal class StateBasedLazyLayoutItemAnimation(
         fadeAnimation.release()
         slideAnimation.release()
         scaleAnimation.release()
+<<<<<<< HEAD
         sizeAnimation.release()
+=======
+>>>>>>> jb-main
         isRunningMovingAwayAnimation = false
         placementDelta = IntOffset.Zero
         targetOffset = NotInitialized
@@ -431,6 +454,7 @@ internal class StateBasedLazyLayoutItemAnimation(
         val boundsSize = sizeAnimation.value
         animatedSize = boundsSize ?: UnspecifiedSize
         val layer = layer ?: return
+<<<<<<< HEAD
         val isShrinking =
             boundsSize != null &&
                 Snapshot.withoutReadObservation { isDisappearanceAnimationInProgress }
@@ -442,6 +466,9 @@ internal class StateBasedLazyLayoutItemAnimation(
             } else {
                 slideOffset
             }
+=======
+        val offset = slideAnimation.value ?: IntOffset.Zero
+>>>>>>> jb-main
         val scale = scaleAnimation.value ?: 1f
         val size = containerSize
         val origin = scaleAnimation.transformOrigin
@@ -453,6 +480,7 @@ internal class StateBasedLazyLayoutItemAnimation(
         layer.scaleY = scale
         layer.pivotOffset =
             Offset(origin.pivotFractionX * size.width, origin.pivotFractionY * size.height)
+<<<<<<< HEAD
 
         if (boundsSize != null && sizeAnimation.shouldClip) {
             val clipSize =
@@ -473,6 +501,8 @@ internal class StateBasedLazyLayoutItemAnimation(
         } else {
             layer.clip = false
         }
+=======
+>>>>>>> jb-main
 
         onLayerPropertyChanged()
     }
@@ -691,7 +721,10 @@ private val InterruptionSpec =
         visibilityThreshold = IntOffset.VisibilityThreshold,
     )
 
+<<<<<<< HEAD
 internal val UnspecifiedSize = IntSize(Int.MIN_VALUE, Int.MIN_VALUE)
 
+=======
+>>>>>>> jb-main
 internal fun IntOffset.mirroredForRtl(layoutWidth: Int, itemWidth: Int): IntOffset =
     IntOffset(layoutWidth - x - itemWidth, y)

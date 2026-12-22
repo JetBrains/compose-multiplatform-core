@@ -23,7 +23,10 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.toTextStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+<<<<<<< HEAD
 import androidx.compose.ui.graphics.ClipOp
+=======
+>>>>>>> jb-main
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Shadow
@@ -952,6 +955,7 @@ private constructor(
                 val width = textLayoutResult.size.width.toFloat()
                 val height = textLayoutResult.size.height.toFloat()
                 canvas.save()
+<<<<<<< HEAD
                 // Pass ClipOp.Intersect explicitly so Kotlin calls the 6-arg interface method
                 // directly instead of the 8-arg $default bridge (which spills into DEX v16..v23).
                 // Verify register count with `d8 --release` + `dexdump -d` on `draw`.
@@ -962,6 +966,9 @@ private constructor(
                     bottom = height,
                     clipOp = ClipOp.Intersect,
                 )
+=======
+                canvas.clipRect(left = 0f, top = 0f, right = width, bottom = height)
+>>>>>>> jb-main
             }
             try {
                 if (drawAnnotationScope != null) {

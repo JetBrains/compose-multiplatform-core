@@ -31,7 +31,10 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
+<<<<<<< HEAD
 import androidx.compose.ui.Alignment
+=======
+>>>>>>> jb-main
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -216,6 +219,7 @@ internal class EnterExitScaleAnimation(onScaleChange: () -> Unit) :
         )
     }
 }
+<<<<<<< HEAD
 
 internal class EnterExitSizeAnimation(onSizeChange: () -> Unit) :
     InterruptibleItemAnimation<IntSize, AnimationVector2D>(
@@ -273,3 +277,5 @@ internal class EnterExitSizeAnimation(onSizeChange: () -> Unit) :
 
 private val SizeRetargetSpec: AnimationSpec<IntSize> =
     spring(visibilityThreshold = IntSize.VisibilityThreshold)
+=======
+>>>>>>> jb-main

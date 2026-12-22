@@ -449,6 +449,7 @@ public object ComposeFoundationFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isLazyLayoutBringIntoViewContentPaddingEnabled: Boolean = false
+<<<<<<< HEAD
 
     /**
      * Controls whether the scroll direction of an indirect pointer swipe in
@@ -499,6 +500,8 @@ public object ComposeFoundationFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isParagraphLayoutCacheStaleDirectionFixEnabled: Boolean = false
+=======
+>>>>>>> jb-main
 }
 
 /** The initial value of [ComposeFoundationFlags.isNewContextMenuEnabled] */

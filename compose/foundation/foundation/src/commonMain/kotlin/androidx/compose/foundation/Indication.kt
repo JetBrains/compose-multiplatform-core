@@ -30,22 +30,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.DrawModifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.input.InputModeManager
-import androidx.compose.ui.modifier.modifierLocalOf
-import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.debugInspectorInfo
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -175,6 +168,7 @@ public interface IndicationInstance {
  */
 public fun Modifier.indication(
     interactionSource: InteractionSource,
+<<<<<<< HEAD
     indication: Indication?
 ): Modifier = indicationImpl(
     interactionSource,
@@ -184,6 +178,9 @@ public fun Modifier.indication(
 private fun Modifier.indicationImpl(
     interactionSource: InteractionSource,
     indication: Indication?
+=======
+    indication: Indication?,
+>>>>>>> jb-main
 ): Modifier {
     if (indication == null) return this
 
@@ -379,8 +376,13 @@ private const val IndicationInstanceDeprecationMessage =
 internal expect val isPlatformIndicationRequired: Boolean
 
 /**
+<<<<<<< HEAD
  * Some platforms add additional logic to the indication.
  * For example, desktop/web in Compose Multiplatform hide focus indication depending on [InputMode].
+=======
+ * Some platforms add additional logic to the indication. For example, desktop/web in Compose
+ * Multiplatform hide focus indication depending on [InputMode].
+>>>>>>> jb-main
  */
 internal expect fun platformIndication(indication: Indication): Indication
 

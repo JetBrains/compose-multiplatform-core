@@ -33,7 +33,7 @@ builder = "8.6.0-alpha05"
 byteBuddy = "1.14.9"
 asm = "9.7"
 cmake = "3.22.1"
-composeCompilerPlugin = "2.4.20"
+composeCompilerPlugin = "2.5.0"
 dagger = "2.57.1"
 datetime = "0.7.1"
 dependencyAnalysisGradlePlugin = "2.11.0"
@@ -55,12 +55,13 @@ kotlin21 = "2.1.20"
 kotlin22 = "2.2.20"
 kotlin23 = "2.3.20"
 kotlin24 = "2.4.20"
-kotlin = "2.4.20"
+kotlin25 = "2.5.0"
+kotlin = "2.5.0"
 kotlinBenchmark = "0.4.14"
 kotlinGradlePluginAnnotations = "2.3.10"
 kotlinGradlePluginApi = "2.3.0"
 kotlinCompileTesting = "1.4.9"
-kotlinCoroutines = "1.9.0"
+kotlinCoroutines = "1.10.2"
 kotlinNativeUtils = "2.3.10"
 kotlinSerialization = "1.8.0"
 kotlinToolingCore = "2.3.10"
@@ -79,7 +80,7 @@ protobuf = "4.28.2"
 paparazzi = "1.0.0"
 paparazziNative = "2022.1.1-canary-f5f9f71"
 shadow = "8.1.1"
-skiko = "0.158.0-alpha01"
+skiko = "0.159.0-alpha01"
 spdxGradlePlugin = "0.6.0"
 sqldelight = "1.3.0"
 retrofit = "2.12.0"
@@ -234,7 +235,7 @@ kotlinReflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
 kotlinPoet = { module = "com.squareup:kotlinpoet", version = "2.1.0" }
 kotlinPoetJavaPoet = { module = "com.squareup:kotlinpoet-javapoet", version = "2.1.0" }
 kotlinXHtml = { module = "org.jetbrains.kotlinx:kotlinx-html-jvm", version = "0.7.3" }
-kotlinXw3c = { module = "org.jetbrains.kotlinx:kotlinx-browser", version = "0.5.0" }
+kotlinXw3c = { module = "org.jetbrains.kotlinx:kotlinx-browser", version = "0.6.1" }
 ksp = { module = "com.google.devtools.ksp:symbol-processing", version.ref = "ksp" }
 kspApi = { module = "com.google.devtools.ksp:symbol-processing-api", version = "2.0.10-1.0.24" }
 kspCommon = { module = "com.google.devtools.ksp:symbol-processing-common-deps", version.ref = "ksp" }

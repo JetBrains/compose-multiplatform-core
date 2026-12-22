@@ -3122,6 +3122,7 @@ class LayoutNodeTest {
         assertThat(owner.requestAutofillParams).containsExactly(node)
     }
 
+<<<<<<< HEAD
     private fun Modifier.pointerInputElement(node: Modifier.Node): Modifier =
         this then
             object : ModifierNodeElement<Modifier.Node>() {
@@ -3449,6 +3450,8 @@ class LayoutNodeTest {
             assertTrue(hitPathTracker.root.children[0].children.isEmpty())
         }
 
+=======
+>>>>>>> jb-main
     private class PointerInputModifierImpl(override val pointerInputFilter: PointerInputFilter) :
         PointerInputModifier
 }

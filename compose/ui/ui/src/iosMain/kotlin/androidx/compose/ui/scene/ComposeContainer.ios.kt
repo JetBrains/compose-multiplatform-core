@@ -23,6 +23,7 @@ import androidx.compose.ui.LocalSystemTheme
 import androidx.compose.ui.graphics.SkiaCanvasHolder
 import androidx.compose.ui.asComposeSystemTheme
 import androidx.compose.ui.navigationevent.IosBackNavigationEventInput
+import androidx.compose.ui.node.WeakReference
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.platform.IosUiMediaScope
@@ -575,9 +576,16 @@ internal class LayoutInvalidationHandler(
 private val compositionContextAssociationKey: COpaquePointer = nativeHeap.alloc<IntVar>().ptr
 
 internal var UIResponder.attachedCompositionContext: CompositionContext?
-    get() = objc_getAssociatedObject(this, compositionContextAssociationKey) as? CompositionContext
+    get() = (objc_getAssociatedObject(this, compositionContextAssociationKey)
+        as? WeakReference<*>)?.get() as? CompositionContext
     set(value) {
-        objc_setAssociatedObject(this, compositionContextAssociationKey, value, OBJC_ASSOCIATION_RETAIN)
+        objc_setAssociatedObject(
+            this,
+            compositionContextAssociationKey,
+            // Weak: a strongly retained context is a K/N GC root that leaks the hosting composition
+            value?.let { WeakReference(it) },
+            OBJC_ASSOCIATION_RETAIN
+        )
     }
 
 internal fun UIResponder.findParentCompositionContext(): CompositionContext {

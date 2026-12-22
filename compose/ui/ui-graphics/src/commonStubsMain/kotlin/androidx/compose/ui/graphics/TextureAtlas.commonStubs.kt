@@ -14,7 +14,21 @@
  * limitations under the License.
  */
 
+<<<<<<<< HEAD:compose/ui/ui-graphics/src/commonStubsMain/kotlin/androidx/compose/ui/graphics/TextureAtlas.commonStubs.kt
 package androidx.compose.ui.graphics
 
 internal actual fun ImageBitmap.useAsSoftwareImageBitmap(block: (ImageBitmap) -> Unit): Unit =
     implementedInJetBrainsFork()
+========
+package androidx.compose.ui.test.snapshots
+
+internal actual class StateChangeTracer {
+    actual fun recordWrite(state: Any) {}
+
+    actual fun retainWrites(states: Set<Any>) {}
+
+    actual fun forgetWrites(states: Set<Any>) {}
+
+    actual fun explain(failure: Throwable, changed: Map<Any, String>, registeredAt: Throwable) {}
+}
+>>>>>>>> jb-main:compose/ui/ui-test/src/skikoMain/kotlin/androidx/compose/ui/test/snapshots/StateChangeTracer.skiko.kt
