@@ -168,19 +168,7 @@ public interface IndicationInstance {
  */
 public fun Modifier.indication(
     interactionSource: InteractionSource,
-<<<<<<< HEAD
-    indication: Indication?
-): Modifier = indicationImpl(
-    interactionSource,
-    indication
-)
-
-private fun Modifier.indicationImpl(
-    interactionSource: InteractionSource,
-    indication: Indication?
-=======
     indication: Indication?,
->>>>>>> jb-main
 ): Modifier {
     if (indication == null) return this
 
@@ -376,13 +364,8 @@ private const val IndicationInstanceDeprecationMessage =
 internal expect val isPlatformIndicationRequired: Boolean
 
 /**
-<<<<<<< HEAD
- * Some platforms add additional logic to the indication.
- * For example, desktop/web in Compose Multiplatform hide focus indication depending on [InputMode].
-=======
  * Some platforms add additional logic to the indication. For example, desktop/web in Compose
  * Multiplatform hide focus indication depending on [InputMode].
->>>>>>> jb-main
  */
 internal expect fun platformIndication(indication: Indication): Indication
 
