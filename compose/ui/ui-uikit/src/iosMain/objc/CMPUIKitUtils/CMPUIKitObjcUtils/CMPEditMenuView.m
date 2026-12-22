@@ -107,9 +107,8 @@ typedef enum : NSUInteger {
     /// Identifies the latest presentation or dismissal animation, which is running while it is not 0.
     NSUInteger _editMenuAnimationId;
     NSUInteger _lastEditMenuAnimationId;
+    id _editInteraction;
 }
-
-id _editInteraction;
 
 - (void)showEditMenuAtRect:(CGRect)targetRect
                       copy:(void (^)(void))copyBlock
