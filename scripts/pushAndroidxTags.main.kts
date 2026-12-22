@@ -22,11 +22,16 @@ import org.jsoup.nodes.Element
 
 val libs = listOf(
     "https://developer.android.com/jetpack/androidx/releases/compose-ui",
+    "https://developer.android.com/jetpack/androidx/releases/compose-foundation",
+    "https://developer.android.com/jetpack/androidx/releases/compose-material",
+    "https://developer.android.com/jetpack/androidx/releases/compose-animation",
+    "https://developer.android.com/jetpack/androidx/releases/compose-runtime",
     "https://developer.android.com/jetpack/androidx/releases/compose-material3",
     "https://developer.android.com/jetpack/androidx/releases/collection",
     "https://developer.android.com/jetpack/androidx/releases/annotation",
     "https://developer.android.com/jetpack/androidx/releases/lifecycle",
     "https://developer.android.com/jetpack/androidx/releases/navigation",
+    "https://developer.android.com/jetpack/androidx/releases/navigation3",
     "https://developer.android.com/jetpack/androidx/releases/window",
     "https://developer.android.com/jetpack/androidx/releases/compose-material3-adaptive",
     "https://developer.android.com/jetpack/androidx/releases/savedstate",
