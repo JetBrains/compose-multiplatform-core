@@ -404,18 +404,12 @@ class LazyLayoutScaleAnimationParityTest : BaseLazyLayoutAnimationParityTest(Def
     override fun LazyLayoutUnderTest(
         visible: Boolean,
         contentPadding: PaddingValues,
-<<<<<<< HEAD
         trailingItemContent: (@Composable () -> Unit)?,
-=======
->>>>>>> jb-main
         itemContent: @Composable () -> Unit,
     ) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
             if (visible) item(key = ItemKey) { itemContent() }
-<<<<<<< HEAD
             if (trailingItemContent != null) item(key = TrailingItemKey) { trailingItemContent() }
-=======
->>>>>>> jb-main
         }
     }
 

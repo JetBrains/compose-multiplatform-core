@@ -19,7 +19,6 @@ package androidx.compose.ui.inspection.test.internal
 import android.annotation.SuppressLint
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
-<<<<<<< HEAD
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composition
@@ -34,13 +33,6 @@ import androidx.compose.runtime.disableHotReloadMode
 import androidx.compose.runtime.getCurrentCompositionErrors
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.invalidateGroupsWithKey
-=======
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.IntState
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.currentComposer
-import androidx.compose.runtime.currentRecomposeScope
->>>>>>> jb-main
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
@@ -50,10 +42,7 @@ import androidx.compose.ui.inspection.inspector.InlineClassConverter
 import androidx.compose.ui.inspection.recompositions.StateReadHandler
 import androidx.compose.ui.inspection.test.rules.JvmtiRule
 import androidx.compose.ui.inspection.test.testdata.TestActivity
-<<<<<<< HEAD
 import androidx.compose.ui.inspection.test.util.UnitApplier
-=======
->>>>>>> jb-main
 import androidx.compose.ui.inspection.util.AnchorMap
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -61,7 +50,6 @@ import androidx.inspection.DefaultArtTooling
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-<<<<<<< HEAD
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -77,8 +65,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-=======
->>>>>>> jb-main
 import layoutinspector.compose.inspection.LayoutInspectorComposeProtocol.StateReadSettings
 import org.junit.After
 import org.junit.Before
@@ -136,21 +122,7 @@ class RecompositionHandlerTest {
             }
         }
         rule.waitForIdle()
-<<<<<<< HEAD
         resetCounts()
-=======
-
-        // Ensure any main-thread coroutines installing the composition observer have run, then
-        // reset counts from initial composition while keeping the observer attached:
-        rule.runOnIdle {}
-        rule.runOnIdle {
-            handler.changeCollectionMode(
-                includeRecomposeCounts = true,
-                keepRecomposeCounts = false,
-                settings = ALL_STATE_READS,
-            )
-        }
->>>>>>> jb-main
 
         // Trigger 3 self-recompositions of each composable:
         for (step in 1..3) {
@@ -160,14 +132,11 @@ class RecompositionHandlerTest {
             }
             rule.waitForIdle()
         }
-<<<<<<< HEAD
         rule.runOnIdle {
             assertThat(handler.getCounts(recorder.anchorHash("WithoutDefaults"))?.count)
                 .isEqualTo(3)
             assertThat(handler.hasNewRecompositions).isFalse()
         }
-=======
->>>>>>> jb-main
 
         // Trigger 2 parent recompositions where both children skip:
         for (step in 1..2) {
@@ -176,10 +145,7 @@ class RecompositionHandlerTest {
         }
 
         rule.runOnIdle {
-<<<<<<< HEAD
             assertThat(handler.hasNewRecompositions).isTrue()
-=======
->>>>>>> jb-main
             for (name in listOf("WithDefaults", "WithoutDefaults")) {
                 val anchorHash = recorder.anchorHash(name)
                 val counts = handler.getCounts(anchorHash)
@@ -198,7 +164,6 @@ class RecompositionHandlerTest {
             }
         }
     }
-<<<<<<< HEAD
 
     // Regression tests for b/584413914: a recomposition in progress must not be reported to the
     // client before all its state reads are recorded.
@@ -678,13 +643,6 @@ private fun PauseIfRequested(value: Int, gate: PauseGate) {
     }
 }
 
-=======
-}
-
-private val ALL_STATE_READS: StateReadSettings =
-    StateReadSettings.newBuilder().setAll(StateReadSettings.All.getDefaultInstance()).build()
-
->>>>>>> jb-main
 @Composable private fun rememberLabel(): String = remember { "x" }
 
 @Composable private fun rememberSuffix(): String = remember { "y" }
@@ -718,7 +676,6 @@ private fun WithoutDefaults(state: IntState, recorder: CompositionRecorder, labe
     }
     Value(c + label.length)
 }
-<<<<<<< HEAD
 
 /** Reads [state], and aborts the composition by throwing when its value is positive. */
 @OptIn(ComposeToolingApi::class)
@@ -738,5 +695,3 @@ private fun ThrowWhenPositive(state: IntState, recorder: CompositionRecorder) {
     check(value <= 0) { ABORT_MESSAGE }
     Value(value)
 }
-=======
->>>>>>> jb-main

@@ -352,11 +352,7 @@ internal fun Spannable.setSpanStyles(
 private fun Spannable.setSpanStyle(style: SpanStyle, start: Int, end: Int, density: Density) {
     if (!PackedTextStylesLatch.isEnabled) {
         style.baselineShift?.let { setBaselineShift(it, start, end) }
-<<<<<<< HEAD
         setRenderColor(style.color, start, end)
-=======
-        setColor(style.color, start, end)
->>>>>>> jb-main
         setBrush(style.brush, style.alpha, start, end)
         setTextDecoration(style.textDecoration, start, end)
         setFontSize(style.fontSize, density, start, end)

@@ -42,11 +42,6 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.internal.ProvidePlatformTextContextMenuToolbar
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
-<<<<<<< HEAD
-=======
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
->>>>>>> jb-main
 import androidx.compose.foundation.text.contextmenu.test.FakeTextContextMenuProvider
 import androidx.compose.foundation.text.contextmenu.test.SpyTextActionModeCallback
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
@@ -69,10 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-<<<<<<< HEAD
 import androidx.compose.ui.geometry.Rect
-=======
->>>>>>> jb-main
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
@@ -693,13 +685,9 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
     fun semantics_onLongClick_collapsedSelection_showsToolbar() = runTest {
         assertTextToolbarNotShown()
 
-<<<<<<< HEAD
         tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) {
             val _ = it()
         }
-=======
-        tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
         assertTextToolbarShown()
         assertSelection(5 to 5)
@@ -711,13 +699,9 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         runTest(textFieldState = TextFieldState("Hello", initialSelection = TextRange(0, 5))) {
             assertTextToolbarNotShown()
 
-<<<<<<< HEAD
             tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) {
                 val _ = it()
             }
-=======
-            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
             // TextClassifier runs asynchronously on Dispatchers.IO for non-collapsed selections.
             rule.waitUntil(2000) { spyTextActionModeCallback.menu != null }
@@ -731,13 +715,9 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         runTest(inputMode = InputMode.Keyboard) {
             assertTextToolbarNotShown()
 
-<<<<<<< HEAD
             tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) {
                 val _ = it()
             }
-=======
-            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
             assertTextToolbarShown()
             assertSelection(5 to 5)
@@ -752,13 +732,9 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         ) {
             assertTextToolbarNotShown()
 
-<<<<<<< HEAD
             tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) {
                 val _ = it()
             }
-=======
-            tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
             // TextClassifier runs asynchronously on Dispatchers.IO for non-collapsed selections.
             rule.waitUntil(2000) { spyTextActionModeCallback.menu != null }
@@ -772,13 +748,9 @@ class TextFieldTextContextMenuToolbarTest : FocusedWindowTest {
         enabled = false
         rule.waitForIdle()
 
-<<<<<<< HEAD
         tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) {
             val _ = it()
         }
-=======
-        tagInteraction.performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
         assertTextToolbarNotShown()
 

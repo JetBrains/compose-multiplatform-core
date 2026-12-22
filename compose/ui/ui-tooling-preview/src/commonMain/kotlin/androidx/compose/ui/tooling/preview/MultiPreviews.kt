@@ -38,22 +38,14 @@ import androidx.compose.ui.tooling.preview.Wallpapers.YELLOW_DOMINATED_EXAMPLE
 @Preview(
     name = "Phone - Landscape",
     device =
-<<<<<<< HEAD
         "spec:width=411dp,height=891dp,orientation=landscape,dpi=420,windowPosture=flat,pointerPrecision=coarse,keyboardKind=none,hasCamera=true,hasMicrophone=true,viewingDistance=near",
-=======
-        "spec:width=411dp,height=891dp,orientation=landscape,dpi=420,windowPosture=flat,pointerPrecision=coarse,keyboardKind=virtual,hasCamera=true,hasMicrophone=true,viewingDistance=near",
->>>>>>> jb-main
     showSystemUi = true,
 )
 @Preview(name = "Unfolded Foldable", device = FOLDABLE, showSystemUi = true)
 @Preview(
     name = "Tablet",
     device =
-<<<<<<< HEAD
         "spec:width=1280dp,height=800dp,dpi=240,orientation=portrait,windowPosture=flat,pointerPrecision=coarse,keyboardKind=none,hasCamera=true,hasMicrophone=true,viewingDistance=medium",
-=======
-        "spec:width=1280dp,height=800dp,dpi=240,orientation=portrait,windowPosture=flat,pointerPrecision=coarse,keyboardKind=virtual,hasCamera=true,hasMicrophone=true,viewingDistance=medium",
->>>>>>> jb-main
     showSystemUi = true,
 )
 @Preview(name = "Tablet - Landscape", device = TABLET, showSystemUi = true)

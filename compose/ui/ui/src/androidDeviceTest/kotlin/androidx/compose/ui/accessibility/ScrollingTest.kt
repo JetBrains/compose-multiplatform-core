@@ -250,20 +250,11 @@ class ScrollingTest {
             )
         }
 
-<<<<<<< HEAD
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
-        dispatchedAccessibilityEvents.clear()
->>>>>>> jb-main
         val scrollerId = rule.onNodeWithTag(tag).semanticsId()
 
         // Act: Trigger a semantics pass and simultaneous 2D scroll state change.
         try {
             androidComposeView.snapshotObserver.startObserving()
-<<<<<<< HEAD
-=======
-            rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
             rule.runOnIdle {
                 Snapshot.notifyObjectsInitialized()
                 scrollXValue = 4f
@@ -273,12 +264,8 @@ class ScrollingTest {
         } finally {
             androidComposeView.snapshotObserver.stopObserving()
         }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert: Single coalesced 2D scroll event with both axes AND exactly one scope registered.
         rule.runOnIdle {
@@ -318,7 +305,6 @@ class ScrollingTest {
         }
     }
 
-<<<<<<< HEAD
     @Test
     fun sendScrollEvent_respectsBatchIntervalDelay() {
         // Arrange.
@@ -380,8 +366,6 @@ class ScrollingTest {
         }
     }
 
-=======
->>>>>>> jb-main
     @SdkSuppress(minSdkVersion = P)
     @Test
     fun scrollEvent_lazyRowWideItem_reportsConsumedPixelScrollDeltaX() {
@@ -511,12 +495,8 @@ class ScrollingTest {
 
         // Act: remove the focused node from the composition.
         rule.runOnIdle { showBox = false }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()
@@ -538,12 +518,8 @@ class ScrollingTest {
 
         // Act: deactivate the focused node in place without moving sibling bounds.
         rule.runOnIdle { active = false }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()
@@ -563,12 +539,8 @@ class ScrollingTest {
 
         // Act: reuse the LayoutNode under a new key and semanticsId.
         rule.runOnIdle { key = 1 }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()
@@ -593,12 +565,8 @@ class ScrollingTest {
 
         // Act: drop the fake Role node while keeping its parent LayoutNode attached.
         rule.runOnIdle { hasRole = false }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()
@@ -624,12 +592,8 @@ class ScrollingTest {
 
         // Act: prune the focused child via clearAndSetSemantics without detaching it.
         rule.runOnIdle { clearDescendants = true }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()
@@ -651,12 +615,8 @@ class ScrollingTest {
 
         // Act: hide the focused node from accessibility while keeping it attached.
         rule.runOnIdle { hidden = true }
-<<<<<<< HEAD
         rule.mainClock.advanceTimeByFrame()
         rule.waitForIdle()
-=======
-        rule.mainClock.advanceTimeBy(accessibilityEventLoopIntervalMs)
->>>>>>> jb-main
 
         // Assert.
         assertAccessibilityFocusCleared()

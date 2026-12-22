@@ -18,14 +18,11 @@ package androidx.compose.ui.scrollcapture
 
 import android.content.Context
 import android.graphics.Rect
-<<<<<<< HEAD
 import android.os.CancellationSignal
 import android.view.ScrollCaptureCallback
 import android.view.ScrollCaptureSession
 import android.view.ScrollCaptureTarget
 import android.view.Surface
-=======
->>>>>>> jb-main
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -559,7 +556,6 @@ class ScrollCaptureTest {
         assertThat(isScrollCaptureInProgressValue).isFalse()
     }
 
-<<<<<<< HEAD
     @Test
     fun captureSession_keepsSurfaceValid_untilSessionEnds() = captureTester.runTest {
         captureTester.setContent { TestVerticalScrollable(size = 10) }
@@ -599,8 +595,6 @@ class ScrollCaptureTest {
         assertThat(surface.isValid).isFalse()
     }
 
-=======
->>>>>>> jb-main
     @OptIn(ExperimentalComposeUiHostApi::class)
     @Test
     fun isComposeScrollCaptureInProgress_onNonComposeAncestor_setsLocalInNestedComposeView() =

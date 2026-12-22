@@ -230,7 +230,6 @@ class CoreTextInlineContentTest {
         rule.onNodeWithTag("box", useUnmergedTree = true).assertDoesNotExist()
     }
 
-<<<<<<< HEAD
     @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun inlineContent_withFlagDisabled_placesCorrectly() {
@@ -328,8 +327,6 @@ class CoreTextInlineContentTest {
         expectInlineContentPosition(left = fontSize * 4, right = fontSize * 2)
     }
 
-=======
->>>>>>> jb-main
     @Composable
     private fun TestContent(
         predicate: String,

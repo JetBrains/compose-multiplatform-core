@@ -21,13 +21,10 @@ import androidx.annotation.RequiresApi
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
-<<<<<<< HEAD
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-=======
->>>>>>> jb-main
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -47,6 +44,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
 @RequiresApi(Build.VERSION_CODES.O)
@@ -95,7 +93,6 @@ open class BaseLazyLayoutItemAnimationTest(orientation: Orientation) :
             slideInVertically(animationSpec, initialOffset)
         }
 
-<<<<<<< HEAD
     protected fun expandMainAxis(
         animationSpec: FiniteAnimationSpec<IntSize>,
         fromEnd: Boolean = true,
@@ -140,8 +137,6 @@ open class BaseLazyLayoutItemAnimationTest(orientation: Orientation) :
             )
         }
 
-=======
->>>>>>> jb-main
     protected fun slideOutCrossAxis(
         animationSpec: FiniteAnimationSpec<IntOffset>,
         targetOffset: (crossAxisSize: Int) -> Int = { -it / 2 },

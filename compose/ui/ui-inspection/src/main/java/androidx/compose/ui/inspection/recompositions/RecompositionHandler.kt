@@ -111,7 +111,6 @@ internal open class RecompositionHandler<T : RecompositionData>(
         }
     }
 
-<<<<<<< HEAD
     // The data of the composable with [anchor], or null if recomposition counts are not collected.
     @GuardedBy("lock")
     protected fun recompositionData(anchor: Any): T? =
@@ -132,22 +131,6 @@ internal open class RecompositionHandler<T : RecompositionData>(
     fun startDefaults(anchor: Any) {
         synchronized(lock) {
             if (collectingRecompositionCounts) {
-=======
-    // Called from a hook on the composition thread when [Composer.skipToGroupEnd] is called.
-    fun skipToGroupEnd(anchor: Any) {
-        synchronized(lock) {
-            if (collectingRecompositionCounts) {
-                counts[anchor]?.skipToGroupEnd()
-            }
-        }
-    }
-
-    // The composable with [anchor] started its defaults group.
-    // This is called from a hook on the composition thread when [Composer.startDefaults] is called.
-    fun startDefaults(anchor: Any) {
-        synchronized(lock) {
-            if (collectingRecompositionCounts) {
->>>>>>> jb-main
                 counts[anchor]?.startDefaults()
             }
         }

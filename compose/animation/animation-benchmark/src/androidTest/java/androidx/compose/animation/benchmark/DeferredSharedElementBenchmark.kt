@@ -42,10 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-<<<<<<< HEAD
 import androidx.compose.testutils.ComposeBenchmarkScope
-=======
->>>>>>> jb-main
 import androidx.compose.testutils.LayeredComposeTestCase
 import androidx.compose.testutils.assertNoPendingChanges
 import androidx.compose.testutils.benchmark.ComposeBenchmarkRule
@@ -96,7 +93,6 @@ class DeferredSharedElementBenchmark {
                 DeferredTransitionBehavior.FollowContainer,
             )
         }) {
-<<<<<<< HEAD
             rule.runOnUiThread {
                 doFramesUntilNoChangesPending(60)
                 // Prime one defer/reset cycle so one-time initialization does not skew
@@ -106,9 +102,6 @@ class DeferredSharedElementBenchmark {
                 getTestCase().resetToInitial()
                 settleReset()
             }
-=======
-            rule.runOnUiThread { doFramesUntilNoChangesPending(60) }
->>>>>>> jb-main
             rule.measureRepeatedOnUiThread {
                 getTestCase().deferToTarget()
                 var frames = 0
@@ -126,11 +119,7 @@ class DeferredSharedElementBenchmark {
                 } while (runWithMeasurementDisabled { hasPendingChanges() })
                 runWithMeasurementDisabled {
                     getTestCase().resetToInitial()
-<<<<<<< HEAD
                     settleReset()
-=======
-                    doFramesUntilNoChangesPending(60)
->>>>>>> jb-main
                 }
             }
         }
@@ -216,7 +205,6 @@ class DeferredSharedElementBenchmark {
 
     private fun benchmarkHandoffLayout(behavior: DeferredTransitionBehavior) {
         rule.runBenchmarkFor({ DeferredSharedElementTestCase(SharedElementCount, behavior) }) {
-<<<<<<< HEAD
             fun prepareHandoff() {
                 getTestCase().deferToTarget()
                 settleLayout()
@@ -281,29 +269,6 @@ class DeferredSharedElementBenchmark {
             recompose()
         }
         settleLayout()
-=======
-            rule.runOnUiThread { doFramesUntilNoChangesPending(60) }
-            rule.measureRepeatedOnUiThread {
-                runWithMeasurementDisabled {
-                    getTestCase().resetToInitial()
-                    doFramesUntilNoChangesPending(60)
-                    getTestCase().deferToTarget()
-                    doFramesUntilNoChangesPending(10)
-                    // Commit without stepping the gesture right before: handoff velocities are
-                    // sampled from wall-clock time, so constant gesture values keep handoff
-                    // velocity calculation and initial conditions deterministic across iterations.
-                    getTestCase().commitToTarget()
-                    recomposeAssertHadChanges()
-                    Snapshot.sendApplyNotifications()
-                    check(hasPendingMeasureOrLayout())
-                    requestLayout()
-                }
-                measure()
-                layout()
-                runWithMeasurementDisabled { drawToBitmap() }
-            }
-        }
->>>>>>> jb-main
     }
 
     private fun benchmarkGestureUpdateLayout(behavior: DeferredTransitionBehavior) {
@@ -356,10 +321,7 @@ class DeferredSharedElementBenchmark {
 
 private const val SharedElementCount = 10
 private const val MaxInitiationFrames = 10
-<<<<<<< HEAD
 private const val MaxResetFrames = 60
-=======
->>>>>>> jb-main
 
 @Composable
 private fun Modifier.deferredSharedElements(

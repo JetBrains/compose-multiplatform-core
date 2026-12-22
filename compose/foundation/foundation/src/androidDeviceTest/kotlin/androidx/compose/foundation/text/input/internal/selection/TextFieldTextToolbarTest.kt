@@ -36,11 +36,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.FocusedWindowTest
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TEST_FONT_FAMILY
-<<<<<<< HEAD
-=======
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagFlipperRunner
-import androidx.compose.foundation.text.contextmenu.test.ContextMenuFlagSuppress
->>>>>>> jb-main
 import androidx.compose.foundation.text.contextmenu.test.assertNotNull
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -1053,13 +1048,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-<<<<<<< HEAD
         rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
             val _ = it()
         }
-=======
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(5))
@@ -1075,13 +1066,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-<<<<<<< HEAD
         rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
             val _ = it()
         }
-=======
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(0, 5))
@@ -1097,13 +1084,9 @@ class TextFieldTextToolbarTest : FocusedWindowTest {
 
         rule.runOnIdle { assertThat(textToolbar.status).isEqualTo(TextToolbarStatus.Hidden) }
 
-<<<<<<< HEAD
         rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) {
             val _ = it()
         }
-=======
-        rule.onNodeWithTag(TAG).performSemanticsAction(SemanticsActions.OnLongClick) { it() }
->>>>>>> jb-main
 
         rule.runOnIdle {
             assertThat(state.selection).isEqualTo(TextRange(5))

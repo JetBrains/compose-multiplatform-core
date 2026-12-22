@@ -36,7 +36,6 @@ open class RecompositionData {
     var inProgress = false
         private set
 
-<<<<<<< HEAD
     /**
      * The recomposition number the data is recorded for: the recomposition in progress, or the last
      * counted recomposition.
@@ -48,15 +47,9 @@ open class RecompositionData {
     private var inDefaults = false
 
     /** A recomposition started, and is counted right away. */
-=======
-    // True, if the defaults group was started in the current recomposition and not skipped yet
-    private var inDefaults = false
-
->>>>>>> jb-main
     open fun incrementCount() {
         completeRecomposition()
         count++
-<<<<<<< HEAD
         inDefaults = false
     }
 
@@ -81,12 +74,6 @@ open class RecompositionData {
         return true
     }
 
-=======
-        lastCountWasSkipped = false
-        inDefaults = false
-    }
-
->>>>>>> jb-main
     /**
      * The defaults group of the current recomposition was started.
      *
@@ -101,7 +88,6 @@ open class RecompositionData {
     /**
      * Composer.skipToGroupEnd was called for the current recomposition. This is a skip, unless the
      * call skips the defaults group.
-<<<<<<< HEAD
      *
      * @return true if a skip was counted
      */
@@ -116,19 +102,6 @@ open class RecompositionData {
         } else {
             count--
         }
-=======
-     */
-    fun skipToGroupEnd() {
-        if (inDefaults) {
-            inDefaults = false
-        } else {
-            incrementSkip()
-        }
-    }
-
-    private fun incrementSkip() {
-        count--
->>>>>>> jb-main
         skips++
         return true
     }

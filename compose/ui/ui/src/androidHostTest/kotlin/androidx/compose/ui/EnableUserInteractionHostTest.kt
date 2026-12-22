@@ -17,10 +17,7 @@
 package androidx.compose.ui
 
 import android.graphics.Matrix
-<<<<<<< HEAD
 import android.graphics.Rect as AndroidRect
-=======
->>>>>>> jb-main
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
@@ -35,22 +32,16 @@ import android.view.translation.TranslationResponseValue
 import android.view.translation.ViewTranslationRequest
 import android.view.translation.ViewTranslationRequest.ID_TEXT
 import android.view.translation.ViewTranslationResponse
-<<<<<<< HEAD
 import android.widget.EditText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReusableContent
 import androidx.compose.runtime.ReusableContentHost
 import androidx.compose.runtime.SideEffect
-=======
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
->>>>>>> jb-main
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.autofill.ContentDataType
-<<<<<<< HEAD
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusOwner
@@ -65,25 +56,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
-=======
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
->>>>>>> jb-main
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.node.DelegatingNode
-<<<<<<< HEAD
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.MockOwner
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.Nodes
 import androidx.compose.ui.node.Owner
-=======
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.Nodes
->>>>>>> jb-main
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.node.SemanticsModifierNode
@@ -91,10 +73,7 @@ import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.LocalDensity
-<<<<<<< HEAD
 import androidx.compose.ui.platform.LocalFocusManager
-=======
->>>>>>> jb-main
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ValueElement
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
@@ -127,10 +106,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
-<<<<<<< HEAD
 import androidx.compose.ui.viewinterop.AndroidView
-=======
->>>>>>> jb-main
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -354,7 +330,6 @@ class EnableUserInteractionHostTest {
     @Test
     fun delegatingSemanticsNode_beforeDisabledModifier_stillBlocksInteraction() {
         var clicked = false
-<<<<<<< HEAD
         val focusRequester = FocusRequester()
         var focused = false
         lateinit var semanticsOwner: SemanticsOwner
@@ -381,35 +356,12 @@ class EnableUserInteractionHostTest {
             assertThat(clicked).isFalse()
             assertThat(focusGranted).isFalse()
             assertThat(focused).isFalse()
-=======
-        lateinit var semanticsOwner: SemanticsOwner
-
-        rule.setContent {
-            semanticsOwner = (LocalView.current as RootForTest).semanticsOwner
-            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                SimpleBox(
-                    sizePx = 100,
-                    modifier =
-                        Modifier.testTag("target")
-                            .then(DelegatingSemanticsElement("delegated"))
-                            .enableUserInteraction(false)
-                            .simpleClickable { clicked = true },
-                )
-            }
-        }
-
-        rule.onNodeWithTag("target").performTouchInput { click(Offset(50f, 50f)) }
-
-        rule.runOnIdle {
-            assertThat(clicked).isFalse()
->>>>>>> jb-main
             val uncovered = semanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(0) { false }
             assertThat(uncovered.findByTag("target")).isNull()
         }
     }
 
     @Test
-<<<<<<< HEAD
     fun focusSearch_disabledSkipsSubtree_andDoesNotBlockSiblingsBehind() {
         val (button1, button2, button3) = FocusRequester.createRefs()
         var button2Focused = false
@@ -559,37 +511,6 @@ class EnableUserInteractionHostTest {
                                     contentDescription = "overflowingDisabledChild"
                                 },
                     )
-=======
-    fun clippedAndUnclippedOutOfBoundsScene_disabledSubtreeBlocksAllGatesWithoutGeometryLeak() {
-        // Reproduces the SystemUI multi-scene layout where a child's unclipped bounds extend
-        // outside a smaller parent container (e.g., fillMaxSize / translated scene).
-        var outOfBoundsClicked = false
-        lateinit var semanticsOwner: SemanticsOwner
-
-        rule.setContent {
-            semanticsOwner = (LocalView.current as RootForTest).semanticsOwner
-            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                SimpleBox(sizePx = 200) {
-                    SimpleBox(
-                        sizePx = 100,
-                        modifier =
-                            Modifier.semantics {
-                                testTag = "activeSibling"
-                                contentDescription = "activeSibling"
-                            },
-                    )
-                    SimpleBox(sizePx = 100, modifier = Modifier.enableUserInteraction(false)) {
-                        SimpleBox(
-                            sizePx = 300,
-                            modifier =
-                                Modifier.simpleClickable { outOfBoundsClicked = true }
-                                    .semantics {
-                                        testTag = "overflowingDisabledChild"
-                                        contentDescription = "overflowingDisabledChild"
-                                    },
-                        )
-                    }
->>>>>>> jb-main
                 }
             }
         }
@@ -600,11 +521,8 @@ class EnableUserInteractionHostTest {
 
         rule.runOnIdle {
             assertThat(outOfBoundsClicked).isFalse()
-<<<<<<< HEAD
             assertThat(outOfBoundsFocus.requestFocus()).isFalse()
             assertThat(outOfBoundsFocused).isFalse()
-=======
->>>>>>> jb-main
             val uncovered = semanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(0) { false }
             assertThat(uncovered.findByTag("activeSibling")).isNotNull()
             assertThat(uncovered.findByTag("overflowingDisabledChild")).isNull()
@@ -613,7 +531,6 @@ class EnableUserInteractionHostTest {
     }
 
     @Test
-<<<<<<< HEAD
     fun disabledUserInteractionCount_tracksMultipleSubtreesUpdatesAndDetach() {
         lateinit var owner: Owner
         var firstEnabled by mutableStateOf(true)
@@ -1220,8 +1137,6 @@ class EnableUserInteractionHostTest {
     }
 
     @Test
-=======
->>>>>>> jb-main
     fun enableUserInteraction_setsDedicatedNodeKindBitOnlyWhenPresent() {
         var attachModifier by mutableStateOf(true)
         var enabled by mutableStateOf(false)
@@ -1704,7 +1619,6 @@ class EnableUserInteractionHostTest {
         }
         return found
     }
-<<<<<<< HEAD
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.setHostFocusableContent(
         content: @Composable () -> Unit
@@ -1719,8 +1633,6 @@ class EnableUserInteractionHostTest {
             }
         }
     }
-=======
->>>>>>> jb-main
 }
 
 @Composable

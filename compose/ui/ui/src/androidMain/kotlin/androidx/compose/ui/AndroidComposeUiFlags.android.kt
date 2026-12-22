@@ -149,7 +149,6 @@ public object AndroidComposeUiFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isContentCaptureSemanticsBatchingEnabled: Boolean = true
-<<<<<<< HEAD
 
     /**
      * Enables Content Capture API v2 reporting in Compose when the platform session reports version
@@ -160,6 +159,4 @@ public object AndroidComposeUiFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isContentCaptureV2Enabled: Boolean = false
-=======
->>>>>>> jb-main
 }

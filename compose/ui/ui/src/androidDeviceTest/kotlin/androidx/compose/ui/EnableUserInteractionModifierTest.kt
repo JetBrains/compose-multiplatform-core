@@ -20,25 +20,18 @@ import android.os.Build
 import android.util.SparseArray
 import android.view.View
 import android.view.autofill.AutofillValue
-<<<<<<< HEAD
 import android.widget.EditText
-=======
->>>>>>> jb-main
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
-<<<<<<< HEAD
 import androidx.compose.runtime.SideEffect
-=======
->>>>>>> jb-main
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.autofill.FakeViewStructure
-<<<<<<< HEAD
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusOwner
@@ -52,9 +45,6 @@ import androidx.compose.ui.focus.setFocusableContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
-=======
-import androidx.compose.ui.geometry.Offset
->>>>>>> jb-main
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.node.DelegatingNode
@@ -66,10 +56,7 @@ import androidx.compose.ui.platform.AndroidComposeView
 import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.LocalDensity
-<<<<<<< HEAD
 import androidx.compose.ui.platform.LocalFocusManager
-=======
->>>>>>> jb-main
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ValueElement
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
@@ -95,10 +82,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-<<<<<<< HEAD
 import androidx.compose.ui.viewinterop.AndroidView
-=======
->>>>>>> jb-main
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
@@ -332,17 +316,11 @@ class EnableUserInteractionModifierTest {
     @Test
     fun delegatingSemanticsNode_beforeDisabledModifier_stillBlocksInteraction() {
         var clicked = false
-<<<<<<< HEAD
         val focusRequester = FocusRequester()
         var focused = false
         lateinit var semanticsOwner: SemanticsOwner
 
         rule.setFocusableContent {
-=======
-        lateinit var semanticsOwner: SemanticsOwner
-
-        rule.setContent {
->>>>>>> jb-main
             semanticsOwner = (LocalView.current as RootForTest).semanticsOwner
             CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                 Box(
@@ -350,37 +328,27 @@ class EnableUserInteractionModifierTest {
                         .size(100.dp)
                         .then(DelegatingSemanticsElement("delegated"))
                         .enableUserInteraction(false)
-<<<<<<< HEAD
                         .focusRequester(focusRequester)
                         .onFocusChanged { focused = it.isFocused }
                         .focusTarget()
-=======
->>>>>>> jb-main
                         .clickable { clicked = true }
                 )
             }
         }
 
         rule.onNodeWithTag("target").performTouchInput { click(Offset(50f, 50f)) }
-<<<<<<< HEAD
         val focusGranted = rule.runOnIdle { focusRequester.requestFocus() }
 
         rule.runOnIdle {
             assertThat(clicked).isFalse()
             assertThat(focusGranted).isFalse()
             assertThat(focused).isFalse()
-=======
-
-        rule.runOnIdle {
-            assertThat(clicked).isFalse()
->>>>>>> jb-main
             val uncovered = semanticsOwner.getAllUncoveredSemanticsNodesToIntObjectMap(0) { false }
             assertThat(uncovered.findByTag("target")).isNull()
         }
     }
 
     @Test
-<<<<<<< HEAD
     fun focusSearch_disabledSkipsSubtree() {
         val (button1, button2, button3) = FocusRequester.createRefs()
         var button2Focused = false
@@ -889,8 +857,6 @@ class EnableUserInteractionModifierTest {
     }
 
     @Test
-=======
->>>>>>> jb-main
     fun uncoveredSemanticsNodes_disabledSubtreePruned_andRestoredWhenReEnabled() {
         lateinit var semanticsOwner: SemanticsOwner
         var enabled by mutableStateOf(false)
