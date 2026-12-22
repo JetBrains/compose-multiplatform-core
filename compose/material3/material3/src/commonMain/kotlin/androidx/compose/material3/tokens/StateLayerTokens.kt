@@ -1,9 +1,5 @@
 /*
-<<<<<<<< HEAD:compose/foundation/foundation/src/skikoMain/kotlin/androidx/compose/foundation/RequestFocusOnMouseDown.skiko.kt
- * Copyright 2026 The Android Open Source Project
-========
  * Copyright 2021 The Android Open Source Project
->>>>>>>> jb-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/StateLayerTokens.kt
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -20,13 +16,6 @@
 // VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
-<<<<<<<< HEAD:compose/foundation/foundation/src/skikoMain/kotlin/androidx/compose/foundation/RequestFocusOnMouseDown.skiko.kt
-package androidx.compose.foundation
-
-// TODO(Merge) Normal, Implement after merging af596659bceca42bccde87cb6741ae9ef8cf4d65
-// Add platform-specific mouse-down focus; until then, skiko targets only request focus on click.
-internal actual val isRequestFocusOnMouseDown: Boolean = false
-========
 package androidx.compose.material3.tokens
 
 internal object StateLayerTokens {
@@ -36,4 +25,3 @@ internal object StateLayerTokens {
     const val HoverOpacity = 0.08f
     const val PressedOpacity = 0.1f
 }
->>>>>>>> jb-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/StateLayerTokens.kt

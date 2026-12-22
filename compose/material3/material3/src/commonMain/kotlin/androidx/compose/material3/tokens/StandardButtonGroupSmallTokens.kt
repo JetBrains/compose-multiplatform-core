@@ -16,18 +16,6 @@
 // VERSION: 41.1.19
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
-<<<<<<<< HEAD:compose/ui/ui-test/src/skikoMain/kotlin/androidx/compose/ui/test/snapshots/StateChangeTracer.skiko.kt
-package androidx.compose.ui.test.snapshots
-
-internal actual class StateChangeTracer {
-    actual fun recordWrite(state: Any) {}
-
-    actual fun retainWrites(states: Set<Any>) {}
-
-    actual fun forgetWrites(states: Set<Any>) {}
-
-    actual fun explain(failure: Throwable, changed: Map<Any, String>, registeredAt: Throwable) {}
-========
 package androidx.compose.material3.tokens
 
 import androidx.compose.ui.unit.dp
@@ -41,5 +29,4 @@ internal object StandardButtonGroupSmallTokens {
         get() = 40.0.dp
 
     const val PressedItemWidthMultiplierPercent = 15.0f
->>>>>>>> jb-main:compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/StandardButtonGroupSmallTokens.kt
 }
