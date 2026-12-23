@@ -174,8 +174,8 @@ internal class PointerVelocityTracker1D(
      * direction of velocity for a small sample count.
      *
      * If the selected strategy is not `Strategy.Lsq2`, the method returns the original sample
-     * count without any modification. For `Strategy.Lsq2`, it ensures that there are at least
-     * three data points by modifying the reusable arrays as necessary.
+     * count without any modification. For `Strategy.Lsq2` with 2 or 3 samples, it places the
+     * midpoint between the first and last sample at index 1 so the fit produces linear velocity.
      *
      * @param sampleCount The number of data points currently available for velocity calculation.
      * @return The updated sample count after adjustments, if performed. If no adjustments are
@@ -192,8 +192,8 @@ internal class PointerVelocityTracker1D(
         val lastPoint = reusableDataPointsArray[sampleCount - 1]
         val lastTime = reusableTimeArray[sampleCount - 1]
 
-        reusableDataPointsArray[1] = (firstPoint + 2 * lastPoint) / 3f
-        reusableTimeArray[1] = (2 * firstTime + lastTime) / 3f
+        reusableDataPointsArray[1] = (firstPoint + lastPoint) / 2f
+        reusableTimeArray[1] = (firstTime + lastTime) / 2f
 
         reusableDataPointsArray[2] = lastPoint
         reusableTimeArray[2] = lastTime
